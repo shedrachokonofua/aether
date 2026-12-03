@@ -48,12 +48,16 @@
       containers.podman.podman_container:
         name: gitlab
         state: quadlet
-        # Pinned to the image that was running on 2026-12-03 (GitLab 19.4.1).
-        # GitLab 19 has required upgrade stops (19.2, 19.5, 19.8, 19.11), so a
-        # floating tag that pulls on start can skip one. Upgrade by changing
-        # this line, one stop at a time.
-        image: docker.io/gitlab/gitlab-ce:19.4.1-ce.0@sha256:9b33b45b9f42d176bada85ee5ecb81ddab7e506c435f44cd582206e284b2809c
+        # Pinned by tag and digest. GitLab 19 has required upgrade stops (19.2,
+        # 19.5, 19.8, 19.11), so a floating tag that pulls on start can skip
+        # one. Upgrade by changing this line, one stop at a time, and wait for
+        # the background migrations to finish between steps. Upgraded
+        # 19.4.1 -> 19.5.9 -> 19.6.2 on 2026-12-03.
+        image: docker.io/gitlab/gitlab-ce:19.6.2-ce.0@sha256:926ff73d53698c1e3724e65a8be5cc980bd18104f87db6d8d461c6f7a84d7bba
         pull: missing
+        # The default 10 seconds is too short for GitLab to stop PostgreSQL; a
+        # short timeout ends in SIGKILL.
+        stop_timeout: 300
         pod: gitlab.pod
         cap_add:
           - NET_ADMIN
