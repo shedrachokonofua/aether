@@ -318,6 +318,9 @@ resource "kubernetes_deployment_v1" "jellyfin" {
           "checksum/logging-config"       = local.jellyfin_logging_sha
           "checksum/reconcile"            = sha256(local.jellyfin_reconcile_script)
           "aether.shdr.ch/gelato-refresh" = "2026-11-07"
+          # The exporter sidecar reads its API key from the environment at
+          # start, so the pod has to restart when the key changes.
+          "aether.shdr.ch/exporter-token-sha" = nonsensitive(sha256(jsonencode(kubernetes_secret_v1.jellyfin_exporter.data)))
         }
       }
 
