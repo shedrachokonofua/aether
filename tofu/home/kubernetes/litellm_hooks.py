@@ -422,16 +422,20 @@ class MoiraRouter(CustomLogger):
         return None
 
     async def async_log_failure_event(self, kwargs: dict[str, Any], response_obj: Any, start_time: Any, end_time: Any) -> None:
-        """Report a 402/403/429 from a Moira-routed attempt to Moira's /report.
+        """Report a 402/403/429 or upstream timeout from a Moira-routed attempt to Moira's /report.
 
         LiteLLM calls this once per failed attempt (primary and fallbacks), so
-        Moira cools the refusing provider right away instead of routing into
-        it until the next quota poll. Only attempts Moira routed (their
-        metadata carries moira_efforts) are reported; any error is swallowed.
+        Moira cools the refusing or stalling provider right away instead of
+        routing into it until the next quota poll. Only attempts Moira routed
+        (their metadata carries moira_efforts) are reported; any error is swallowed.
         """
-        status = getattr(kwargs.get("exception"), "status_code", None)
-        if status not in (402, 403, 429):
-            return
+        exc = kwargs.get("exception")
+        status = getattr(exc, "status_code", None)
+        if status not in (402, 403, 429, 408, 504):
+            if _is_timeout_error(exc):
+                status = 504
+            else:
+                return
         # /v1/responses calls carry request metadata under litellm_metadata.
         params = kwargs.get("litellm_params")
         efforts = model = None
@@ -524,6 +528,17 @@ def _finish_reason(obj: Any) -> str | None:
     return reason if isinstance(reason, str) else None
 
 
+def _is_timeout_error(exc: BaseException | None) -> bool:
+    """Whether an upstream failure is a timeout (including mid-stream socket read stalls)."""
+    if exc is None:
+        return False
+    if isinstance(exc, (litellm.Timeout, TimeoutError, httpx.TimeoutException)):
+        return True
+    if isinstance(exc, litellm.APIConnectionError) and "timeout" in str(exc).lower():
+        return True
+    return getattr(exc, "status_code", None) in (408, 504)
+
+
 def _answers(chunk: Any) -> bool:
     """Whether a stream chunk carries answer text or a tool call (reasoning does not count)."""
     choices = getattr(chunk, "choices", None)
@@ -567,7 +582,7 @@ class ContentFilterFailover(CustomLogger):
         return retry
 
     @staticmethod
-    async def _report(data: dict[str, Any]) -> None:
+    async def _report(data: dict[str, Any], reason: str = "content_filter") -> None:
         model = data.get("model")
         if not isinstance(model, str) or not model:
             return
@@ -576,37 +591,62 @@ class ContentFilterFailover(CustomLogger):
         try:
             await _moira_client.post(
                 url,
-                json={"model": model, "reason": "content_filter", "session_id": extract_session_id(data)},
+                json={"model": model, "reason": reason, "session_id": extract_session_id(data)},
                 headers={"Authorization": f"Bearer {token}"} if token else {},
             )
         except Exception as exc:  # reporting is best effort
-            logger.warning("Moira content_filter report failed (%s: %s)", type(exc).__name__, exc)
+            logger.warning("Moira %s report failed (%s: %s)", reason, type(exc).__name__, exc)
 
     async def _guard(self, stream: Any, data: dict[str, Any]) -> Any:
         from litellm.proxy.proxy_server import llm_router
 
         answered = False
-        async for chunk in stream:
-            if _finish_reason(chunk) != "content_filter":
-                answered = answered or _answers(chunk)
-                yield chunk
-                continue
-            await self._report(data)
-            retry = self._next(data)
-            if answered:
-                raise litellm.InternalServerError(
-                    message=f"{data.get('model')} stopped its answer with finish_reason content_filter",
-                    llm_provider="moira",
-                    model=str(data.get("model")),
-                )
-            if retry is None or llm_router is None:
-                yield chunk
+        try:
+            async for chunk in stream:
+                if _finish_reason(chunk) != "content_filter":
+                    answered = answered or _answers(chunk)
+                    yield chunk
+                    continue
+                await self._report(data, reason="content_filter")
+                retry = self._next(data)
+                if answered:
+                    raise litellm.InternalServerError(
+                        message=f"{data.get('model')} stopped its answer with finish_reason content_filter",
+                        llm_provider="moira",
+                        model=str(data.get("model")),
+                    )
+                if retry is None or llm_router is None:
+                    yield chunk
+                    return
+                logger.warning("content_filter from %s before any answer; failing over to %s",
+                               data.get("model"), retry["model"])
+                async for again in self._guard(await llm_router.acompletion(**retry), retry):
+                    yield again
                 return
-            logger.warning("content_filter from %s before any answer; failing over to %s",
+        except Exception as exc:
+            if not _is_timeout_error(exc):
+                raise
+            await self._report(data, reason="timeout")
+            retry = self._next(data)
+            if answered or retry is None or llm_router is None:
+                raise
+            logger.warning("stream timeout from %s before any answer; failing over to %s",
                            data.get("model"), retry["model"])
-            async for again in self._guard(await llm_router.acompletion(**retry), retry):
-                yield again
-            return
+            while retry is not None:
+                try:
+                    next_stream = await llm_router.acompletion(**retry)
+                except Exception as open_exc:
+                    if not _is_timeout_error(open_exc):
+                        raise
+                    await self._report(retry, reason="timeout")
+                    retry = self._next(retry)
+                    if retry is None:
+                        raise
+                    logger.warning("stream timeout opening fallback; failing over to %s", retry["model"])
+                    continue
+                async for again in self._guard(next_stream, retry):
+                    yield again
+                return
 
     async def async_post_call_streaming_iterator_hook(
         self, user_api_key_dict: Any, response: Any, request_data: dict

@@ -460,6 +460,106 @@ def scenario_team_bound():
           f"team-owned: its own team reaches it, got {outcome} {data}")
 
 
+def scenario_stream_timeout():
+    print("stream timeout: pre-answer timeout fails over + reports; mid-answer timeout reports + raises")
+    import asyncio
+    from types import SimpleNamespace
+
+    import httpx
+    import litellm
+    from litellm.proxy import proxy_server
+
+    sys.path.insert(0, "/tmp/hooks")
+    import aether_hooks
+
+    class MoiraSpy:
+        def __init__(self):
+            self.posts = []
+
+        async def post(self, url, json=None, headers=None):
+            self.posts.append((url, json))
+            return httpx.Response(200, json={"action": "cooldown"})
+
+    def chunk(content=None, reasoning=None, finish=None):
+        delta = SimpleNamespace(content=content, reasoning_content=reasoning, tool_calls=None, function_call=None)
+        return SimpleNamespace(choices=[SimpleNamespace(delta=delta, finish_reason=finish)])
+
+    async def reasoning_then_timeout():
+        yield chunk(reasoning="thinking...")
+        raise litellm.Timeout(message="Timeout on reading data from socket", model="seven30/glm-5.4", llm_provider="zai")
+
+    async def text_then_timeout():
+        yield chunk(content="partial answer")
+        raise litellm.APIConnectionError(message="Timeout on reading data from socket", model="seven30/glm-5.4", llm_provider="zai")
+
+    async def ok_fallback():
+        yield chunk(content="recovered", finish="stop")
+
+    class FakeRouter:
+        def __init__(self):
+            self.calls = []
+
+        async def acompletion(self, **kwargs):
+            self.calls.append(kwargs["model"])
+            return ok_fallback()
+
+    async def run_cases():
+        prev_client = aether_hooks._moira_client
+        prev_router = proxy_server.llm_router
+        try:
+            # Case 1: timeout after reasoning only (!answered) -> fails over to fallback
+            spy = MoiraSpy()
+            router = FakeRouter()
+            aether_hooks._moira_client = spy
+            proxy_server.llm_router = router
+            data = {
+                "model": "seven30/glm-5.4",
+                "fallbacks": ["ollama-cloud/deepseek-v4.1-flash"],
+                "user": "s-early-timeout",
+                "metadata": {"moira_efforts": {"seven30/glm-5.4": "high", "ollama-cloud/deepseek-v4.1-flash": "high"}},
+            }
+            got = [c async for c in aether_hooks.content_filter_failover._guard(reasoning_then_timeout(), data)]
+            check(router.calls == ["ollama-cloud/deepseek-v4.1-flash"],
+                  f"timeout early: failed over to fallback, got {router.calls}")
+            check("".join(c.choices[0].delta.content or "" for c in got) == "recovered",
+                  f"timeout early: served fallback answer, got {got}")
+            check([p[1] for p in spy.posts] == [{"model": "seven30/glm-5.4", "reason": "timeout", "session_id": "s-early-timeout"}],
+                  f"timeout early: reported timeout to Moira, got {spy.posts}")
+
+            # Case 2: timeout after answer text (answered) -> reports and re-raises without failover
+            spy2 = MoiraSpy()
+            router2 = FakeRouter()
+            aether_hooks._moira_client = spy2
+            proxy_server.llm_router = router2
+            raised = False
+            try:
+                _ = [c async for c in aether_hooks.content_filter_failover._guard(text_then_timeout(), dict(data, user="s-late-timeout"))]
+            except litellm.APIConnectionError:
+                raised = True
+            check(raised, "timeout late: re-raised instead of splicing")
+            check(router2.calls == [], f"timeout late: no fallback called, got {router2.calls}")
+            check([p[1] for p in spy2.posts] == [{"model": "seven30/glm-5.4", "reason": "timeout", "session_id": "s-late-timeout"}],
+                  f"timeout late: reported timeout to Moira, got {spy2.posts}")
+
+            # Case 3: MoiraRouter.async_log_failure_event reports socket timeout as 504
+            spy3 = MoiraSpy()
+            aether_hooks._moira_client = spy3
+            await aether_hooks.moira_router.async_log_failure_event(
+                {
+                    "exception": litellm.APIConnectionError(message="Timeout on reading data from socket", model="seven30/glm-5.4", llm_provider="zai"),
+                    "litellm_params": {"metadata": {"model_group": "seven30/glm-5.4", "moira_efforts": {"seven30/glm-5.4": "high"}}},
+                },
+                None, None, None,
+            )
+            check([p[1] for p in spy3.posts] == [{"model": "seven30/glm-5.4", "status": 504}],
+                  f"failure hook: reported socket timeout as 504, got {spy3.posts}")
+        finally:
+            aether_hooks._moira_client = prev_client
+            proxy_server.llm_router = prev_router
+
+    asyncio.run(run_cases())
+
+
 def main():
     scenario_chat()
     scenario_stream()
@@ -473,6 +573,7 @@ def main():
     scenario_filter_nonstream()
     scenario_filter_unrouted()
     scenario_team_bound()
+    scenario_stream_timeout()
     scenario_parallel_done_only_arguments()
     if failures:
         print(f"\n{len(failures)} assertion(s) FAILED", file=sys.stderr)

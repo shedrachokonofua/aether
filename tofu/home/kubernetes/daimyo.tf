@@ -1181,8 +1181,13 @@ locals {
   # 7fd91b17 (main pipeline 20228 build:daimyo-molecule): an `ask` call that
   # cannot be parked for approval is refused with the real reason. Same
   # cached molecule-agent component pin.
-  daimyo_molecule_tag             = "sha256:dfafca54eaa66c567c6cf9c2e073b351f452a9f3ac5447c23c8d60711f83edce"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:2a78219021a75dcc11e4453ed59ca851ca6649cbe302b7c4590e96377c7d2650"
+  # 2b59daf2 (main pipeline 20253 build:daimyo-molecule job 73257, molecule pin
+  # 28f1812c): skip already-stubbed observations in stub_before_index (stops
+  # elided-<call_id>.txt data loss), stub up to recent_turns_floor under
+  # Pressure::Stub for prompt-cache stability, and skip no-op stub_passes
+  # increments. Component pin updated to `828ff48c` (verified from image).
+  daimyo_molecule_tag             = "sha256:49fa6ef9a2d423601cb2e0c165d1418ee1af0dba703019f768d81a7d7b40b648"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:828ff48c69c48817d37186f504d2f4944b529ede5145e93c976c76e986015d5a"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the

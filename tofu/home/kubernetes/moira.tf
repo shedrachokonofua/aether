@@ -11,11 +11,10 @@
 # the LiteLLM model_list).
 
 locals {
-  # d85c147d (moira main): hard-block 403 refusals for 60m instead of 5m soft
-  # cooldown so denied models are never revived as last-resort fallbacks
-  # (returns 429 tier_exhausted cleanly). CI pipeline 19950 passed before this
-  # digest was selected.
-  moira_image = "registry.gitlab.home.shdr.ch/so/moira@sha256:7ec7337b7861d7a0e92342a898cce16cca0ff46a558481cc9424664d013fcd3c"
+  # 323e8d95 (moira main, CI pipeline 20255): cool down provider and unpin
+  # session on stream timeout reports ({model, reason: "timeout", session_id?}
+  # and 408/504).
+  moira_image = "registry.gitlab.home.shdr.ch/so/moira@sha256:2381188c94ba2cd2ba71304f84db0519809ea3464d0654ea6dacc8740a7cb034"
 
   moira_ns                  = local.litellm_ns
   moira_labels              = { app = "moira" }
