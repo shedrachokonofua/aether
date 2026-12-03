@@ -16,7 +16,7 @@ More exists than expected:
 | Primitive | State |
 | --- | --- |
 | GitLab mirror + CI | `so/aether` runs CI — `.gitlab-ci.yml` has a scheduled nightly `tofu plan -detailed-exitcode` job, but it declares **no auth at all** (no `id_tokens`, no Bao login, no AWS creds, no toolchain bootstrap; the Taskfile it calls expects a laptop-cached token). Presumed broken — phase 0 replaces it with a *proven* authenticated plan job |
-| Canonical repo | GitHub (`shedrachokonofua/aether`) is the only local remote — external source of truth survives estate loss. Verify mirror direction/automation GitHub↔GitLab |
+| Canonical repo | GitLab `so/aether/aether` is `origin` and the canonical private copy (since 2026-12-03). GitHub (`shedrachokonofua/aether`) is a public mirror that receives only sanitized snapshots, pushed by the `public-mirror` CI job (see [Secrets](../secrets.md), Public mirror). The copy that survives estate loss is the full-history git bundle in the offsite S3 bucket (`task backup:git-bundle`) |
 | CI → Bao identity | `vault_jwt_auth_backend.gitlab` live, and existing CI JWT roles elsewhere in the estate prove the *shape* (transit decrypt + KV policy, short TTL, built for CI tofu applies) — **none are bound to `so/aether`**; `so-ci` (in-flight) is read-only Inquest KV, no transit. New `aether-ci-plan` / `aether-ci-apply` policies + roles are required work, not reuse |
 | CI → certs/SSH | step-ca `gitlab-ci` OIDC provisioner live, **with an SSH certificate template** (`ssh_gitlab_ci.tpl`) — CI-minted SSH certs were already designed |
 | CI → AWS | Roles Anywhere trusts step-ca; a CI cert can assume a role for the S3/DynamoDB backend (new profile needed) |

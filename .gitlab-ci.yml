@@ -41,6 +41,9 @@ public-mirror:
       # GitHub's published host key (https://api.github.com/meta, ssh_keys).
       echo "[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$ssh_dir/known_hosts"
       export GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts -o StrictHostKeyChecking=yes"
-      # gitleaks and jq from the nixpkgs revision pinned in flake.lock.
+      # Every tool the scripts call, from the nixpkgs revision pinned in
+      # flake.lock (the nixos/nix image has no sed).
       rev="$(nix eval --raw --impure --expr 'let l = builtins.fromJSON (builtins.readFile ./flake.lock); in l.nodes.${l.nodes.root.inputs.nixpkgs}.locked.rev')"
-      nix shell "github:NixOS/nixpkgs/$rev#gitleaks" "github:NixOS/nixpkgs/$rev#jq" --command bash scripts/public-publish.sh
+      pkgs=""
+      for p in gitleaks jq gnused gnugrep coreutils findutils gawk; do pkgs="$pkgs github:NixOS/nixpkgs/$rev#$p"; done
+      nix shell $pkgs --command bash scripts/public-publish.sh
