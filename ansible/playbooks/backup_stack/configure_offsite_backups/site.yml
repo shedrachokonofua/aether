@@ -76,7 +76,8 @@
     git_bundle_state_dir: "/var/lib/aether-git-bundle"
     git_bundle_repo_url: "ssh://git@ssh.gitlab.home.shdr.ch:2222/so/aether/aether.git"
     git_bundle_s3_key: "git-bundles/aether.bundle"
-    git_bundle_schedule: "hourly"
+    # Fallback only: the CI job offsite-bundle uploads on every push to main.
+    git_bundle_schedule: "*-*-* 03:10:00"
 
     # --- Backup Sources ---
     backup_paths:
@@ -915,9 +916,11 @@
     # =========================================================================
     # Git bundle of the aether repo -> S3
     #
-    # GitLab holds the canonical private repo. This mirrors it here every hour
-    # and, when any branch or tag moved, uploads a full-history bundle to the
-    # offsite bucket (STANDARD class, readable at once). Restore:
+    # GitLab holds the canonical private repo, and its CI uploads a bundle on
+    # every push to main (.gitlab-ci.yml, job offsite-bundle). This is the
+    # fallback for when CI is broken: once a night it mirrors the repo here
+    # and, when any branch or tag moved since its own last upload, uploads a
+    # full-history bundle to the offsite bucket. Restore:
     #   aws s3 cp s3://<bucket>/git-bundles/aether.bundle . && git clone aether.bundle aether
     #
     # Deploy only this part with: --tags git-bundle
@@ -1065,13 +1068,14 @@
 
           [Install]
           WantedBy=timers.target
+      register: git_bundle_timer_unit
       tags: [git-bundle]
 
     - name: Enable and start git bundle backup timer
       ansible.builtin.systemd:
         name: aether-git-bundle-backup.timer
         enabled: true
-        state: started
+        state: "{{ 'restarted' if git_bundle_timer_unit is changed else 'started' }}"
         daemon_reload: true
       when: not ansible_check_mode
       tags: [git-bundle]

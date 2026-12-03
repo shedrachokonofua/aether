@@ -145,21 +145,33 @@ mirror). The copy that survives losing the home site is a full-history git bundl
 branch and tag, including the SOPS files — at
 `s3://aether-home-offsite-backup/git-bundles/aether.bundle`.
 
-- **Automatic:** `aether-git-bundle-backup.timer` on backup-stack runs hourly. It mirrors the repo
-  from GitLab into `/var/lib/aether-git-bundle` and uploads a new bundle only when a branch or tag
-  moved. Deployed by `ansible/playbooks/backup_stack/configure_offsite_backups/site.yml`
-  (`--tags git-bundle` deploys only this part).
-- It reads GitLab with a read-only deploy key generated on backup-stack
+- **On every push to `main`:** the `offsite-bundle` job in `.gitlab-ci.yml`
+  (`scripts/ci-offsite-bundle.sh`) clones the repo from GitLab, bundles it and uploads it. A failed
+  upload is a failed pipeline.
+- **No stored AWS key.** The job sends its GitLab identity token to step-ca (provisioner
+  `gitlab-ci`), gets a 24-hour certificate whose CN is the token's `sub`
+  (`project_path:so/aether/aether:ref_type:branch:ref:main`), and assumes the role `git-bundle-ci`
+  through IAM Roles Anywhere. The role accepts only that CN and can only read and write under
+  `git-bundles/`. Role and profile are the CloudFormation stack `aether-git-bundle-ci`
+  (`ansible/playbooks/backup_stack/cf/git-bundle-ci.yaml`, deployed by
+  `backup_stack/provision_aws_git_bundle_ci.yml`). Their ARNs and the trust anchor ARN are
+  protected GitLab CI variables (`GIT_BUNDLE_*`), kept out of the repo because they carry the AWS
+  account id.
+- The job pins the step-ca root by fingerprint (`STEP_CA_FINGERPRINT` in `.gitlab-ci.yml`). Update
+  it when the root CA is re-keyed.
+- **Nightly fallback:** `aether-git-bundle-backup.timer` on backup-stack (03:10) mirrors the repo
+  from GitLab into `/var/lib/aether-git-bundle` and uploads a bundle when a branch or tag moved
+  since its own last upload. It covers a broken pipeline. Deployed by
+  `backup_stack/configure_offsite_backups/site.yml` (`--tags git-bundle` deploys only this part).
+  It reads GitLab with a read-only deploy key generated on backup-stack
   (`/var/lib/aether-git-bundle/id_ecdsa`; the public half is registered on the GitLab project by
-  hand) and writes S3 with the same Roles Anywhere profile as Backrest.
+  hand) and writes S3 with the same Roles Anywhere profile as Backrest. It has no metric or alert.
 - **By hand:** `task backup:git-bundle` (`scripts/git-bundle-backup.sh`) uploads a bundle of the
   local clone to the same key, using the caller's AWS credentials.
 - One fixed key; bucket versioning keeps every earlier upload. There is no lifecycle rule for old
   versions of this key yet.
 - The key is outside the `restic/` and `restic-v2/` prefixes, so it stays in STANDARD storage and
   is readable immediately.
-- The job has no metric or alert yet: check it with
-  `systemctl status aether-git-bundle-backup.service` on backup-stack.
 - Restore needs only AWS access and git:
 
   ```bash
@@ -170,7 +182,7 @@ branch and tag, including the SOPS files — at
   The SOPS files in the clone then decrypt with AWS KMS (see [Secrets](secrets.md)).
 
 If GitLab is down, nothing is lost: every clone holds the full history, work continues locally and
-is pushed when GitLab is back. The public mirror and this hourly bundle pause until then.
+is pushed when GitLab is back. The public mirror and the bundle uploads pause until then.
 
 ## On-Prem S3 Backup Target
 

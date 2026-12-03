@@ -59,8 +59,18 @@ deploy:
     STEP_TOKEN:
       aud: https://gitlab.home.shdr.ch
   script:
-    - step ca certificate "ci-${CI_PROJECT_PATH}" cert.crt cert.key --token "$STEP_TOKEN"
+    # `step ca certificate --token "$STEP_TOKEN"` does not work: the CLI reads
+    # the GitLab token's `sha` claim (the commit id) as a CA root fingerprint.
+    # Send a CSR and the token to the sign API instead.
+    - step certificate create "ci" csr.pem cert.key --csr --no-password --insecure
+    - jq -n --rawfile csr csr.pem --arg ott "$STEP_TOKEN" '{csr: $csr, ott: $ott}' > req.json
+    - curl -sS --fail-with-body --cacert root_ca.crt -H 'Content-Type: application/json' --data-binary @req.json https://ca.shdr.ch/1.0/sign | jq -r .crt > cert.crt
 ```
+
+The certificate's CN is the token's `sub` claim whatever the CSR asks for, for example
+`project_path:so/aether/aether:ref_type:branch:ref:main`. Working example:
+`scripts/ci-offsite-bundle.sh` (verified 2026-12-03), which uses the certificate with IAM Roles
+Anywhere.
 
 **SSH certificates** use principals based on project path:
 - `gitlab-ci/{project_path}` — e.g., `gitlab-ci/infra/deploy`
