@@ -510,6 +510,105 @@ groups:
           summary: '{{ $labels.namespace }}/{{ $labels.pod }} OOM-killed {{ $values.B.Value | printf "%.0f" }}x in 30m by its memory limit'
           description: The pod's memory limit contradicts its workload (model too big, heap unbounded, etc.). Fix the limit or the workload in IaC — each kill also drives node PSI toward the Talos sweep trigger.
 
+      # 2026-11-26 trinity wedge: nfsplugin leaked ~13 MiB/h from a steady 9-10 MiB
+      # (fleet stays 8-12 MiB) for 21.5h, thrashed at the 300Mi limit, was OOM-killed
+      # and could not exit. This fires ~17h before the limit on that curve.
+      - uid: nfs-csi-plugin-memory-growth
+        title: NFS CSI Node Plugin Memory Growth
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT pod, toFloat64(v) / 1048576 AS value FROM (SELECT Attributes['pod'] AS pod, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='container_memory_rss' AND Attributes['namespace']='system' AND startsWith(Attributes['pod'], 'csi-nfs-node-') AND Attributes['container']='nfs' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY pod) WHERE v > 64 * 1048576
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [64]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'system/{{ $labels.pod }} nfsplugin RSS is {{ $values.B.Value | printf "%.0f" }} MiB (normal 8-12 MiB, limit 300Mi)'
+          description: The NFS CSI node plugin is leaking. Left alone it reaches its memcg limit, thrashes, is OOM-killed and can wedge un-killable, failing every NFS mount on the node until reboot. Before restarting it, capture a goroutine dump (SIGQUIT to the nfs container's PID 1, with approval) so the leak can be diagnosed.
+
+      # Kubelet cannot reach a CSI driver socket (NFS or Ceph): the node plugin is dead or wedged.
+      # Events arrive sparsely during a wedge (20 min gaps seen), hence the 30 min window.
+      - uid: csi-node-plugin-unreachable
+        title: CSI Node Plugin Unreachable
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT JSONExtractString(Body, 'object', 'reportingInstance') AS node, toFloat64(count()) AS value FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 30 MINUTE AND LogAttributes['event.domain']='k8s' AND ResourceAttributes['k8s.cluster.name']='aether-k8s' AND JSONExtractString(Body, 'object', 'reason')='FailedMount' AND positionCaseInsensitive(JSONExtractString(Body, 'object', 'note'), 'csi.sock') > 0 GROUP BY node
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Kubelet on {{ $labels.node }} cannot reach a CSI driver socket ({{ $values.B.Value | printf "%.0f" }} FailedMount events in 30m)'
+          description: Pods needing CSI volumes on this node hang at Init. Check the node's CSI node plugin pods (csi-nfs-node, ceph-csi); if the driver container was OOM-killed but never exited (StopContainer DeadlineExceeded), only a node reboot clears it.
+
       - uid: mesh-identity-signing-failure
         title: Mesh Identity Signing Failure
         condition: C
