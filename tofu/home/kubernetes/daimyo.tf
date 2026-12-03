@@ -446,7 +446,8 @@ locals {
   # Server 2184703e (main pipeline 20215): workflow-runner/job 8h deadline so Workflow.spec.timeout governs script runs.
   # Server 7fd91b17 (main pipeline 20228): explicit 2 MiB body limit on
   # POST /v1/sessions/{id}/tool-approvals, with 413 in the OpenAPI spec.
-  daimyo_server_tag = "sha256:44a03e98cc5deea69863b77860aed1bff667cfa382e7cec6ec5bf254414ddb56"
+  # aedbaaf0 (main pipeline 20304): mid-turn steering and memory recall.
+  daimyo_server_tag = "sha256:333b0a27f224219db12cb6040502b26613104f188485eaa55b2c2dc89b70017c"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -496,7 +497,8 @@ locals {
   # 7fd91b17 (main pipeline 20228 build:daimyo-sidecar): an approval request
   # over the 2 MiB body limit is refused before it is sent, and the refusal
   # says the call was too large to approve instead of "approval denied".
-  daimyo_sidecar_tag = "sha256:0fff1646fd75edbb0d39ceff5d2257cac4c7c1a46e31ee64c8d72112e3655c1a"
+  # aedbaaf0 (main pipeline 20304): mid-turn steering.
+  daimyo_sidecar_tag = "sha256:ded748d33d02884eb7f82d2c164ef64ebfd2e6abf3eb00d180bad64b231bf11c"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1189,8 +1191,9 @@ locals {
   # elided-<call_id>.txt data loss), stub up to recent_turns_floor under
   # Pressure::Stub for prompt-cache stability, and skip no-op stub_passes
   # increments. Component pin updated to `828ff48c` (verified from image).
-  daimyo_molecule_tag             = "sha256:49fa6ef9a2d423601cb2e0c165d1418ee1af0dba703019f768d81a7d7b40b648"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:828ff48c69c48817d37186f504d2f4944b529ede5145e93c976c76e986015d5a"
+  # aedbaaf0 (main pipeline 20304, molecule pin 58b5daf): standardized runtime.
+  daimyo_molecule_tag             = "sha256:31670c9c24e3bba4748f5b8af409295ba605a48dce8fe8a53c9cedf9986ba630"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:8415dd792a8bf363581b6038121d55df8674115ddbd2d3973923dcfd4d39fbaa"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
