@@ -26,14 +26,24 @@ export STEPPATH="$work/step"
 
 # 1. Certificate. For a branch pipeline the token's sub is
 #    project_path:<path>:ref_type:branch:ref:<branch>, and step-ca issues the
-#    certificate with exactly that CN whatever is asked for here.
+#    certificate with exactly that CN whatever the request asks for.
+#    The CA's sign API is called directly: `step ca certificate --token` reads
+#    the GitLab token's `sha` claim (the commit id) as a CA root fingerprint
+#    and fails.
 subject="project_path:${CI_PROJECT_PATH}:ref_type:branch:ref:${CI_COMMIT_REF_NAME}"
 step ca root "$work/root.pem" --ca-url "$STEP_CA_URL" --fingerprint "$STEP_CA_FINGERPRINT" --force >/dev/null 2>&1
-step ca certificate "$subject" "$work/chain.crt" "$work/key.pem" \
-  --token "$STEP_TOKEN" --ca-url "$STEP_CA_URL" --root "$work/root.pem" \
-  --kty EC --curve P-384 --force >/dev/null
-awk -v d="$work" '/-----BEGIN CERTIFICATE-----/ { n++ } { print > (d "/cert-" n ".pem") }' "$work/chain.crt"
-cat "$work"/cert-[2-9].pem > "$work/intermediates.pem" 2>/dev/null || true
+step certificate create "$subject" "$work/csr.pem" "$work/key.pem" --csr \
+  --kty EC --curve P-384 --no-password --insecure --force >/dev/null 2>&1
+jq -n --rawfile csr "$work/csr.pem" --arg ott "$STEP_TOKEN" '{csr: $csr, ott: $ott}' > "$work/sign-request.json"
+if ! curl -sS --fail-with-body --cacert "$work/root.pem" -H 'Content-Type: application/json' \
+    --data-binary "@$work/sign-request.json" -o "$work/sign-response.json" "$STEP_CA_URL/1.0/sign"; then
+  echo "ERROR: step-ca refused to sign: $(jq -c '{status, message}' "$work/sign-response.json" 2>/dev/null || cat "$work/sign-response.json")" >&2
+  exit 1
+fi
+rm -f "$work/sign-request.json"
+jq -r '.crt' "$work/sign-response.json" > "$work/cert-1.pem"
+jq -r '.certChain[1:][]? // empty' "$work/sign-response.json" > "$work/intermediates.pem"
+[ -s "$work/intermediates.pem" ] || jq -r '.ca' "$work/sign-response.json" > "$work/intermediates.pem"
 echo "certificate: $(step certificate inspect "$work/cert-1.pem" --format json | jq -r '.subject.common_name[0] // .subject_dn'), valid until $(step certificate inspect "$work/cert-1.pem" --format json | jq -r .validity.end)"
 
 # 2. Temporary AWS credentials for the git-bundle-ci role.

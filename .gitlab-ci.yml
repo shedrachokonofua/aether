@@ -68,4 +68,4 @@ offsite-bundle:
     # root CA is re-keyed.
     STEP_CA_FINGERPRINT: "0f905ab355cd4378d09a36797e8ced5b75aa424bcbbe6387d5e4bb15d3b4fedf"
   script:
-    - sh scripts/ci-nix-run.sh step-cli aws-signing-helper rclone jq gnused gnugrep coreutils findutils gawk -- bash scripts/ci-offsite-bundle.sh
+    - sh scripts/ci-nix-run.sh step-cli aws-signing-helper rclone curl jq gnused gnugrep coreutils findutils gawk -- bash scripts/ci-offsite-bundle.sh
