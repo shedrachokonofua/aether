@@ -5,7 +5,9 @@
 # commit of the private repo into a single tree with the paths in
 # .public-export-exclude removed, checks that tree against .public-export-deny
 # and gitleaks, and only then (with --commit) records it as one squashed
-# commit on refs/public-export/main. Nothing is pushed by this script.
+# commit on refs/public-export/main. The commit's message carries the subject
+# lines of the private commits it adds (no bodies, and none from commits that
+# touch only excluded paths). Nothing is pushed by this script.
 #
 # Usage: task public:export [-- --ref <ref>] [--commit] [--keep]
 #   --ref <ref>  commit to export (default HEAD)
@@ -27,7 +29,7 @@ while [ $# -gt 0 ]; do
     --ref) REF="${2:?--ref needs a value}"; shift 2 ;;
     --commit) COMMIT=1; shift ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -119,11 +121,84 @@ if [ -n "$parent" ] && [ "$(git rev-parse "$parent^{tree}")" = "$tree" ]; then
   exit 0
 fi
 
-message="sync: $(date -u +%Y-%m-%d)"
+# Commit message: the subject lines of the private commits this snapshot adds.
+# Only commits that touch a published path are listed, never their bodies, and
+# a subject that trips the deny list or gitleaks is left out. The Source-Commit
+# trailer records where the next snapshot's list starts.
+source_sha="$(git rev-parse "$REF^{commit}")"
+base=""
 if [ -n "$parent" ]; then
-  commit="$(git commit-tree "$tree" -p "$parent" -m "$message")"
+  base="$(git log -1 --format='%(trailers:key=Source-Commit,valueonly)' "$parent" | tr -d '[:space:]')"
+fi
+if [ -n "$base" ] && git merge-base --is-ancestor "$base" "$source_sha" 2>/dev/null; then
+  range="$base..$source_sha"
 else
-  commit="$(git commit-tree "$tree" -m "$message")"
+  range="$source_sha^!" # no known starting point: only the newest commit
+fi
+pathspec=(.)
+for e in "${excludes[@]}"; do pathspec+=(":(exclude)$e"); done
+
+subj_dir="$tmp/subjects"
+mkdir -p "$subj_dir"
+n=0
+while IFS= read -r subject; do
+  [ -n "$subject" ] || continue
+  n=$((n + 1))
+  printf '%s\n' "$subject" > "$subj_dir/$(printf '%05d' "$n")"
+done < <(git log --no-merges --format=%s "$range" -- "${pathspec[@]}")
+
+dropped=0
+for f in "$subj_dir"/*; do
+  [ -e "$f" ] || continue
+  while IFS= read -r pattern; do
+    if grep -qE -e "$pattern" "$f"; then
+      rm -f "$f"
+      dropped=$((dropped + 1))
+      break
+    fi
+  done < <(read_list "$deny_file")
+done
+if [ -n "$(ls -A "$subj_dir")" ]; then
+  if ! gitleaks dir "$subj_dir" --config "$repo_root/.gitleaks.toml" \
+      --no-banner --redact --log-level error \
+      --report-format json --report-path "$tmp/gitleaks-subjects.json" >/dev/null 2>&1; then
+    if jq -e 'length > 0' "$tmp/gitleaks-subjects.json" >/dev/null 2>&1; then
+      while IFS= read -r hit; do
+        if [ -n "$hit" ] && [ -e "$subj_dir/$(basename "$hit")" ]; then
+          rm -f "$subj_dir/$(basename "$hit")"
+          dropped=$((dropped + 1))
+        fi
+      done < <(jq -r '.[].File' "$tmp/gitleaks-subjects.json" | sort -u)
+    else
+      # gitleaks failed without saying why: publish no subjects at all.
+      dropped=$((dropped + $(ls -A "$subj_dir" | wc -l)))
+      rm -f "$subj_dir"/*
+    fi
+  fi
+fi
+
+kept=()
+for f in "$subj_dir"/*; do
+  [ -e "$f" ] && kept+=("$f")
+done
+{
+  if [ "${#kept[@]}" -eq 0 ]; then
+    printf 'sync: %s\n' "$(date -u '+%Y-%m-%d %H:%M UTC')"
+  elif [ "${#kept[@]}" -eq 1 ]; then
+    cat "${kept[0]}"
+  else
+    printf '%s (+%d more)\n\n' "$(cat "${kept[0]}")" "$(( ${#kept[@]} - 1 ))"
+    for f in "${kept[@]}"; do printf -- '- %s\n' "$(cat "$f")"; done
+  fi
+  printf '\nSource-Commit: %s\n' "$source_sha"
+} > "$tmp/message"
+echo "message:  $(head -1 "$tmp/message")"
+[ "$dropped" -eq 0 ] || echo "          ($dropped subject(s) left out by the leak guards)"
+
+if [ -n "$parent" ]; then
+  commit="$(git commit-tree "$tree" -p "$parent" -F "$tmp/message")"
+else
+  commit="$(git commit-tree "$tree" -F "$tmp/message")"
 fi
 git update-ref "$SNAPSHOT_REF" "$commit"
 echo "result:   recorded $(git rev-parse --short "$commit") on $SNAPSHOT_REF (not pushed)"

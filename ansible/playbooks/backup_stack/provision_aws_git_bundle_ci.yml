@@ -1,0 +1,54 @@
+---
+# Creates the AWS role that the so/aether/aether CI pipeline uses to upload the
+# repo's git bundle to the offsite bucket (job offsite-bundle in .gitlab-ci.yml).
+#
+# Usage: task ansible:playbook -- backup_stack/provision_aws_git_bundle_ci.yml
+#
+# The three ARNs it prints must be set as protected CI/CD variables on the
+# GitLab project: GIT_BUNDLE_TRUST_ANCHOR_ARN, GIT_BUNDLE_PROFILE_ARN,
+# GIT_BUNDLE_ROLE_ARN. They are kept out of the repo because they carry the
+# AWS account id.
+
+- name: Provision the AWS role for the CI git bundle upload
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    aws_region: "{{ lookup('env', 'AWS_REGION') | default('us-east-1', true) }}"
+    trust_anchor_stack: "aether-step-ca-trust"
+    stack_name: "aether-git-bundle-ci"
+
+  tasks:
+    - name: Get step-ca trust anchor ARN from CloudFormation
+      amazon.aws.cloudformation_info:
+        stack_name: "{{ trust_anchor_stack }}"
+        region: "{{ aws_region }}"
+      register: trust_anchor_stack_info
+      failed_when: trust_anchor_stack_info.cloudformation | length == 0
+
+    - name: Extract trust anchor ARN
+      ansible.builtin.set_fact:
+        trust_anchor_arn: "{{ trust_anchor_stack_info.cloudformation[trust_anchor_stack].stack_outputs.TrustAnchorArn }}"
+
+    - name: Deploy the git bundle CI CloudFormation stack
+      amazon.aws.cloudformation:
+        stack_name: "{{ stack_name }}"
+        state: present
+        region: "{{ aws_region }}"
+        template: "{{ playbook_dir }}/cf/git-bundle-ci.yaml"
+        template_parameters:
+          pTrustAnchorArn: "{{ trust_anchor_arn }}"
+        capabilities:
+          - CAPABILITY_NAMED_IAM
+        tags:
+          Project: aether
+          Component: git-bundle-ci
+      register: cf_stack
+
+    - name: Show the values for the GitLab CI variables
+      ansible.builtin.debug:
+        msg:
+          - "GIT_BUNDLE_TRUST_ANCHOR_ARN={{ trust_anchor_arn }}"
+          - "GIT_BUNDLE_PROFILE_ARN={{ cf_stack.stack_outputs.ProfileArn }}"
+          - "GIT_BUNDLE_ROLE_ARN={{ cf_stack.stack_outputs.RoleArn }}"

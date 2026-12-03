@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Publish the sanitized snapshot to the public repo.
 #
-# The public repo's main branch is a chain of snapshot commits ("sync: <date>"),
-# one per publish, with none of the private history. This script:
+# The public repo's main branch is a chain of snapshot commits, one per
+# publish, with none of the private history. Each carries the subject lines of
+# the private commits it adds and a Source-Commit trailer. This script:
 #   1. reads the public main and refuses to build on it unless every commit in
 #      it is a snapshot commit
 #   2. runs scripts/public-export.sh --commit, which builds the snapshot of
@@ -29,7 +30,7 @@ while [ $# -gt 0 ]; do
     --ref) REF="${2:?--ref needs a value}"; shift 2 ;;
     --remote) REMOTE="${2:?--remote needs a value}"; shift 2 ;;
     --replace-history) REPLACE=1; shift ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -53,7 +54,10 @@ if [ "$REPLACE" -eq 1 ] || [ -z "$remote_sha" ]; then
   git update-ref -d "$SNAPSHOT_REF" 2>/dev/null || true
 else
   git fetch --quiet --no-tags "$REMOTE" "+refs/heads/$BRANCH:$SNAPSHOT_REF"
-  foreign="$(git log --format='%h %s' "$SNAPSHOT_REF" | grep -v -E '^[0-9a-f]+ sync: ' | head -3 || true)"
+  # A snapshot commit carries a Source-Commit trailer (the first ones only had
+  # a "sync: <date>" subject). Anything else is private history.
+  foreign="$(git log --format='%h%x09%(trailers:key=Source-Commit,valueonly,separator=%x20)%x09%s' "$SNAPSHOT_REF" \
+    | awk -F'\t' '$2 == "" && $3 !~ /^sync: / { print $1 " " $3 }' | head -3 || true)"
   if [ -n "$foreign" ]; then
     echo "BLOCKED:  the public $BRANCH is not a snapshot chain; it contains:" >&2
     echo "$foreign" | sed 's/^/            /' >&2

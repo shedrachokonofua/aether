@@ -118,9 +118,16 @@ This repo lives in three places, and only one of them is public:
 | Disaster recovery | `s3://aether-home-offsite-backup/git-bundles/aether.bundle` | Full history as a git bundle ([Backups](backups.md)) |
 | Public | GitHub `shedrachokonofua/aether` | Sanitized snapshots only |
 
-The public repo never receives private commits. Its `main` is a chain of `sync: <date>` commits,
-each one the tree of the private `main` with the paths in `.public-export-exclude` removed
-(`secrets/`, `.sops.yaml`, `docs/todos.md`, worklogs, static SSH keys, and so on).
+The public repo never receives private commits. Its `main` is a chain of snapshot commits, each
+one the tree of the private `main` with the paths in `.public-export-exclude` removed (`secrets/`,
+`.sops.yaml`, `docs/todos.md`, worklogs, static SSH keys, and so on).
+
+A snapshot's message is the subject lines of the private commits it adds, so the public history
+stays readable: one commit gives its subject, several give the newest subject plus a list. Commit
+bodies are never published, a commit that touches only excluded paths is not listed, and a subject
+that matches `.public-export-deny` or gitleaks is left out. The `Source-Commit` trailer marks
+where the next snapshot's list starts. A subject is public as soon as it is pushed to `main`, so
+push a security fix after it is live.
 
 - Every push to `main` on GitLab runs the `public-mirror` job in `.gitlab-ci.yml`, which runs
   `scripts/public-publish.sh`.

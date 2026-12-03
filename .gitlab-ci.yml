@@ -10,21 +10,29 @@ nightly-tofu-drift:
     - nix develop --command task tofu:init
     - nix develop --command task tofu:plan -- -detailed-exitcode
 
-# Publishes the sanitized snapshot of main to the public GitHub repo.
-# This GitLab project is the private, canonical copy; GitHub only ever receives
-# what scripts/public-export.sh lets through (see docs/secrets.md, Public mirror).
-# Needs the protected file variable PUBLIC_MIRROR_SSH_KEY: the private half of
-# the write deploy key on the GitHub repo.
-public-mirror:
+# This GitLab project is the private, canonical copy of the repo. Every push to
+# main does two things, independently of each other:
+#   public-mirror   publishes the sanitized snapshot to the public GitHub repo
+#   offsite-bundle  uploads a full-history git bundle to the offsite S3 bucket
+.on-main-push:
   stage: publish
   image: nixos/nix:2.21.2
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")'
-  resource_group: public-mirror
   interruptible: false
   variables:
     NIX_CONFIG: "experimental-features = nix-command flakes"
-    GIT_DEPTH: "1"
+
+# GitHub only ever receives what scripts/public-export.sh lets through (see
+# docs/secrets.md, Public mirror). Needs the protected file variable
+# PUBLIC_MIRROR_SSH_KEY: the private half of the write deploy key on the
+# GitHub repo.
+public-mirror:
+  extends: .on-main-push
+  resource_group: public-mirror
+  variables:
+    # Full history: the snapshot's message lists the commits since the last one.
+    GIT_DEPTH: "0"
     # SSH over 443: works wherever HTTPS egress works.
     PUBLIC_MIRROR_URL: "ssh://git@ssh.github.com:443/shedrachokonofua/aether.git"
     PUBLIC_MIRROR_GIT_NAME: "Shedrach Okonofua"
@@ -33,7 +41,7 @@ public-mirror:
     - |
       set -eu
       # Always publish the newest main, so a late job cannot publish an older tree.
-      git fetch --quiet --depth=1 origin "$CI_DEFAULT_BRANCH"
+      git fetch --quiet origin "$CI_DEFAULT_BRANCH"
       git checkout --quiet --detach FETCH_HEAD
       ssh_dir="$(mktemp -d)"
       { cat "$PUBLIC_MIRROR_SSH_KEY"; echo; } > "$ssh_dir/key"
@@ -41,9 +49,23 @@ public-mirror:
       # GitHub's published host key (https://api.github.com/meta, ssh_keys).
       echo "[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$ssh_dir/known_hosts"
       export GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts -o StrictHostKeyChecking=yes"
-      # Every tool the scripts call, from the nixpkgs revision pinned in
-      # flake.lock (the nixos/nix image has no sed).
-      rev="$(nix eval --raw --impure --expr 'let l = builtins.fromJSON (builtins.readFile ./flake.lock); in l.nodes.${l.nodes.root.inputs.nixpkgs}.locked.rev')"
-      pkgs=""
-      for p in gitleaks jq gnused gnugrep coreutils findutils gawk; do pkgs="$pkgs github:NixOS/nixpkgs/$rev#$p"; done
-      nix shell $pkgs --command bash scripts/public-publish.sh
+      # The nixos/nix image has no sed, so every tool the scripts call is listed.
+      sh scripts/ci-nix-run.sh gitleaks jq gnused gnugrep coreutils findutils gawk -- bash scripts/public-publish.sh
+
+# Needs the protected variables GIT_BUNDLE_TRUST_ANCHOR_ARN,
+# GIT_BUNDLE_PROFILE_ARN and GIT_BUNDLE_ROLE_ARN (printed by
+# ansible/playbooks/backup_stack/provision_aws_git_bundle_ci.yml).
+offsite-bundle:
+  extends: .on-main-push
+  resource_group: offsite-bundle
+  id_tokens:
+    STEP_TOKEN:
+      aud: https://gitlab.home.shdr.ch
+  variables:
+    GIT_DEPTH: "1"
+    STEP_CA_URL: "https://ca.shdr.ch"
+    # SHA-256 fingerprint of the step-ca root certificate. Changes when the
+    # root CA is re-keyed.
+    STEP_CA_FINGERPRINT: "0f905ab355cd4378d09a36797e8ced5b75aa424bcbbe6387d5e4bb15d3b4fedf"
+  script:
+    - sh scripts/ci-nix-run.sh step-cli aws-signing-helper rclone jq gnused gnugrep coreutils findutils gawk -- bash scripts/ci-offsite-bundle.sh

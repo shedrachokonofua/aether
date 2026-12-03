@@ -1,0 +1,85 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Lets the GitLab CI pipeline of so/aether/aether on main upload the repo's
+  git bundle to the offsite bucket. No stored AWS key: the job gets a
+  short-lived step-ca certificate for its GitLab identity and assumes this
+  role through IAM Roles Anywhere.
+
+Parameters:
+  pTrustAnchorArn:
+    Type: String
+    Description: ARN of the step-ca Trust Anchor (from aether-step-ca-trust stack)
+  pBucketName:
+    Type: String
+    Default: aether-home-offsite-backup
+  pBundlePrefix:
+    Type: String
+    Default: git-bundles
+  pCertificateCommonName:
+    Type: String
+    # step-ca's gitlab-ci provisioner puts the job token's `sub` claim in the
+    # certificate CN. Only pipelines of this project on this branch get it.
+    Default: "project_path:so/aether/aether:ref_type:branch:ref:main"
+
+Resources:
+  rGitBundleCiProfile:
+    Type: AWS::RolesAnywhere::Profile
+    Properties:
+      Name: git-bundle-ci
+      Enabled: true
+      RoleArns:
+        - !GetAtt rGitBundleCiRole.Arn
+      DurationSeconds: 900
+      # Map only the certificate CN to a session tag. The certificate also
+      # carries a URI SAN (issuer#sub) that is not a valid tag value.
+      AttributeMappings:
+        - CertificateField: x509Subject
+          MappingRules:
+            - Specifier: CN
+      Tags:
+        - Key: Name
+          Value: git-bundle-ci
+
+  rGitBundleCiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: git-bundle-ci
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: rolesanywhere.amazonaws.com
+            Action:
+              - sts:AssumeRole
+              - sts:TagSession
+              - sts:SetSourceIdentity
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !Ref pTrustAnchorArn
+              StringEquals:
+                aws:PrincipalTag/x509Subject/CN: !Ref pCertificateCommonName
+      Policies:
+        - PolicyName: write-git-bundle
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                Resource: !Sub "arn:aws:s3:::${pBucketName}/${pBundlePrefix}/*"
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:aws:s3:::${pBucketName}"
+                Condition:
+                  StringLike:
+                    s3:prefix: !Sub "${pBundlePrefix}/*"
+
+Outputs:
+  ProfileArn:
+    Description: IAM Roles Anywhere Profile ARN
+    Value: !GetAtt rGitBundleCiProfile.ProfileArn
+  RoleArn:
+    Description: IAM Role ARN for the CI bundle upload
+    Value: !GetAtt rGitBundleCiRole.Arn
