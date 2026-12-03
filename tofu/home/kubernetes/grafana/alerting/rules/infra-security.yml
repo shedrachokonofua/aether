@@ -1045,3 +1045,222 @@ groups:
         annotations:
           summary: "Fleet server is logging repeated errors"
           description: "Fleet emitted more than 10 error-like log lines in the last 30 minutes on monitoring-stack"
+
+      # The router logs thousands of drops an hour (WAN scans alone), so 30 minutes of
+      # silence is a broken sensor, not a quiet network.
+      - uid: router-fw-log-stale
+        title: Router Firewall Log Stale
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 21600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT if(count() = 0, 999999, dateDiff('minute', max(Timestamp), now())) AS value
+                FROM aether.router_fw_events
+                WHERE Timestamp > now() - INTERVAL 6 HOUR
+              queryType: sql
+              editorType: sql
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [30]
+              refId: C
+        noDataState: Alerting
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          domain: security
+        annotations:
+          summary: "Router firewall drop log has gone quiet"
+          description: "No router firewall log rows have reached aether.router_fw_events for more than 30 minutes. The quietest hour in the first three days had about 2,200 rows, so silence means the router stopped logging, syslog shipping broke, or the materialized view failed."
+
+      # home-gateway-stack ships Caddy, Tailscale and the tailnet connection log.
+      - uid: home-gateway-logs-stale
+        title: Home Gateway Logs Stale
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 21600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT if(count() = 0, 999999, dateDiff('minute', max(Timestamp), now())) AS value
+                FROM otel.otel_logs
+                WHERE ServiceName = 'home-gateway-stack'
+                  AND Timestamp > now() - INTERVAL 6 HOUR
+              queryType: sql
+              editorType: sql
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [30]
+              refId: C
+        noDataState: Alerting
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          domain: security
+        annotations:
+          summary: "Home gateway has stopped shipping logs"
+          description: "No log lines from home-gateway-stack have reached ClickHouse for more than 30 minutes. This host carries the tailnet connection log and the Tailscale unit logs, so silence here blinds tailnet visibility."
+
+      # Calibrated on 30 Nov to 3 Dec 2026: the busiest internal source reached 8 such
+      # pairs in an hour (a Nest Hub retrying casts).
+      - uid: internal-host-blocked-fanout
+        title: Internal Host Blocked Fan-Out
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT Src AS src, InIf AS in_if, toFloat64(uniqExact((Dst, DPort))) AS value
+                FROM aether.router_fw_events
+                WHERE Timestamp > now() - INTERVAL 1 HOUR
+                  AND Action = 'D'
+                  AND InIf NOT IN ('pppoe0', '')
+                  AND DPort > 0 AND DPort < 32768
+                GROUP BY Src, InIf
+                HAVING value > 25
+              queryType: sql
+              editorType: sql
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [25]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          domain: security
+        annotations:
+          summary: "{{ $labels.src }} is being blocked toward many destinations"
+          description: "{{ $labels.src }} (arriving on {{ $labels.in_if }}) had connections dropped by the router toward more than 25 distinct destination and service-port pairs in the last hour. An inside device probing many places it is not allowed to reach is how a compromised device or a scanner looks. Ports from 32768 up are ignored because late reply packets to ephemeral ports show up as drops."
+
+      # MEDIA devices are the least trusted in the house. Blocked attempts are normal
+      # (resp_pkts = 0); a reply from another zone is not.
+      - uid: media-device-cross-zone
+        title: Media Device Reached Another Zone
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT toString(id_orig_h) AS src, toString(id_resp_h) AS dst, toFloat64(count()) AS value
+                FROM zeek.conn
+                WHERE Timestamp > now() - INTERVAL 1 HOUR
+                  AND startsWith(toString(id_orig_h), '10.0.5.')
+                  AND (startsWith(toString(id_resp_h), '10.0.') OR startsWith(toString(id_resp_h), '192.168.2.'))
+                  AND NOT startsWith(toString(id_resp_h), '10.0.5.')
+                  AND resp_pkts > 0
+                GROUP BY src, dst
+                HAVING value > 0
+              queryType: sql
+              editorType: sql
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          domain: security
+        annotations:
+          summary: "Media device {{ $labels.src }} got an answer from {{ $labels.dst }}"
+          description: "A device in the MEDIA zone (10.0.5.x) completed a connection to {{ $labels.dst }} in another home zone. In the week to 3 Dec 2026 no MEDIA device got a reply from any other home zone, so this is either a new firewall allowance or a TV or speaker reaching somewhere it should not."
