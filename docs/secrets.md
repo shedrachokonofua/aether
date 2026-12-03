@@ -45,6 +45,17 @@ Secrets management platform running as an LXC on Oracle.
 | Storage     | Integrated Raft                                    |
 | TLS         | step-ca certificate with auto-renewal              |
 | Auto-unseal | AWS KMS via IAM Roles Anywhere (certificate-based) |
+| Audit log   | File device to standard output: `journalctl -u openbao` on the host |
+
+Every request and response is recorded, with token and secret values HMAC-hashed. The device is
+declared in `ansible/playbooks/openbao/templates/openbao.hcl.j2`; OpenBao refuses audit devices
+created through the API. Deploy a config change with
+`ansible-playbook ansible/playbooks/openbao/deploy_openbao.yml --tags config`, which reloads
+OpenBao (SIGHUP) instead of restarting it.
+
+There is no standing root token: the initial one was revoked on 2026-12-03. Day-to-day
+administration uses the `admin` policy from a Keycloak login (`task login`). A root token is
+minted only when needed, with `bao operator generate-root` and three recovery keys.
 
 The LXC has 1 GiB RAM (`config/vm.yml`). Its monitoring collector is bounded
 separately: `GOMEMLIMIT=256MiB`, memory-limiter hard limit 320 MiB with a
