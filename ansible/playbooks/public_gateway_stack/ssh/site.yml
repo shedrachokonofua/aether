@@ -1,0 +1,51 @@
+---
+# Post-quantum key exchange for SSH on the public gateway.
+#
+# Amazon Linux's crypto policy hands sshd a key-exchange list with no
+# post-quantum entry, although its OpenSSH (9.9) supports two. This drop-in
+# puts them first and keeps every algorithm the host offers today as a
+# fallback, so no client that connects now is refused.
+#
+# sshd keeps the first value it reads for a keyword, so the drop-in must be
+# read before the crypto-policy file. The assert below proves it was; if it
+# was not, the play stops before sshd is reloaded.
+- name: Configure sshd key exchange on the public gateway
+  hosts: link
+  become: true
+  tags: [ssh-kex]
+  tasks:
+    - name: Prefer post-quantum key exchange in sshd
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-aether-pq-kex.conf
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          # Managed by Ansible (public_gateway_stack/ssh/site.yml)
+          KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group14-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
+        # Rejects the file if this sshd build lacks one of the algorithms.
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Reload sshd
+
+    - name: Read the key-exchange list sshd would use
+      ansible.builtin.command: /usr/sbin/sshd -T
+      register: sshd_effective
+      changed_when: false
+      check_mode: false
+
+    - name: Stop unless the post-quantum algorithms come first
+      ansible.builtin.assert:
+        that:
+          - sshd_effective.stdout_lines
+            | select('match', '^kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512')
+            | list | length == 1
+        fail_msg: >-
+          The drop-in did not take effect (the crypto-policy list still wins).
+          sshd was not reloaded.
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Reload sshd
+      ansible.builtin.systemd:
+        name: sshd
+        state: reloaded

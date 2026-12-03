@@ -57,12 +57,17 @@
         - /var/log/caddy
         - /var/lib/caddy
 
+    # Validated with the gateway's own binary before it replaces the live
+    # file, then reloaded rather than restarted: a reload keeps open
+    # connections (tv.shdr.ch streams) and, if the new config fails to load,
+    # Caddy keeps serving the old one.
     - name: Write Caddyfile
       template:
         src: ./Caddyfile.j2
         dest: /etc/caddy/Caddyfile
         mode: "0644"
-      notify: Restart Caddy
+        validate: /usr/local/bin/caddy validate --adapter caddyfile --config %s
+      notify: Reload Caddy
 
     - name: Write systemd service file
       copy:
@@ -91,3 +96,8 @@
       systemd:
         name: caddy
         state: restarted
+
+    - name: Reload Caddy
+      systemd:
+        name: caddy
+        state: reloaded

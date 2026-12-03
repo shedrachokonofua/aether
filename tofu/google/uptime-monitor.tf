@@ -36,10 +36,24 @@ resource "google_compute_instance" "uptime_monitor" {
     enable-osconfig = "true" # Required for VM Manager
   }
 
-  # Enable VM Service Account scopes for OS Config / monitoring access
+  # The VM runs as the project's default compute service account, which the
+  # OS Config agent needs to exist but not to hold any role. That account is
+  # stripped of its rights below, so the broad scope here grants nothing.
   service_account {
     scopes = ["https://www.googleapis.com/auth/cloud-platform"]
   }
+}
+
+# Google grants every project's default compute service account the Editor
+# role. vigilant runs as that account and serves a public status page, so
+# anything that could run code there (or make it fetch the metadata server)
+# would get a token able to change almost everything in the project. Nothing
+# on the VM calls a Google API that needs a role: the OS Config agent
+# authenticates with the instance identity alone. Remove the grant.
+resource "google_project_default_service_accounts" "deprivilege" {
+  project        = google_compute_instance.uptime_monitor.project
+  action         = "DEPRIVILEGE"
+  restore_policy = "REVERT"
 }
 
 # Ingress for vigilant. The instance sits on the project's default network,

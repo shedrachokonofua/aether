@@ -164,3 +164,6 @@
 
 - name: Deploy caddy
   import_playbook: caddy/site.yml
+
+- name: Configure sshd key exchange
+  import_playbook: ssh/site.yml

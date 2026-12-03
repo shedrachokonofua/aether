@@ -43,3 +43,15 @@ telemetry {
 log_level = "info"
 log_format = "json"
 
+
+# Audit log: one JSON line per request and per response, with secret values
+# HMAC-hashed, written to standard output and so into the journal
+# (journalctl -u openbao). Declared here because OpenBao refuses audit devices
+# created through the API (since 2.3.2). Applied at start and on SIGHUP.
+# Removing this stanza disables the device at the next start or SIGHUP.
+audit "file" "stdout" {
+  description = "Audit log to standard output (journald)"
+  options {
+    file_path = "stdout"
+  }
+}

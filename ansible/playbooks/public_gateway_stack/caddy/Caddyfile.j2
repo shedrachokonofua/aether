@@ -78,11 +78,16 @@ nextcloud.shdr.ch {
 
 seven30.xyz, *.seven30.xyz {
   import access_logs
-  # Block direct access: must come through Cloudflare proxy
-  @direct_access `{http.request.remote.host} == {client_ip}`
-  respond @direct_access "Access denied" 403
+  # Block direct access: the connection itself must come from Cloudflare.
+  # Caddy sets the trusted_proxy var from the peer address (see
+  # trusted_proxies above), which no request header can influence.
+  @direct_access not vars trusted_proxy true
 
   route {
+    # First inside route: directives here run in the order written. Beside
+    # route, Caddy orders route ahead of respond, so the proxy below
+    # answered before the guard was ever evaluated.
+    respond @direct_access "Access denied" 403
     crowdsec
     appsec
     reverse_proxy 10.0.2.2:9443 {
@@ -96,11 +101,16 @@ seven30.xyz, *.seven30.xyz {
 
 attain.ing, *.attain.ing {
   import access_logs
-  # Block direct access: must come through Cloudflare proxy
-  @direct_access `{http.request.remote.host} == {client_ip}`
-  respond @direct_access "Access denied" 403
+  # Block direct access: the connection itself must come from Cloudflare.
+  # Caddy sets the trusted_proxy var from the peer address (see
+  # trusted_proxies above), which no request header can influence.
+  @direct_access not vars trusted_proxy true
 
   route {
+    # First inside route: directives here run in the order written. Beside
+    # route, Caddy orders route ahead of respond, so the proxy below
+    # answered before the guard was ever evaluated.
+    respond @direct_access "Access denied" 403
     crowdsec
     appsec
     reverse_proxy 10.0.2.2:9443 {
@@ -113,15 +123,18 @@ attain.ing, *.attain.ing {
 }
 
 # All other *.shdr.ch traffic - Must come through Cloudflare
-# Uses trusted_proxies IP verification to detect direct access attempts
 shdr.ch, *.shdr.ch {
   import access_logs
-  # Block direct access: if remote_ip == client_ip, request didn't come through trusted proxy
-  # (Caddy ignores X-Forwarded-For from untrusted IPs, so client_ip = remote_ip for direct requests)
-  @direct_access `{http.request.remote.host} == {client_ip}`
-  respond @direct_access "Access denied" 403
+  # Block direct access: the connection itself must come from Cloudflare.
+  # Caddy sets the trusted_proxy var from the peer address (see
+  # trusted_proxies above), which no request header can influence.
+  @direct_access not vars trusted_proxy true
 
   route {
+    # First inside route: directives here run in the order written. Beside
+    # route, Caddy orders route ahead of respond, so the proxy below
+    # answered before the guard was ever evaluated.
+    respond @direct_access "Access denied" 403
     crowdsec
     appsec
     reverse_proxy 10.0.2.2:9443 {

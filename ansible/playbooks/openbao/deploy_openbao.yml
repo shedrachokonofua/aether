@@ -320,6 +320,20 @@
     # OpenBao Configuration
     # =========================================================================
 
+    # This OpenBao is unsealed by AWS KMS. If secrets/aws/openbao-kms.yml was
+    # not loaded (missing file, or secrets/aws is a symlink, which the common
+    # role does not follow), the template renders an empty key id and OpenBao
+    # cannot unseal at its next restart.
+    - name: Refuse to write a configuration without the KMS key
+      ansible.builtin.assert:
+        that:
+          - aws_openbao_kms is defined
+          - (aws_openbao_kms.kms_key_id | default('') | string | length) > 0
+        fail_msg: >-
+          secrets/aws/openbao-kms.yml was not loaded, so the seal stanza would
+          have no KMS key id. Nothing was written.
+      tags: [config]
+
     - name: Write OpenBao configuration
       ansible.builtin.template:
         src: openbao.hcl.j2
@@ -327,7 +341,12 @@
         owner: "{{ openbao_user }}"
         group: "{{ openbao_group }}"
         mode: "0640"
-      notify: Restart openbao
+      # Reload (SIGHUP), not restart: it applies audit devices, TLS files and
+      # the log level without an outage. Seal, storage and listener changes
+      # only take effect at a restart; the certificate renewal hook restarts
+      # OpenBao about every 15 hours, or run `systemctl restart openbao`.
+      notify: Reload openbao
+      tags: [config]
 
     # =========================================================================
     # AWS IAM Roles Anywhere (for KMS auto-unseal)
@@ -478,6 +497,11 @@
         name: openbao.service
         state: restarted
         daemon_reload: true
+
+    - name: Reload openbao
+      ansible.builtin.systemd:
+        name: openbao.service
+        state: reloaded
 
     - name: Restart openbao-cert-renew
       ansible.builtin.systemd:
