@@ -140,15 +140,26 @@ S3 bucket for offsite backups with:
 
 ### Git bundle of this repo
 
-`task backup:git-bundle` (`scripts/git-bundle-backup.sh`) uploads a full-history bundle of this
-repo — HEAD, every branch and tag, including the SOPS files — to
+GitLab `so/aether/aether` is the canonical copy of this repo (see [Secrets](secrets.md), Public
+mirror). The copy that survives losing the home site is a full-history git bundle — HEAD, every
+branch and tag, including the SOPS files — at
 `s3://aether-home-offsite-backup/git-bundles/aether.bundle`.
 
-- One fixed key; bucket versioning keeps every earlier upload.
+- **Automatic:** `aether-git-bundle-backup.timer` on backup-stack runs hourly. It mirrors the repo
+  from GitLab into `/var/lib/aether-git-bundle` and uploads a new bundle only when a branch or tag
+  moved. Deployed by `ansible/playbooks/backup_stack/configure_offsite_backups/site.yml`
+  (`--tags git-bundle` deploys only this part).
+- It reads GitLab with a read-only deploy key generated on backup-stack
+  (`/var/lib/aether-git-bundle/id_ecdsa`; the public half is registered on the GitLab project by
+  hand) and writes S3 with the same Roles Anywhere profile as Backrest.
+- **By hand:** `task backup:git-bundle` (`scripts/git-bundle-backup.sh`) uploads a bundle of the
+  local clone to the same key, using the caller's AWS credentials.
+- One fixed key; bucket versioning keeps every earlier upload. There is no lifecycle rule for old
+  versions of this key yet.
 - The key is outside the `restic/` and `restic-v2/` prefixes, so it stays in STANDARD storage and
   is readable immediately.
-- The upload uses the caller's AWS credentials (`task login`). The `offsite-backup` Roles Anywhere
-  role can also write it. It is run by hand; nothing schedules it yet.
+- The job has no metric or alert yet: check it with
+  `systemctl status aether-git-bundle-backup.service` on backup-stack.
 - Restore needs only AWS access and git:
 
   ```bash
@@ -157,6 +168,9 @@ repo — HEAD, every branch and tag, including the SOPS files — to
   ```
 
   The SOPS files in the clone then decrypt with AWS KMS (see [Secrets](secrets.md)).
+
+If GitLab is down, nothing is lost: every clone holds the full history, work continues locally and
+is pushed when GitLab is back. The public mirror and this hourly bundle pause until then.
 
 ## On-Prem S3 Backup Target
 

@@ -72,6 +72,12 @@
       - "{{ vm.talos_neo.ip }}"
       - "{{ vm.talos_niobe.ip }}"
 
+    # --- Git bundle of the aether repo (private GitLab -> S3) ---
+    git_bundle_state_dir: "/var/lib/aether-git-bundle"
+    git_bundle_repo_url: "ssh://git@ssh.gitlab.home.shdr.ch:2222/so/aether/aether.git"
+    git_bundle_s3_key: "git-bundles/aether.bundle"
+    git_bundle_schedule: "hourly"
+
     # --- Backup Sources ---
     backup_paths:
       - /mnt/cephfs
@@ -905,6 +911,170 @@
         state: started
         daemon_reload: true
       when: not ansible_check_mode
+
+    # =========================================================================
+    # Git bundle of the aether repo -> S3
+    #
+    # GitLab holds the canonical private repo. This mirrors it here every hour
+    # and, when any branch or tag moved, uploads a full-history bundle to the
+    # offsite bucket (STANDARD class, readable at once). Restore:
+    #   aws s3 cp s3://<bucket>/git-bundles/aether.bundle . && git clone aether.bundle aether
+    #
+    # Deploy only this part with: --tags git-bundle
+    # One-time manual step: the public key printed below must be registered on
+    # the GitLab project as a read-only deploy key.
+    # =========================================================================
+    - name: Install git for the repo bundle backup
+      ansible.builtin.apt:
+        name: git
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      tags: [git-bundle]
+
+    - name: Create git bundle state directory
+      ansible.builtin.file:
+        path: "{{ git_bundle_state_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      tags: [git-bundle]
+
+    - name: Generate the read-only deploy key for the aether repo
+      ansible.builtin.command:
+        argv:
+          - ssh-keygen
+          - -q
+          - -t
+          - ecdsa
+          - -b
+          - "384"
+          - -N
+          - ""
+          - -C
+          - backup-stack git-bundle
+          - -f
+          - "{{ git_bundle_state_dir }}/id_ecdsa"
+        creates: "{{ git_bundle_state_dir }}/id_ecdsa"
+      tags: [git-bundle]
+
+    - name: Read the deploy public key
+      ansible.builtin.slurp:
+        src: "{{ git_bundle_state_dir }}/id_ecdsa.pub"
+      register: git_bundle_pubkey
+      when: not ansible_check_mode
+      tags: [git-bundle]
+
+    - name: Show the deploy public key (register it on GitLab so/aether/aether, read-only)
+      ansible.builtin.debug:
+        msg: "{{ git_bundle_pubkey.content | b64decode | trim }}"
+      when: not ansible_check_mode
+      tags: [git-bundle]
+
+    - name: Create git bundle backup script
+      ansible.builtin.copy:
+        dest: /usr/local/bin/aether-git-bundle-backup
+        owner: root
+        group: root
+        mode: "0750"
+        content: |
+          #!/bin/bash
+          # Managed by ansible: aether-git-bundle-backup
+          set -euo pipefail
+
+          STATE_DIR="{{ git_bundle_state_dir }}"
+          REPO_URL="{{ git_bundle_repo_url }}"
+          MIRROR="$STATE_DIR/aether.git"
+          DEST="offsite-s3:{{ s3_bucket }}/{{ git_bundle_s3_key }}"
+
+          export GIT_SSH_COMMAND="ssh -i $STATE_DIR/id_ecdsa -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o UserKnownHostsFile=$STATE_DIR/known_hosts -o StrictHostKeyChecking=accept-new"
+          export AWS_PROFILE="{{ aws_profile }}"
+          export AWS_CONFIG_FILE="{{ aws_config_dir }}/config"
+          export AWS_DEFAULT_REGION="{{ aws_region }}"
+          export AWS_EC2_METADATA_DISABLED=true
+          export RCLONE_CONFIG="/root/.config/rclone/rclone.conf"
+
+          if [ -d "$MIRROR" ]; then
+            git -C "$MIRROR" fetch --quiet --prune origin
+          else
+            git clone --quiet --mirror "$REPO_URL" "$MIRROR"
+          fi
+
+          # Upload only when a branch or tag moved since the last upload.
+          refs_sha="$(git -C "$MIRROR" for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags | sha256sum | cut -d' ' -f1)"
+          if [ -f "$STATE_DIR/last-uploaded" ] && [ "$(cat "$STATE_DIR/last-uploaded")" = "$refs_sha" ]; then
+            echo "no change since the last upload"
+            exit 0
+          fi
+
+          tmp="$(mktemp -d "$STATE_DIR/tmp.XXXXXX")"
+          trap 'rm -rf "$tmp"' EXIT
+          bundle="$tmp/aether.bundle"
+
+          # HEAD plus branches and tags: without HEAD a clone of the bundle
+          # checks nothing out.
+          git -C "$MIRROR" bundle create "$bundle" HEAD --branches --tags >/dev/null 2>&1
+          git -C "$MIRROR" bundle verify "$bundle" >/dev/null 2>&1
+          size="$(stat -c %s "$bundle")"
+
+          # rclone verifies the checksum of what it stored.
+          rclone copyto "$bundle" "$DEST"
+          remote_size="$(rclone lsf --format s "$DEST")"
+          if [ "$remote_size" != "$size" ]; then
+            echo "ERROR: uploaded object is $remote_size bytes, expected $size" >&2
+            exit 1
+          fi
+
+          echo "$refs_sha" > "$STATE_DIR/last-uploaded"
+          echo "uploaded $size bytes, HEAD $(git -C "$MIRROR" rev-parse HEAD)"
+      tags: [git-bundle]
+
+    - name: Create git bundle backup service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/aether-git-bundle-backup.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Upload a git bundle of the aether repo to the offsite bucket
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          Nice=10
+          ExecStart=/usr/local/bin/aether-git-bundle-backup
+      tags: [git-bundle]
+
+    - name: Create git bundle backup timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/aether-git-bundle-backup.timer
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Upload a git bundle of the aether repo when it changed
+
+          [Timer]
+          OnCalendar={{ git_bundle_schedule }}
+          RandomizedDelaySec=300
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+      tags: [git-bundle]
+
+    - name: Enable and start git bundle backup timer
+      ansible.builtin.systemd:
+        name: aether-git-bundle-backup.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: not ansible_check_mode
+      tags: [git-bundle]
 
     - name: Resolve SeaweedFS DB dump sync filesystem
       ansible.builtin.command:
