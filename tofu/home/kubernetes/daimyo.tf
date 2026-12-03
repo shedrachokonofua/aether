@@ -664,7 +664,10 @@ locals {
   # 8c0c9e09 (main pipeline 19916 build:harness-strands; verify stage ran 24/24
   # tests): 1568 px WebP image normalization (512 KiB lossless passthrough,
   # EXIF orientation, WeakMap memoization) across tool results and model calls.
-  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:468fc01e90a1c765cc7d4a5aee1fdc6a187ac81c2514cb87ba55aad96941b655"
+  # fecfbbf5 (main pipeline 20256 build:harness-strands; verify stage ran 25/25
+  # tests): classify mid-stream LiteLLM socket timeouts and late content_filter
+  # aborts as ModelNetworkError so DefaultModelRetryStrategy retries cleanly.
+  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:b8c445da2da0cf2c3613a59aa829028488efc2b7f6926f6ad5c332505e0abfea"
   daimyo_harness_workflow_runner_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-workflow-runner@sha256:0fb31496641d294a7542699c44842834417e400f84ad52e2a399b2ea5327a7da"
   # omp-dev 2849969 (main pipeline 14169 build:harness-omp-dev): the dev
   # toolchains layered on the omp harness above, so `dev` gets omp 18.22.2,
