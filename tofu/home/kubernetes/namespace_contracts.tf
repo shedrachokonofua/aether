@@ -1459,6 +1459,16 @@ locals {
         "goldilocks.fairwinds.com/enabled" = "true"
       }
     }
+    "topaz" = {
+      tier                    = "app"
+      owner                   = "aether"
+      backup                  = "none"
+      exposure                = "internal"
+      create_s3_backup_secret = false
+      description             = "Topaz CI job collector: GitLab job history to OTLP records for CI time budgets"
+      source_file             = "tofu/home/kubernetes/topaz.tf"
+      registry_access         = "gitlab"
+    }
     "nix-cache" = {
       tier                    = "app"
       owner                   = "aether"
