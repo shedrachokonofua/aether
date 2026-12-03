@@ -303,10 +303,25 @@ resource "kubernetes_deployment_v1" "litellm" {
           name = kubernetes_secret_v1.litellm_gitlab_registry.metadata[0].name
         }
 
+        # LiteLLM and the usage sidecar both run as the image's nonroot uid.
+        # fs_group makes a fresh litellm-chatgpt-auth volume writable by it.
+        security_context {
+          fs_group               = 65532
+          fs_group_change_policy = "OnRootMismatch"
+        }
+
         container {
           name  = "litellm"
           image = local.litellm_image
           args  = ["--config", "/app/config.yaml"]
+
+          security_context {
+            allow_privilege_escalation = false
+            run_as_user                = 65532
+            run_as_group               = 65532
+            run_as_non_root            = true
+            capabilities { drop = ["ALL"] }
+          }
 
           port {
             container_port = local.litellm_port
@@ -624,16 +639,16 @@ resource "kubernetes_deployment_v1" "litellm" {
           image = local.moira_image
           args  = ["chatgpt-usage"]
 
-          # auth.json is root:root 0600 (LiteLLM runs as root), so the reader
-          # must be uid 0; the image's non-numeric USER also fails
-          # runAsNonRoot verification. No capabilities, read-only rootfs and
-          # a read-only mount keep it a pure reader.
+          # Same uid as LiteLLM, which owns auth.json (0600). The image's
+          # non-numeric USER fails runAsNonRoot verification, so pin it.
+          # No capabilities, read-only rootfs and a read-only mount keep it a
+          # pure reader.
           security_context {
             allow_privilege_escalation = false
             read_only_root_filesystem  = true
-            run_as_user                = 0
-            run_as_group               = 0
-            run_as_non_root            = false
+            run_as_user                = 65532
+            run_as_group               = 65532
+            run_as_non_root            = true
             capabilities { drop = ["ALL"] }
           }
 
