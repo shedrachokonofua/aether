@@ -79,7 +79,7 @@ VIP (`10.0.3.19`).
 Full hardware notes live in [Hosts](docs/hosts.md); every guest's placement,
 sizing, and port map is declared in [`config/vm.yml`](config/vm.yml).
 
-## Design Highlights
+## Highlights
 
 ### 1. Networking, DMZ & Access Planes
 
