@@ -128,6 +128,7 @@ litellm_settings:
   json_logs: true
   callbacks:
     - aether_hooks.chat_reasoning_effort
+    - aether_hooks.prompt_cache_key
     - aether_hooks.moira_router
     - aether_hooks.deployment_adapter
     - aether_hooks.content_filter_failover

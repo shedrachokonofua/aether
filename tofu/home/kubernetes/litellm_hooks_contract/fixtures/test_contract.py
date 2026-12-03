@@ -20,6 +20,7 @@ real litellm_hooks.py and fake backends:
 Exit 0 = all assertions passed; 1 = at least one failed.
 """
 
+import hashlib
 import json
 import sys
 import urllib.error
@@ -28,6 +29,7 @@ import urllib.request
 PROXY = "http://127.0.0.1:4000"
 FAKE = "http://127.0.0.1:9000"
 KEY = "sk-contract-test"
+KEY_PIN = None
 
 FORCED = {"type": "function", "function": {"name": "submit"}}
 TOOLS = [{"type": "function",
@@ -283,8 +285,8 @@ def scenario_filter_early():
     check(called_models() == ["test-filter-early", "test-filter-early-b", "test-step-stream"],
           f"filter early: primary, filtered fallback, then the answering one, got {called_models()}")
     check(reports() == [
-        {"model": "test/filter-early", "reason": "content_filter", "session_id": "s-early"},
-        {"model": "test/filter-early-b", "reason": "content_filter", "session_id": "s-early"},
+        {"model": "test/filter-early", "reason": "content_filter", "session_id": KEY_PIN},
+        {"model": "test/filter-early-b", "reason": "content_filter", "session_id": KEY_PIN},
     ], f"filter early: both refusals reported with the session, got {reports()}")
 
 
@@ -300,7 +302,7 @@ def scenario_filter_late():
           f"filter late: the client sees an error, got {status}: {body_text[:300]}")
     check("content_filter" not in finishes(events), f"filter late: no silent content_filter finish, got {finishes(events)}")
     check(called_models() == ["test-filter-late"], f"filter late: no second answer spliced in, got {called_models()}")
-    check(reports() == [{"model": "test/filter-late", "reason": "content_filter", "session_id": "s-late"}],
+    check(reports() == [{"model": "test/filter-late", "reason": "content_filter", "session_id": KEY_PIN}],
           f"filter late: refusal reported, got {reports()}")
 
 
@@ -316,7 +318,7 @@ def scenario_filter_nonstream():
     check(status == 200, f"filter non-stream: request succeeded, got {status}: {body_text[:300]}")
     check(choice.get("finish_reason") == "stop" and (choice.get("message") or {}).get("content") == "ok",
           f"filter non-stream: the fallback's answer is returned, got {choice}")
-    check(reports() == [{"model": "test/filter-early", "reason": "content_filter", "session_id": "s-chat"}],
+    check(reports() == [{"model": "test/filter-early", "reason": "content_filter", "session_id": KEY_PIN}],
           f"filter non-stream: refusal reported, got {reports()}")
 
 
@@ -560,7 +562,70 @@ def scenario_stream_timeout():
     asyncio.run(run_cases())
 
 
+def scenario_cache_key_wire():
+    print("cache keys: proxy forwards default and explicit hints to the backend")
+    global KEY_PIN
+    for hint in (None, "client-cache-hint"):
+        fake_post("/reset")
+        request = {"model": "test/plain", "messages": [{"role": "user", "content": "hi"}]}
+        if hint is not None:
+            request["prompt_cache_key"] = hint
+        status, _, text = post("/v1/chat/completions", request)
+        calls = backend_calls()
+        received = calls[0]["body"].get("prompt_cache_key") if calls else None
+        if hint is None:
+            KEY_PIN = received
+        check(status == 200 and isinstance(received, str)
+              and (received == hint if hint else len(received) == 64 and received != KEY),
+              f"chat backend receives cache hint: status {status}, calls {calls}, response {text[:200]}")
+    fake_post("/reset")
+    status, _, text = post("/v1/chat/completions", {
+        "model": "test/parallel-args", "messages": [{"role": "user", "content": "hi"}],
+    })
+    calls = backend_calls()
+    check(status == 200 and calls and calls[0]["path"].endswith("/responses")
+          and calls[0]["body"].get("prompt_cache_key") == KEY_PIN,
+          f"chat-to-Responses backend receives cache hint: status {status}, calls {calls}, response {text[:200]}")
+
+
+def scenario_prompt_cache_key():
+    print("cache keys: authenticated session or hashed key, client key wins")
+    import asyncio
+    import hashlib
+    from types import SimpleNamespace
+
+    sys.path.insert(0, "/tmp/hooks")
+    import aether_hooks
+
+    def run(auth, data, call="acompletion"):
+        asyncio.run(aether_hooks.prompt_cache_key.async_pre_call_hook(auth, None, data, call))
+        return data
+
+    session = "daimyo-session:org:session"
+    for call in ("acompletion", "aresponses"):
+        data = run(SimpleNamespace(user_id=session, token="secret-a"),
+                   {"metadata": {"session_id": "changing"}}, call)
+        check(data.get("prompt_cache_key") == session and aether_hooks.extract_session_id(data) == session,
+              f"{call}: authenticated session supplies cache and Moira pin")
+    data = run(SimpleNamespace(user_id=session, token="secret-b"), {})
+    check(data.get("prompt_cache_key") == session, "session keys share a cache hint")
+    data = run(SimpleNamespace(user_id="other", token="secret-a"), {})
+    check(data.get("prompt_cache_key") == hashlib.sha256(b"secret-a").hexdigest(),
+          "other keys use a hash, not raw token material")
+    other = run(SimpleNamespace(user_id="other", token="secret-b"), {})
+    check(other.get("prompt_cache_key") != data.get("prompt_cache_key"), "different keys stay distinct")
+    data = run(SimpleNamespace(user_id=session, token="secret-a"), {"prompt_cache_key": "client"})
+    check(data["prompt_cache_key"] == "client" and aether_hooks.extract_session_id(data) == "client",
+          "client cache key and Moira pin are preserved")
+    data = run(SimpleNamespace(user_id=session, token="secret-a"), {}, "embedding")
+    check("prompt_cache_key" not in data, "non-chat calls are untouched")
+    data = run(SimpleNamespace(user_id=None, token=None, api_key=None), {})
+    check("prompt_cache_key" not in data, "keyless auth does not invent a shared hint")
+
+
 def main():
+    scenario_cache_key_wire()
+    scenario_prompt_cache_key()
     scenario_chat()
     scenario_stream()
     scenario_responses()

@@ -3,6 +3,7 @@
 Mounted beside config.yaml and registered in litellm_settings.callbacks.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -121,6 +122,33 @@ def _header_value(headers: Any, name: str) -> str | None:
             if found is not None:
                 return found
     return None
+
+
+class PromptCacheKey(CustomLogger):
+    """Share a session's upstream cache without forwarding virtual key material."""
+
+    async def async_pre_call_hook(
+        self, user_api_key_dict: Any, cache: Any, data: dict[str, Any], call_type: Any
+    ) -> dict[str, Any] | None:
+        if str(call_type) not in {"completion", "acompletion", "responses", "aresponses"}:
+            return None
+        if data.get("prompt_cache_key") is not None:
+            return None
+        user_id = _nonempty_str(getattr(user_api_key_dict, "user_id", None))
+        if user_id and user_id.startswith("daimyo-session:"):
+            key = user_id
+        else:
+            token = _nonempty_str(getattr(user_api_key_dict, "token", None)) or _nonempty_str(
+                getattr(user_api_key_dict, "api_key", None)
+            )
+            if token is None:
+                return None
+            key = hashlib.sha256(token.encode()).hexdigest()
+        data["prompt_cache_key"] = key
+        return data
+
+
+prompt_cache_key = PromptCacheKey()
 
 
 def extract_session_id(data: dict[str, Any]) -> str | None:

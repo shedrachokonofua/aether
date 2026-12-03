@@ -1106,6 +1106,8 @@ litellm_settings:
   # litellm_hooks.py (mounted as /app/aether_hooks.py):
   # - chat_reasoning_effort flattens an object-valued reasoning_effort to its
   #   effort string before a Chat Completions backend sees it.
+  # - prompt_cache_key supplies a stable authenticated session/key cache hint
+  #   before Moira chooses its sticky route, unless the client supplied one.
   # - moira_router asks Moira's POST /decide which concrete model a
   #   moira/<tier> or router/* request should use, rewriting the request (or
   #   refusing with the tier's 429/400) before deployment selection. Fail-open:
@@ -1130,6 +1132,7 @@ litellm_settings:
   #   builder then fails and /v1/responses clients get an error at the end).
   callbacks:
     - aether_hooks.chat_reasoning_effort
+    - aether_hooks.prompt_cache_key
     - aether_hooks.moira_router
     - aether_hooks.deployment_adapter
     - aether_hooks.tool_description_sanitizer
