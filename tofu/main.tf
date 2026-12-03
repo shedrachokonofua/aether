@@ -88,6 +88,12 @@ provider "cloudflare" {
   api_token = local.cloudflare.api_token
 }
 
+# Creates API tokens and can do nothing else (see cloudflare_caddy_tokens.tf).
+provider "cloudflare" {
+  alias     = "token_admin"
+  api_token = local.cloudflare.token_admin
+}
+
 module "home" {
   source                           = "./home"
   secrets                          = data.sops_file.secrets.data
@@ -107,10 +113,10 @@ module "home" {
   # cloud-audit (vigil): provider-generated tokens -> Bao kv/aether/cloud-audit
   cloud_audit_tailscale_client_id              = tailscale_oauth_client.cloud_audit.id
   cloud_audit_tailscale_client_secret          = tailscale_oauth_client.cloud_audit.key
-  # Shared cloudflare_dns_api_key (SOPS) — the token gained Account Audit
+  # Shared cloudflare.dns_api_key (SOPS) — the token gained Account Audit
   # Logs Read in the dashboard 2026-07-25. The dedicated tofu-minted token
   # (tofu/cloudflare_cloud_audit.tf) stays gated off.
-  cloud_audit_cloudflare_api_token             = data.sops_file.secrets.data["cloudflare_dns_api_key"]
+  cloud_audit_cloudflare_api_token             = data.sops_file.secrets.data["cloudflare.dns_api_key"]
   cloud_audit_oci_token_exchange_client_id     = try(module.oci[0].tokenexchange_client_id, "")
   cloud_audit_oci_token_exchange_client_secret = try(module.oci[0].tokenexchange_client_secret, "")
 

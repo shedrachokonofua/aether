@@ -12,7 +12,7 @@
 # resource entirely and wire a dashboard-minted token via SOPS instead.
 #
 # 2026-07-25 update: the SOPS route was taken — vigil currently shares
-# cloudflare_dns_api_key (see tofu/main.tf). NOTE: the permission group below
+# cloudflare.dns_api_key (see tofu/main.tf). NOTE: the permission group below
 # is wrong for this endpoint; the account audit_logs API accepts
 # "Account Settings Read" (verified against the official API reference).
 # Fix the data source name before ever enabling this gate.

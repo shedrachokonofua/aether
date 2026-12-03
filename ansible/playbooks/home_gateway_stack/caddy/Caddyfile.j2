@@ -7,7 +7,7 @@
     per_host
   }
   cert_issuer acme {
-    dns cloudflare {{ secrets.cloudflare_dns_api_key }}
+    dns cloudflare {{ tf_outputs.cloudflare_caddy_home_token.value }}
     resolvers 1.1.1.1 8.8.8.8
   }
   # Loopback only: the admin API can rewrite the whole config and has no

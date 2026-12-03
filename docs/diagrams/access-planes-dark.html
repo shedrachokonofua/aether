@@ -1,0 +1,796 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<title>Aether Access Planes &amp; 7-VLAN Trust Zones</title>
+<style>
+
+:root {
+  --bg: #0B0F17;
+  --dot: #1E283B;
+  --surface: #131B29;
+  --surface-warm: #111723;
+  --surface-tint: #111723;
+  --ink: #F1F5F9;
+  --ink-muted: #A3B1C6;
+  --ink-dim: #8A9AB2;
+  --rule: #1E293B;
+  --border: #2C3A52;
+  --border-strong: #475569;
+  --slate-dark: #E2E8F0;
+  --slate-ink: #0B0F17;
+  --amber: #F0715A;
+  --amber-bg: #131B29;
+  --amber-bd: #F0715A;
+  --amber-badge: #1E293B;
+  --blue: #6EA8FE;
+  --blue-bg: #111E33;
+  --blue-bd: #2B5292;
+  --blue-badge: #172540;
+  --teal: #34D0C3;
+  --teal-bg: #0D2426;
+  --teal-bd: #1D6660;
+  --teal-badge: #123134;
+  --red: #FB7185;
+  --red-bg: #131B29;
+  --red-bd: #9F3A4E;
+  --red-badge: #241720;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+  background-size: 16px 16px;
+  color: var(--ink);
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+.legend {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+.legend-title {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--ink-dim);
+}
+.leg-item { display: inline-flex; align-items: center; gap: 6px; }
+.leg-swatch { width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid; }
+.leg-line { width: 22px; height: 0; border-top: 2px solid; }
+.leg-line.dashed { border-top-style: dashed; }
+.leg-conduit { width: 24px; height: 8px; border-top: 1.5px solid; border-bottom: 1.5px solid; position: relative; }
+.leg-conduit::after { content:''; position:absolute; left:2px; right:2px; top:2px; border-top: 1.5px dashed; border-color: inherit; }
+svg.wire-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 40;
+}
+
+.canvas {
+  position: relative;
+  width: 1480px;
+  padding: 26px 36px 22px;
+}
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin-bottom: 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  margin-bottom: 4px;
+}
+.title {
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--ink);
+}
+.header-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.8px;
+  color: var(--ink-muted);
+  text-align: right;
+  line-height: 1.5;
+}
+.stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: 268px 158px 1fr;
+  gap: 0;
+  align-items: stretch;
+  min-height: 685px;
+}
+.ext-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 16px 0 22px;
+  gap: 20px;
+  position: relative;
+  z-index: 10;
+}
+.ext-group-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--ink-dim);
+  text-transform: uppercase;
+  margin-bottom: 5px;
+}
+.ext-tile {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 13px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  position: relative;
+}
+.ext-tile.amber { border-color: var(--amber-bd); background: var(--amber-bg); }
+.ext-tile.blue  { border-color: var(--blue-bd);  background: var(--blue-bg); }
+.ext-tile.teal  { border-color: var(--teal-bd);  background: var(--teal-bg); }
+.ext-tile.dashed { border-style: dashed; }
+
+.icon-badge {
+  width: 34px; height: 34px;
+  border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+}
+.icon-badge.amber { background: var(--amber-badge); color: var(--amber); }
+.icon-badge.blue  { background: var(--blue-badge);  color: var(--blue); }
+.icon-badge.teal  { background: var(--teal-badge);  color: var(--teal); }
+.icon-badge.vyos  { background: #334155; color: #FFFFFF; }
+.icon-badge.giga  { background: #334155; color: #F8FAFC; }
+
+.node-title { font-size: 13px; font-weight: 700; color: var(--ink); line-height: 1.2; }
+.node-sub   { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--ink-muted); margin-top: 3px; line-height: 1.35; }
+
+.pub-chain {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px;
+  border: 1.5px dashed var(--amber-bd);
+  border-radius: 12px;
+  background: rgba(19, 27, 41, 0.55);
+}
+.chain-arrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--amber);
+  text-align: center;
+  letter-spacing: 0.05em;
+}
+
+.rack-frame {
+  position: relative;
+  border: 2px solid #64748B;
+  border-radius: 14px;
+  background: rgba(17,23,35,0.72);
+  padding: 26px 20px 18px 22px;
+  display: grid;
+  grid-template-columns: 230px 150px 1fr;
+  gap: 0;
+}
+.rack-frame-label {
+  position: absolute;
+  top: -12px;
+  left: 22px;
+  background: var(--bg);
+  padding: 0 10px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 15;
+}
+.zero-badge {
+  background: var(--slate-dark);
+  color: var(--slate-ink);
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+}
+
+.edge-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  position: relative;
+  z-index: 10;
+}
+.vyos-gate {
+  background: var(--surface);
+  border: 2px solid #64748B;
+  border-left: 5px solid #64748B;
+  border-radius: 10px;
+  padding: 13px;
+  margin-left: -34px;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.38);
+}
+.vyos-gate .gate-top { display: flex; align-items: center; gap: 10px; }
+.vyos-ports {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.port-chip {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--surface-tint);
+  color: var(--ink-muted);
+  border: 1px solid var(--border);
+}
+
+.gw-stack {
+  border: 1.5px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-warm);
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gw-stack-hd {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+  display: flex;
+  justify-content: space-between;
+}
+.gw-mini {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 9px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gw-mini.amber { border-left: 4px solid var(--amber); }
+.gw-mini.blue  { border-left: 4px solid var(--blue); }
+.gw-mini.teal  { border-left: 4px solid var(--teal); }
+.gw-mini .t { font-size: 11.5px; font-weight: 700; color: var(--ink); }
+.gw-mini .s { font-family: 'JetBrains Mono', monospace; font-size: 9px; color: var(--ink-muted); margin-top: 1px; }
+
+.zones-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+  z-index: 10;
+}
+.zones-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 2px;
+}
+.danger-pill {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--red);
+  background: var(--red-bg);
+  border: 1px solid var(--red-bd);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.zone-room {
+  border-radius: 10px;
+  border: 1.5px solid;
+  padding: 9px 12px 11px;
+  position: relative;
+}
+.zone-room.untrusted { background: #111723; border-color: var(--red-bd); border-style: dashed; }
+.zone-room.media     { background: #111723;     border-color: var(--amber-bd); border-style: dashed; }
+.zone-room.services  { background: #10192C;  border-color: var(--blue-bd); }
+.zone-room.trusted   { background: #0D1D22;   border-color: var(--teal-bd); }
+.zone-room.underlay  { background: #111723;  border-color: var(--border-strong); }
+
+.zone-hd {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 7px;
+}
+.zone-name {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.zone-name .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.zone-rule {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+.vlan-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.vlan-row.single { grid-template-columns: 1fr; }
+
+.vlan-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.vlan-card-left { display: flex; align-items: center; gap: 8px; }
+.vlan-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.vlan-tag.red   { background: var(--red-badge);   color: var(--red); }
+.vlan-tag.amber { background: var(--amber-badge); color: var(--amber); }
+.vlan-tag.blue  { background: var(--blue-badge);  color: var(--blue); }
+.vlan-tag.teal  { background: var(--teal-badge);  color: var(--teal); }
+.vlan-tag.slate { background: #1E293B; color: var(--ink); }
+
+.vlan-title { font-size: 12px; font-weight: 700; color: var(--ink); }
+.vlan-sub   { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; color: var(--ink-muted); margin-top: 1px; }
+.vlan-policy {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  text-align: right;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.drop-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -3px 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--red);
+}
+.drop-divider::before, .drop-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px dashed #9F3A4E;
+}
+</style>
+</head>
+<body>
+<div class="canvas" id="canvas">
+  <div class="header">
+    <div>
+      <div class="eyebrow">NETWORKING · ACCESS PLANES &amp; ZERO-TRUST SEGMENTATION</div>
+      <div class="title">Access Planes, Perimeter Tunnels &amp; 7-VLAN Trust Zones</div>
+    </div>
+    <div class="header-meta">
+      Home WAN: 0 inbound public ports · Default inter-zone: DROP<br>
+      Hourly VyOS config snapshots → ClickHouse drift audit
+    </div>
+  </div>
+
+  <div class="stage" id="stage">
+    <div class="ext-col">
+      <div>
+        <div class="ext-group-label">1 · Public Edge (Untrusted)</div>
+        <div class="pub-chain">
+          <div class="ext-tile amber" id="n-internet">
+            <div class="icon-badge amber"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></div>
+            <div>
+              <div class="node-title">Internet Clients</div>
+              <div class="node-sub">Cloudflare Strict TLS</div>
+            </div>
+          </div>
+          <div class="chain-arrow">↓ HTTPS · WAF ↓</div>
+          <div class="ext-tile amber" id="n-aws-dmz">
+            <div class="icon-badge amber"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+            <div>
+              <div class="node-title">AWS DMZ (aws/link)</div>
+              <div class="node-sub">CrowdSec · Caddy · WG Hub</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="ext-group-label">2 · Shared Overlay</div>
+        <div class="ext-tile blue" id="n-guest-ts">
+          <div class="icon-badge blue"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+          <div>
+            <div class="node-title">Guest Tailnet</div>
+            <div class="node-sub">Shared users · split DNS</div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="ext-group-label">3 · Operator Overlay</div>
+        <div class="ext-tile teal" id="n-admin-ts">
+          <div class="icon-badge teal"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div>
+          <div>
+            <div class="node-title">Admin Tailnet</div>
+            <div class="node-sub">Operator ACL · full access</div>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top: 52px;">
+        <div class="ext-group-label">4 · Cloud Infrastructure</div>
+        <div class="ext-tile blue dashed" id="n-cloud-wg">
+          <div class="icon-badge blue"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></div>
+          <div>
+            <div class="node-title">Cloud Sites (WG)</div>
+            <div class="node-sub" style="font-size:9.3px;white-space:nowrap">aws/link · gcp/vigilant · oci/rama</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div></div>
+
+    <div class="rack-frame" id="rack-frame">
+      <div class="rack-frame-label">
+        HOME RACK PERIMETER
+        <span class="zero-badge">0 INBOUND WAN PORTS</span>
+      </div>
+
+      <div class="edge-col">
+        <div class="gw-stack" id="gw-stack">
+          <div class="gw-stack-hd">
+            <span>HOME GATEWAY</span>
+            <span>VLAN 2 · 10.0.2.2</span>
+          </div>
+          <div class="gw-mini amber" id="n-caddy">
+            <div class="icon-badge amber" style="width:28px;height:28px"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+            <div>
+              <div class="t">Public Caddy :9443</div>
+              <div class="s">Published vhosts · 404 LAN</div>
+            </div>
+          </div>
+          <div class="gw-mini blue" id="n-guest-gw">
+            <div class="icon-badge blue" style="width:28px;height:28px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 12h4l6-6M11 12l6 6"/></svg></div>
+            <div>
+              <div class="t">Guest Tailscale Gateway</div>
+              <div class="s">Proxy only · no LAN routes</div>
+            </div>
+          </div>
+          <div class="gw-mini teal" id="n-admin-gw">
+            <div class="icon-badge teal" style="width:28px;height:28px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="14" width="20" height="6" rx="2"/><path d="M6 17h.01M10 17h.01M16 17h2M7 10a5 5 0 0 1 10 0M10 13a2 2 0 0 1 4 0"/></svg></div>
+            <div>
+              <div class="t">Admin Tailscale Gateway</div>
+              <div class="s">Subnet router · tsflow log</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="vyos-gate" id="n-vyos">
+          <div class="gate-top">
+            <div class="icon-badge vyos"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v6M15 4v6M6 10v5M12 10v5M18 10v5M9 15v5M15 15v5"/></svg></div>
+            <div>
+              <div class="node-title">VyOS 7-VLAN Firewall</div>
+              <div class="node-sub">Stateful ZBFW · 802.1Q trunk</div>
+            </div>
+          </div>
+          <div class="vyos-ports">
+            <span class="port-chip">pppoe0 · 3G</span>
+            <span class="port-chip">wg10 · Cloud</span>
+            <span class="port-chip">VLAN 2–7</span>
+            <span class="port-chip">VLAN 1</span>
+          </div>
+        </div>
+
+        <div class="ext-tile" id="n-gigahub" style="background:#111723; border-color:var(--border-strong); padding:10px 12px;">
+          <div class="icon-badge giga" style="width:30px;height:30px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="14" width="20" height="6" rx="2"/><path d="M6 17h.01M10 17h.01M16 17h2M7 10a5 5 0 0 1 10 0M10 13a2 2 0 0 1 4 0"/></svg></div>
+          <div>
+            <div class="node-title" style="font-size:12px">Bell Gigahub · WAN</div>
+            <div class="node-sub">3 Gbps PPPoE · VLAN 1 underlay</div>
+          </div>
+        </div>
+      </div>
+
+      <div></div>
+
+      <div class="zones-col">
+        <div class="zones-header">
+          <div class="ext-group-label" style="margin:0">INTERNAL ZONES · 7 VLANS</div>
+          <div class="danger-pill">↓ MOST DANGEROUS → LEAST DANGEROUS</div>
+        </div>
+
+        <div class="zone-room untrusted" id="z-untrusted">
+          <div class="zone-hd">
+            <div class="zone-name" style="color:var(--red)"><span class="dot" style="background:var(--red)"></span>UNTRUSTED ZONE</div>
+            <div class="zone-rule" style="background:var(--red-badge);color:var(--red)">NO LAN INITIATION · WAN + DNS/DHCP</div>
+          </div>
+          <div class="vlan-row">
+            <div class="vlan-card" id="v-7">
+              <div class="vlan-card-left">
+                <span class="vlan-tag red">VLAN 7</span>
+                <div>
+                  <div class="vlan-title">Guest</div>
+                  <div class="vlan-sub">10.0.7.0/24</div>
+                </div>
+              </div>
+              <div class="vlan-policy">WAN only</div>
+            </div>
+            <div class="vlan-card" id="v-6">
+              <div class="vlan-card-left">
+                <span class="vlan-tag red">VLAN 6</span>
+                <div>
+                  <div class="vlan-title">IoT</div>
+                  <div class="vlan-sub">10.0.6.0/24</div>
+                </div>
+              </div>
+              <div class="vlan-policy" style="color:var(--blue)">:10443 → VLAN 3</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="drop-divider">DEFAULT DROP BOUNDARY</div>
+
+        <div class="zone-room media" id="z-media">
+          <div class="zone-hd">
+            <div class="zone-name" style="color:var(--amber)"><span class="dot" style="background:var(--amber)"></span>MEDIA ZONE</div>
+            <div class="zone-rule" style="background:var(--amber-badge);color:var(--amber)">WAN · MEDIA FROM VLAN 3 · mDNS</div>
+          </div>
+          <div class="vlan-row single">
+            <div class="vlan-card" id="v-5">
+              <div class="vlan-card-left">
+                <span class="vlan-tag amber">VLAN 5</span>
+                <div>
+                  <div class="vlan-title">Media Devices</div>
+                  <div class="vlan-sub">10.0.5.0/24 · TVs · speakers · consoles</div>
+                </div>
+              </div>
+              <div class="vlan-policy">← Serve VLAN 3 · ↩ OCI DNS</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="zone-room services" id="z-services">
+          <div class="zone-hd">
+            <div class="zone-name" style="color:var(--blue)"><span class="dot" style="background:var(--blue)"></span>SERVICES ZONE</div>
+            <div class="zone-rule" style="background:var(--blue-badge);color:var(--blue)">SCOPED → VLAN 2 · ✕ VLAN 4 &amp; VLAN 1</div>
+          </div>
+          <div class="vlan-row single">
+            <div class="vlan-card" id="v-3">
+              <div class="vlan-card-left">
+                <span class="vlan-tag blue">VLAN 3</span>
+                <div>
+                  <div class="vlan-title">Internal Services &amp; Public Vhosts</div>
+                  <div class="vlan-sub">10.0.3.0/24 · aether-k8s · GitLab · AI · *.shdr.ch</div>
+                </div>
+              </div>
+              <div class="vlan-policy" style="color:var(--blue)">DNS·NFS·OTel → VLAN 2</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="zone-room trusted" id="z-trusted">
+          <div class="zone-hd">
+            <div class="zone-name" style="color:var(--teal)"><span class="dot" style="background:var(--teal)"></span>TRUSTED ZONE</div>
+            <div class="zone-rule" style="background:var(--teal-badge);color:var(--teal)">FULL INITIATION ACROSS VLAN 1–7</div>
+          </div>
+          <div class="vlan-row">
+            <div class="vlan-card" id="v-2">
+              <div class="vlan-card-left">
+                <span class="vlan-tag teal">VLAN 2</span>
+                <div>
+                  <div class="vlan-title">Infrastructure</div>
+                  <div class="vlan-sub">10.0.2.0/24 · DNS · Bao · CH</div>
+                </div>
+              </div>
+              <div class="vlan-policy" style="color:var(--teal)">Core Mgmt</div>
+            </div>
+            <div class="vlan-card" id="v-4">
+              <div class="vlan-card-left">
+                <span class="vlan-tag teal">VLAN 4</span>
+                <div>
+                  <div class="vlan-title">Personal</div>
+                  <div class="vlan-sub">10.0.4.0/24 · Workstations</div>
+                </div>
+              </div>
+              <div class="vlan-policy" style="color:var(--teal)">Operator LAN</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="zone-room underlay" id="z-underlay">
+          <div class="zone-hd" style="margin-bottom:6px">
+            <div class="zone-name" style="color:var(--ink)"><span class="dot" style="background:var(--ink)"></span>UNDERLAY / RACK HARDWARE</div>
+            <div class="zone-rule" style="background:#1E293B;color:var(--ink)">TRUSTED ZONE ONLY</div>
+          </div>
+          <div class="vlan-row single">
+            <div class="vlan-card" id="v-1">
+              <div class="vlan-card-left">
+                <span class="vlan-tag slate">VLAN 1</span>
+                <div>
+                  <div class="vlan-title">Bell Gigahub Underlay &amp; Proxmox MGMT</div>
+                  <div class="vlan-sub">192.168.2.0/24 · 5× Proxmox hosts · switches · IPMI</div>
+                </div>
+              </div>
+              <div class="vlan-policy">Untagged L2</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="legend">
+    <span class="legend-title">LEGEND</span>
+    <span class="leg-item"><span class="leg-conduit" style="border-color:var(--amber)"></span>WireGuard DMZ tunnel (:9443)</span>
+    <span class="leg-item"><span class="leg-conduit" style="border-color:var(--blue)"></span>Tailscale / Cloud WG tunnel</span>
+    <span class="leg-item"><span class="leg-conduit" style="border-color:var(--teal)"></span>Admin Tailnet subnet route</span>
+    <span class="leg-item"><span class="leg-swatch" style="background:#111723;border-color:var(--red-bd);border-style:dashed"></span>Untrusted / DROP wall</span>
+    <span class="leg-item"><span class="leg-swatch" style="background:#10192C;border-color:var(--blue-bd)"></span>Services / allowlisted</span>
+    <span class="leg-item"><span class="leg-swatch" style="background:#0D1D22;border-color:var(--teal-bd)"></span>Trusted / full mgmt</span>
+  </div>
+
+  <svg class="wire-layer" id="wires"></svg>
+</div>
+
+<script>
+const C = {
+  amber: "#F0715A", amberBg: "#131B29",
+  blue: "#6EA8FE",   blueBg: "#111E33",
+  teal: "#34D0C3",   tealBg: "#0D2426",
+  dark: "#64748B", darkBg: "#111723",
+  core: "#0B0F17",
+  pillDef: "#131B29",
+};
+
+function draw() {
+  const canvas = document.getElementById('canvas');
+  const cr = canvas.getBoundingClientRect();
+  const svg = document.getElementById('wires');
+  svg.setAttribute('viewBox', `0 0 ${cr.width} ${cr.height}`);
+  svg.innerHTML = `
+    <defs>
+      <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="${C.amber}"/></marker>
+      <marker id="arr-blue"  viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="${C.blue}"/></marker>
+      <marker id="arr-teal"  viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="${C.teal}"/></marker>
+      <marker id="arr-dark"  viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="${C.dark}"/></marker>
+    </defs>`;
+
+  const box = id => {
+    const r = document.getElementById(id).getBoundingClientRect();
+    return { l: r.left - cr.left, r: r.right - cr.left, t: r.top - cr.top, b: r.bottom - cr.top, cx: (r.left+r.right)/2 - cr.left, cy: (r.top+r.bottom)/2 - cr.top };
+  };
+  const el = (tag, attrs) => {
+    const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k,v] of Object.entries(attrs)) n.setAttribute(k, v);
+    svg.appendChild(n);
+    return n;
+  };
+  const pills = [];
+  function pill(x, y, text, color, bg=C.pillDef) { pills.push([x, y, text, color, bg]); }
+  function flushPills() {
+    for (const [x, y, text, color, bg] of pills) {
+      const w = text.length * 5.7 + 14;
+      el('rect', { x: x - w/2, y: y - 9, width: w, height: 18, rx: 9, fill: bg, stroke: color, 'stroke-width':'1.1' });
+      const tx = el('text', { x, y: y + 3.2, 'text-anchor':'middle', 'font-family':'JetBrains Mono, monospace', 'font-size':'8.7', 'font-weight':'700', fill:color });
+      tx.textContent = text;
+    }
+  }
+  function conduit(d, stroke, fillBg, marker, labelText, lx, ly) {
+    el('path', { d, fill:'none', stroke, 'stroke-width':'11', 'stroke-linejoin':'round', opacity:'0.24' });
+    el('path', { d, fill:'none', stroke:C.core, 'stroke-width':'7', 'stroke-linejoin':'round' });
+    el('path', { d, fill:'none', stroke, 'stroke-width':'1.8', 'stroke-dasharray':'5 3.5', 'stroke-linejoin':'round', 'marker-end':`url(#${marker})` });
+    if (labelText) pill(lx, ly, labelText, stroke, fillBg);
+  }
+  function wire(d, stroke, dashed, marker, labelText, lx, ly, pillBg) {
+    const attrs = { d, fill:'none', stroke, 'stroke-width':'1.9', 'stroke-linejoin':'round' };
+    if (dashed) attrs['stroke-dasharray'] = '5 3.5';
+    if (marker) attrs['marker-end'] = `url(#${marker})`;
+    el('path', attrs);
+    if (labelText) pill(lx, ly, labelText, stroke, pillBg);
+  }
+
+  const aws = box('n-aws-dmz'), gts = box('n-guest-ts'), cwg = box('n-cloud-wg'), ats = box('n-admin-ts');
+  const caddy = box('n-caddy'), ggw = box('n-guest-gw'), agw = box('n-admin-gw');
+  const vyos = box('n-vyos'), giga = box('n-gigahub');
+  const zsvc = box('z-services'), ztru = box('z-trusted'), zund = box('z-underlay');
+  const rack = box('rack-frame');
+
+  // ZERO-CROSSING exterior conduits (order matches destination vertical order top -> bottom!)
+  const gxCenter = (aws.r + rack.l) / 2;
+  const xPub   = aws.r + 34;
+  const xGuest = aws.r + 74;
+  const xAdmin = rack.l - 34;
+
+  // 1. AWS DMZ -> Public Caddy :9443
+  conduit(`M ${aws.r} ${aws.cy} L ${xPub} ${aws.cy} L ${xPub} ${caddy.cy} L ${caddy.l - 5} ${caddy.cy}`,
+          C.amber, C.amberBg, 'arr-amber', 'WG :9443 ONLY', gxCenter, caddy.cy - 20);
+  // 2. Guest Tailnet -> Guest Tailscale Gateway
+  conduit(`M ${gts.r} ${gts.cy} L ${xGuest} ${gts.cy} L ${xGuest} ${ggw.cy} L ${ggw.l - 5} ${ggw.cy}`,
+          C.blue, C.blueBg, 'arr-blue', 'ACL :443 :53 :2222', gxCenter - 12, gts.cy - 20);
+  // 3. Admin Tailnet -> Admin Tailscale Gateway (strictly ABOVE Cloud WG — zero crossing!)
+  conduit(`M ${ats.r} ${ats.cy} L ${xAdmin} ${ats.cy} L ${xAdmin} ${agw.cy} L ${agw.l - 5} ${agw.cy}`,
+          C.teal, C.tealBg, 'arr-teal', 'ADMIN TAILNET', gxCenter - 12, ats.cy - 20);
+  // 4. Cloud Sites WG -> VyOS Firewall wg10 directly (zero crossings, never touches Tailscale gateways!)
+  const xWg = (cwg.r + vyos.l) / 2;
+  conduit(`M ${cwg.r} ${cwg.cy} L ${xWg} ${cwg.cy} L ${xWg} ${vyos.cy + 10} L ${vyos.l - 5} ${vyos.cy + 10}`,
+          C.blue, C.blueBg, 'arr-blue', 'WG FABRIC (wg10)', gxCenter - 6, cwg.cy - 20);
+
+  const igLeft = caddy.r + 18;
+  const igMid  = (caddy.r + zsvc.l) / 2;
+
+  wire(`M ${caddy.r} ${caddy.cy} L ${igMid + 22} ${caddy.cy} L ${igMid + 22} ${zsvc.t + 26} L ${zsvc.l - 5} ${zsvc.t + 26}`,
+       C.amber, false, 'arr-amber', ':9443 VHOSTS', igMid + 6, caddy.cy - 16, C.amberBg);
+  wire(`M ${ggw.r} ${ggw.cy} L ${igMid - 12} ${ggw.cy} L ${igMid - 12} ${zsvc.cy + 14} L ${zsvc.l - 5} ${zsvc.cy + 14}`,
+       C.blue, true, 'arr-blue', 'ALLOWLISTED ENDPOINTS', igMid + 2, zsvc.cy - 34, C.blueBg);
+  wire(`M ${agw.cx} ${agw.b} L ${agw.cx} ${vyos.t - 5}`,
+       C.teal, false, 'arr-teal', '10.0.0.0/8', agw.cx + 48, (agw.b + vyos.t)/2, C.tealBg);
+  // VyOS -> Trusted Zone: split cleanly into Scoped WG (blue dashed -> VLAN 2) and Trusted (teal solid)
+  wire(`M ${vyos.r} ${vyos.cy - 14} L ${igMid - 10} ${vyos.cy - 14} L ${igMid - 10} ${ztru.t + 22} L ${ztru.l - 5} ${ztru.t + 22}`,
+       C.blue, true, 'arr-blue', 'SCOPED WG → VLAN 2', igMid + 2, ztru.t + 2, C.blueBg);
+  wire(`M ${vyos.r} ${vyos.cy + 4} L ${igMid - 24} ${vyos.cy + 4} L ${igMid - 24} ${ztru.cy + 16} L ${ztru.l - 5} ${ztru.cy + 16}`,
+       C.teal, false, 'arr-teal', 'TRUSTED', igMid + 4, ztru.cy + 16, C.tealBg);
+  wire(`M ${vyos.r} ${vyos.cy + 22} L ${igLeft} ${vyos.cy + 22} L ${igLeft} ${zund.cy} L ${zund.l - 5} ${zund.cy}`,
+       C.dark, false, 'arr-dark', 'VLAN 1 MGMT', igMid + 2, zund.cy - 16, C.darkBg);
+  wire(`M ${giga.cx} ${giga.t} L ${giga.cx} ${vyos.b + 5}`,
+       C.dark, false, 'arr-dark', 'PPPoE 3G', giga.cx + 42, (giga.t + vyos.b)/2, C.darkBg);
+
+  flushPills();
+}
+window.addEventListener('load', () => document.fonts.ready.then(draw));
+</script>
+</body></html>

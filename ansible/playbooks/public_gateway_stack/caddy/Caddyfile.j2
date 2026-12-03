@@ -22,7 +22,7 @@
     level INFO
   }
 
-  acme_dns cloudflare {{ secrets.cloudflare_dns_api_key }}
+  acme_dns cloudflare {{ tf_outputs.cloudflare_caddy_public_token.value }}
 
   crowdsec {
     api_url http://localhost:8080

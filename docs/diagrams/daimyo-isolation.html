@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daimyo Control Plane &amp; Execution Isolation · Aether</title>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #F8FAFC;
+      --color-ink: #0F172A;
+      --color-muted: #475569;
+      --color-accent: #C2412D;
+      --font-sans: 'Geist', system-ui, sans-serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2.5rem 2rem;
+    }
+    .frame { max-width: 1240px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.45rem;
+    }
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.35rem, 2vw + 0.65rem, 1.75rem);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.25rem;
+    }
+    svg { width: 100%; min-width: 1080px; display: block; }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">AI Platform · Daimyo Agent Control Plane</p>
+    <h1>Daimyo Control Plane &amp; Execution Isolation</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1080 568" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="aether-daimyo-isolation-title aether-daimyo-isolation-desc">
+        <title id="aether-daimyo-isolation-title">Daimyo Control Plane &amp; Execution Isolation</title>
+        <desc id="aether-daimyo-isolation-desc">Daimyo multi-tenant agent control plane combining REST/MCP/A2A, Cedar authorization, OpenBao Transit signing, Postgres RLS and NATS, Kata/Wasm runtimes, zero-key sidecar brokering, LiteLLM, Meridian MCP, and Cilium L7 FQDN allowlists.</desc>
+        <defs>
+          <pattern id="dotgrid" width="16" height="16" patternUnits="userSpaceOnUse">
+            <circle cx="1.5" cy="1.5" r="0.85" fill="#CBD5E1" opacity="0.42"/>
+          </pattern>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#475569"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#C2412D"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1D5FD6"/></marker>
+          <marker id="arrow-store" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0F766E"/></marker>
+          <marker id="arrow-deny" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BE123C"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#F8FAFC"/>
+        <rect width="100%" height="504" fill="url(#dotgrid)"/>
+
+        <rect x="316" y="48" width="276" height="268" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1" stroke-dasharray="5,4"/>
+        <text x="330" y="66" fill="#64748B" font-size="8.2" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">ISOLATED RUNTIME · DEFAULT-DENY</text>
+        <rect x="756" y="36" width="288" height="424" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1" stroke-dasharray="5,4"/>
+        <text x="770" y="54" fill="#64748B" font-size="8.2" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CILIUM L7 DNS + FQDN ALLOWLIST</text>
+        <line x1="140" y1="216" x2="140" y2="128" stroke="#0F766E" stroke-width="1.3" marker-end="url(#arrow-store)"/>
+        <line x1="140" y1="280" x2="140" y2="368" stroke="#0F766E" stroke-width="1.3" marker-end="url(#arrow-store)"/>
+        <line x1="240" y1="248" x2="340" y2="248" stroke="#C2412D" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <line x1="454" y1="156" x2="454" y2="216" stroke="#C2412D" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <path d="M 568,230 H 644 Q 652,230 652,222 V 108 Q 652,100 660,100 H 776" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#arrow)"/>
+        <path d="M 568,242 H 660 Q 668,242 668,234 V 202 Q 668,194 676,194 H 776" fill="none" stroke="#1D5FD6" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+        <path d="M 568,256 H 660 Q 668,256 668,264 V 288 Q 668,296 676,296 H 776" fill="none" stroke="#0F766E" stroke-width="1.3" marker-end="url(#arrow-store)"/>
+        <path d="M 568,268 H 644 Q 652,268 652,276 V 394 Q 652,402 660,402 H 776" fill="none" stroke="#1D5FD6" stroke-width="1.3" stroke-dasharray="5,3" marker-end="url(#arrow-link)"/>
+        <rect x="156" y="164" width="72" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="192.0" y="174.0" fill="#0F766E" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ES256 / KV</text>
+        <rect x="156" y="316" width="72" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="192.0" y="326.0" fill="#0F766E" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RLS / NATS</text>
+        <rect x="240" y="224" width="88" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="284.0" y="234.0" fill="#C2412D" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">INGRESS :8080</text>
+        <rect x="472" y="180" width="88" height="14" rx="2" fill="#F1F5F9"/>
+        <text x="516.0" y="190.0" fill="#C2412D" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">LOOPBACK ONLY</text>
+        <rect x="688" y="76" width="64" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="720.0" y="86.0" fill="#64748B" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">MODEL KEY</text>
+        <rect x="688" y="172" width="56" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="716.0" y="182.0" fill="#1D5FD6" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TASK JWT</text>
+        <rect x="680" y="304" width="80" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="720.0" y="314.0" fill="#0F766E" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PRESIGNED S3</text>
+        <rect x="688" y="412" width="64" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="720.0" y="422.0" fill="#1D5FD6" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FQDN :443</text>
+        <g>
+          <path d="M 40,63 L 40,121 A 100.0,7 0 0 0 240,121 L 240,63 Z" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.25"/>
+          <ellipse cx="140.0" cy="63" rx="100.0" ry="7" fill="#CCFBF1" stroke="#0F766E" stroke-width="1.25"/>
+          <text x="140.0" y="91.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">OpenBao Transit</text>
+          <text x="140.0" y="106.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ES256 per-org · K8s JWT</text>
+        </g>
+        <g>
+          <rect x="40" y="216" width="200" height="64" rx="6" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.2"/>
+          <path d="M 45,216 H 46 V 280 H 45 Q 40,280 40,275 V 221 Q 40,216 45,216 Z" fill="#C2412D"/>
+        <g transform="translate(54.5,240.5) scale(0.6250)" fill="none" stroke="#C2412D" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></g>
+          <text x="78" y="245.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">daimyo-server</text>
+          <text x="78" y="260.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">REST · MCP · A2A · Cedar</text>
+        </g>
+        <g>
+          <path d="M 40,375 L 40,433 A 100.0,7 0 0 0 240,433 L 240,375 Z" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.25"/>
+          <ellipse cx="140.0" cy="375" rx="100.0" ry="7" fill="#CCFBF1" stroke="#0F766E" stroke-width="1.25"/>
+          <text x="140.0" y="403.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Postgres + NATS</text>
+          <text x="140.0" y="418.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">RLS · pgvector · NATS</text>
+        </g>
+        <g>
+          <rect x="340" y="92" width="228" height="64" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+        <g transform="translate(352.5,116.5) scale(0.6250)" fill="none" stroke="#475569" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></g>
+          <text x="376" y="121.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">Agent Runtime</text>
+          <text x="376" y="136.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Kata microVM · Molecule Wasm</text>
+        </g>
+        <g>
+          <rect x="340" y="216" width="228" height="64" rx="6" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.2"/>
+          <path d="M 345,216 H 346 V 280 H 345 Q 340,280 340,275 V 221 Q 340,216 345,216 Z" fill="#C2412D"/>
+        <g transform="translate(354.5,240.5) scale(0.6250)" fill="none" stroke="#C2412D" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></g>
+          <text x="378" y="245.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">daimyo-sidecar</text>
+          <text x="378" y="260.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Zero keys in agent · ask gate</text>
+        </g>
+        <g>
+          <rect x="776" y="68" width="248" height="62" rx="8" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.2"/>
+        <g transform="translate(788.5,91.5) scale(0.6250)" fill="none" stroke="#C2412D" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></g>
+          <text x="812" y="96.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">LiteLLM Gateway</text>
+          <text x="812" y="111.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">:4000 · local &amp; cloud models</text>
+        </g>
+        <g>
+          <rect x="776" y="162" width="248" height="62" rx="8" fill="#FFFFFF" stroke="#1D5FD6" stroke-width="1.2"/>
+        <g transform="translate(788.5,185.5) scale(0.6250)" fill="none" stroke="#1D5FD6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></g>
+          <text x="812" y="190.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">Meridian MCP</text>
+          <text x="812" y="205.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">:8080 · RFC 8693 · skills</text>
+        </g>
+        <g>
+          <path d="M 776,265 L 776,321 A 124.0,7 0 0 0 1024,321 L 1024,265 Z" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.25"/>
+          <ellipse cx="900.0" cy="265" rx="124.0" ry="7" fill="#CCFBF1" stroke="#0F766E" stroke-width="1.25"/>
+          <text x="900.0" y="292.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SeaweedFS S3</text>
+          <text x="900.0" y="307.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Archives · checkpoints</text>
+        </g>
+        <g>
+          <rect x="776" y="370" width="248" height="64" rx="12" fill="#F8FAFF" stroke="#1D5FD6" stroke-width="1.2" stroke-dasharray="5,3"/>
+        <g transform="translate(790.0,394.0) scale(0.6667)" fill="none" stroke="#1D5FD6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></g>
+          <text x="816" y="399.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">Git &amp; Tool APIs</text>
+          <text x="816" y="414.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Scoped PAT · :443 only</text>
+        </g>
+        <line x1="40" y1="502" x2="1040" y2="502" stroke="#E2E8F0" stroke-width="0.9"/>
+        <text x="40" y="518" fill="#64748B" font-size="7.8" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="40" y="530" width="14" height="11" rx="2" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.1"/>
+        <rect x="40" y="530" width="3.5" height="11" rx="1" fill="#C2412D"/>
+        <text x="60" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Control / zero-key proxy</text>
+        <rect x="200" y="530" width="14" height="11" rx="2.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.1"/>
+        <text x="220" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Runtime / gateway</text>
+        <path d="M 324,532.5 V 539.5 A 7,2.4 0 0 0 338,539.5 V 532.5 Z" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.1"/>
+        <ellipse cx="331" cy="532.5" rx="7" ry="2.4" fill="#CCFBF1" stroke="#0F766E" stroke-width="1.1"/>
+        <text x="344" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Vault / DB / S3</text>
+        <rect x="436" y="530" width="15" height="11" rx="4" fill="#F8FAFF" stroke="#1D5FD6" stroke-width="1.1" stroke-dasharray="3,2"/>
+        <text x="457" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Allowlisted API</text>
+        <line x1="548" y1="535.5" x2="572" y2="535.5" stroke="#C2412D" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <text x="578" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Brokered proxy path</text>
+        <line x1="692" y1="535.5" x2="716" y2="535.5" stroke="#1D5FD6" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+        <text x="722" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">JWT / MCP</text>
+        <line x1="784" y1="535.5" x2="808" y2="535.5" stroke="#0F766E" stroke-width="1.3" marker-end="url(#arrow-store)"/>
+        <text x="814" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Signed / S3 data</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

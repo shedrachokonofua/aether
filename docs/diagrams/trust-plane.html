@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aether Cryptographic Trust Plane · Aether</title>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #F8FAFC;
+      --color-ink: #0F172A;
+      --color-muted: #475569;
+      --color-accent: #C2412D;
+      --font-sans: 'Geist', system-ui, sans-serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2.5rem 2rem;
+    }
+    .frame { max-width: 1240px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.45rem;
+    }
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.35rem, 2vw + 0.65rem, 1.75rem);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.25rem;
+    }
+    svg { width: 100%; min-width: 1080px; display: block; }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Identity · Zero Static Secrets</p>
+    <h1>Aether Cryptographic Trust Plane</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1080 568" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="aether-trust-plane-title aether-trust-plane-desc">
+        <title id="aether-trust-plane-title">Aether Cryptographic Trust Plane</title>
+        <desc id="aether-trust-plane-desc">Keyless identity federation chaining step-ca and Keycloak across human logins, 24h machine X.509 certificates, GitLab CI, Istio Ambient SPIFFE, on-prem IRSA, cloud IAM, and OpenBao.</desc>
+        <defs>
+          <pattern id="dotgrid" width="16" height="16" patternUnits="userSpaceOnUse">
+            <circle cx="1.5" cy="1.5" r="0.85" fill="#CBD5E1" opacity="0.42"/>
+          </pattern>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#475569"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#C2412D"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1D5FD6"/></marker>
+          <marker id="arrow-store" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0F766E"/></marker>
+          <marker id="arrow-deny" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BE123C"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#F8FAFC"/>
+        <rect width="100%" height="504" fill="url(#dotgrid)"/>
+
+        <rect x="36" y="36" width="268" height="432" rx="12" fill="#F1F5F9" stroke="#C2412D" stroke-width="1.1"/>
+        <text x="50" y="54" fill="#C2412D" font-size="8.2" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">IDENTITY &amp; ROOT OF TRUST</text>
+        <rect x="780" y="36" width="264" height="432" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1" stroke-dasharray="5,4"/>
+        <text x="794" y="54" fill="#64748B" font-size="8.2" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">FEDERATED TARGETS</text>
+        <line x1="170" y1="224" x2="170" y2="148" stroke="#C2412D" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <line x1="170" y1="288" x2="170" y2="384" stroke="#0F766E" stroke-width="1.3" marker-end="url(#arrow-store)"/>
+        <line x1="284" y1="114" x2="368" y2="114" stroke="#1D5FD6" stroke-width="1.4" marker-end="url(#arrow-link)"/>
+        <path d="M 284,244 H 324 Q 332,244 332,236 V 204 Q 332,196 340,196 H 368" fill="none" stroke="#C2412D" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <path d="M 284,268 H 324 Q 332,268 332,276 V 300 Q 332,308 340,308 H 368" fill="none" stroke="#C2412D" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <line x1="572" y1="114" x2="800" y2="114" stroke="#1D5FD6" stroke-width="1.4" marker-end="url(#arrow-link)"/>
+        <path d="M 572,196 H 684 Q 692,196 692,188 V 142 Q 692,134 700,134 H 800" fill="none" stroke="#C2412D" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <line x1="572" y1="224" x2="800" y2="224" stroke="#0F766E" stroke-width="1.3" marker-end="url(#arrow-store)"/>
+        <path d="M 572,308 H 684 Q 692,308 692,316 V 342 Q 692,350 700,350 H 800" fill="none" stroke="#1D5FD6" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+        <path d="M 800,148 H 724 Q 716,148 716,156 V 420 Q 716,428 708,428 H 284" fill="none" stroke="#475569" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <rect x="180" y="176" width="88" height="14" rx="2" fill="#F1F5F9"/>
+        <text x="224.0" y="186.0" fill="#C2412D" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OIDC / SSH CA</text>
+        <rect x="176" y="328" width="96" height="14" rx="2" fill="#F1F5F9"/>
+        <text x="224.0" y="338.0" fill="#0F766E" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">X.509 CERT AUTH</text>
+        <rect x="316" y="88" width="36" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="334.0" y="98.0" fill="#1D5FD6" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OIDC</text>
+        <rect x="632" y="88" width="104" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="684.0" y="98.0" fill="#1D5FD6" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">STS · WIF · UPST</text>
+        <rect x="608" y="200" width="72" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="644.0" y="210.0" fill="#0F766E" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">KMS · MTLS</text>
+        <rect x="608" y="360" width="76" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="646.0" y="370.0" fill="#1D5FD6" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">JWKS · IRSA</text>
+        <rect x="400" y="436" width="208" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="504.0" y="446.0" fill="#64748B" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">AWS KMS AUTO-UNSEAL + SOPS FALLBACK</text>
+        <g>
+          <rect x="56" y="84" width="228" height="64" rx="8" fill="#FFFFFF" stroke="#1D5FD6" stroke-width="1.2"/>
+        <g transform="translate(68.5,108.5) scale(0.6250)" fill="none" stroke="#1D5FD6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></g>
+          <text x="92" y="113.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">Keycloak IdP</text>
+          <text x="92" y="128.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">OIDC · MFA · device auth</text>
+        </g>
+        <g>
+          <rect x="56" y="224" width="228" height="64" rx="6" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.2"/>
+          <path d="M 61,224 H 62 V 288 H 61 Q 56,288 56,283 V 229 Q 56,224 61,224 Z" fill="#C2412D"/>
+        <g transform="translate(70.5,248.5) scale(0.6250)" fill="none" stroke="#C2412D" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3"/></g>
+          <text x="94" y="253.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">step-ca Root</text>
+          <text x="94" y="268.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">X.509 · SSH CA · step-issuer</text>
+        </g>
+        <g>
+          <path d="M 56,391 L 56,449 A 114.0,7 0 0 0 284,449 L 284,391 Z" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.25"/>
+          <ellipse cx="170.0" cy="391" rx="114.0" ry="7" fill="#CCFBF1" stroke="#0F766E" stroke-width="1.25"/>
+          <text x="170.0" y="419.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">OpenBao Vault</text>
+          <text x="170.0" y="434.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Raft · Transit · K8s auth</text>
+        </g>
+        <g>
+          <rect x="368" y="86" width="204" height="56" rx="28" fill="#F8FAFF" stroke="#1D5FD6" stroke-width="1.2"/>
+          <circle cx="390" cy="114.0" r="13" fill="#F8FAFC" stroke="#1D5FD6" stroke-width="0.7" opacity="0.9"/>
+        <g transform="translate(383.0,107.0) scale(0.5833)" fill="none" stroke="#1D5FD6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></g>
+          <text x="410" y="111.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">Operator (task login)</text>
+          <text x="410" y="126.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">6 short-lived creds</text>
+        </g>
+        <g>
+          <rect x="368" y="176" width="204" height="64" rx="8" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.2"/>
+        <g transform="translate(380.5,200.5) scale(0.6250)" fill="none" stroke="#C2412D" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="1.5"/><rect x="3" y="14" width="18" height="7" rx="1.5"/><circle cx="7" cy="6.5" r="0.8"/><circle cx="7" cy="17.5" r="0.8"/></g>
+          <text x="404" y="205.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">Hosts &amp; GitLab CI</text>
+          <text x="404" y="220.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">24h X.509 · branch certs</text>
+        </g>
+        <g>
+          <rect x="368" y="276" width="204" height="64" rx="8" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.2"/>
+        <g transform="translate(380.5,300.5) scale(0.6250)" fill="none" stroke="#C2412D" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></g>
+          <text x="404" y="305.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">K8s Workloads</text>
+          <text x="404" y="320.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Istio SPIFFE · OIDC JWT</text>
+        </g>
+        <g>
+          <rect x="800" y="84" width="224" height="72" rx="12" fill="#F8FAFF" stroke="#1D5FD6" stroke-width="1.2" stroke-dasharray="5,3"/>
+        <g transform="translate(814.0,112.0) scale(0.6667)" fill="none" stroke="#1D5FD6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></g>
+          <text x="840" y="117.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">Cloud IAM</text>
+          <text x="840" y="132.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">AWS Roles · GCP WIF · OCI</text>
+        </g>
+        <g>
+          <rect x="800" y="192" width="224" height="64" rx="8" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.2"/>
+        <g transform="translate(812.5,216.5) scale(0.6250)" fill="none" stroke="#0F766E" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></g>
+          <text x="836" y="221.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">SSH &amp; mTLS Fleet</text>
+          <text x="836" y="236.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Zero static keys · journald</text>
+        </g>
+        <g>
+          <path d="M 800,321 L 800,379 A 112.0,7 0 0 0 1024,379 L 1024,321 Z" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.25"/>
+          <ellipse cx="912.0" cy="321" rx="112.0" ry="7" fill="#CCFBF1" stroke="#0F766E" stroke-width="1.25"/>
+          <text x="912.0" y="349.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SeaweedFS &amp; RGW</text>
+          <text x="912.0" y="364.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">S3 STS · OIDC discovery</text>
+        </g>
+        <line x1="40" y1="502" x2="1040" y2="502" stroke="#E2E8F0" stroke-width="0.9"/>
+        <text x="40" y="518" fill="#64748B" font-size="7.8" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="40" y="530" width="14" height="11" rx="2" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.1"/>
+        <rect x="40" y="530" width="3.5" height="11" rx="1" fill="#C2412D"/>
+        <text x="60" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Cryptographic root</text>
+        <rect x="168" y="530" width="16" height="11" rx="5.5" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.1"/>
+        <text x="190" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Human operator</text>
+        <rect x="280" y="530" width="14" height="11" rx="2.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.1"/>
+        <text x="300" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Workload / IdP</text>
+        <path d="M 388,532.5 V 539.5 A 7,2.4 0 0 0 402,539.5 V 532.5 Z" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.1"/>
+        <ellipse cx="395" cy="532.5" rx="7" ry="2.4" fill="#CCFBF1" stroke="#0F766E" stroke-width="1.1"/>
+        <text x="408" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Vault / S3 STS</text>
+        <rect x="496" y="530" width="15" height="11" rx="4" fill="#F8FAFF" stroke="#1D5FD6" stroke-width="1.1" stroke-dasharray="3,2"/>
+        <text x="517" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Cloud IAM</text>
+        <line x1="580" y1="535.5" x2="604" y2="535.5" stroke="#C2412D" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <text x="610" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Cert / X.509 trust</text>
+        <line x1="716" y1="535.5" x2="740" y2="535.5" stroke="#1D5FD6" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+        <text x="746" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">OIDC / WIF / JWKS</text>
+        <line x1="848" y1="535.5" x2="872" y2="535.5" stroke="#475569" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <text x="878" y="538.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">KMS auto-unseal</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Single-Store ClickHouse Observability &amp; Triage · Aether</title>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #0B0F17;
+      --color-ink: #F1F5F9;
+      --color-muted: #A3B1C6;
+      --color-accent: #F0715A;
+      --font-sans: 'Geist', system-ui, sans-serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2.5rem 2rem;
+    }
+    .frame { max-width: 1240px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.45rem;
+    }
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.35rem, 2vw + 0.65rem, 1.75rem);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.25rem;
+    }
+    svg { width: 100%; min-width: 1080px; display: block; }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Observability · ClickStack Architecture</p>
+    <h1>Single-Store ClickHouse Observability &amp; Triage</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1080 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="aether-observability-dark-title aether-observability-dark-desc">
+        <title id="aether-observability-dark-title">Single-Store ClickHouse Observability &amp; Triage</title>
+        <desc id="aether-observability-dark-desc">Unified telemetry pipeline from hosts, Kubernetes, IDS, and cloud sites through a central OpenTelemetry Collector into ClickHouse, Grafana, HyperDX, and automated HolmesGPT triage.</desc>
+        <defs>
+          <pattern id="dotgrid" width="16" height="16" patternUnits="userSpaceOnUse">
+            <circle cx="1.5" cy="1.5" r="0.85" fill="#1E283B" opacity="0.45"/>
+          </pattern>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#A3B1C6"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#F0715A"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#6EA8FE"/></marker>
+          <marker id="arrow-store" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#34D0C3"/></marker>
+          <marker id="arrow-deny" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#F87171"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#0B0F17"/>
+        <rect width="100%" height="456" fill="url(#dotgrid)"/>
+
+        <rect x="40" y="36" width="232" height="376" rx="12" fill="#111723" stroke="#27344A" stroke-width="1.1"/>
+        <text x="54" y="54" fill="#94A3B8" font-size="8.2" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">TELEMETRY SOURCES</text>
+        <rect x="784" y="36" width="256" height="376" rx="12" fill="#111723" stroke="#27344A" stroke-width="1.1"/>
+        <text x="798" y="54" fill="#94A3B8" font-size="8.2" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">QUERY, ALERTS &amp; TRIAGE</text>
+        <path d="M 256,112 H 404 Q 412,112 412,120 V 198" fill="none" stroke="#A3B1C6" stroke-width="1.3" marker-end="url(#arrow)"/>
+        <line x1="256" y1="232" x2="328" y2="232" stroke="#A3B1C6" stroke-width="1.3" marker-end="url(#arrow)"/>
+        <path d="M 256,352 H 404 Q 412,352 412,344 V 266" fill="none" stroke="#6EA8FE" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+        <line x1="496" y1="232" x2="552" y2="232" stroke="#F0715A" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <path d="M 640,192 V 120 Q 640,112 648,112 H 804" fill="none" stroke="#34D0C3" stroke-width="1.3" marker-end="url(#arrow-store)"/>
+        <line x1="728" y1="232" x2="804" y2="232" stroke="#F0715A" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <path d="M 640,272 V 344 Q 640,352 648,352 H 804" fill="none" stroke="#34D0C3" stroke-width="1.3" marker-end="url(#arrow-store)"/>
+        <line x1="912" y1="264" x2="912" y2="320" stroke="#F0715A" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow-accent)"/>
+        <rect x="296" y="88" width="76" height="14" rx="2" fill="#0B0F17"/>
+        <text x="334.0" y="98.0" fill="#94A3B8" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OTLP / MTLS</text>
+        <rect x="256" y="208" width="72" height="14" rx="2" fill="#0B0F17"/>
+        <text x="292.0" y="218.0" fill="#94A3B8" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">GPU / KMSG</text>
+        <rect x="304" y="360" width="64" height="14" rx="2" fill="#0B0F17"/>
+        <text x="336.0" y="370.0" fill="#6EA8FE" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ZEEK / WG</text>
+        <rect x="504" y="208" width="36" height="14" rx="2" fill="#0B0F17"/>
+        <text x="522.0" y="218.0" fill="#F0715A" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OTLP</text>
+        <rect x="680" y="88" width="72" height="14" rx="2" fill="#0B0F17"/>
+        <text x="716.0" y="98.0" fill="#34D0C3" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CLICKSTACK</text>
+        <rect x="736" y="208" width="64" height="14" rx="2" fill="#0B0F17"/>
+        <text x="768.0" y="218.0" fill="#F0715A" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SQL + RLS</text>
+        <rect x="672" y="360" width="88" height="14" rx="2" fill="#0B0F17"/>
+        <text x="716.0" y="370.0" fill="#34D0C3" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">READ-ONLY SQL</text>
+        <rect x="940" y="284" width="48" height="14" rx="2" fill="#111723"/>
+        <text x="964.0" y="294.0" fill="#F0715A" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ALERTS</text>
+        <g>
+          <rect x="56" y="80" width="200" height="64" rx="8" fill="#131B29" stroke="#334155" stroke-width="1.2"/>
+        <g transform="translate(68.5,104.5) scale(0.6250)" fill="none" stroke="#A3B1C6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="1.5"/><rect x="3" y="14" width="18" height="7" rx="1.5"/><circle cx="7" cy="6.5" r="0.8"/><circle cx="7" cy="17.5" r="0.8"/></g>
+          <text x="92" y="109.0" fill="#F1F5F9" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">Proxmox &amp; VMs</text>
+          <text x="92" y="124.0" fill="#A3B1C6" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">OTel · mTLS · serial0</text>
+        </g>
+        <g>
+          <rect x="56" y="200" width="200" height="64" rx="5" fill="#131B29" stroke="#334155" stroke-width="1.2"/>
+          <line x1="57" y1="201" x2="255" y2="201" stroke="#F0715A" stroke-width="2.2"/>
+        <g transform="translate(68.5,224.5) scale(0.6250)" fill="none" stroke="#F0715A" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="0.5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></g>
+          <text x="92" y="229.0" fill="#F1F5F9" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">Talos K8s</text>
+          <text x="92" y="244.0" fill="#A3B1C6" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">OTel · DCGM · kmsg</text>
+          <rect x="190" y="210" width="56" height="17" rx="3" fill="#1B2538" stroke="#334155" stroke-width="0.7"/>
+          <text x="218.0" y="221.5" fill="#F0715A" font-size="8" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 NODES</text>
+        </g>
+        <g>
+          <rect x="56" y="320" width="200" height="64" rx="12" fill="#111E33" stroke="#6EA8FE" stroke-width="1.2" stroke-dasharray="5,3"/>
+        <g transform="translate(70.0,344.0) scale(0.6667)" fill="none" stroke="#6EA8FE" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></g>
+          <text x="96" y="349.0" fill="#F1F5F9" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">IDS &amp; Cloud Sites</text>
+          <text x="96" y="364.0" fill="#A3B1C6" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Suricata · Zeek · VyOS</text>
+        </g>
+        <g>
+          <rect x="328" y="198" width="168" height="68" rx="6" fill="#131B29" stroke="#F0715A" stroke-width="1.2"/>
+          <path d="M 333,198 H 334 V 266 H 333 Q 328,266 328,261 V 203 Q 328,198 333,198 Z" fill="#F0715A"/>
+        <g transform="translate(342.5,224.5) scale(0.6250)" fill="none" stroke="#F0715A" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></g>
+          <text x="366" y="229.0" fill="#F1F5F9" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">OTel Collector</text>
+          <text x="366" y="244.0" fill="#A3B1C6" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">OTLP + Prom scrape</text>
+        </g>
+        <g>
+          <path d="M 552,199 L 552,265 A 88.0,7 0 0 0 728,265 L 728,199 Z" fill="#0D2426" stroke="#34D0C3" stroke-width="1.25"/>
+          <ellipse cx="640.0" cy="199" rx="88.0" ry="7" fill="#123134" stroke="#34D0C3" stroke-width="1.25"/>
+          <text x="640.0" y="231.0" fill="#F1F5F9" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">ClickHouse</text>
+          <text x="640.0" y="246.0" fill="#A3B1C6" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">2 TiB · single store</text>
+        </g>
+        <g>
+          <rect x="804" y="80" width="216" height="64" rx="8" fill="#131B29" stroke="#34D0C3" stroke-width="1.2"/>
+        <g transform="translate(816.5,104.5) scale(0.6250)" fill="none" stroke="#34D0C3" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></g>
+          <text x="840" y="109.0" fill="#F1F5F9" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">HyperDX</text>
+          <text x="840" y="124.0" fill="#A3B1C6" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Logs · traces · sessions</text>
+        </g>
+        <g>
+          <rect x="804" y="200" width="216" height="64" rx="6" fill="#131B29" stroke="#F0715A" stroke-width="1.2"/>
+          <path d="M 809,200 H 810 V 264 H 809 Q 804,264 804,259 V 205 Q 804,200 809,200 Z" fill="#F0715A"/>
+        <g transform="translate(818.5,224.5) scale(0.6250)" fill="none" stroke="#F0715A" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></g>
+          <text x="842" y="229.0" fill="#F1F5F9" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">Grafana (K8s)</text>
+          <text x="842" y="244.0" fill="#A3B1C6" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">SQL dashboards &amp; alerts</text>
+        </g>
+        <g>
+          <rect x="804" y="320" width="216" height="64" rx="8" fill="#131B29" stroke="#6EA8FE" stroke-width="1.2"/>
+        <g transform="translate(816.5,344.5) scale(0.6250)" fill="none" stroke="#6EA8FE" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></g>
+          <text x="840" y="349.0" fill="#F1F5F9" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">Kestra + HolmesGPT</text>
+          <text x="840" y="364.0" fill="#A3B1C6" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Automated read-only RCA</text>
+        </g>
+        <line x1="40" y1="454" x2="1040" y2="454" stroke="#1E293B" stroke-width="0.9"/>
+        <text x="40" y="470" fill="#94A3B8" font-size="7.8" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="40" y="482" width="14" height="11" rx="2" fill="#131B29" stroke="#F0715A" stroke-width="1.1"/>
+        <rect x="40" y="482" width="3.5" height="11" rx="1" fill="#F0715A"/>
+        <text x="60" y="490.5" fill="#A3B1C6" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Collector / alerting</text>
+        <path d="M 176,484.5 V 491.5 A 7,2.4 0 0 0 190,491.5 V 484.5 Z" fill="#0D2426" stroke="#34D0C3" stroke-width="1.1"/>
+        <ellipse cx="183" cy="484.5" rx="7" ry="2.4" fill="#123134" stroke="#34D0C3" stroke-width="1.1"/>
+        <text x="196" y="490.5" fill="#A3B1C6" font-size="8.4" font-family="'Geist', system-ui, sans-serif">ClickHouse single store</text>
+        <rect x="328" y="482" width="14" height="11" rx="2.5" fill="#131B29" stroke="#334155" stroke-width="1.1"/>
+        <text x="348" y="490.5" fill="#A3B1C6" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Host / UI / RCA</text>
+        <rect x="440" y="482" width="15" height="11" rx="4" fill="#111E33" stroke="#6EA8FE" stroke-width="1.1" stroke-dasharray="3,2"/>
+        <text x="461" y="490.5" fill="#A3B1C6" font-size="8.4" font-family="'Geist', system-ui, sans-serif">IDS / cloud sites</text>
+        <line x1="564" y1="487.5" x2="588" y2="487.5" stroke="#F0715A" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <text x="594" y="490.5" fill="#A3B1C6" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Ingest / SQL alerts</text>
+        <line x1="708" y1="487.5" x2="732" y2="487.5" stroke="#34D0C3" stroke-width="1.3" marker-end="url(#arrow-store)"/>
+        <text x="738" y="490.5" fill="#A3B1C6" font-size="8.4" font-family="'Geist', system-ui, sans-serif">SQL read path</text>
+        <line x1="820" y1="487.5" x2="844" y2="487.5" stroke="#F0715A" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arrow-accent)"/>
+        <text x="850" y="490.5" fill="#A3B1C6" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Alert trigger</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

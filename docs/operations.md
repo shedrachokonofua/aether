@@ -1,0 +1,174 @@
+# Operations
+
+Day-to-day operator runbook for Aether. Code is the source of truth; read
+[`AGENTS.md`](../AGENTS.md) before applying changes for remote state-lock rules,
+live-patching approval gates, and shared-repository guardrails.
+
+## Prerequisites & Dev Shell
+
+[Nix](https://nixos.org/) is the sole host prerequisite. [`flake.nix`](../flake.nix)
+pins OpenTofu, Ansible, SOPS, OpenBao, cloud CLIs, `kubectl`, `talosctl`,
+Cilium, Istio, Helm, Babashka, `gitleaks`, and `go-task`.
+
+```bash
+nix develop        # enter the pinned toolchain (direnv loads this automatically)
+task --list-all    # discover all supported compound workflows
+```
+
+For non-interactive commands, invoke tools through `nix develop --command ...`
+(using non-login `bash -c` rather than `bash -lc` on macOS so `path_helper`
+does not shadow Nix tools with Homebrew binaries).
+
+## Unified Login & Credentials
+
+A single `task login` runs one Keycloak OIDC device-auth flow and mints
+short-lived credentials for AWS STS, Google WIF, Oracle Cloud UPST, OpenBao,
+Ceph RGW, and an SSH user certificate:
+
+```bash
+task login:status     # verify cached short-lived credentials
+task login            # authenticate and refresh expired sessions
+task login:oci-renew  # silently re-mint the ~1h OCI UPST from cached Keycloak session
+```
+
+`task login` loads the SSH user certificate into an agent at
+`~/.aether-toolbox/ssh/agent.sock`. Non-interactive shells must export it before
+invoking `ssh` or `git push`:
+
+```bash
+export SSH_AUTH_SOCK="$HOME/.aether-toolbox/ssh/agent.sock"
+```
+
+Interactive dev shells alias `oci` to `scripts/aether-oci` (which auto-renews
+the UPST before calling OCI). In non-interactive shells, invoke
+`./scripts/aether-oci <args>` directly or run `task login:oci-renew` first.
+
+## Kubernetes Context
+
+Always verify the exact cluster context before running `kubectl`, `helm`, or
+`talosctl`:
+
+```bash
+kubectl config current-context    # expect: admin@aether-k8s
+```
+
+If another project's `KUBECONFIG` is active, clear it and regenerate Aether's
+kubeconfig and talosconfig from OpenTofu state (`task k8s:auth` overwrites
+`~/.kube/config` rather than merging):
+
+```bash
+unset KUBECONFIG
+task k8s:auth
+kubectl config current-context
+```
+
+OpenTofu's Kubernetes providers already target the Talos API VIP
+(`https://10.0.3.20:6443`). Generated workstation kubeconfigs still reference
+a single control-plane node; pass `--server=https://10.0.3.20:6443` when that
+node is down (see [Networking](networking.md)).
+
+## OpenTofu
+
+```bash
+task tofu:plan
+task tofu:apply
+task tofu:refresh
+task tofu:write-outputs
+```
+
+- One root state lives under [`tofu/`](../tofu): cloud modules live under
+  `module.aws`, `module.google[0]`, and `module.oci[0]`; home resources begin
+  with `module.home` and Kubernetes resources with
+  `module.home.module.kubernetes`.
+- Aether-owned Kestra flow IaC uses a separate state under
+  `tofu/home/kestra-flows` (`task tofu:kestra-flows:plan`,
+  `task tofu:kestra-flows:apply`).
+- Even a targeted plan parses all loaded root configuration — `-target` does
+  not isolate syntax or provider errors elsewhere in the root.
+- **State locks:** Remote state uses S3 + DynamoDB. If a plan or apply hits a
+  lock error, wait and retry every 30 seconds. Never run `tofu force-unlock`
+  without confirming no apply is in flight; when confirmed stuck, unlock via
+  `task tofu:unlock -- <lock-id>`.
+
+## Scoped Configuration
+
+There is deliberately no `configure:all`: router, gateway, monitoring, DNS,
+identity, backup, and multi-site fabric components own independent failure
+domains and are converged one subsystem at a time.
+
+Prefer `task` targets over raw CLI commands — they wire cached credentials,
+exported OpenTofu outputs, SSH agent state, and Ansible inventory settings.
+Never use Ansible `--start-at-task` on secret-dependent playbooks (it can skip
+secret loaders and leave SOPS ciphertext in variables); use playbook tags
+instead.
+
+```bash
+# Ansible-managed hosts, router, and multi-site fabric
+task configure:router
+task audit:router-drift            # live-vs-IaC diff over SSH (exits 1 on drift)
+task audit:router-drift-remote     # zero-SSH drift check (both sides from ClickHouse)
+task configure:gateway
+task configure:monitoring
+task configure:keycloak
+task configure:backup
+task configure:site-fabric
+task configure:site-metrics
+task configure:journal-gateways    # mTLS systemd-journal-gatewayd on Proxmox hosts
+task configure:journal-forwarder   # pull-based OTel journal forwarder
+task configure:vm-serial-consoles  # QEMU serial0 panic capture to host journal
+
+# NixOS guests (built on-demand via nix-builder)
+task configure:adguard             # Technitium DNS ns1 (legacy guest name)
+task configure:adguard-secondary   # Technitium DNS ns2 (legacy guest name)
+task configure:bastion
+task configure:ids-stack
+task configure:seaweedfs
+task configure:estate-scanner
+task configure:nix-builder
+```
+
+## Secrets (Canonical Private Repo)
+
+Encrypted secret files live only in the canonical private repository. SOPS
+encrypts with OpenBao Transit as primary and AWS KMS as fallback (see
+[Secrets](secrets.md)):
+
+```bash
+task sv                  # view decrypted secrets
+task se                  # edit secrets in-place
+task sg -- '.path'       # read a single secret path
+task sl                  # list secret keys without values
+task sops:rotate         # rewrap encrypted files with current recipients
+task secrets:breakglass  # write offline Age-encrypted recovery bundle
+task backup:step-ca      # back up step-ca CA key material into SOPS
+```
+
+## Public Mirror & Offsite Bundles
+
+```bash
+task public:export       # dry-run sanitized snapshot + deny-list + gitleaks
+task public:publish      # publish snapshot (automated in GitLab CI on main)
+task backup:git-bundle   # push full-history git bundle to offsite S3
+```
+
+## Bootstrap (Blank Environment)
+
+`task login` depends on identity resources and OpenTofu outputs that do not
+exist in a blank environment. Bootstrap the remote state backend first with
+human AWS administrator credentials available through the standard AWS profile
+or environment chain:
+
+```bash
+aws sts get-caller-identity   # confirm admin credentials
+task bootstrap                # backend CloudFormation stack + state config + root init
+```
+
+1. `task bootstrap` prepares only the remote OpenTofu S3/DynamoDB backend; it
+   does not provision the rest of Aether.
+2. The first root apply also requires bootstrap credentials for federated cloud
+   providers whose identity pools do not exist yet — `gcloud auth
+   application-default login` for Google Cloud and `oci session authenticate`
+   for Oracle Cloud.
+3. Once identity resources are applied and outputs written, switch to
+   `task login` for keyless access and provision each subsystem with its scoped
+   task.

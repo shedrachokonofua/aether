@@ -4,17 +4,12 @@ OpenTelemetry-native observability: ClickHouse on `monitoring-stack` (`10.0.2.3`
 
 ## Architecture
 
-```mermaid
-flowchart TB
-    Agent["Host and cluster OTel agents"] -->|OTLP| Collector["Central OTel Collector"]
-    Exporters["Prometheus-format exporters"] -->|scrape| Collector
-    Collector -->|logs, metrics, traces| ClickHouse[(ClickHouse)]
-    Collector -->|specialized network logs| Typed[("Zeek / Suricata / network tables")]
-    ClickHouse --> Disk[("2 TiB telemetry disk")]
-    ClickHouse --> Grafana["Grafana in Kubernetes"]
-    Typed --> Grafana
-    ClickHouse --> HyperDX["HyperDX in Kubernetes"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="diagrams/observability-dark.png">
+    <img src="diagrams/observability.png" alt="ClickStack telemetry pipeline from hosts, Kubernetes, IDS, and cloud sites through OTel Collector into ClickHouse, Grafana, HyperDX, and Kestra plus HolmesGPT triage" width="900">
+  </picture>
+</p>
 
 ## Central Stack
 

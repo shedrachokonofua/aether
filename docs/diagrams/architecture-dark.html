@@ -1,0 +1,331 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<title>Aether Multi-Site Architecture</title>
+<style>
+
+:root {
+  --bg: #0B0F17;
+  --dot: #1E283B;
+  --surface: #131B29;
+  --surface-warm: #111723;
+  --surface-tint: #111723;
+  --ink: #F1F5F9;
+  --ink-muted: #A3B1C6;
+  --ink-dim: #8A9AB2;
+  --rule: #1E293B;
+  --border: #2C3A52;
+  --border-strong: #475569;
+  --slate-dark: #E2E8F0;
+  --slate-ink: #0B0F17;
+  --amber: #F0715A;
+  --amber-bg: #131B29;
+  --amber-bd: #F0715A;
+  --amber-badge: #1E293B;
+  --blue: #6EA8FE;
+  --blue-bg: #111E33;
+  --blue-bd: #2B5292;
+  --blue-badge: #172540;
+  --teal: #34D0C3;
+  --teal-bg: #0D2426;
+  --teal-bd: #1D6660;
+  --teal-badge: #123134;
+  --red: #FB7185;
+  --red-bg: #131B29;
+  --red-bd: #9F3A4E;
+  --red-badge: #241720;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+  background-size: 16px 16px;
+  color: var(--ink);
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+.legend {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+.legend-title {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--ink-dim);
+}
+.leg-item { display: inline-flex; align-items: center; gap: 6px; }
+.leg-swatch { width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid; }
+.leg-line { width: 22px; height: 0; border-top: 2px solid; }
+.leg-line.dashed { border-top-style: dashed; }
+.leg-conduit { width: 24px; height: 8px; border-top: 1.5px solid; border-bottom: 1.5px solid; position: relative; }
+.leg-conduit::after { content:''; position:absolute; left:2px; right:2px; top:2px; border-top: 1.5px dashed; border-color: inherit; }
+svg.wire-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 40;
+}
+
+.canvas {
+  position: relative;
+  width: 1468px;
+  padding: 24px 30px 22px;
+}
+</style>
+</head>
+<body>
+<div class="canvas">
+  <svg viewBox="0 0 1408 640" width="1408" height="640" xmlns="http://www.w3.org/2000/svg" style="display:block">
+    <defs>
+      <marker id="ar-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#F0715A"/></marker>
+      <marker id="ar-blue"  viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#6EA8FE"/></marker>
+      <marker id="ar-teal"  viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#34D0C3"/></marker>
+      <marker id="ar-dark"  viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#94A3B8"/></marker>
+      <filter id="soft-shadow" x="-6%" y="-6%" width="114%" height="118%">
+        <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000000" flood-opacity="0.38"/>
+      </filter>
+    </defs>
+
+    <!-- GROUP 1: PUBLIC EDGE -->
+    <rect x="6" y="182" width="194" height="168" rx="12" fill="#111723" fill-opacity="0.72" stroke="#27344A" stroke-width="1.3" stroke-dasharray="5 4"/>
+    <text x="22" y="205" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" letter-spacing="1.2" fill="#8A9AB2">PUBLIC EDGE</text>
+
+    <rect x="22" y="228" width="162" height="72" rx="36" fill="#131B29" stroke="#6EA8FE" stroke-width="1.8" filter="url(#soft-shadow)"/>
+    <g transform="translate(39, 252)" stroke="#6EA8FE" fill="none" stroke-width="1.8" stroke-linecap="round">
+      <circle cx="11" cy="11" r="9.5"/><path d="M2 11h18"/><path d="M11 1.5a14 14 0 0 1 3.6 9.5 14 14 0 0 1-3.6 9.5 14 14 0 0 1-3.6-9.5 14 14 0 0 1 3.6-9.5z"/>
+    </g>
+    <text x="71" y="260" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">Cloudflare</text>
+    <text x="71" y="278" font-family="JetBrains Mono, monospace" font-size="10.2" fill="#A3B1C6">DNS · CDN · TLS</text>
+
+    <!-- GROUP 2: CLOUD SITES · WG FABRIC -->
+    <rect x="242" y="18" width="232" height="538" rx="12" fill="#111723" fill-opacity="0.72" stroke="#27344A" stroke-width="1.3" stroke-dasharray="5 4"/>
+    <text x="258" y="41" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" letter-spacing="1.2" fill="#8A9AB2">CLOUD SITES · WG FABRIC</text>
+
+    <rect x="260" y="64" width="196" height="80" rx="14" fill="#111E33" stroke="#6EA8FE" stroke-width="1.6" stroke-dasharray="6 4"/>
+    <g transform="translate(276, 92)" stroke="#6EA8FE" fill="none" stroke-width="1.8" stroke-linecap="round">
+      <path d="M16 17H8a6 6 0 1 1 5.7-7.7h1.5a3.8 3.8 0 1 1 0 7.7Z"/>
+    </g>
+    <text x="308" y="99" font-family="DM Sans, sans-serif" font-size="13.5" font-weight="700" fill="#F1F5F9">gcp / vigilant</text>
+    <text x="308" y="117" font-family="JetBrains Mono, monospace" font-size="10" fill="#A3B1C6">Uptime Kuma · WIF</text>
+
+    <rect x="260" y="226" width="196" height="84" rx="10" fill="#131B29" stroke="#F0715A" stroke-width="1.8" filter="url(#soft-shadow)"/>
+    <rect x="260" y="226" width="6" height="84" rx="3" fill="#F0715A"/>
+    <g transform="translate(278, 257)" stroke="#F0715A" fill="none" stroke-width="1.8" stroke-linecap="round">
+      <path d="M10 19s7-3.5 7-8.8V4.4L10 1.8 3 4.4v5.8C3 15.5 10 19 10 19z"/>
+    </g>
+    <text x="308" y="263" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">aws / link DMZ</text>
+    <text x="308" y="282" font-family="JetBrains Mono, monospace" font-size="10" fill="#A3B1C6">Caddy · CrowdSec · WG</text>
+
+    <rect x="260" y="440" width="196" height="84" rx="14" fill="#111E33" stroke="#6EA8FE" stroke-width="1.6" stroke-dasharray="6 4"/>
+    <g transform="translate(278, 471)" stroke="#6EA8FE" fill="none" stroke-width="1.8">
+      <circle cx="10" cy="10" r="8"/><path d="M10 2v16M2 10h16"/><circle cx="10" cy="10" r="2.8"/>
+    </g>
+    <text x="308" y="476" font-family="DM Sans, sans-serif" font-size="13.5" font-weight="700" fill="#F1F5F9">oci / rama</text>
+    <text x="308" y="494" font-family="JetBrains Mono, monospace" font-size="10" fill="#A3B1C6">Technitium ns3 · UPST</text>
+
+    <!-- GROUP 3: HOME RACK -->
+    <rect x="536" y="18" width="864" height="602" rx="14" fill="#111723" stroke="#475569" stroke-width="1.6"/>
+    <text x="556" y="42" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#F1F5F9">HOME RACK · 5× PROXMOX + 4× ARM TALOS</text>
+
+    <!-- SUBGROUP 3A: EDGE & NETWORKING -->
+    <rect x="564" y="56" width="256" height="480" rx="10" fill="#111723" fill-opacity="0.72" stroke="#27344A" stroke-width="1.2" stroke-dasharray="4 4"/>
+    <text x="580" y="77" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" letter-spacing="1.1" fill="#8A9AB2">EDGE &amp; NETWORKING</text>
+
+    <!-- Home Gateway (Single VM) -->
+    <rect x="580" y="96" width="224" height="78" rx="9" fill="#131B29" stroke="#F0715A" stroke-width="1.6" filter="url(#soft-shadow)"/>
+    <g transform="translate(595, 124)" stroke="#F0715A" fill="none" stroke-width="1.8" stroke-linecap="round">
+      <circle cx="4" cy="10" r="2"/><circle cx="16" cy="4" r="2"/><circle cx="16" cy="16" r="2"/><path d="M6 10h3.5l5-6M9.5 10l5 6"/>
+    </g>
+    <text x="624" y="131" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">Home Gateway</text>
+    <text x="624" y="149" font-family="JetBrains Mono, monospace" font-size="10" fill="#A3B1C6">Caddy · Dual Tailscale</text>
+
+    <!-- VyOS 7-VLAN FW (Single router VM) -->
+    <rect x="580" y="232" width="224" height="84" rx="9" fill="#131B29" stroke="#64748B" stroke-width="2" filter="url(#soft-shadow)"/>
+    <rect x="580" y="232" width="6" height="84" rx="3" fill="#64748B"/>
+    <g transform="translate(596, 264)" stroke="#64748B" fill="none" stroke-width="1.8" stroke-linecap="round">
+      <path d="M10 19s7-3.5 7-8.8V4.4L10 1.8 3 4.4v5.8C3 15.5 10 19 10 19z"/>
+    </g>
+    <text x="625" y="269" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">VyOS 7-VLAN FW</text>
+    <text x="625" y="287" font-family="JetBrains Mono, monospace" font-size="9.8" fill="#A3B1C6">Stateful zones · FRR · 802.1Q</text>
+
+    <!-- Technitium DNS — OXIDE-STYLE 2-LAYER STACKED HA PAIR -->
+    <rect x="588" y="428" width="216" height="78" rx="9" fill="#101724" stroke="#3B4A63" stroke-width="1.4"/>
+    <rect x="580" y="436" width="216" height="78" rx="9" fill="#131B29" stroke="#94A3B8" stroke-width="1.7" filter="url(#soft-shadow)"/>
+    <g transform="translate(595, 464)" stroke="#94A3B8" fill="none" stroke-width="1.8">
+      <circle cx="10" cy="10" r="8"/><path d="M10 2v16M2 10h16"/><circle cx="10" cy="10" r="2.8"/>
+    </g>
+    <text x="624" y="470" font-family="DM Sans, sans-serif" font-size="13.5" font-weight="700" fill="#F1F5F9">Technitium DNS</text>
+    <text x="624" y="488" font-family="JetBrains Mono, monospace" font-size="9.8" fill="#A3B1C6">ns1 / ns2 · 10.53.0.1 VIP</text>
+    <rect x="742" y="446" width="44" height="17" rx="4" fill="#1B2538"/>
+    <text x="764" y="458" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700" fill="#F1F5F9">HA ×2</text>
+
+    <!-- SUBGROUP 3B: COMPUTE & IDENTITY -->
+    <rect x="894" y="56" width="486" height="258" rx="10" fill="#111723" fill-opacity="0.72" stroke="#27344A" stroke-width="1.2" stroke-dasharray="4 4"/>
+    <text x="912" y="77" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" letter-spacing="1.1" fill="#8A9AB2">COMPUTE &amp; IDENTITY (VLAN 2 / VLAN 3)</text>
+
+    <!-- aether-k8s — OXIDE-STYLE 3-LAYER STACKED CLUSTER CHASSIS (8 NODES) -->
+    <rect x="926" y="90" width="434" height="84" rx="9" fill="#0E1420" stroke="#334155" stroke-width="1.3"/>
+    <rect x="919" y="96" width="434" height="84" rx="9" fill="#111827" stroke="#475569" stroke-width="1.4"/>
+    <rect x="912" y="102" width="434" height="84" rx="9" fill="#131B29" stroke="#F0715A" stroke-width="1.8" filter="url(#soft-shadow)"/>
+    <rect x="912" y="102" width="434" height="4" rx="2" fill="#F0715A"/>
+    <g transform="translate(930, 134)" stroke="#F0715A" fill="none" stroke-width="1.8" stroke-linecap="round">
+      <rect x="3" y="3" width="14" height="14" rx="2"/><rect x="7" y="7" width="6" height="6"/><path d="M7 0v3M13 0v3M7 17v3M13 17v3M0 7h3M0 13h3M17 7h3M17 13h3"/>
+    </g>
+    <text x="962" y="140" font-family="DM Sans, sans-serif" font-size="15" font-weight="700" fill="#F1F5F9">aether-k8s</text>
+    <text x="962" y="160" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#A3B1C6">Talos · Cilium · RTX PRO 6000 · Daimyo</text>
+    <rect x="1258" y="116" width="74" height="22" rx="5" fill="#131B29" stroke="#F0715A" stroke-width="1"/>
+    <text x="1295" y="131" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" fill="#F0715A">8 NODES</text>
+
+    <!-- Core Infra & Identity (2-layer multi-VM stack) -->
+    <rect x="919" y="210" width="434" height="80" rx="9" fill="#101E36" stroke="#2B5292" stroke-width="1.3"/>
+    <rect x="912" y="216" width="434" height="80" rx="9" fill="#131B29" stroke="#6EA8FE" stroke-width="1.8" filter="url(#soft-shadow)"/>
+    <g transform="translate(930, 246)" stroke="#6EA8FE" fill="none" stroke-width="1.8" stroke-linecap="round">
+      <circle cx="6.5" cy="14" r="4.5"/><path d="m18.5 2-8.5 8.5"/><path d="m13.5 7 2.8 2.8L19.5 6.5l-2.8-2.8"/>
+    </g>
+    <text x="962" y="252" font-family="DM Sans, sans-serif" font-size="14.5" font-weight="700" fill="#F1F5F9">Core Infra &amp; Identity</text>
+    <text x="962" y="272" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#A3B1C6">Keycloak · step-ca · OpenBao · GitLab</text>
+    <rect x="1252" y="229" width="80" height="20" rx="5" fill="#111E33" stroke="#2B5292" stroke-width="1"/>
+    <text x="1292" y="242.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="#6EA8FE">CORE VMS</text>
+
+    <!-- SUBGROUP 3C: STORAGE & TELEMETRY -->
+    <rect x="894" y="366" width="486" height="170" rx="10" fill="#111723" fill-opacity="0.72" stroke="#27344A" stroke-width="1.2" stroke-dasharray="4 4"/>
+    <rect x="984" y="357" width="136" height="18" rx="4" fill="#111723"/>
+    <text x="1052" y="369.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" letter-spacing="1.0" fill="#8A9AB2">STORAGE &amp; TELEMETRY</text>
+
+    <!-- CYLINDER 1: CEPH — 3-LAYER CLUSTERED CYLINDERS (8 TB usable · 3× rep) -->
+    <g transform="translate(912, 396)">
+      <path d="M 22 14 L 22 94 A 58 11 0 0 0 138 94 L 138 14 Z" fill="#091B1C" stroke="#1A5954" stroke-width="1.3"/>
+      <ellipse cx="80" cy="14" rx="58" ry="11" fill="#0E292B" stroke="#1A5954" stroke-width="1.3"/>
+      <path d="M 11 21 L 11 101 A 58 11 0 0 0 127 101 L 127 21 Z" fill="#0B2223" stroke="#227D75" stroke-width="1.4"/>
+      <ellipse cx="69" cy="21" rx="58" ry="11" fill="#113335" stroke="#227D75" stroke-width="1.4"/>
+      <path d="M 0 28 L 0 108 A 58 11 0 0 0 116 108 L 116 28 Z" fill="#0D282A" stroke="#34D0C3" stroke-width="1.8" filter="url(#soft-shadow)"/>
+      <ellipse cx="58" cy="28" rx="58" ry="11" fill="#143C3F" stroke="#34D0C3" stroke-width="1.8"/>
+      <text x="58" y="65" text-anchor="middle" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">Ceph</text>
+      <text x="58" y="82" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.2" fill="#34D0C3" font-weight="700">8 TB / 24 TB raw</text>
+      <text x="58" y="97" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.8" fill="#A3B1C6">3× NVMe · RBD · FS</text>
+    </g>
+
+    <!-- CYLINDER 2: ZFS · SMITH — 2-LAYER STACKED CYLINDER (RAID10 mirrored vdevs · 28 TB / 56 TB raw) -->
+    <g transform="translate(1068, 404)">
+      <path d="M 11 14 L 11 92 A 60 11 0 0 0 131 92 L 131 14 Z" fill="#0E1D21" stroke="#236F69" stroke-width="1.4"/>
+      <ellipse cx="71" cy="14" rx="60" ry="11" fill="#142B30" stroke="#236F69" stroke-width="1.4"/>
+      <path d="M 0 22 L 0 100 A 60 11 0 0 0 120 100 L 120 22 Z" fill="#122128" stroke="#34D0C3" stroke-width="1.8" filter="url(#soft-shadow)"/>
+      <ellipse cx="60" cy="22" rx="60" ry="11" fill="#19343B" stroke="#34D0C3" stroke-width="1.8"/>
+      <text x="60" y="59" text-anchor="middle" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">ZFS · smith</text>
+      <text x="60" y="76" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.2" fill="#34D0C3" font-weight="700">28 TB / 56 TB raw</text>
+      <text x="60" y="91" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.8" fill="#A3B1C6">RAID10 · NFS · PBS</text>
+    </g>
+
+    <!-- CYLINDER 3: CLICKHOUSE — SINGLE WIDE CYLINDER (Single-host monitoring-stack VM) -->
+    <g transform="translate(1226, 412)">
+      <path d="M 0 14 L 0 92 A 67 11 0 0 0 134 92 L 134 14 Z" fill="#131B29" stroke="#34D0C3" stroke-width="1.8" filter="url(#soft-shadow)"/>
+      <ellipse cx="67" cy="14" rx="67" ry="11" fill="#173138" stroke="#34D0C3" stroke-width="1.8"/>
+      <text x="67" y="51" text-anchor="middle" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">ClickHouse</text>
+      <text x="67" y="68" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#A3B1C6">2 TiB · OTel DB</text>
+      <text x="67" y="83" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#A3B1C6">Zeek · Suricata</text>
+    </g>
+
+    <!-- BELL GIGAHUB VLAN 1 UNDERLAY STRIP -->
+    <rect x="564" y="554" width="816" height="44" rx="8" fill="#111723" stroke="#475569" stroke-width="1.4"/>
+    <g transform="translate(580, 567)" stroke="#F0715A" fill="none" stroke-width="1.8">
+      <rect x="1" y="2" width="16" height="6" rx="1.5"/><rect x="1" y="11" width="16" height="6" rx="1.5"/>
+    </g>
+    <text x="608" y="580" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#F1F5F9">BELL GIGAHUB · VLAN 1 (192.168.2.0/24)</text>
+    <text x="1362" y="580" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#A3B1C6">3 Gbps PPPoE WAN · Proxmox MGMT · Rack HW</text>
+
+    <!-- ============ CLEAN ROUTING WIRES ============ -->
+    <path d="M 184 264 L 254 264" fill="none" stroke="#6EA8FE" stroke-width="2" marker-end="url(#ar-blue)"/>
+    <text x="219" y="255" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="#6EA8FE">TLS</text>
+
+    <path d="M 358 226 L 358 150" fill="none" stroke="#6EA8FE" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#ar-blue)"/>
+    <text x="406" y="191" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="#6EA8FE">WG FABRIC</text>
+
+    <path d="M 358 310 L 358 434" fill="none" stroke="#6EA8FE" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#ar-blue)"/>
+    <text x="406" y="378" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="#6EA8FE">WG FABRIC</text>
+
+    <!-- aws/link DMZ -> VyOS 7-VLAN FW (WG :9443 conduit) -->
+    <path d="M 456 268 L 574 268" fill="none" stroke="#F0715A" stroke-width="10" opacity="0.2"/>
+    <path d="M 456 268 L 574 268" fill="none" stroke="#F0715A" stroke-width="2" marker-end="url(#ar-amber)"/>
+    <rect x="468" y="241" width="74" height="17" rx="8.5" fill="#131B29" stroke="#F0715A" stroke-width="1"/>
+    <text x="505" y="253" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700" fill="#F0715A">WG :9443</text>
+
+    <!-- VyOS -> Home Gateway -->
+    <path d="M 692 232 L 692 180" fill="none" stroke="#F0715A" stroke-width="2" marker-end="url(#ar-amber)"/>
+    <text x="734" y="209" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="#F0715A">VLAN 2–7</text>
+
+    <!-- Home Gateway -> aether-k8s -->
+    <path d="M 804 138 L 906 138" fill="none" stroke="#F0715A" stroke-width="2" marker-end="url(#ar-amber)"/>
+    <rect x="826" y="114" width="58" height="17" rx="8.5" fill="#131B29" stroke="#F0715A" stroke-width="1"/>
+    <text x="855" y="126" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700" fill="#F0715A">GW VIP</text>
+
+    <!-- VyOS -> COMPUTE & IDENTITY group border (L3 VLAN) -->
+    <path d="M 804 274 L 888 274" fill="none" stroke="#94A3B8" stroke-width="2" marker-end="url(#ar-dark)"/>
+    <rect x="818" y="247" width="66" height="17" rx="8.5" fill="#1B2538" stroke="#475569" stroke-width="1"/>
+    <text x="851" y="259" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.8" font-weight="700" fill="#F1F5F9">L3 VLAN</text>
+
+    <!-- VyOS -> Technitium DNS -->
+    <path d="M 692 316 L 692 423" fill="none" stroke="#94A3B8" stroke-width="1.8" marker-end="url(#ar-dark)"/>
+    <text x="730" y="375" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="#A3B1C6">ANYCAST</text>
+
+    <!-- Technitium DNS -> oci / rama -->
+    <path d="M 580 478 L 462 478" fill="none" stroke="#6EA8FE" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#ar-blue)"/>
+    <rect x="468" y="453" width="76" height="17" rx="8.5" fill="#111E33" stroke="#2B5292" stroke-width="1"/>
+    <text x="506" y="465" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700" fill="#6EA8FE">AXFR / DNS</text>
+
+    <!-- COMPUTE & IDENTITY bottom -> Ceph, ZFS, ClickHouse -->
+    <path d="M 970 314 L 970 398" fill="none" stroke="#34D0C3" stroke-width="1.9" marker-end="url(#ar-teal)"/>
+    <rect x="934" y="328" width="72" height="17" rx="8.5" fill="#0D2426" stroke="#1D6660" stroke-width="1"/>
+    <text x="970" y="340" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700" fill="#34D0C3">CSI · RBD</text>
+
+    <path d="M 1134 314 L 1134 401" fill="none" stroke="#34D0C3" stroke-width="1.9" marker-end="url(#ar-teal)"/>
+    <rect x="1098" y="328" width="72" height="17" rx="8.5" fill="#0D2426" stroke="#1D6660" stroke-width="1"/>
+    <text x="1134" y="340" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700" fill="#34D0C3">NFS · PBS</text>
+
+    <path d="M 1293 314 L 1293 405" fill="none" stroke="#34D0C3" stroke-width="1.9" marker-end="url(#ar-teal)"/>
+    <rect x="1255" y="328" width="76" height="17" rx="8.5" fill="#0D2426" stroke="#1D6660" stroke-width="1"/>
+    <text x="1293" y="340" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700" fill="#34D0C3">OTLP :4317</text>
+
+    <!-- Bell Gigahub VLAN 1 -> VyOS PPPoE uplink -->
+    <path d="M 564 576 L 549 576 L 549 294 L 574 294" fill="none" stroke="#8A9AB2" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#ar-dark)"/>
+    <text x="545" y="392" transform="rotate(-90 545 392)" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" font-weight="700" fill="#8A9AB2">PPPoE WAN</text>
+  </svg>
+
+  <div class="legend" style="margin-top:8px">
+    <span class="legend-title">LEGEND</span>
+    <span class="leg-item">
+      <svg width="20" height="14" viewBox="0 0 20 14"><rect x="4" y="1" width="14" height="9" rx="2" fill="#0E1420" stroke="#334155"/><rect x="1" y="4" width="14" height="9" rx="2" fill="#131B29" stroke="#F0715A" stroke-width="1.4"/></svg>
+      Clustered / HA stack
+    </span>
+    <span class="leg-item">
+      <svg width="20" height="14" viewBox="0 0 20 14"><rect x="2" y="2" width="16" height="10" rx="2" fill="#131B29" stroke="#64748B" stroke-width="1.4"/></svg>
+      Single-host node
+    </span>
+    <span class="leg-item">
+      <svg width="22" height="16" viewBox="0 0 22 16"><path d="M6 3v8a6 2 0 0 0 12 0V3" fill="#091B1C" stroke="#227D75"/><path d="M2 5v8a6 2 0 0 0 12 0V5" fill="#0D282A" stroke="#34D0C3" stroke-width="1.3"/><ellipse cx="8" cy="5" rx="6" ry="2" fill="#143C3F" stroke="#34D0C3" stroke-width="1.3"/></svg>
+      Redundant store (Ceph 3× / ZFS RAID10)
+    </span>
+    <span class="leg-item">
+      <svg width="18" height="16" viewBox="0 0 18 16"><path d="M2 4v8a7 2.2 0 0 0 14 0V4" fill="#131B29" stroke="#34D0C3" stroke-width="1.3"/><ellipse cx="9" cy="4" rx="7" ry="2.2" fill="#173138" stroke="#34D0C3" stroke-width="1.3"/></svg>
+      Single-host store (ClickHouse)
+    </span>
+    <span class="leg-item"><span class="leg-line" style="border-color:var(--amber)"></span>DMZ / Gateway</span>
+    <span class="leg-item"><span class="leg-line dashed" style="border-color:var(--blue)"></span>WireGuard fabric</span>
+    <span class="leg-item"><span class="leg-line" style="border-color:var(--teal)"></span>CSI / NFS / OTLP</span>
+  </div>
+</div>
+</body></html>

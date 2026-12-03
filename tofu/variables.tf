@@ -22,8 +22,11 @@ locals {
   }
 
   cloudflare = {
-    account_id = data.sops_file.secrets.data["cloudflare_account_id"]
-    api_token  = data.sops_file.secrets.data["cloudflare_dns_api_key"]
+    account_id = data.sops_file.secrets.data["cloudflare.account_id"]
+    api_token  = data.sops_file.secrets.data["cloudflare.dns_api_key"]
+    # Can only create and manage API tokens (API Tokens Write). Used by the
+    # cloudflare.token_admin provider alias and nothing else.
+    token_admin = data.sops_file.secrets.data["cloudflare.admin_key"]
   }
 
   cloudflare_seven30 = {

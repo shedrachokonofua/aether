@@ -102,6 +102,18 @@ output "tailscale_admin_gateway_oauth_client_secret" {
   sensitive = true
 }
 
+output "cloudflare_caddy_home_token" {
+  description = "DNS-01 token for Caddy on the home gateway"
+  value       = cloudflare_api_token.caddy_home.value
+  sensitive   = true
+}
+
+output "cloudflare_caddy_public_token" {
+  description = "DNS-01 token for Caddy on the public gateway"
+  value       = cloudflare_api_token.caddy_public.value
+  sensitive   = true
+}
+
 output "home_gateway_tailscale_ip" {
   description = "Shared home gateway Tailscale IP (for co-founder split DNS and Caddy bind)"
   value       = data.tailscale_device.home_gateway.addresses[0]

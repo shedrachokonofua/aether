@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Three-Layer Anycast DNS Failover · Aether</title>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #F8FAFC;
+      --color-ink: #0F172A;
+      --color-muted: #475569;
+      --color-accent: #C2412D;
+      --font-sans: 'Geist', system-ui, sans-serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2.5rem 2rem;
+    }
+    .frame { max-width: 1240px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.45rem;
+    }
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.35rem, 2vw + 0.65rem, 1.75rem);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.25rem;
+    }
+    svg { width: 100%; min-width: 1040px; display: block; }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">DNS · Cross-Site Anycast HA</p>
+    <h1>Three-Layer Anycast DNS Failover</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1040 488" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="aether-dns-failover-title aether-dns-failover-desc">
+        <title id="aether-dns-failover-title">Three-Layer Anycast DNS Failover</title>
+        <desc id="aether-dns-failover-desc">Three-layer DNS failover for 10.53.0.1 across home keepalived VRRP, VyOS FRR route promotion over WireGuard to Oracle Cloud, and a local health gate.</desc>
+        <defs>
+          <pattern id="dotgrid" width="16" height="16" patternUnits="userSpaceOnUse">
+            <circle cx="1.5" cy="1.5" r="0.85" fill="#CBD5E1" opacity="0.42"/>
+          </pattern>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#475569"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#C2412D"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1D5FD6"/></marker>
+          <marker id="arrow-store" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0F766E"/></marker>
+          <marker id="arrow-deny" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BE123C"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#F8FAFC"/>
+        <rect width="100%" height="424" fill="url(#dotgrid)"/>
+
+        <rect x="488" y="36" width="228" height="348" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+        <text x="502" y="54" fill="#64748B" font-size="8.2" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">HOME VRRP · METRIC 10</text>
+        <rect x="768" y="36" width="232" height="348" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1" stroke-dasharray="5,4"/>
+        <text x="782" y="54" fill="#64748B" font-size="8.2" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">OCI · WIREGUARD DIST 20</text>
+        <line x1="208" y1="156" x2="268" y2="156" stroke="#475569" stroke-width="1.3" marker-end="url(#arrow)"/>
+        <line x1="428" y1="144" x2="508" y2="144" stroke="#C2412D" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <path d="M 348,188 V 332 Q 348,340 356,340 H 788" fill="none" stroke="#1D5FD6" stroke-width="1.3" stroke-dasharray="5,3" marker-end="url(#arrow-link)"/>
+        <line x1="604" y1="184" x2="604" y2="252" stroke="#C2412D" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#arrow-accent)"/>
+        <line x1="700" y1="144" x2="788" y2="144" stroke="#0F766E" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow-store)"/>
+        <line x1="884" y1="296" x2="884" y2="184" stroke="#0F766E" stroke-width="1.2" marker-end="url(#arrow-store)"/>
+        <g>
+          <circle cx="560" cy="218" r="10" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.2"/>
+          <text x="560" y="221.2" fill="#C2412D" font-size="8.5" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">01</text>
+        </g>
+        <rect x="608" y="212" width="72" height="14" rx="2" fill="#F1F5F9"/>
+        <text x="644.0" y="222.0" fill="#C2412D" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">VRRP 3–6 S</text>
+        <g>
+          <circle cx="464" cy="340" r="10" fill="#F8FAFF" stroke="#1D5FD6" stroke-width="1.2"/>
+          <text x="464" y="343.2" fill="#1D5FD6" font-size="8.5" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">02</text>
+        </g>
+        <rect x="512" y="356" width="152" height="14" rx="2" fill="#F1F5F9"/>
+        <text x="588.0" y="366.0" fill="#1D5FD6" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FRR FALLBACK (2026-08-09)</text>
+        <g>
+          <circle cx="840" cy="236" r="10" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.2"/>
+          <text x="840" y="239.2" fill="#0F766E" font-size="8.5" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">03</text>
+        </g>
+        <rect x="896" y="228" width="76" height="14" rx="2" fill="#F1F5F9"/>
+        <text x="934.0" y="238.0" fill="#0F766E" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HEALTHY :53</text>
+        <rect x="220" y="132" width="36" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="238.0" y="142.0" fill="#64748B" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">:53</text>
+        <rect x="440" y="120" width="52" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="466.0" y="130.0" fill="#C2412D" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PRIMARY</text>
+        <rect x="712" y="120" width="64" height="14" rx="2" fill="#F8FAFC"/>
+        <text x="744.0" y="130.0" fill="#0F766E" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TSIG AXFR</text>
+        <g>
+          <rect x="36" y="128" width="172" height="56" rx="28" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.2"/>
+          <circle cx="58" cy="156.0" r="13" fill="#E2E8F0" stroke="#94A3B8" stroke-width="0.7" opacity="0.9"/>
+        <g transform="translate(51.0,149.0) scale(0.5833)" fill="none" stroke="#0F172A" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0M2 8.82a15 15 0 0 1 20 0"/><circle cx="12" cy="20" r="1"/></g>
+          <text x="78" y="153.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">LAN &amp; K8s Clients</text>
+          <text x="78" y="168.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Anycast 10.53.0.1</text>
+        </g>
+        <g>
+          <rect x="268" y="124" width="160" height="64" rx="6" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.2"/>
+          <path d="M 273,124 H 274 V 188 H 273 Q 268,188 268,183 V 129 Q 268,124 273,124 Z" fill="#C2412D"/>
+        <g transform="translate(282.5,148.5) scale(0.6250)" fill="none" stroke="#C2412D" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></g>
+          <text x="306" y="153.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">VyOS FRR</text>
+          <text x="306" y="168.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Metric 10 vs dist 20</text>
+        </g>
+        <g>
+          <rect x="508" y="116" width="192" height="68" rx="8" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.2"/>
+        <g transform="translate(520.5,142.5) scale(0.6250)" fill="none" stroke="#C2412D" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="3"/></g>
+          <text x="544" y="147.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">ns2 · trinity</text>
+          <text x="544" y="162.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Primary · VRRP master</text>
+        </g>
+        <g>
+          <rect x="508" y="252" width="192" height="64" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+        <g transform="translate(520.5,276.5) scale(0.6250)" fill="none" stroke="#475569" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="3"/></g>
+          <text x="544" y="281.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">ns1 · oracle</text>
+          <text x="544" y="296.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Secondary · live dig</text>
+        </g>
+        <g>
+          <rect x="788" y="116" width="192" height="68" rx="12" fill="#F8FAFF" stroke="#1D5FD6" stroke-width="1.2" stroke-dasharray="5,3"/>
+        <g transform="translate(802.0,142.0) scale(0.6667)" fill="none" stroke="#1D5FD6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="3"/></g>
+          <text x="828" y="147.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">ns3 · oci/rama</text>
+          <text x="828" y="162.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Offsite Technitium</text>
+        </g>
+        <g>
+          <rect x="788" y="296" width="192" height="60" rx="6" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.2"/>
+          <path d="M 793,296 H 794 V 356 H 793 Q 788,356 788,351 V 301 Q 788,296 793,296 Z" fill="#0F766E"/>
+        <g transform="translate(802.5,318.5) scale(0.6250)" fill="none" stroke="#0F766E" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></g>
+          <text x="826" y="323.0" fill="#0F172A" font-size="11.5" font-weight="600" font-family="'Geist', system-ui, sans-serif">Local Health Gate</text>
+          <text x="826" y="338.0" fill="#475569" font-size="8.6" font-family="'Geist Mono', ui-monospace, monospace">Self-probe · gates :53</text>
+        </g>
+        <line x1="40" y1="422" x2="1000" y2="422" stroke="#E2E8F0" stroke-width="0.9"/>
+        <text x="40" y="438" fill="#64748B" font-size="7.8" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="40" y="450" width="16" height="11" rx="5.5" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.1"/>
+        <text x="62" y="458.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">DNS client</text>
+        <rect x="128" y="450" width="14" height="11" rx="2" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.1"/>
+        <rect x="128" y="450" width="3.5" height="11" rx="1" fill="#C2412D"/>
+        <text x="148" y="458.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Router / health gate</text>
+        <rect x="264" y="450" width="14" height="11" rx="2.5" fill="#FFFFFF" stroke="#C2412D" stroke-width="1.1"/>
+        <text x="284" y="458.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Home Technitium</text>
+        <rect x="376" y="450" width="15" height="11" rx="4" fill="#F8FAFF" stroke="#1D5FD6" stroke-width="1.1" stroke-dasharray="3,2"/>
+        <text x="397" y="458.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Offsite OCI node</text>
+        <line x1="496" y1="455.5" x2="520" y2="455.5" stroke="#C2412D" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+        <text x="526" y="458.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">Primary path / VRRP</text>
+        <line x1="640" y1="455.5" x2="664" y2="455.5" stroke="#1D5FD6" stroke-width="1.3" stroke-dasharray="5,3" marker-end="url(#arrow-link)"/>
+        <text x="670" y="458.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">FRR WG fallback</text>
+        <line x1="764" y1="455.5" x2="788" y2="455.5" stroke="#0F766E" stroke-width="1.3" marker-end="url(#arrow-store)"/>
+        <text x="794" y="458.5" fill="#475569" font-size="8.4" font-family="'Geist', system-ui, sans-serif">TSIG sync / probe</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

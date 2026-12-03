@@ -1,0 +1,220 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<title>Aether Tiered Storage &amp; 3-2-1 Backups</title>
+<style>
+
+:root {
+  --bg: #0B0F17;
+  --dot: #1E283B;
+  --surface: #131B29;
+  --surface-warm: #111723;
+  --surface-tint: #111723;
+  --ink: #F1F5F9;
+  --ink-muted: #A3B1C6;
+  --ink-dim: #8A9AB2;
+  --rule: #1E293B;
+  --border: #2C3A52;
+  --border-strong: #475569;
+  --slate-dark: #E2E8F0;
+  --slate-ink: #0B0F17;
+  --amber: #F0715A;
+  --amber-bg: #131B29;
+  --amber-bd: #F0715A;
+  --amber-badge: #1E293B;
+  --blue: #6EA8FE;
+  --blue-bg: #111E33;
+  --blue-bd: #2B5292;
+  --blue-badge: #172540;
+  --teal: #34D0C3;
+  --teal-bg: #0D2426;
+  --teal-bd: #1D6660;
+  --teal-badge: #123134;
+  --red: #FB7185;
+  --red-bg: #131B29;
+  --red-bd: #9F3A4E;
+  --red-badge: #241720;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+  background-size: 16px 16px;
+  color: var(--ink);
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+.legend {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+.legend-title {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--ink-dim);
+}
+.leg-item { display: inline-flex; align-items: center; gap: 6px; }
+.leg-swatch { width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid; }
+.leg-line { width: 22px; height: 0; border-top: 2px solid; }
+.leg-line.dashed { border-top-style: dashed; }
+.leg-conduit { width: 24px; height: 8px; border-top: 1.5px solid; border-bottom: 1.5px solid; position: relative; }
+.leg-conduit::after { content:''; position:absolute; left:2px; right:2px; top:2px; border-top: 1.5px dashed; border-color: inherit; }
+svg.wire-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 40;
+}
+
+.canvas {
+  position: relative;
+  width: 1212px;
+  padding: 24px 32px 22px;
+}
+</style>
+</head>
+<body>
+<div class="canvas">
+  <svg viewBox="0 0 1148 476" width="1148" height="476" xmlns="http://www.w3.org/2000/svg" style="display:block">
+    <defs>
+      <marker id="sb-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#F0715A"/></marker>
+      <marker id="sb-blue"  viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#6EA8FE"/></marker>
+      <marker id="sb-teal"  viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#34D0C3"/></marker>
+      <marker id="sb-dark"  viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#94A3B8"/></marker>
+      <filter id="sb-shadow" x="-6%" y="-6%" width="114%" height="118%">
+        <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000000" flood-opacity="0.38"/>
+      </filter>
+    </defs>
+
+    <!-- ZONES -->
+    <rect x="14" y="16" width="286" height="432" rx="12" fill="#111723" fill-opacity="0.72" stroke="#27344A" stroke-width="1.3"/>
+    <text x="32" y="40" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" letter-spacing="1.2" fill="#8A9AB2">PRIMARY · 3 TIERS</text>
+
+    <rect x="394" y="16" width="246" height="432" rx="12" fill="#111723" fill-opacity="0.72" stroke="#27344A" stroke-width="1.3"/>
+    <text x="412" y="40" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" letter-spacing="1.2" fill="#8A9AB2">LOCAL BACKUP · SMITH</text>
+
+    <!-- PRIMARY TIER 1: Node-Local NVMe (2-layer multi-host hardware stack) -->
+    <rect x="42" y="62" width="232" height="70" rx="9" fill="#111827" stroke="#475569" stroke-width="1.3"/>
+    <rect x="34" y="68" width="232" height="70" rx="9" fill="#131B29" stroke="#F0715A" stroke-width="1.7" filter="url(#sb-shadow)"/>
+    <rect x="34" y="68" width="232" height="4" rx="2" fill="#F0715A"/>
+    <g transform="translate(50, 96)" stroke="#F0715A" fill="none" stroke-width="1.8" stroke-linecap="round">
+      <rect x="2" y="4" width="16" height="12" rx="2"/><line x1="6" y1="10" x2="14" y2="10"/>
+    </g>
+    <text x="78" y="102" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">Node-Local NVMe</text>
+    <text x="78" y="120" font-family="JetBrains Mono, monospace" font-size="9.8" fill="#A3B1C6">Control plane · etcd · GPU</text>
+    <rect x="210" y="78" width="46" height="17" rx="4" fill="#131B29" stroke="#F0715A" stroke-width="1"/>
+    <text x="233" y="89.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.8" font-weight="700" fill="#F0715A">LOCAL</text>
+
+    <!-- PRIMARY TIER 2: Ceph 3× NVMe (3-layer stacked cylinders · 8 TB usable) -->
+    <g transform="translate(34, 174)">
+      <path d="M 20 13 L 20 79 A 106 11 0 0 0 232 79 L 232 13 Z" fill="#091B1C" stroke="#1A5954" stroke-width="1.3"/>
+      <ellipse cx="126" cy="13" rx="106" ry="11" fill="#0E292B" stroke="#1A5954" stroke-width="1.3"/>
+      <path d="M 10 20 L 10 86 A 106 11 0 0 0 222 86 L 222 20 Z" fill="#0B2223" stroke="#227D75" stroke-width="1.4"/>
+      <ellipse cx="116" cy="20" rx="106" ry="11" fill="#113335" stroke="#227D75" stroke-width="1.4"/>
+      <path d="M 0 27 L 0 93 A 106 11 0 0 0 212 93 L 212 27 Z" fill="#0D282A" stroke="#34D0C3" stroke-width="1.8" filter="url(#sb-shadow)"/>
+      <ellipse cx="106" cy="27" rx="106" ry="11" fill="#143C3F" stroke="#34D0C3" stroke-width="1.8"/>
+      <text x="106" y="57" text-anchor="middle" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">Ceph · 3× NVMe</text>
+      <text x="106" y="73" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.6" fill="#34D0C3" font-weight="700">8 TB / 24 TB raw</text>
+      <text x="106" y="87" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#A3B1C6">RBD · CephFS</text>
+    </g>
+
+    <!-- PRIMARY TIER 3: ZFS & SeaweedFS (2-layer stacked cylinder · 28 TB / 56 TB raw RAID10) -->
+    <g transform="translate(34, 322)">
+      <path d="M 12 13 L 12 80 A 110 11 0 0 0 232 80 L 232 13 Z" fill="#0E1D21" stroke="#236F69" stroke-width="1.4"/>
+      <ellipse cx="122" cy="13" rx="110" ry="11" fill="#142B30" stroke="#236F69" stroke-width="1.4"/>
+      <path d="M 0 21 L 0 88 A 110 11 0 0 0 220 88 L 220 21 Z" fill="#122128" stroke="#34D0C3" stroke-width="1.8" filter="url(#sb-shadow)"/>
+      <ellipse cx="110" cy="21" rx="110" ry="11" fill="#19343B" stroke="#34D0C3" stroke-width="1.8"/>
+      <text x="110" y="51" text-anchor="middle" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">ZFS &amp; SeaweedFS</text>
+      <text x="110" y="67" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.6" fill="#34D0C3" font-weight="700">28 TB / 56 TB raw</text>
+      <text x="110" y="81" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#A3B1C6">RAID10 · S3 · Nix</text>
+    </g>
+
+    <!-- LOCAL BACKUP TIER: PBS + DB & etcd Dumps -->
+    <rect x="414" y="68" width="206" height="72" rx="9" fill="#131B29" stroke="#F0715A" stroke-width="1.8" filter="url(#sb-shadow)"/>
+    <rect x="414" y="68" width="6" height="72" rx="3" fill="#F0715A"/>
+    <g transform="translate(432, 95)" stroke="#F0715A" fill="none" stroke-width="1.8" stroke-linecap="round">
+      <path d="M10 18s7-3.4 7-8.4V4.2L10 1.8 3 4.2v5.4C3 14.6 10 18 10 18z"/>
+    </g>
+    <text x="462" y="101" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">Proxmox Backup</text>
+    <text x="462" y="119" font-family="JetBrains Mono, monospace" font-size="10" fill="#A3B1C6">Daily · Ceph fleecing</text>
+
+    <g transform="translate(414, 330)">
+      <path d="M 0 13 L 0 80 A 103 11 0 0 0 206 80 L 206 13 Z" fill="#131B29" stroke="#34D0C3" stroke-width="1.8" filter="url(#sb-shadow)"/>
+      <ellipse cx="103" cy="13" rx="103" ry="11" fill="#173138" stroke="#34D0C3" stroke-width="1.8"/>
+      <text x="103" y="48" text-anchor="middle" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">DB &amp; etcd Dumps</text>
+      <text x="103" y="66" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#A3B1C6">CNPG · talosctl · git</text>
+    </g>
+
+    <!-- OFFSITE SYNC & AWS GLACIER -->
+    <rect x="698" y="200" width="196" height="74" rx="9" fill="#131B29" stroke="#F0715A" stroke-width="1.8" filter="url(#sb-shadow)"/>
+    <rect x="698" y="200" width="6" height="74" rx="3" fill="#F0715A"/>
+    <g transform="translate(716, 227)" stroke="#F0715A" fill="none" stroke-width="1.8" stroke-linecap="round">
+      <rect x="3" y="9" width="14" height="9" rx="2"/><path d="M6 9V6a4 4 0 0 1 8 0v3"/>
+    </g>
+    <text x="746" y="233" font-family="DM Sans, sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">Restic + Backrest</text>
+    <text x="746" y="252" font-family="JetBrains Mono, monospace" font-size="10" fill="#A3B1C6">Encrypted · rclone STS</text>
+
+    <rect x="978" y="198" width="156" height="78" rx="14" fill="#111E33" stroke="#6EA8FE" stroke-width="1.7" stroke-dasharray="6 4"/>
+    <g transform="translate(992, 227)" stroke="#6EA8FE" fill="none" stroke-width="1.8" stroke-linecap="round">
+      <path d="M15 16H7a5.5 5.5 0 1 1 5.2-7.1h1.4a3.5 3.5 0 1 1 0 7.1Z"/>
+    </g>
+    <text x="1022" y="233" font-family="DM Sans, sans-serif" font-size="13.5" font-weight="700" fill="#F1F5F9">AWS Glacier</text>
+    <text x="1022" y="252" font-family="JetBrains Mono, monospace" font-size="9.8" fill="#A3B1C6">S3 → Deep Arch</text>
+
+    <!-- WIRES -->
+    <path d="M 274 96 L 408 96" fill="none" stroke="#94A3B8" stroke-width="1.6" marker-end="url(#sb-dark)"/>
+    <text x="342" y="86" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.2" font-weight="700" fill="#8A9AB2">FLEECING</text>
+
+    <path d="M 266 220 H 322 Q 332 220 332 210 V 126 Q 332 116 342 116 H 408" fill="none" stroke="#F0715A" stroke-width="2" marker-end="url(#sb-amber)"/>
+    <rect x="308" y="158" width="66" height="17" rx="8.5" fill="#131B29" stroke="#F0715A" stroke-width="1"/>
+    <text x="341" y="170" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.8" font-weight="700" fill="#F0715A">VM / RBD</text>
+
+    <path d="M 266 250 H 322 Q 332 250 332 260 V 350 Q 332 360 342 360 H 408" fill="none" stroke="#34D0C3" stroke-width="1.8" marker-end="url(#sb-teal)"/>
+    <rect x="300" y="294" width="82" height="17" rx="8.5" fill="#0D2426" stroke="#1D6660" stroke-width="1"/>
+    <text x="341" y="306" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.8" font-weight="700" fill="#34D0C3">CNPG / ETCD</text>
+
+    <path d="M 266 382 L 408 382" fill="none" stroke="#34D0C3" stroke-width="1.8" marker-end="url(#sb-teal)"/>
+    <text x="342" y="400" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700" fill="#34D0C3">S3 MIRROR</text>
+
+    <path d="M 620 104 H 786 Q 796 104 796 114 V 194" fill="none" stroke="#F0715A" stroke-width="2" marker-end="url(#sb-amber)"/>
+    <rect x="676" y="80" width="84" height="17" rx="8.5" fill="#131B29" stroke="#F0715A" stroke-width="1"/>
+    <text x="718" y="92" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700" fill="#F0715A">PBS CHUNKS</text>
+
+    <path d="M 620 374 H 786 Q 796 374 796 364 V 280" fill="none" stroke="#34D0C3" stroke-width="1.8" marker-end="url(#sb-teal)"/>
+    <rect x="676" y="382" width="84" height="17" rx="8.5" fill="#0D2426" stroke="#1D6660" stroke-width="1"/>
+    <text x="718" y="394" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700" fill="#34D0C3">DAILY DUMPS</text>
+
+    <path d="M 894 237 L 972 237" fill="none" stroke="#6EA8FE" stroke-width="2" marker-end="url(#sb-blue)"/>
+    <rect x="900" y="210" width="70" height="17" rx="8.5" fill="#111E33" stroke="#2B5292" stroke-width="1"/>
+    <text x="935" y="222" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.6" font-weight="700" fill="#6EA8FE">IAM ROLES</text>
+  </svg>
+
+  <div class="legend" style="margin-top:8px">
+    <span class="legend-title">LEGEND</span>
+    <span class="leg-item"><span class="leg-swatch" style="background:#131B29;border-color:var(--amber)"></span>Backup / sync engine</span>
+    <span class="leg-item">
+      <svg width="22" height="16" viewBox="0 0 22 16"><path d="M6 3v8a6 2 0 0 0 12 0V3" fill="#091B1C" stroke="#227D75"/><path d="M2 5v8a6 2 0 0 0 12 0V5" fill="#0D282A" stroke="#34D0C3" stroke-width="1.3"/><ellipse cx="8" cy="5" rx="6" ry="2" fill="#143C3F" stroke="#34D0C3" stroke-width="1.3"/></svg>
+      Redundant pool (Ceph 3× / ZFS RAID10)
+    </span>
+    <span class="leg-item"><span class="leg-swatch" style="background:#111E33;border-color:var(--blue);border-style:dashed"></span>Offsite S3 / Glacier</span>
+    <span class="leg-item"><span class="leg-line" style="border-color:var(--amber)"></span>VM / PBS path</span>
+    <span class="leg-item"><span class="leg-line" style="border-color:var(--teal)"></span>Data / dump path</span>
+    <span class="leg-item"><span class="leg-line" style="border-color:var(--blue)"></span>IAM Roles Anywhere</span>
+  </div>
+</div>
+</body></html>
