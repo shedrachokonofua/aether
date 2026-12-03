@@ -66,10 +66,11 @@ Caddy uses Cloudflare's DNS API to perform ACME DNS validation for `*.home.shdr.
 
 ## Audit collection (vigil)
 
-Account audit logs are collected by **vigil** (`cloudflare.audit`, every
-5 min) once the token lands: an `Audit Logs Read` account token, read from
-Bao at runtime (Cloudflare has no federation — one of the two irreducibly
-static credentials, PLAN.md inventory). Currently **pending** the token
-decision (tofu-managed via `cloudflare_cloud_audit.tf` gate, or
-dashboard-minted via SOPS); the collector is disabled and `vigil check`
-reports the missing key.
+Account audit logs are collected by **vigil** (`cloudflare.audit`, about every
+six minutes). It uses its own token, `aether-cloud-audit`: Access: Audit Logs
+Read and Account Settings Read on one account, created by OpenTofu in
+`tofu/cloudflare_cloud_audit.tf` and read from Bao at runtime (Cloudflare has
+no federation — one of the two irreducibly static credentials, PLAN.md
+inventory). vigil reads the token again on every poll, so a replaced token is
+picked up without a restart. The full token layout is in
+[secrets.md](secrets.md#cloudflare-api-tokens).

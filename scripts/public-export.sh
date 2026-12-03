@@ -128,7 +128,10 @@ fi
 source_sha="$(git rev-parse "$REF^{commit}")"
 base=""
 if [ -n "$parent" ]; then
-  base="$(git log -1 --format='%(trailers:key=Source-Commit,valueonly)' "$parent" | tr -d '[:space:]')"
+  # The newest snapshot in the chain. A commit adopted from the public side
+  # (scripts/public-adopted-commits) has no trailer and is passed over.
+  base="$(git log --format='%(trailers:key=Source-Commit,valueonly,separator=%x20)' "$parent" \
+    | awk 'NF && !found { print $1; found = 1 }')"
 fi
 if [ -n "$base" ] && git merge-base --is-ancestor "$base" "$source_sha" 2>/dev/null; then
   range="$base..$source_sha"

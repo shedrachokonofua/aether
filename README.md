@@ -4,6 +4,11 @@ Declarative infrastructure as code for a multi-site private cloud spanning a
 9-node home rack (Proxmox VE and bare-metal ARM Talos Kubernetes), AWS, Google
 Cloud, Oracle Cloud, Cloudflare, and Tailscale.
 
+**What it powers:** A self-hosted developer platform (Git, CI/CD, Nix binary
+caches, and isolated sandboxes), private multimodal AI inference and autonomous
+agent execution, local smart-home automation, and personal cloud services
+(media, photos, files, secrets, and encrypted messaging).
+
 Built around a four-site WireGuard fabric behind an AWS Lightsail DMZ and
 7-VLAN VyOS firewall, a single cryptographic root of trust with zero static
 credentials in daily workflows, 96 GB of dedicated inference VRAM, a
@@ -11,7 +16,7 @@ multi-tenant AI agent control plane, cross-site failover, and single-store
 ClickHouse observability.
 
 [Architecture](#architecture) · [Hardware & Topology](#hardware--topology) ·
-[Design Highlights](#design-highlights) ·
+[Highlights](#highlights) ·
 [Failure Domains & Known Limits](#failure-domains--known-limits) ·
 [Operator Quickstart](#operator-quickstart) ·
 [Repository Layout](#repository-layout) · [Documentation](#documentation)
@@ -224,7 +229,7 @@ dedicated model, MCP/skills, and agent control planes.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/ai-platform-dark.png">
-    <img src="docs/diagrams/ai-platform.png" alt="Aether AI platform linking OpenWebUI, JupyterLab, and the Daimyo agent control plane through LiteLLM (model gateway) and Meridian (MCP and skills gateway) to the 96 GB RTX Pro 6000 running llama-swap and ComfyUI" width="900">
+    <img src="docs/diagrams/ai-platform.png" alt="Aether AI platform linking Orion, OpenWebUI, and the Daimyo agent control plane through LiteLLM (model gateway) and Meridian (MCP and skills gateway) to the 96 GB RTX Pro 6000 running llama-swap and ComfyUI" width="900">
   </picture>
 </p>
 
@@ -460,7 +465,7 @@ state-lock rules, live-patching approval gates, and SSH agent socket setup.
 | [`scripts/`](scripts) | Unified login, DNS reconciliation, router drift, backup, and public-export tooling |
 | [`flake.nix`](flake.nix) | Pinned CLI dev shell and exposed `nixosConfigurations` |
 | [`Taskfile.yml`](Taskfile.yml) | Supported compound workflows and environment setup |
-| [`docs/`](docs) | Architecture, editorial diagrams, and operations documentation |
+| [`docs/`](docs) | Architecture, diagrams, and operations documentation |
 
 ## Documentation
 
@@ -488,7 +493,7 @@ current IaC before acting.
 | --- | --- |
 | [Operations](docs/operations.md) | Operator runbook: OpenTofu, scoped Ansible/NixOS deploys, SOPS, and bootstrap |
 | [Monitoring](docs/monitoring.md) | ClickStack (ClickHouse, OTel, Grafana SQL, HyperDX), alert routing, and retention |
-| [AI/ML](docs/ai-ml.md) | GPU passthrough, `llama-swap`, LiteLLM, and local inference |
+| [AI/ML](docs/ai-ml.md) | GPU passthrough, `llama-swap`, ComfyUI, LiteLLM, Meridian, and local inference |
 | [Daimyo](docs/daimyo.md) | Multi-tenant AI agent control plane: CRDs, REST/MCP/A2A, Cedar, Kata/Wasm runtimes, and L7 egress |
 | [Communication](docs/communication.md) | Matrix, notification routing, and SES mail relay |
 | [GitLab Kubernetes Runner](docs/gitlab-k8s-runner.md) | Runner architecture and local scratch storage |

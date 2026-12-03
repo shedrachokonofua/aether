@@ -48,8 +48,12 @@
       containers.podman.podman_container:
         name: gitlab
         state: quadlet
-        image: docker.io/gitlab/gitlab-ce:latest
-        pull: always
+        # Pinned to the image that was running on 2026-12-03 (GitLab 19.4.1).
+        # GitLab 19 has required upgrade stops (19.2, 19.5, 19.8, 19.11), so a
+        # floating tag that pulls on start can skip one. Upgrade by changing
+        # this line, one stop at a time.
+        image: docker.io/gitlab/gitlab-ce:19.4.1-ce.0@sha256:9b33b45b9f42d176bada85ee5ecb81ddab7e506c435f44cd582206e284b2809c
+        pull: missing
         pod: gitlab.pod
         cap_add:
           - NET_ADMIN
@@ -60,9 +64,10 @@
           - /home/aether/gitlab/config:/etc/gitlab:Z
         env:
           GITLAB_ROOT_EMAIL: "{{ secrets.gitlab.root_email }}"
-        # Every start pulls :latest. On 2026-09-22 a host reboot fetched a new
-        # image (130s), overran the default start timeout, and with no Restart=
-        # GitLab stayed down for 5h. Allow slow pulls and retry failed starts.
+        # On 2026-09-22 a host reboot fetched a new :latest image (130s),
+        # overran the default start timeout, and with no Restart= GitLab stayed
+        # down for 5h. The image is pinned now; keep the long timeout and the
+        # retry for the next deliberate upgrade.
         quadlet_options:
           - |
             [Service]

@@ -5,7 +5,7 @@
 # publish, with none of the private history. Each carries the subject lines of
 # the private commits it adds and a Source-Commit trailer. This script:
 #   1. reads the public main and refuses to build on it unless every commit in
-#      it is a snapshot commit
+#      it is a snapshot commit or is listed in scripts/public-adopted-commits
 #   2. runs scripts/public-export.sh --commit, which builds the snapshot of
 #      <ref>, runs the leak guards, and records it as a child of the public main
 #   3. pushes that commit, fast-forward only
@@ -22,6 +22,7 @@ set -euo pipefail
 REMOTE="${PUBLIC_MIRROR_URL:-git@github.com:shedrachokonofua/aether.git}"
 BRANCH="${PUBLIC_MIRROR_BRANCH:-main}"
 SNAPSHOT_REF="refs/public-export/main"
+ADOPTED_FILE="scripts/public-adopted-commits"
 REF="HEAD"
 REPLACE=0
 
@@ -55,13 +56,25 @@ if [ "$REPLACE" -eq 1 ] || [ -z "$remote_sha" ]; then
 else
   git fetch --quiet --no-tags "$REMOTE" "+refs/heads/$BRANCH:$SNAPSHOT_REF"
   # A snapshot commit carries a Source-Commit trailer (the first ones only had
-  # a "sync: <date>" subject). Anything else is private history.
-  foreign="$(git log --format='%h%x09%(trailers:key=Source-Commit,valueonly,separator=%x20)%x09%s' "$SNAPSHOT_REF" \
-    | awk -F'\t' '$2 == "" && $3 !~ /^sync: / { print $1 " " $3 }' | head -3 || true)"
+  # a "sync: <date>" subject). Anything else was pushed to the public repo by
+  # someone else: an edit made on GitHub, or private history. Only the commits
+  # listed in scripts/public-adopted-commits are accepted.
+  adopted=""
+  if [ -f "$ADOPTED_FILE" ]; then
+    adopted="$(awk '!/^[[:space:]]*(#|$)/ { print $1 }' "$ADOPTED_FILE")"
+  fi
+  foreign="$(git log --format='%H%x09%(trailers:key=Source-Commit,valueonly,separator=%x20)%x09%s' "$SNAPSHOT_REF" \
+    | awk -F'\t' -v adopted="$adopted" '
+        BEGIN { n = split(adopted, a, "\n"); for (i = 1; i <= n; i++) ok[a[i]] = 1 }
+        $2 == "" && $3 !~ /^sync: / && !($1 in ok) { print substr($1, 1, 8) " " $3 }' | head -3 || true)"
   if [ -n "$foreign" ]; then
-    echo "BLOCKED:  the public $BRANCH is not a snapshot chain; it contains:" >&2
+    echo "BLOCKED:  the public $BRANCH has commits this script did not publish:" >&2
     echo "$foreign" | sed 's/^/            /' >&2
-    echo "          Publish once with --replace-history to cut it over." >&2
+    echo "          If it is an edit made on the public repo: bring the change into" >&2
+    echo "          this repo, then add the commit's full hash to" >&2
+    echo "          scripts/public-adopted-commits. The next snapshot overwrites" >&2
+    echo "          whatever was not brought over." >&2
+    echo "          If it is private history: publish once with --replace-history." >&2
     exit 1
   fi
 fi

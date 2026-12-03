@@ -1,0 +1,9 @@
+# Commits made directly on the public repo (for example an edit in GitHub's
+# web editor) that scripts/public-publish.sh accepts as part of the public
+# history. One full commit hash per line; the rest of the line is a note.
+#
+# Add a commit only after its change is in the private repo. The next snapshot
+# sets the public tree to the private one, so a change that was not brought
+# over is undone.
+
+49e2a8423bfd15fb1a6d6498bd269be2e0d9ba21  2026-12-03 README: 'Design Highlights' renamed to 'Highlights' in GitHub's web editor

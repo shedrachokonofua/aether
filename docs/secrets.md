@@ -93,6 +93,29 @@ Defined in `.sops.yaml`:
 | `ansible/*vault*.yml` | Ansible vaults     |
 | `*.enc.*`             | Any encrypted file |
 
+## Cloudflare API tokens
+
+Every Cloudflare API token except one is created by OpenTofu, through the
+`cloudflare.token_admin` provider alias. That alias uses `cloudflare.admin_key`
+from the secrets file, a token that can only create and manage tokens.
+
+| Token                 | Defined in                        | Can do                                                        | Used by                                   |
+| --------------------- | --------------------------------- | ------------------------------------------------------------- | ----------------------------------------- |
+| `aether-tofu-admin`   | Cloudflare dashboard (by hand)    | Create and manage API tokens                                  | The `cloudflare.token_admin` alias        |
+| `aether-tofu`         | `tofu/cloudflare_tofu_token.tf`   | Zones, DNS, zone settings, WAF, certificates, cache, tunnels  | OpenTofu's Cloudflare providers           |
+| `aether-caddy-home`   | `tofu/cloudflare_caddy_tokens.tf` | Read `shdr.ch` and `attain.ing`, edit their DNS records       | Caddy on the home gateway (DNS-01)        |
+| `aether-caddy-public` | `tofu/cloudflare_caddy_tokens.tf` | Read `shdr.ch` and `attain.ing`, edit their DNS records       | Caddy on the public gateway (DNS-01)      |
+| `aether-cloud-audit`  | `tofu/cloudflare_cloud_audit.tf`  | Read the audit log and account settings of one account        | vigil, which reads it from OpenBao        |
+
+The value of `aether-tofu` is copied into the secrets file as
+`cloudflare.dns_api_key`, and the providers read it from there. The
+`osemu-ehis-farms` repo keeps its own copy of that value in its secrets file.
+
+To replace a token, run `tofu apply -replace=<address>` and then redeploy its
+consumer; each file's header lists the steps. The home gateway's Caddy takes a
+new token without a restart: `ansible-playbook
+ansible/playbooks/home_gateway_stack/caddy/reload.yml`.
+
 ## Recovery
 
 The Age key is the last-resort key for disaster recovery. It opens the offline break-glass copy,
@@ -149,6 +172,11 @@ push a security fix after it is live.
 - `task public:export` is the dry run; `task public:publish` does by hand what the job does.
 - Do not push anything else to GitHub, and do not turn on GitLab's built-in push mirror: it copies
   every commit as-is, private files and messages included.
+- Do not edit files on GitHub either. The publisher only builds on commits it made, so a commit
+  made there (for example in the web editor) fails the job until it is dealt with. To recover
+  without rewriting the public history, bring the change into this repo and add the commit's full
+  hash to `scripts/public-adopted-commits`. The next snapshot sets the public tree to the private
+  one, so a change that was not brought over is undone.
 
 The public history was replaced with the first snapshot on 2026-12-03. Clones made before that
 date still hold the earlier history, including the SOPS files with their Age-wrapped data keys.

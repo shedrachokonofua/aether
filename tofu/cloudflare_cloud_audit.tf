@@ -1,41 +1,27 @@
 # =============================================================================
 # Cloudflare — cloud-audit (vigil) API token
 # =============================================================================
-# Account-scoped Audit Logs Read, nothing else. One of the two irreducibly
-# static credentials in the vigil design (Cloudflare has no federation —
-# PLAN.md credential inventory). Value flows to Bao via the home module
-# (openbao_cloud_audit.tf).
+# Read-only, one account: the two permissions the audit-log collector needs.
+# One of the two irreducibly static credentials in the vigil design
+# (Cloudflare has no federation — PLAN.md credential inventory). The value
+# flows to Bao via the home module (openbao_cloud_audit.tf).
 #
-# GATED: the tofu CF provider's token is DNS-scoped and cannot manage API
-# tokens (403 9109 on plan, verified 2026-07-18). Flip `cloud_audit_cf_enabled`
-# once the provider credential gains Account API Tokens Write — or drop the
-# resource entirely and wire a dashboard-minted token via SOPS instead.
+# History: the token tofu uses for zones cannot manage API tokens (403 9109
+# on plan, 2026-07-18), so from 2026-07-25 vigil shared that token. Since
+# 2026-12-03 the token_admin provider alias creates this one instead.
 #
-# 2026-07-25 update: the SOPS route was taken — vigil currently shares
-# cloudflare.dns_api_key (see tofu/main.tf). NOTE: the permission group below
-# is wrong for this endpoint; the account audit_logs API accepts
-# "Account Settings Read" (verified against the official API reference).
-# Fix the data source name before ever enabling this gate.
-
-locals {
-  cloud_audit_cf_enabled = false
-}
-
-data "cloudflare_account_api_token_permission_groups" "audit_logs_read" {
-  count      = local.cloud_audit_cf_enabled ? 1 : 0
-  account_id = local.cloudflare.account_id
-  name       = "Account%20Audit%20Logs%20Read"
-  scope      = "com.cloudflare.api.account"
-}
+# To replace it: tofu apply -replace=cloudflare_api_token.cloud_audit, then
+# apply module.home.vault_kv_secret_v2.cloud_audit so Bao gets the new value.
 
 resource "cloudflare_api_token" "cloud_audit" {
-  count = local.cloud_audit_cf_enabled ? 1 : 0
-  name  = "cloud-audit (vigil)"
+  provider = cloudflare.token_admin
+  name     = "aether-cloud-audit"
 
   policies = [{
     effect = "allow"
     permission_groups = [
-      { id = one(data.cloudflare_account_api_token_permission_groups.audit_logs_read[0].permission_groups).id },
+      { id = "b05b28e839c54467a7d6cba5d3abb5a3" }, # Access: Audit Logs Read
+      { id = "c1fde68c7bcc44588cbb6ddbc16d6480" }, # Account Settings Read
     ]
     resources = jsonencode({
       "com.cloudflare.api.account.${local.cloudflare.account_id}" = "*"

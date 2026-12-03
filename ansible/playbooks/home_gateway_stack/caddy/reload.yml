@@ -1,0 +1,106 @@
+---
+# Apply a Caddyfile change on the home gateway without restarting Caddy.
+#
+# site.yml rebuilds the image and restarts the pod: every connection drops
+# and oauth2-proxy stops with the pod. For a change that only touches the
+# Caddyfile, this play renders the file next to the live one, has the
+# running Caddy validate it, swaps it in and asks Caddy to reload. A reload
+# keeps open connections, and when a new config does not load, Caddy keeps
+# serving the old one; the play then puts the old file back.
+#
+# Preview what would change without applying it (long values are masked):
+#   ansible-playbook ansible/playbooks/home_gateway_stack/caddy/reload.yml -e caddy_reload_apply=false
+- name: Reload the home gateway Caddy with a new Caddyfile
+  hosts: home-gateway-stack
+  gather_facts: true
+  roles:
+    - common
+  vars:
+    caddy_reload_apply: true
+    caddy_conf: /home/aether/caddy/conf
+  tasks:
+    - name: Render the Caddyfile next to the live one
+      ansible.builtin.template:
+        src: ./Caddyfile.j2
+        dest: "{{ caddy_conf }}/Caddyfile.new"
+        mode: "0755"
+      diff: false
+      changed_when: false
+
+    # The config directory is mounted with :Z, so its files carry the
+    # container's private SELinux label. A file Ansible writes gets the home
+    # directory label and the container cannot open it.
+    - name: Give it the live file's SELinux label
+      ansible.builtin.command: chcon --reference={{ caddy_conf }}/Caddyfile {{ caddy_conf }}/Caddyfile.new
+      changed_when: false
+
+    - name: Have the running Caddy validate it
+      ansible.builtin.command: podman exec caddy caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile.new
+      changed_when: false
+
+    - name: Compare with the live file
+      ansible.builtin.shell: |
+        diff {{ caddy_conf }}/Caddyfile {{ caddy_conf }}/Caddyfile.new | grep -E '^[<>]' | sed -E 's#[A-Za-z0-9_+/=-]{24,}#<masked>#g'
+        exit 0
+      args:
+        executable: /bin/bash
+      register: caddyfile_diff
+      changed_when: false
+
+    - name: Show what changes
+      ansible.builtin.debug:
+        msg: "{{ caddyfile_diff.stdout_lines if caddyfile_diff.stdout_lines | length > 0 else 'no difference' }}"
+
+    - name: Swap the file in and reload
+      when:
+        - caddy_reload_apply | bool
+        - caddyfile_diff.stdout_lines | length > 0
+      block:
+        - name: Keep the live file for rollback
+          ansible.builtin.copy:
+            remote_src: true
+            src: "{{ caddy_conf }}/Caddyfile"
+            dest: "{{ caddy_conf }}/Caddyfile.prev"
+            mode: preserve
+          diff: false
+
+        - name: Put the new file in place
+          ansible.builtin.command: mv {{ caddy_conf }}/Caddyfile.new {{ caddy_conf }}/Caddyfile
+          changed_when: true
+
+        - name: Ask Caddy to reload
+          ansible.builtin.command: podman exec caddy caddy reload --adapter caddyfile --config /etc/caddy/Caddyfile
+          changed_when: true
+
+        - name: Check that Caddy still answers
+          ansible.builtin.uri:
+            url: http://localhost:2019/config/apps/http/servers
+            status_code: 200
+          register: caddy_admin
+          retries: 5
+          delay: 2
+          until: caddy_admin.status == 200
+      rescue:
+        - name: Put the previous file back
+          ansible.builtin.copy:
+            remote_src: true
+            src: "{{ caddy_conf }}/Caddyfile.prev"
+            dest: "{{ caddy_conf }}/Caddyfile"
+            mode: preserve
+          diff: false
+
+        - name: Stop here
+          ansible.builtin.fail:
+            msg: >-
+              Caddy did not take the new Caddyfile and keeps serving the old
+              configuration. The previous file is back in place; the rejected
+              one is gone, so fix the template and run this play again.
+
+    - name: Remove the working copies
+      ansible.builtin.file:
+        path: "{{ caddy_conf }}/{{ item }}"
+        state: absent
+      loop:
+        - Caddyfile.new
+        - Caddyfile.prev
+      changed_when: false
