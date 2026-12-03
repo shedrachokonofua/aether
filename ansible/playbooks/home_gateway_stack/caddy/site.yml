@@ -105,14 +105,68 @@
           - |
             [Unit]
             After=caddy.service
+      tags: [oauth2-proxy]
 
     - name: Reload systemd
       systemd:
         daemon_reload: yes
         scope: user
+      tags: [oauth2-proxy]
 
     - name: Start caddy quadlets
       systemd:
         name: caddy-pod
         state: restarted
         scope: user
+
+    # Restarting the pod does not bring oauth2-proxy back. After the pod
+    # restart of 2026-12-01 its unit stayed failed, and pdf.shdr.ch and
+    # helios.shdr.ch answered 502 until 2026-12-03.
+    #
+    # Cause: when the unit stops, its control group stays on disk as a chain
+    # of empty runtime/runtime/... groups (podman run --cgroups=split under
+    # systemd 258). systemd then refuses every start with "Failed to spawn
+    # executor: Device or resource busy". So: stop it, remove the leftover
+    # group, start it, and prove it answers.
+    #
+    # `--tags oauth2-proxy` runs only the oauth2-proxy tasks, so its secrets
+    # can be rotated without restarting Caddy.
+    - name: Stop oauth2-proxy
+      systemd:
+        name: oauth2-proxy
+        state: stopped
+        scope: user
+      tags: [oauth2-proxy]
+
+    # rmdir removes only empty groups, so this cannot touch a running
+    # process. If a process is still inside, the task fails and says so.
+    - name: Remove the control group a previous oauth2-proxy run left behind
+      ansible.builtin.shell: |
+        d="/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice/oauth2-proxy.service"
+        [ -d "$d" ] || exit 0
+        find "$d" -depth -type d -exec rmdir {} \; 2>/dev/null || true
+        if [ -d "$d" ]; then
+          echo "control group still present, $(find "$d" -name cgroup.procs -exec cat {} + | wc -l) process(es) inside" >&2
+          exit 1
+        fi
+        echo removed
+      register: oauth2_proxy_cgroup
+      changed_when: "'removed' in oauth2_proxy_cgroup.stdout"
+      tags: [oauth2-proxy]
+
+    - name: Start oauth2-proxy
+      systemd:
+        name: oauth2-proxy
+        state: started
+        scope: user
+      tags: [oauth2-proxy]
+
+    - name: Wait for oauth2-proxy to answer
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ vm.home_gateway_stack.ports.oauth2_proxy }}/ping"
+        status_code: 200
+      register: oauth2_proxy_ping
+      retries: 15
+      delay: 2
+      until: oauth2_proxy_ping.status == 200
+      tags: [oauth2-proxy]
