@@ -1,0 +1,1344 @@
+# Capability metadata (model_info). /model_group/info, which omp/pi use for
+# discovery, reads capabilities from LiteLLM's bundled model map. Custom
+# `openai/<id>` backends are not in that map, so without model_info they
+# report mode null, supports_reasoning/function_calling false, and no limits.
+# LiteLLM combines a group's deployments by taking the FIRST deployment's
+# mode, ANY deployment's supports_* flag, and the MAX of the token limits, so
+# every leg of a router/* pool carries its own leg-accurate values.
+#
+# supports_forced_tool_choice: false is read by deployment_adapter
+# (litellm_hooks.py), which softens a forced tool_choice to "auto" per
+# attempt: MiMo V2.6 Pro answers a named forced tool_choice with a different
+# tool call (2026-09-25 probe).
+#
+# reasoning_effort: since LiteLLM 1.106, `openai/` models missing from its
+# bundled map (every custom backend here) forward reasoning_effort by default
+# and report it in supported_openai_params. Legs that must not forward it
+# (llama-swap, whose IDs fix thinking, and Command Code, never tested with it)
+# set additional_drop_params: ["reasoning_effort"]. Legs that forward it still
+# name it in allowed_openai_params and declare supported_openai_params (the
+# provider's own list plus reasoning_effort): omp sends an effort only when
+# that list names it, and a group reports the list of its LAST deployment.
+model_list:
+  # llama-swap (K8s)
+  # Each local model is one llama-server (4 slots sharing a 262144-token KV
+  # cache) with no second deployment to fail over to, so like every
+  # single-deployment route it gets only the 5 s router cooldown (router_settings).
+  # qwen3.8-flash-next is the pinned default; qwen3.8-27b loads on demand and
+  # evicts it.
+  #
+  # Limits are each llama-server's --ctx-size (llama_swap.tf); every chat
+  # model loads its repo's mmproj, so all read images. Output is bounded only
+  # by the context. llama-swap's setParamsByID overrides the client's
+  # chat_template_kwargs, so a variant's thinking mode is fixed by its ID:
+  # base IDs never think, :code and :think always do. Measured on qwen3.8-27b
+  # neither reasoning_effort (any level, including "none") nor a client
+  # enable_thinking changes that, so these legs do not forward reasoning_effort.
+  # Flash-Next pins reasoning_effort per ID in llama-swap (base: thinking off;
+  # :code/:think: medium; :xhigh: opt-in, 57-84k tokens on small tasks).
+  - model_name: "aether/qwen3.8-flash-next"
+    litellm_params:
+      model: "openai/qwen3.8-flash-next"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
+  - model_name: "aether/qwen3.8-flash-next:code"
+    litellm_params:
+      model: "openai/qwen3.8-flash-next:code"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "aether/qwen3.8-flash-next:think"
+    litellm_params:
+      model: "openai/qwen3.8-flash-next:think"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "aether/qwen3.8-flash-next:xhigh"
+    litellm_params:
+      model: "openai/qwen3.8-flash-next:xhigh"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "aether/qwen3.8-27b"
+    litellm_params:
+      model: "openai/qwen3.8-27b"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
+  - model_name: "aether/qwen3.8-27b:code"
+    litellm_params:
+      model: "openai/qwen3.8-27b:code"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "aether/qwen3.8-27b:think"
+    litellm_params:
+      model: "openai/qwen3.8-27b:think"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "aether/qwen3.5-9b"
+    litellm_params:
+      model: "openai/qwen3.5-9b"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 131072, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
+  - model_name: "aether/qwen3.5-9b:think"
+    litellm_params:
+      model: "openai/qwen3.5-9b:think"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "aether/gemma-4-31b"
+    litellm_params:
+      model: "openai/gemma-4-31b"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
+  - model_name: "aether/gemma-4-31b:think"
+    litellm_params:
+      model: "openai/gemma-4-31b:think"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "aether/gemma-4-26b-a4b"
+    litellm_params:
+      model: "openai/gemma-4-26b-a4b"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
+  - model_name: "aether/gemma-4-26b-a4b:think"
+    litellm_params:
+      model: "openai/gemma-4-26b-a4b:think"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  # Inkling 2 Mini (Thinking Machines, 2026-11-20): looped MoE, 26B total / 3B
+  # active, text + image. Effort is pinned per ID (base 0.0, :think 0.7), but
+  # the model always writes a reasoning block: effort 0.0 only shortens it
+  # (46 tokens for "reply ok", 2026-11-23), so both IDs report reasoning.
+  - model_name: "aether/inkling-2-mini"
+    litellm_params:
+      model: "openai/inkling-2-mini"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "aether/inkling-2-mini:think"
+    litellm_params:
+      model: "openai/inkling-2-mini:think"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  # Glimmer thinks via chat_template_kwargs.reasoning_effort, which only the
+  # :think ID sets; b10423 does not map the top-level field onto it.
+  - model_name: "aether/muse-glimmer-30b"
+    litellm_params:
+      model: "openai/muse-glimmer-30b"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 131072, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
+  - model_name: "aether/muse-glimmer-30b:think"
+    litellm_params:
+      model: "openai/muse-glimmer-30b:think"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+
+  # Clinepass models (https://api.cline.bot — OpenAI-compatible).
+  # Cline legs are pins only (clinepass/*), not router members: Cline's
+  # balance went negative and answered 402 on every draw (2026-09-03);
+  # LiteLLM does not retry a 402 within the group, so one dead leg failed a
+  # third of first requests. Re-add router/* legs when funded.
+  # Limits: models.dev `cline-pass` where listed; Muse Spark 1.3 and Hy4 use
+  # the model's published limits.
+  - model_name: "clinepass/glm-5.3-flash"
+    litellm_params:
+      model: "openai/cline-pass/glm-5.3-flash"
+      litellm_credential_name: clinepass_credential
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: &openai_reasoning_params [frequency_penalty, logit_bias, logprobs, top_logprobs, max_tokens, max_completion_tokens, modalities, prediction, n, presence_penalty, seed, stop, stream, stream_options, temperature, top_p, tools, tool_choice, function_call, functions, max_retries, extra_headers, parallel_tool_calls, audio, web_search_options, service_tier, safety_identifier, prompt_cache_key, prompt_cache_retention, store, response_format, reasoning_effort]}
+  - model_name: "clinepass/qwen3.8-max"
+    litellm_params:
+      model: "openai/cline-pass/qwen3.8-max"
+      litellm_credential_name: clinepass_credential
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "clinepass/muse-spark-1.3-contributor"
+    litellm_params:
+      model: "openai/meta/muse-spark-1.3-contributor"
+      litellm_credential_name: clinepass_credential
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "clinepass/hy4-preview"
+    litellm_params:
+      model: "openai/tencent/hy4-preview"
+      litellm_credential_name: clinepass_credential
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1024000, max_output_tokens: 64000, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+
+  # CodeBuddy's Hy4 preview endpoint is stream-only (Moira's codebuddy rule
+  # sets chat_requires_stream) and requires a leading system message
+  # (deployment_adapter prepends an empty one via the model_info flag).
+  # Limits are Tencent's published Hy4 limits; CodeBuddy publishes none.
+  - model_name: "codebuddy/hy4-preview"
+    litellm_params:
+      model: "openai/hy4-preview"
+      litellm_credential_name: codebuddy_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1024000, max_output_tokens: 64000, supports_function_calling: true, supports_reasoning: true, supports_vision: false, requires_leading_system_message: true, supported_openai_params: *openai_reasoning_params}
+
+  # Kimi Coding models (https://api.kimi.com/coding/v1 — OpenAI-compatible).
+  # Context and image input from the endpoint's /models; K3 always thinks
+  # (supports_thinking_type "only") and takes low/high/max effort.
+  - model_name: "kimi/k3"
+    litellm_params:
+      model: "openai/k3"
+      litellm_credential_name: kimi_credential
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # Kimi K3.1 Pro, same coding subscription. /models advertises 1M context;
+  # vision + tools at max effort and max_tokens=131072 verified 2026-10-30.
+  # The provider always thinks; supported efforts are low/high/max.
+  - model_name: "kimi/k3.1-pro"
+    litellm_params:
+      model: "openai/k3.1-pro"
+      litellm_credential_name: kimi_credential
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+
+  # Qwen Cloud models (https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1)
+  # Limits: models.dev `alibaba-token-plan`.
+  - model_name: "qwen-cloud/qwen3.8-max"
+    litellm_params:
+      model: "openai/qwen3.8-max"
+      litellm_credential_name: qwen_cloud_credential
+      allowed_openai_params: ["reasoning_effort"]
+      # Agent contexts of ~450k tokens can go longer than the global 120 s
+      # without a byte: 33 timeouts in 24 h (2026-10-10) while successes ran up
+      # to 273 s, and each timeout cooled the only deployment for 5 s. Match
+      # Muse/Grok.
+      timeout: 900
+      stream_timeout: 900
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "qwen-cloud/qwen3.8-flash"
+    litellm_params:
+      model: "openai/qwen3.8-flash"
+      litellm_credential_name: qwen_cloud_credential
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # Qwen4-Max on the token plan (2026-11-23). Limits from Model Studio's
+  # qwen4-max page: 983,616 input and 262,144 output in thinking mode (the
+  # default); vision and tool calls verified by direct call. reasoning_effort
+  # takes low/high/xhigh and the endpoint maps minimal/medium/max onto them.
+  - model_name: "qwen-cloud/qwen4-max"
+    litellm_params:
+      model: "openai/qwen4-max"
+      litellm_credential_name: qwen_cloud_credential
+      allowed_openai_params: ["reasoning_effort"]
+      # Same long agent turns as qwen3.8-max above.
+      timeout: 900
+      stream_timeout: 900
+    model_info: {mode: chat, max_input_tokens: 983616, max_output_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+
+  # GLM 5.3 and GLM 5.3 Flash stay in separate model pools.
+  # `zai/` is a native LiteLLM provider: its bundled model map already
+  # supplies accurate capabilities and limits, so these legs set no model_info.
+  - model_name: "router/glm-5.3"
+    litellm_params:
+      cooldown_time: 300
+      model: "zai/glm-5.3"
+      litellm_credential_name: zai_credential
+      weight: 4
+  # Standalone pin for Moira: the router legs above/below are copied verbatim
+  # so every leg of a Moira-ranked router group is individually addressable.
+  - model_name: "zai/glm-5.3"
+    litellm_params:
+      model: "zai/glm-5.3"
+      litellm_credential_name: zai_credential
+      weight: 4
+  - model_name: "zai/glm-5.3-flash"
+    litellm_params:
+      model: "zai/glm-5.3-flash"
+      litellm_credential_name: zai_credential
+  # GLM 5.4 (2026-11-23) is on the Z.AI coding plan only: Ollama Cloud,
+  # Command Code, OpenCode Go and Cline Pass did not list it that day. LiteLLM's
+  # bundled map has no entry yet, so model_info is set here: 131072 output is
+  # the endpoint's max_tokens bound (probe 2026-11-23); 1M context per Z.AI's
+  # launch notice (glm-5.4[1m]); vision and tool calls verified by direct call.
+  - model_name: "zai/glm-5.4"
+    litellm_params:
+      model: "zai/glm-5.4"
+      litellm_credential_name: zai_credential
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "router/glm-5.3-flash"
+    litellm_params:
+      cooldown_time: 300
+      model: "zai/glm-5.3-flash"
+      litellm_credential_name: zai_credential
+
+  # Seven30's own Z.AI coding plan (the co-founder's key, the one Seven30's
+  # Hermes uses; added 2026-11-22). A moira/balanced member since 2026-11-27
+  # (provider zai-seven30 in moira/tiers.yaml, polled on its own key), owned
+  # by team seven30 (`model_info.team_id`): LiteLLM serves it only to that
+  # team's keys, and the moira_router hook keeps Moira from picking it for
+  # anyone else (litellm_hooks.py _denied_team_models).
+  # One request at a time on the key. LiteLLM caps concurrency per model
+  # entry (max_parallel_requests), not per provider key, so the key has
+  # exactly one entry; add no second model on this credential without a cap
+  # that spans both. Measured 2026-11-22 with four calls started together:
+  # one ran (3.7 s), one waited and then ran (8.3 s), two waited about 9 s
+  # and were answered 429, which callers retry.
+  - model_name: "seven30/glm-5.4"
+    litellm_params:
+      model: "zai/glm-5.4"
+      litellm_credential_name: zai_seven30_credential
+      max_parallel_requests: 1
+    model_info: {team_id: seven30, mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+
+  # Command Code Muse Contributor models (Standard Muse is not routed anywhere).
+  # Context from the endpoint's /models (1048576 for every model here); output
+  # limits and modalities are each model's published values. reasoning_effort
+  # stays dropped: the plan's weekly limit blocked testing it (resets
+  # 2026-10-01), and every model here reasons by default.
+  # use_chat_completions_api: /v1/responses callers are bridged to Chat
+  # Completions. Without it LiteLLM calls Command Code's native /responses,
+  # which answered ModelProtocolUnsupported for MiMo (2026-09-27) and which
+  # its /models does not list for Hy4.
+  - model_name: "commandcode/muse-spark-1.3-contributor"
+    litellm_params:
+      model: "openai/meta/muse-spark-1.3-contributor"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "router/muse-spark-1.3-contributor"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/meta/muse-spark-1.3-contributor"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+      order: 2
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "commandcode/glm-5.3-flash"
+    litellm_params:
+      model: "openai/z-ai/glm-5.3-flash"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "router/glm-5.3-flash"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/z-ai/glm-5.3-flash"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "commandcode/hy4-preview"
+    litellm_params:
+      model: "openai/tencent/hy4-preview"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 64000, supports_function_calling: true, supports_reasoning: true, supports_vision: false}
+  - model_name: "router/hy4-preview"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/tencent/hy4-preview"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 64000, supports_function_calling: true, supports_reasoning: true, supports_vision: false}
+  - model_name: "commandcode/mimo-v2.6-pro"
+    litellm_params:
+      model: "openai/xiaomi/mimo-v2.6-pro"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "router/mimo-v2.6-pro"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/xiaomi/mimo-v2.6-pro"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+      order: 2
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "commandcode/mimo-v2.6-flash"
+    litellm_params:
+      model: "openai/xiaomi/mimo-v2.6-flash"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+  - model_name: "router/mimo-v2.6-flash"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/xiaomi/mimo-v2.6-flash"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+      order: 2
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+
+  # DeepSeek V4.1 Flash on the Command Code plan (boosted usage; cache reads
+  # $0.003/M). Probed direct 2026-11-26: parallel tool calls come back
+  # separately indexed and reasoning_effort is accepted, so it is passed.
+  - model_name: "commandcode/deepseek-v4.1-flash"
+    litellm_params:
+      model: "openai/deepseek/deepseek-v4.1-flash"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1000000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+
+  # Ling 3.1 Flash (inclusionAI; AA Intelligence 41 -> moira/flash), free on
+  # two routes. Command Code's `:free` variant does not draw on the GOAT plan's
+  # weekly window but its upstream 429s intermittently (3/5 on 2026-10-06), so
+  # it backs the OpenRouter leg. The `commandcode-free/` prefix keeps it out of
+  # Moira's `commandcode` quota (tiers.yaml).
+  - model_name: "commandcode-free/ling-3.1-flash"
+    litellm_params:
+      model: "openai/inclusionai/ling-3.1-flash:free"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, max_output_tokens: 32768, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+  - model_name: "router/ling-3.1-flash"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/inclusionai/ling-3.1-flash:free"
+      litellm_credential_name: commandcode_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+      order: 2
+    model_info: {mode: chat, max_input_tokens: 262144, max_output_tokens: 32768, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+  # OpenRouter: the ONLY OpenRouter route, and $0-only. provider.max_price 0
+  # makes OpenRouter refuse the request rather than bill if the free price
+  # ends; allow_fallbacks false keeps it off any paid alternate provider.
+  - model_name: "openrouter/ling-3.1-flash"
+    litellm_params:
+      model: "openrouter/inclusionai/ling-3.1-flash"
+      litellm_credential_name: openrouter_credential
+      allowed_openai_params: ["reasoning_effort"]
+      extra_body: &openrouter_free_only
+        provider: {max_price: {prompt: 0, completion: 0}, allow_fallbacks: false}
+    model_info: {mode: chat, max_input_tokens: 262144, max_output_tokens: 32768, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+  - model_name: "router/ling-3.1-flash"
+    litellm_params:
+      cooldown_time: 300
+      model: "openrouter/inclusionai/ling-3.1-flash"
+      litellm_credential_name: openrouter_credential
+      allowed_openai_params: ["reasoning_effort"]
+      extra_body: *openrouter_free_only
+      order: 1
+    model_info: {mode: chat, max_input_tokens: 262144, max_output_tokens: 32768, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+
+  # Routeway (https://api.routeway.ai/v1), pay-per-token ($0.35 in / $1.40 out
+  # per 1M). GLM 5.3 Flash Uncensored is a community fine-tune. Unless a
+  # request names an effort other than "none", Routeway glues the model's
+  # reasoning onto `content` with no separator (2026-10-19: 8/8 with no effort;
+  # "none" and the thinking-disable switches leak too; low and high 8/8 clean).
+  # deployment_adapter (litellm_hooks.py) sends high on every attempt via
+  # reasoning_effort_override. additional_drop_params + extra_body did not
+  # deliver it (14/16 calls through LiteLLM still leaked).
+  # supported_openai_params leaves reasoning_effort out so omp sends none.
+  # Vision verified; Routeway publishes no output limit. No Moira rule, so
+  # Moira ignores it.
+  - model_name: "routeway/glm-5.3-flash-uncensored"
+    litellm_params:
+      model: "openai/glm-5.3-flash-uncensored"
+      litellm_credential_name: routeway_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true, reasoning_effort_override: high, supported_openai_params: [frequency_penalty, logit_bias, max_tokens, max_completion_tokens, presence_penalty, response_format, stop, stream, stream_options, temperature, tool_choice, tools, top_p]}
+
+  # OpenCode Go (https://opencode.ai/zen/go/v1).
+  # Go rejects requests without x-opencode-session (MissingSessionID) and asks
+  # clients to identify with their own User-Agent. LiteLLM sends one static
+  # session for all gateway traffic; clients do not pass a per-conversation ID.
+  # Muse Spark Contributor is not routed through Go: its endpoint answered
+  # "Endpoint is unavailable" (region-limited per OpenCode's docs, 2026-09-25).
+  # Limits: models.dev `opencode-go`.
+  # use_chat_completions_api: Go answers ModelProtocolUnsupported on native
+  # /responses for every model here (2026-09-27). Unbridged, a /v1/responses
+  # caller of a router/* pool failed outright whenever the pool fell back to
+  # a Go leg (router/mimo-v2.6-pro, 2026-09-27 14:28-14:33).
+  - model_name: "opencode-go/glm-5.3-flash"
+    litellm_params:
+      model: "openai/glm-5.3-flash"
+      litellm_credential_name: opencode_go_credential
+      use_chat_completions_api: true
+      extra_headers: &opencode_go_headers
+        x-opencode-session: "aether-litellm"
+        User-Agent: "aether-litellm/1.0"
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "router/glm-5.3-flash"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/glm-5.3-flash"
+      litellm_credential_name: opencode_go_credential
+      use_chat_completions_api: true
+      extra_headers: *opencode_go_headers
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "opencode-go/hy4-preview"
+    litellm_params:
+      model: "openai/hy4-preview"
+      litellm_credential_name: opencode_go_credential
+      use_chat_completions_api: true
+      extra_headers: *opencode_go_headers
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1024000, max_output_tokens: 64000, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+  - model_name: "router/hy4-preview"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/hy4-preview"
+      litellm_credential_name: opencode_go_credential
+      use_chat_completions_api: true
+      extra_headers: *opencode_go_headers
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1024000, max_output_tokens: 64000, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+  - model_name: "opencode-go/mimo-v2.6-pro"
+    litellm_params:
+      model: "openai/mimo-v2.6-pro"
+      litellm_credential_name: opencode_go_credential
+      use_chat_completions_api: true
+      extra_headers: *opencode_go_headers
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "router/mimo-v2.6-pro"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/mimo-v2.6-pro"
+      litellm_credential_name: opencode_go_credential
+      use_chat_completions_api: true
+      extra_headers: *opencode_go_headers
+      allowed_openai_params: ["reasoning_effort"]
+      order: 2
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "opencode-go/mimo-v2.6-flash"
+    litellm_params:
+      model: "openai/mimo-v2.6-flash"
+      litellm_credential_name: opencode_go_credential
+      use_chat_completions_api: true
+      extra_headers: *opencode_go_headers
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # DeepSeek V4.1 Flash on the Go plan (largest cheap allowance on Go; price
+  # doubles 01-04 and 06-10 UTC on weekdays). Probed direct 2026-11-26: tools
+  # and reasoning_effort (low/high/max) work.
+  - model_name: "opencode-go/deepseek-v4.1-flash"
+    litellm_params:
+      model: "openai/deepseek-v4.1-flash"
+      litellm_credential_name: opencode_go_credential
+      use_chat_completions_api: true
+      extra_headers: *opencode_go_headers
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 384000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "router/mimo-v2.6-flash"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/mimo-v2.6-flash"
+      litellm_credential_name: opencode_go_credential
+      use_chat_completions_api: true
+      extra_headers: *opencode_go_headers
+      allowed_openai_params: ["reasoning_effort"]
+      order: 2
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+
+  # Xiaomi MiMo token plan (https://token-plan-sgp.xiaomimimo.com/v1).
+  # Priority leg of the router/mimo-* pools: order 1 takes every request while
+  # healthy; the CommandCode and OpenCode Go legs (order 2) serve only while
+  # Xiaomi is failing or cooling down. ClinePass also lists MiMo 2.6 but is not
+  # wired while its balance is negative.
+  # Limits: models.dev `xiaomi-token-plan-sgp`.
+  - model_name: "xiaomi/mimo-v2.6-pro"
+    litellm_params:
+      model: "openai/mimo-v2.6-pro"
+      litellm_credential_name: xiaomi_credential
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "router/mimo-v2.6-pro"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/mimo-v2.6-pro"
+      litellm_credential_name: xiaomi_credential
+      allowed_openai_params: ["reasoning_effort"]
+      order: 1
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "xiaomi/mimo-v2.6-flash"
+    litellm_params:
+      model: "openai/mimo-v2.6-flash"
+      litellm_credential_name: xiaomi_credential
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "router/mimo-v2.6-flash"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/mimo-v2.6-flash"
+      litellm_credential_name: xiaomi_credential
+      allowed_openai_params: ["reasoning_effort"]
+      order: 1
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+
+  # Ollama Cloud models. Context and capabilities (tools/thinking/vision)
+  # from Ollama's /api/show; output limits from models.dev `ollama-cloud`.
+  # Served through Ollama's OpenAI-compatible /v1 endpoint, not LiteLLM's
+  # `ollama_chat` adapter: that adapter merged parallel tool calls into one
+  # call with concatenated JSON arguments ("Extra data"; moira/strong ->
+  # ollama-cloud/glm-5.3, 2026-10-03). /v1 returns them separately, streamed
+  # and not (probe 2026-10-07). /v1 ids drop the `:cloud` tag.
+  - model_name: "ollama-cloud/glm-5.3-flash"
+    litellm_params:
+      model: "openai/glm-5.3-flash"
+      litellm_credential_name: ollama_cloud_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "router/glm-5.3-flash"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/glm-5.3-flash"
+      litellm_credential_name: ollama_cloud_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "router/glm-5.3"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/glm-5.3"
+      litellm_credential_name: ollama_cloud_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+      weight: 1
+    model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+  # Standalone pin for Moira (see the zai/glm-5.3 note above).
+  - model_name: "ollama-cloud/glm-5.3"
+    litellm_params:
+      model: "openai/glm-5.3"
+      litellm_credential_name: ollama_cloud_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+      weight: 1
+    model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+  - model_name: "router/deepseek-v4-pro"
+    litellm_params:
+      model: "openai/deepseek-v4-pro:0813"
+      litellm_credential_name: ollama_cloud_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 1048576, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+  # Standalone pin for Moira (see the zai/glm-5.3 note above).
+  - model_name: "ollama-cloud/deepseek-v4-pro"
+    litellm_params:
+      model: "openai/deepseek-v4-pro:0813"
+      litellm_credential_name: ollama_cloud_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 1048576, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+  # DeepSeek V4.1 Flash 1017 (2026-10-17), the newest DeepSeek; V4.1 Pro has
+  # not shipped. One Ollama Cloud backend, so a pin, not a router/ pool.
+  # Context and capabilities (thinking, tools, vision) from /api/show.
+  - model_name: "ollama-cloud/deepseek-v4.1-flash"
+    litellm_params:
+      model: "openai/deepseek-v4.1-flash:1017"
+      litellm_credential_name: ollama_cloud_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 1048576, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # MiniMax M3 stays on LiteLLM's native ollama_chat adapter: Ollama's /v1
+  # streams its parallel tool calls all at `index: 0` (distinct ids), which
+  # OpenAI clients merge into one call (probe 2026-10-07, 3/3). ollama_chat
+  # returned them separately. api_base overrides the credential's /v1 base.
+  - model_name: "router/minimax-m3"
+    litellm_params:
+      model: "ollama_chat/minimax-m3"
+      litellm_credential_name: ollama_cloud_credential
+      api_base: https://ollama.com
+    model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 512000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: [max_tokens, max_completion_tokens, stream, top_p, temperature, seed, frequency_penalty, stop, tools, tool_choice, functions, response_format, reasoning_effort]}
+
+  # ChatGPT subscription OAuth — native Responses API; no PAYG fallback.
+  # GPT-6 is not in LiteLLM's bundled catalog yet; declare native streaming.
+  # Input limit is the Codex backend's context_window for these slugs
+  # (/backend-api/codex/models; max_context_window is 872000). Output limit
+  # is OpenAI's published GPT-6 value. The chatgpt provider does not list
+  # reasoning_effort either; without the allow-list "low" still spent the
+  # default ~50 reasoning tokens, with it 0 (2026-09-27). The backend returns
+  # reasoning text only when a summary is requested, e.g.
+  # reasoning_effort: {effort: high, summary: auto}.
+  - model_name: "chatgpt/gpt-6-astra"
+    litellm_params:
+      model: "chatgpt/gpt-6-astra"
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {system_as_string: true, mode: responses, supports_native_streaming: true, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: &chatgpt_reasoning_params [frequency_penalty, logit_bias, logprobs, top_logprobs, max_tokens, max_completion_tokens, modalities, prediction, n, presence_penalty, seed, stop, stream, stream_options, temperature, top_p, tools, tool_choice, function_call, functions, max_retries, extra_headers, parallel_tool_calls, audio, web_search_options, service_tier, safety_identifier, prompt_cache_key, prompt_cache_retention, store, response_format, reasoning_effort, user]}
+  # GPT-6.2 Sol replaced GPT-6.1 Sol (2026-11-23). Like 6.1 it rejects
+  # reasoning_effort none/minimal, unlike the GPT-6 slugs.
+  - model_name: "chatgpt/gpt-6.2-sol"
+    litellm_params:
+      model: "chatgpt/gpt-6.2-sol"
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {system_as_string: true, mode: responses, supports_native_streaming: true, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *chatgpt_reasoning_params}
+  # Terra is the computer-use primary. Keep the existing conservative gateway
+  # token caps; subscription vision and function calling verified 2026-10-29.
+  - model_name: "chatgpt/gpt-6.1-terra"
+    litellm_params:
+      model: "chatgpt/gpt-6.1-terra"
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {system_as_string: true, mode: responses, supports_native_streaming: true, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *chatgpt_reasoning_params}
+  - model_name: "chatgpt/gpt-6-luna"
+    litellm_params:
+      model: "chatgpt/gpt-6-luna"
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {system_as_string: true, mode: responses, supports_native_streaming: true, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *chatgpt_reasoning_params}
+
+  # Speech via llama-swap + audio.cpp (K8s)
+  - model_name: "aether/qwen3-asr"
+    litellm_params:
+      model: "openai/qwen3-asr-0.6b"
+      litellm_credential_name: llama_swap_credential
+    model_info: {mode: audio_transcription}
+  - model_name: "aether/qwen3-tts"
+    litellm_params:
+      model: "openai/qwen3-tts-0.6b"
+      litellm_credential_name: llama_swap_credential
+    model_info: {mode: audio_speech}
+
+  # Reranker + Embeddings via llama-swap (K8s). LiteLLM has no rerank route for
+  # the `openai/` provider ("Unsupported provider"); `hosted_vllm/` posts to
+  # {api_base}/rerank, which llama-server implements.
+  - model_name: "aether/qwen3-reranker-4b"
+    litellm_params:
+      model: "hosted_vllm/qwen3-reranker-4b"
+      litellm_credential_name: llama_swap_credential
+    model_info: {mode: rerank}
+  - model_name: "aether/qwen3-embedding:4b"
+    litellm_params:
+      model: "openai/qwen3-embedding-4b"
+      litellm_credential_name: llama_swap_credential
+      encoding_format: "float"
+      additional_drop_params: ["dimensions"]
+    model_info: {mode: embedding}
+  - model_name: "aether/qwen3-embedding:0.6b"
+    litellm_params:
+      model: "openai/qwen3-embedding-0.6b"
+      litellm_credential_name: llama_swap_credential
+      encoding_format: "float"
+      additional_drop_params: ["dimensions"]
+    model_info: {mode: embedding}
+  # mnemo's embedding model name; qwen ignores `dimensions`, so drop it before
+  # LiteLLM validation.
+  - model_name: "text-embedding-3-large"
+    litellm_params:
+      model: "openai/qwen3-embedding-0.6b"
+      litellm_credential_name: llama_swap_credential
+      encoding_format: "float"
+      additional_drop_params: ["dimensions"]
+    model_info: {mode: embedding}
+
+
+  # Gemini 4 models through the single-tenant Antigravity bridge. Clients own the
+  # tool loop and may select none/minimal/low/medium/high/xhigh via
+  # reasoning_effort. None of them has a thinking-off route, so the bridge runs
+  # none at low; Argon has no xhigh route and runs it at high. Limits and image
+  # input come from live fetchAvailableModels (Argon 2026-10-15, Neon and
+  # Hydrogen 2026-11-23). Neon and Hydrogen draw the shared Gemini 5h/weekly
+  # quota the bridge's /usage reports; Argon draws a separate weekly-only quota
+  # that /usage (and so Moira) does not see.
+  - model_name: "antigravity/gemini-4-neon"
+    litellm_params:
+      model: "openai/antigravity/gemini-4-neon"
+      litellm_credential_name: antigravity_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "antigravity/gemini-4-hydrogen"
+    litellm_params:
+      model: "openai/antigravity/gemini-4-hydrogen"
+      litellm_credential_name: antigravity_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  - model_name: "antigravity/gemini-4-argon"
+    litellm_params:
+      model: "openai/antigravity/gemini-4-argon"
+      litellm_credential_name: antigravity_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 65536, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+
+  # Private Muse Code subscription bridge. This deployment never falls back to PAYG.
+  # Muse subscriptions accept native Responses; Chat Completions now returns
+  # client_attestation_denied. Match omp's Responses transport; LiteLLM adapts
+  # Chat callers. Only Contributor tiers are routed: Standard Muse is not
+  # allowed for any caller (2026-10-13). Contributor draws on the subscription
+  # quota at a fraction of Standard's token price.
+  - model_name: "router/muse-spark-1.3-contributor"
+    litellm_params:
+      cooldown_time: 300
+      model: "openai/responses/muse-subscription/muse-spark-1.3-contributor"
+      litellm_credential_name: muse_bridge_credential
+      allowed_openai_params: ["reasoning_effort"]
+      timeout: 900
+      stream_timeout: 900
+      order: 1
+    model_info: {mode: responses, supports_native_streaming: true, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # Standalone pin of the Contributor leg so Moira can route to it directly.
+  - model_name: "meta/muse-spark-1.3-contributor"
+    litellm_params:
+      model: "openai/responses/muse-subscription/muse-spark-1.3-contributor"
+      litellm_credential_name: muse_bridge_credential
+      allowed_openai_params: ["reasoning_effort"]
+      timeout: 900
+      stream_timeout: 900
+    model_info: {mode: responses, supports_native_streaming: true, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # Muse Wonder (Meta's top model, preview) on the same subscription quota,
+  # Contributor mode only. Efforts minimal..max; 1,048,576-token context
+  # (dev.meta.ai/docs/models). Output cap copied from Spark: Meta publishes none.
+  - model_name: "meta/muse-wonder-1.0-contributor"
+    litellm_params:
+      model: "openai/responses/muse-subscription/muse-wonder-1.0-contributor"
+      litellm_credential_name: muse_bridge_credential
+      allowed_openai_params: ["reasoning_effort"]
+      timeout: 900
+      stream_timeout: 900
+    model_info: {mode: responses, supports_native_streaming: true, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # Muse Wonder Full, the higher-capability variant; Muse Code subscription on
+  # the Power/Maximum Usage plans only (Power since 2026-10-12), Contributor
+  # mode only. Same context and efforts as Wonder.
+  - model_name: "meta/muse-wonder-full-1.0-contributor"
+    litellm_params:
+      model: "openai/responses/muse-subscription/muse-wonder-full-1.0-contributor"
+      litellm_credential_name: muse_bridge_credential
+      allowed_openai_params: ["reasoning_effort"]
+      timeout: 900
+      stream_timeout: 900
+    model_info: {mode: responses, supports_native_streaming: true, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+
+  # Private SuperGrok subscription pins. The bridge owns native Responses
+  # translation; stock LiteLLM uses Chat Completions with no PAYG fallback.
+  # The bridge maps reasoning_effort onto Responses `reasoning.effort` and
+  # accepts image_url parts and function tools. Input limit is xAI's
+  # published Grok 4.7 context; no separate output cap is published.
+  - model_name: "supergrok/grok-4.7"
+    litellm_params:
+      model: "openai/supergrok/grok-4.7"
+      litellm_credential_name: grok_bridge_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+      timeout: 900
+      stream_timeout: 900
+    model_info:
+      input_cost_per_token: 0
+      output_cost_per_token: 0
+      mode: chat
+      max_input_tokens: 500000
+      supports_function_calling: true
+      supports_reasoning: true
+      supports_vision: true
+      supported_openai_params: *openai_reasoning_params
+
+  # Private Claude subscription pins. The bridge speaks native Anthropic
+  # Messages through its pi-ai core; LiteLLM's anthropic provider owns
+  # caller-side Chat Completions translation. No PAYG fallback; the bridge
+  # fails closed if Anthropic classifies traffic as third-party extra usage.
+  # No allowed_openai_params: passing reasoning_effort through verbatim reached
+  # the bridge as an unknown Messages field (400 "unsupported request field:
+  # reasoning_effort"); LiteLLM's anthropic adapter maps effort to thinking.
+  - model_name: "claude/sonnet-5-5"
+    litellm_params:
+      model: "anthropic/claude-sonnet-5-5"
+      litellm_credential_name: claude_bridge_credential
+      timeout: 900
+      stream_timeout: 900
+    model_info:
+      input_cost_per_token: 0
+      output_cost_per_token: 0
+      mode: chat
+      max_input_tokens: 1000000
+      max_output_tokens: 128000
+      supports_function_calling: true
+      supports_reasoning: true
+      supports_vision: true
+      supported_openai_params: *openai_reasoning_params
+  - model_name: "claude/opus-5-5"
+    litellm_params:
+      model: "anthropic/claude-opus-5-5"
+      litellm_credential_name: claude_bridge_credential
+      timeout: 900
+      stream_timeout: 900
+    model_info:
+      input_cost_per_token: 0
+      output_cost_per_token: 0
+      mode: chat
+      max_input_tokens: 1000000
+      max_output_tokens: 128000
+      supports_function_calling: true
+      supports_reasoning: true
+      supports_vision: true
+      supported_openai_params: *openai_reasoning_params
+  # Haiku 5.5 is the balanced tier's Claude-pool representative at xhigh.
+  - model_name: "claude/haiku-5-5"
+    litellm_params:
+      model: "anthropic/claude-haiku-5-5"
+      litellm_credential_name: claude_bridge_credential
+      timeout: 900
+      stream_timeout: 900
+    model_info:
+      input_cost_per_token: 0
+      output_cost_per_token: 0
+      mode: chat
+      max_input_tokens: 1000000
+      max_output_tokens: 128000
+      supports_function_calling: true
+      supports_reasoning: true
+      supports_vision: true
+      supported_openai_params: *openai_reasoning_params
+  - model_name: "claude/fable-5-1"
+    litellm_params:
+      model: "anthropic/claude-fable-5-1"
+      litellm_credential_name: claude_bridge_credential
+      timeout: 900
+      stream_timeout: 900
+    model_info:
+      input_cost_per_token: 0
+      output_cost_per_token: 0
+      mode: chat
+      max_input_tokens: 1000000
+      max_output_tokens: 128000
+      supports_function_calling: true
+      supports_reasoning: true
+      supports_vision: true
+      supported_openai_params: *openai_reasoning_params
+
+  # AA v5 aliases are real fail-open deployments when Moira is unavailable:
+  # Wonder Full max / Wonder max / DeepSeek Flash 1017 max / GLM Flash max.
+  # Discovery limits are conservative common-tier operating caps; standalone
+  # pins retain their own limits. Muse routes use Contributor, never Standard.
+  - model_name: "moira/frontier"
+    litellm_params:
+      model: "openai/responses/muse-subscription/muse-wonder-full-1.0-contributor"
+      litellm_credential_name: muse_bridge_credential
+      allowed_openai_params: ["reasoning_effort"]
+      reasoning_effort: max
+      # Muse reasons silently on large agent contexts: the global 120 s cut
+      # aborted in-progress turns (0 bytes relayed) and the timeout then
+      # cooled the subscription (col-a06fd636, 2026-09-28). Match Grok.
+      timeout: 900
+      stream_timeout: 900
+    model_info: {mode: responses, supports_native_streaming: true, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # Keep unmetered fail-open traffic off the smallest subscription pools.
+  - model_name: "moira/strong"
+    litellm_params:
+      model: "openai/responses/muse-subscription/muse-wonder-1.0-contributor"
+      litellm_credential_name: muse_bridge_credential
+      allowed_openai_params: ["reasoning_effort"]
+      reasoning_effort: max
+      timeout: 900
+      stream_timeout: 900
+    model_info: {mode: responses, supports_native_streaming: true, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # Balanced defaults to the existing Ollama Cloud DeepSeek 1017 pin.
+  - model_name: "moira/balanced"
+    litellm_params:
+      model: "openai/deepseek-v4.1-flash:1017"
+      litellm_credential_name: ollama_cloud_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+      reasoning_effort: max
+    model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 500000, max_output_tokens: 65536, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # Flash defaults to GLM Flash on Ollama rather than Z.AI's smaller 5h pool.
+  - model_name: "moira/flash"
+    litellm_params:
+      model: "openai/glm-5.3-flash"
+      litellm_credential_name: ollama_cloud_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+      reasoning_effort: max
+    model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # Defensive security work: AA Cyber Index >=40, zero refusals, one model per pool.
+  # Fail-open default matches the curated Ollama representative: DeepSeek 1017 max.
+  - model_name: "moira/cyber"
+    litellm_params:
+      model: "openai/deepseek-v4.1-flash:1017"
+      litellm_credential_name: ollama_cloud_credential
+      use_chat_completions_api: true
+      allowed_openai_params: ["reasoning_effort"]
+      reasoning_effort: max
+    model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 272000, max_output_tokens: 128000, supports_forced_tool_choice: false, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+
+  # Moira group for Deskplane's browser/desktop agent (moira/tiers.yaml,
+  # preference order terra -> gemini-3.8-flash -> qwen3.8-flash-next). Like the
+  # tier aliases this is a real deployment: its static default (terra) serves the
+  # request when Moira is down or passes it through.
+  - model_name: "moira/computer-use"
+    litellm_params:
+      model: "chatgpt/gpt-6.1-terra"
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {system_as_string: true, mode: responses, supports_native_streaming: true, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *chatgpt_reasoning_params}
+
+credential_list:
+  - credential_name: llama_swap_credential
+    credential_values:
+      api_base: http://llama-swap.ai-serving.svc.cluster.local:8080/v1
+      api_key: none
+    credential_info:
+      description: "llama-swap on K8s"
+  - credential_name: antigravity_credential
+    credential_values:
+      api_base: https://antigravity.home.shdr.ch/v1
+      api_key: os.environ/ANTIGRAVITY_API_KEY
+    credential_info:
+      description: "Google Antigravity subscription via single-tenant bridge"
+  - credential_name: muse_bridge_credential
+    credential_values:
+      api_base: https://muse.home.shdr.ch/v1
+      api_key: os.environ/MUSE_BRIDGE_API_KEY
+    credential_info:
+      description: "Muse Code subscription via single-tenant bridge"
+  - credential_name: grok_bridge_credential
+    credential_values:
+      api_base: https://grok.home.shdr.ch/v1
+      api_key: os.environ/GROK_BRIDGE_API_KEY
+    credential_info:
+      description: "SuperGrok subscription via single-tenant Responses bridge"
+  - credential_name: claude_bridge_credential
+    credential_values:
+      api_base: https://claude.home.shdr.ch
+      api_key: os.environ/CLAUDE_BRIDGE_API_KEY
+    credential_info:
+      description: "Claude subscription via pi-ai backed single-tenant bridge"
+  - credential_name: ollama_cloud_credential
+    credential_values:
+      api_base: https://ollama.com/v1
+      api_key: os.environ/OLLAMA_API_KEY
+    credential_info:
+      description: "Ollama Cloud"
+  - credential_name: qwen_cloud_credential
+    credential_values:
+      api_base: https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1
+      api_key: os.environ/QWEN_CLOUD_API_KEY
+    credential_info:
+      description: "Qwen Cloud (Alibaba MaaS)"
+  - credential_name: zai_credential
+    credential_values:
+      api_base: https://api.z.ai/api/coding/paas/v4
+      api_key: os.environ/ZAI_API_KEY
+    credential_info:
+      description: "Z.AI"
+  - credential_name: zai_seven30_credential
+    credential_values:
+      api_base: https://api.z.ai/api/coding/paas/v4
+      api_key: os.environ/ZAI_SEVEN30_API_KEY
+    credential_info:
+      description: "Z.AI (Seven30's coding plan)"
+  - credential_name: commandcode_credential
+    credential_values:
+      api_base: https://api.commandcode.ai/provider/v1
+      api_key: os.environ/COMMANDCODE_API_KEY
+    credential_info:
+      description: "Command Code Provider API (GOAT plan)"
+  - credential_name: opencode_go_credential
+    credential_values:
+      api_base: https://opencode.ai/zen/go/v1
+      api_key: os.environ/OPENCODE_GO_API_KEY
+    credential_info:
+      description: "OpenCode Go"
+  - credential_name: openrouter_credential
+    credential_values:
+      api_key: os.environ/OPENROUTER_API_KEY
+    credential_info:
+      description: "OpenRouter ($0 models only; see openrouter/ling-3.1-flash)"
+  - credential_name: routeway_credential
+    credential_values:
+      api_base: https://api.routeway.ai/v1
+      api_key: os.environ/ROUTEWAY_API_KEY
+    credential_info:
+      description: "Routeway (pay-per-token; see routeway/glm-5.3-flash-uncensored)"
+  - credential_name: clinepass_credential
+    credential_values:
+      api_base: https://api.cline.bot/api/v1
+      api_key: os.environ/CLINEPASS_API_KEY
+    credential_info:
+      description: "Clinepass (Cline API)"
+  - credential_name: xiaomi_credential
+    credential_values:
+      api_base: https://token-plan-sgp.xiaomimimo.com/v1
+      api_key: os.environ/XIAOMI_API_KEY
+    credential_info:
+      description: "Xiaomi MiMo token plan"
+  - credential_name: codebuddy_credential
+    credential_values:
+      api_base: https://www.codebuddy.ai/v2
+      api_key: os.environ/CODEBUDDY_API_KEY
+    credential_info:
+      description: "Tencent CodeBuddy (international)"
+  - credential_name: kimi_credential
+    credential_values:
+      api_base: https://api.kimi.com/coding/v1
+      api_key: os.environ/KIMI_API_KEY
+    credential_info:
+      description: "Kimi Coding"
+
+litellm_settings:
+  drop_params: true
+  # litellm_hooks.py (mounted as /app/aether_hooks.py):
+  # - chat_reasoning_effort flattens an object-valued reasoning_effort to its
+  #   effort string before a Chat Completions backend sees it.
+  # - moira_router asks Moira's POST /decide which concrete model a
+  #   moira/<tier> or router/* request should use, rewriting the request (or
+  #   refusing with the tier's 429/400) before deployment selection. Fail-open:
+  #   any Moira error leaves the request unchanged and the moira/<tier> alias
+  #   deployments below serve their static default model.
+  # - deployment_adapter adapts each deployment attempt from the selected
+  #   deployment's model_info (see the supports_forced_tool_choice note above).
+  # - tool_description_sanitizer drops `description: null` from function tools
+  #   (LiteLLM's MCP conversion emits it; llama.cpp b11223+ rejects it).
+  # - tool_call_content_normalizer sends `content: null` for tool-call-only
+  #   assistant turns; LiteLLM otherwise turns their "" into a "[System: Empty
+  #   message content sanitised…]" text block that Anthropic models imitate.
+  # - spend_log_response_id makes logged response ids unique for deployments
+  #   with model_info `unique_response_ids: false` (Ollama Cloud's 3-digit
+  #   `chatcmpl-NNN` ids collided and their spend rows were dropped).
+  # - content_filter_failover serves a Moira-routed chat answer that an
+  #   upstream ended with finish_reason content_filter from the next fallback
+  #   (Claude's subscription refuses ~2.5% of agent turns that way, 2026-10-30)
+  #   and reports it to Moira, which keeps that model off the session.
+  # - importing the module also clears empty legacy `function_call` deltas
+  #   from every stream (CodeBuddy sends one per tool call; LiteLLM's chunk
+  #   builder then fails and /v1/responses clients get an error at the end).
+  callbacks:
+    - aether_hooks.chat_reasoning_effort
+    - aether_hooks.moira_router
+    - aether_hooks.deployment_adapter
+    - aether_hooks.tool_description_sanitizer
+    - aether_hooks.tool_call_content_normalizer
+    - aether_hooks.spend_log_response_id
+    - aether_hooks.content_filter_failover
+  turn_off_message_logging: false
+  set_verbose: false
+  json_logs: true
+  # Per-request upstream timeout. 120s gives agentic reasoning/tool-planning
+  # turns room to finish while still bounding a genuinely hung cloud provider.
+  request_timeout: 120
+
+router_settings:
+  # `model_name` creates the deployment pool. Multi-leg pools use weighted
+  # shuffle: the router's same-group retry that EXCLUDES the failed leg
+  # (`_maybe_run_weighted_failover`) only runs under simple-shuffle, so under
+  # latency routing a request that drew a quota-dead or out-of-credit leg
+  # retried the same leg three times and failed (glm-5.3 via Ollama, spark
+  # via clinepass, 2026-09-03). Latency routing also preferred the dead leg:
+  # its error was the fastest response in the group.
+  # A single failed request trips a deployment (allowed_fails 1, which also
+  # disables LiteLLM's own single-deployment exemption). Only the legs of the
+  # multi-leg router/* pools set cooldown_time 300, so a quota-dead leg is
+  # skipped while it recovers. Every other route has one deployment: a long
+  # cooldown there adds no capacity and turns a blip into 5m of "No
+  # deployments available" 429s (llama-swap context overflow 2026-09-25; the
+  # Muse bridge rollout gap 2026-10-09), so the router default is 5 s, which
+  # only stops a broken route being hammered. LiteLLM reads 0 as its 5 s
+  # default, so 5 is written out. Moira's quota meters and refusal cooldown
+  # steer around exhausted providers.
+  allowed_fails: 1
+  cooldown_time: 5
+  # Retry initial requests across the configured GLM pools when needed.
+  num_retries: 3
+  max_fallbacks: 3
+  timeout: 120
+  retry_after: 0
+  debug_level: INFO
+  routing_strategy: simple-shuffle
+  enable_weighted_failover: true
+  routing_groups:
+    - group_name: router/glm-5.3-flash
+      models: ["router/glm-5.3-flash"]
+      routing_strategy: simple-shuffle
+    - group_name: router/deepseek-v4-pro
+      models: ["router/deepseek-v4-pro"]
+      routing_strategy: simple-shuffle
+    - group_name: router/minimax-m3
+      models: ["router/minimax-m3"]
+      routing_strategy: simple-shuffle
+    - group_name: router/muse-spark-1.3-contributor
+      models: ["router/muse-spark-1.3-contributor"]
+      routing_strategy: simple-shuffle
+    # Weighted shuffle, not latency: the Ollama leg's quota error was the
+    # fastest response in the group, so latency routing kept choosing it.
+    - group_name: router/glm-5.3
+      models: ["router/glm-5.3"]
+      routing_strategy: simple-shuffle
+    - group_name: router/mimo-v2.6-pro
+      models: ["router/mimo-v2.6-pro"]
+      routing_strategy: simple-shuffle
+    - group_name: router/mimo-v2.6-flash
+      models: ["router/mimo-v2.6-flash"]
+      routing_strategy: simple-shuffle
+
+general_settings:
+  store_prompts_in_spend_logs: true
+  # Raw prompts/responses make SpendLogs large (~19 GiB after 592k rows).
+  # Daily aggregate tables retain cost history; bound the raw audit detail.
+  maximum_spend_logs_retention_period: "7d"
+  # 1,000-row cleanup batches timed out without progress. An approved
+  # 100-row probe deleted in 1.69 s and committed in another 1.13 s.
+  # Smaller hourly batches bound each transaction while catching up on the
+  # expired backlog; aggregates and keys are outside this cleanup policy.
+  maximum_spend_logs_retention_interval: "1h"
+  maximum_spend_logs_cleanup_batch_size: 100
+  maximum_spend_logs_cleanup_max_batches: 100
+  maximum_spend_logs_cleanup_run_budget: "5m"
+  maximum_spend_logs_cleanup_batch_timeout: "15s"
+  # LiteLLM 1.106 otherwise GETs every openai-compatible deployment's
+  # /v1/models at boot and every 300 s with its credentials (subscription
+  # bridges and quota plans included). model_info here is curated by hand.
+  disable_model_info_refresh: true
+
+mcp_servers:
+  # Web data (scrape/crawl/search/parse) is deskplane, below.
+  pop:
+    # pop (sites + functions). oauth_delegate: the caller is admitted by its
+    # x-litellm-api-key and its own `Authorization` bearer is forwarded to pop
+    # verbatim, so pop authorizes and audits the real user. Open WebUI sends
+    # the signed-in user's Keycloak token (system_oauth, audience `pop` via
+    # keycloak.tf openwebui_pop_audience). Callers with no pop token get pop's
+    # 401 and simply see no pop tools. Keep pop the only server that consumes
+    # the caller's Authorization: a second one makes LiteLLM withhold it from
+    # aggregate tools/list (RFC 9700 cross-resource replay guard).
+    url: "https://pop.home.shdr.ch/mcp/aether"
+    auth_type: oauth_delegate
+  daimyo:
+    # Daimyo control plane (agents, tasks, sessions, approvals) as the caller.
+    # oauth2_token_exchange: the caller's Authorization (the Open WebUI user's
+    # Keycloak token) is the RFC 8693 subject token, exchanged at Keycloak by
+    # client litellm-mcp-exchange for a token whose only audience is `daimyo`;
+    # only that one is sent upstream. Not an Authorization consumer, so pop's
+    # oauth_delegate keeps its aggregate tools/list. Daimyo's org `personal`
+    # admits the exchanged token as user:<preferred_username>.
+    url: "https://daimyo.home.shdr.ch/mcp?org=personal"
+    auth_type: oauth2_token_exchange
+    token_exchange_endpoint: "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+    client_id: "litellm-mcp-exchange"
+    client_secret: "${daimyo_mcp_exchange_secret}"
+    audience: "daimyo"
+  # The other servers in the mcp namespace (mcp.tf) are reached through
+  # Meridian only (meridian.tf).
+  # Shop (hosted, https://mcp.shop.com/, root path: /mcp 404s). It speaks MCP
+  # 2026-07-28 and opens with server/discover; LiteLLM's default `initialize`
+  # handshake is refused, so the version is pinned. Each call is one stateless
+  # POST. Signed out: search_catalog, lookup_catalog, get_product,
+  # search_locations, lookup_locations, ask_business and the cart/checkout
+  # tools work; get_account, search_orders and the spend-request tools return
+  # Shop's 401 until a Shop login exists. No allowlist: Orion's grant gates the
+  # state-changing tools (cart, checkout, spend requests) with `ask`. Shop's
+  # OAuth (accounts.shop.app, scope personal_agent) is not held here yet: it
+  # has no dynamic client registration and rejected LiteLLM's client ID
+  # metadata document, so auth_type: oauth2 needs a registered Shop app
+  # client_id (docs/orion.md, Gateway MCPs > Shop).
+  shop:
+    url: "https://mcp.shop.com/"
+    transport: http
+    protocol_version: "2026-07-28"
+  # Instacart.ca shopping (instacart_mcp.tf): one logged-in browser session on
+  # Shedrach's account; place_order spends real money. Granted to the `orion`
+  # agent (daimyo-orion key scope, register_litellm_virtual_keys.yml), whose
+  # grant asks before place_order, clear_cart and instacart_logout. Not in the
+  # OpenWebUI key's list on purpose: OpenWebUI is multi-user.
+  instacart:
+    url: "http://instacart-mcp.instacart-mcp.svc.cluster.local:8080/mcp"
+  deskplane:
+    url: "http://deskplane-mcp.deskplane.svc.cluster.local:8100/mcp"
+    auth_type: bearer_token
+    auth_value: "${deskplane_mcp_auth_token}"
+  # Siren: 74 tools generated from its gRPC contract.
+  # Cluster DNS, not mcp.siren.home.shdr.ch -- that hostname is reserved in the
+  # namespace contract but has no Caddy vhost (the wildcard is single-label).
+  siren:
+    url: "http://siren-mcp.siren.svc.cluster.local:8082/mcp"
+  # Football Manager 26 (game_server.tf fm-mcp sidecar): reads the loaded career and
+  # edits it through FM's own editor/command paths. Answers only while FM runs.
+  fm:
+    url: "http://fm-mcp.games.svc.cluster.local:18766/mcp"
+    auth_type: bearer_token
+    auth_value: "${fm_mcp_token}"
+  # ClickStack (HyperDX 2.39 built-in MCP, hyperdx.tf): logs/traces/metrics in
+  # ClickHouse via HyperDX's hyperdx_reader identity. Cluster DNS skips Caddy.
+  # The key is the HyperDX admin's personal access key (SOPS hyperdx.api_key).
+  # Read-only allowlist: the save/patch/delete tools (dashboards, alerts,
+  # webhooks, sources) and get_webhook (returns webhook URLs) are not exposed.
+  clickstack:
+    url: "http://hyperdx.hyperdx.svc.cluster.local:3000/api/mcp"
+    auth_type: bearer_token
+    auth_value: "${hyperdx_mcp_token}"
+    allowed_tools:
+      - clickstack_list_sources
+      - clickstack_describe_source
+      - clickstack_list_metrics
+      - clickstack_describe_metric
+      - clickstack_get_alert
+      - clickstack_get_dashboard
+      - clickstack_get_dashboard_tile
+      - clickstack_search_dashboards
+      - clickstack_query_tile
+      - clickstack_query_tiles
+      - clickstack_get_saved_search
+      - clickstack_timeseries
+      - clickstack_table
+      - clickstack_search
+      - clickstack_event_patterns
+      - clickstack_event_deltas
+      - clickstack_emerging_signals
+      - clickstack_sql
+      - clickstack_trace_waterfall
+      - clickstack_trace_top_time_consuming_operations
+  # Sourcegull code search (kubernetes/sourcegull.tf): the GitLab so/ group,
+  # indexed. Acts as the litellm-mcp builtin account; every Sourcegull user
+  # reads every mirrored repo (no authorization block on the connection).
+  sourcegull:
+    url: "http://sourcegull-web.sourcegull.svc.cluster.local:7080/.api/mcp"
+    auth_type: bearer_token
+    auth_value: "${sourcegull_mcp_token}"
+  # Pharos book library (kubernetes/pharos.tf): every finished book as an Agent
+  # Skill (pharos_find_skills, pharos_load_skill), plus passage search, ideas
+  # and the books' exact text. Cluster DNS skips Caddy; the trailing slash is
+  # the MCP mount itself. All eight tools are read-only (pharos_ask runs the
+  # local model), so no allowlist. Acts as the one Pharos MCP identity, which
+  # reads every book; only the daimyo-orion key's scope includes it.
+  pharos:
+    url: "http://pharos.pharos.svc.cluster.local:8080/mcp/"
+    transport: http
+    auth_type: bearer_token
+    auth_value: "${pharos_mcp_token}"
+  # x-bridge (kubernetes/x_bridge.tf): the operator's X bookmarks, likes,
+  # timeline, searches and tweets, archived by a logged-in Deskplane browser.
+  # Serves its own agent skill (`skill` tool, x-bridge://skill) plus archive
+  # reads and start_job/get_job/list_jobs. start_job queues read-only scrolling
+  # jobs (one at a time, human-paced); nothing writes to X, and pausing and
+  # resuming the queue stay with the operator. Only the daimyo-orion key's scope
+  # includes it.
+  x_bridge:
+    url: "http://x-bridge.x-bridge.svc.cluster.local/mcp"
+    transport: http
+    auth_type: bearer_token
+    auth_value: "${x_bridge_mcp_token}"

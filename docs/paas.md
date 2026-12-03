@@ -1,0 +1,431 @@
+# PaaS
+
+Talos-based Kubernetes cluster is the application platform. Legacy
+Dokku and Dokploy offerings have both been decommissioned; their
+workloads were migrated onto Talos k8s.
+
+Colony was undeployed on 2026-11-09 after Cicada replaced it, releasing
+100m CPU and 2 GiB memory requests. Its SQLite volumes and backups remain;
+Cicada's deployment is unchanged. See [AI/ML](ai-ml.md) for retained state.
+
+## Kubernetes (Talos)
+
+Talos-based Kubernetes cluster with Cilium networking, Gateway API ingress, and a growing platform layer.
+
+### Platform Components
+
+| Component      | Purpose                                               |
+| -------------- | ----------------------------------------------------- |
+| Cilium         | CNI, kube-proxy replacement, L2 LoadBalancer VIP      |
+| Gateway API    | Cluster ingress via Cilium GatewayClass               |
+| Ceph CSI       | RBD storage provisioning (default StorageClass)       |
+| OTEL Collector | Cluster + node telemetry to external monitoring stack |
+| Metrics Server | metrics.k8s.io for HPA/VPA, kubectl top, Headlamp     |
+| VPA Recommender | VPA recommendation engine only; updater/admission disabled |
+| Goldilocks     | Resource request right-sizing dashboard for opt-in namespaces |
+| Tetragon       | eBPF runtime security observability, observe-only      |
+| Trivy Operator | Vulnerability/config/RBAC/security report generation   |
+| Headlamp       | Kubernetes dashboard with OIDC auth                   |
+| Hubble UI      | Cilium network observability UI                       |
+| GitLab Agent   | CI/CD deploys via GitLab KAS tunnel                   |
+| Kestra OSS     | YAML automation plane and Inquest flow runtime         |
+| HolmesGPT      | Read-only Kubernetes/ClickHouse investigation agent |
+| Keel           | Auto-updates our GitLab `:latest` app images on new digests |
+| wasmCloud      | WebAssembly component runtime (WorkloadDeployment CRs on shared hosts) |
+
+Goldilocks is advisory only: it creates VPA objects with `updateMode: Off` in
+namespaces labeled `goldilocks.fairwinds.com/enabled=true`. Resource changes
+stay manual and flow back through OpenTofu. VPA reads live resource metrics from
+metrics-server and persists history through VPA checkpoints rather than a
+Prometheus history provider (`tofu/home/kubernetes/goldilocks.tf`).
+
+Knative Serving and its operator were removed on 2026-10-14: no Knative
+Service had existed since at least 2026-07-10, while 25 control-plane pods
+reserved 2.4 CPU. Reinstalling is a new `knative.tf` plus one apply.
+
+Tetragon and Trivy Operator are observability/reporting
+components only. They do not block admissions, mutate workloads, or enforce
+runtime policy.
+
+Trivy's node collector is configured with Talos-safe host paths and small scan
+job requests so per-node scans can run on the ARM pool without hard arch pins.
+
+### CPU request sizing
+
+These deployed reductions release 13.5 cores of CPU requests without changing
+CPU limits, memory or GPU allocations. Requests control scheduling and
+relative CPU shares under contention; they are not usage caps.
+
+| Workload | Previous CPU request | Deployed CPU request | CPU limit |
+| --- | ---: | ---: | ---: |
+| Coder 16-core workspace | 8 | 2 | 16 |
+| Game server main container | 8 | 3 | None |
+| Siren browser pool | 5 x 250m | 2 x 50m (2 replicas since 2026-11-24) | 2 per replica |
+| Orion QA browser | 1 | 100m | 12 |
+| SnapOtter effective pod request | 500m | 100m | 4 |
+
+Coder owns its request in `aether-coder-templates/templates/nix/main.tf`:
+an eighth of the selected CPU limit, with a one-core minimum. Siren owns its
+browser request in its application chart; the other three changes live in
+`tofu/home/kubernetes/{game_server,orion_qa_browser,snapotter}.tf`.
+SnapOtter's sequential GPU-package init container sets the 100m scheduling
+floor; its main container still requests 50m. The game's MCP sidecar adds
+an unchanged 10m, making the game pod's total request 3.01 cores.
+
+### Memory request sizing (2026-11-24)
+
+Each new request is at least 1.15x the workload's 30-day peak working set
+(ClickHouse `container_memory_working_set_bytes`); limits are unchanged.
+
+| Workload | Previous request | Request | 30-day peak |
+| --- | ---: | ---: | ---: |
+| SnapOtter | 3.5Gi | 1280Mi | 1,032Mi |
+| qBittorrent | 2Gi | 256Mi | 109Mi |
+| OpenWebUI | 2Gi | 1280Mi | 1,049Mi |
+| Karakeep Meilisearch | 1Gi | 256Mi | 82Mi |
+| celld (2 replicas, decommissioned 2026-11-27) | 512Mi | 128Mi | 65Mi |
+| Game server main container | 8Gi | 2Gi | 9.5Gi while in use, 1.6Gi idle |
+
+The game server is the exception to the 1.15x rule: it is idle most of the
+time and bursts to its 16Gi limit only while a game runs, which talos-neo's
+real memory headroom (30-day peak 67% used) absorbs. Goldilocks' targets were
+not used directly: for the game server and Siren's browsers they were below
+the measured peaks. The Coder workspace autostops 4 hours after starting
+unless it is in use (`coder schedule stop`), and `coder ssh` restarts it.
+
+### Kubernetes and Talos upgrades
+
+The cluster runs Kubernetes v1.36.5 on Talos v1.14.2 (Kubernetes upgraded from
+v1.35.0 on 2026-10-06, Talos from v1.13.2 on 2026-10-07). Talos must support
+the target Kubernetes minor (1.14 supports 1.33-1.37), so a Talos upgrade can
+precede a Kubernetes one. `kubernetes_version` in `tofu/home/talos_cluster.tf`
+pins the machine-config component images, but upgrades are not done by bumping
+that pin:
+
+1. Bring addons to releases that support the target minor first. CNI, mesh,
+   and Gateway API CRDs come first: Cilium 1.20 requires Gateway API >= v1.6.1,
+   and Istio 1.30 requires >= v1.5. Hop one minor at a time wherever upstream
+   asks (Cilium, cert-manager, external-secrets).
+2. `talosctl --nodes <cp-ip> upgrade-k8s --to <version> --dry-run`, then the
+   same command without `--dry-run`. It rolls the control plane one node at a
+   time, then kubelets, then re-syncs bootstrap manifests (CoreDNS).
+3. Set `kubernetes_version` to the new version and plan
+   `module.home.talos_machine_configuration_apply.this`. The regenerated configs
+   should equal each node's live `MachineConfig`, making the apply a no-op on the nodes.
+
+Talos OS upgrades reboot every node, one at a time:
+
+1. Set `cnpg_node_maintenance = true` in `tofu/home/kubernetes/cnpg.tf` and
+   apply the CNPG Clusters. Every app Cluster is single-instance, and its
+   primary PDB allows 0 disruptions, which makes `talosctl upgrade`'s drain time
+   out and abort without rebooting. With the PDBs dropped, a drained primary
+   restarts on another node (ceph-rbd PVCs reattach). `smartShutdownTimeout`
+   is 15s, so each move takes well under a minute, not the 2-6 min seen at the
+   180s default.
+2. Per node: `talosctl -n <ip> upgrade --image
+   factory.talos.dev/metal-installer/<schematic>:<version> --drain-timeout 10m`.
+   Talos 1.14 stopped publishing `ghcr.io/siderolabs/installer`. Wait for
+   the node Ready, Cilium and envoy OK, and etcd 3/3 before the next node.
+   Upgrade talos-neo last: it hosts most primaries, all GPU pods, and the most
+   evictable memory.
+3. Bump `talos_version` in `tofu/home/cloud_images.tf` and apply the machine
+   configs. Talos already set the new install image, so this is a no-op on the
+   nodes. `talos_iso_version` (VM boot media) moves separately.
+4. Set `cnpg_node_maintenance = false` and apply.
+
+Upgrade side effects observed:
+
+- Bumping `plugin-barman-cloud` changes the init-container image injected into
+  every CNPG pod, which restarts every single-instance primary even with
+  in-place instance-manager updates enabled.
+- CephFS uses the ceph-fuse mounter, so a `ceph-csi-cephfs` nodeplugin rollout
+  kills existing mounts; recreate consumer pods (dawarich) afterwards.
+- The Gateway API v1.6.1 bundle installs the `safe-upgrades` admission policy,
+  which rejects Gateway API CRDs older than v1.5.
+- After `upgrade-k8s` (2026-10-06), pods that were already running stopped
+  receiving Secret and projected-token updates: ztunnel's 12h `istio-ca` tokens
+  were last written at the kubelet restart, and istiod kept serving its
+  serving cert after cert-manager renewed it (expired 13:33Z). New ambient-mesh
+  pods could not get config until istiod and each ztunnel were recreated on
+  2026-10-07; node reboots cleared the rest. After the next `upgrade-k8s`, check
+  `istioctl proxy-status` and recreate istiod/ztunnel if any ztunnel is missing.
+  The cause (the in-place kubelet restart) is inferred from timestamps.
+- Rescheduled pods queue behind each kubelet's one-at-a-time image pulls. On
+  2026-10-07 most per-service downtime (5-17 min for immich, qbittorrent,
+  firecrawl, sabnzbd, your-spotify, beryl, GPU apps) was image pulls on
+  talos-smith and the Pis, not pod moves.
+- Eviction exposed placement that only worked by accident: the arch-labeler's
+  ARM preference placed the CNPG barman plugin on a Pi 4 (pull delay, then
+  lost leader election, so the operator could not recreate litellm's primary:
+  down 17:49-17:59Z) and dawarich-sidekiq on a Pi with no CephFS driver. Both
+  now require the amd64 pool. karakeep's `gcr.io/zenika-hub/alpine-chrome`
+  image had been deleted upstream and only ran from node cache (moved to
+  Docker Hub).
+
+### Image auto-updates (Keel)
+
+Keel (`tofu/home/kubernetes/keel.tf`, namespace `keel`) force-updates a curated
+set of workloads when the digest behind their `:latest` tag changes in the
+private GitLab registry. Only our own CI-built images opt in: orion, helios,
+minos, mnemo, deskplane (controller, serve, mcp), frame-gallery, pharos,
+instacart-mcp, x-bridge and the `espn`/`finviz` MCP servers. Third-party
+`:latest` sidecars are excluded via `keel.sh/monitorContainers`.
+
+Opt-in is per-workload metadata — `keel.sh/policy=force`, `keel.sh/trigger=poll`,
+`keel.sh/matchTag=true`. Native Deployments carry the annotations inline; orion
+and pharos charts take them through values (`deploymentMetadata` /
+`deploymentAnnotations`); mnemo/deskplane/frame-gallery get them via
+`kubernetes_annotations` because their charts expose no annotation passthrough.
+Orion, deskplane, frame-gallery and pharos pin only their chart versions; their
+images run `:latest`.
+Keel polls every 5 seconds using each workload's existing image pull secret, so no
+cluster-wide registry credential is configured.
+
+Keel owns the running build, not OpenTofu. It keeps the image string at
+`:latest` (no tofu image diff) and triggers rollouts by writing
+`keel.sh/update-time` (pod template) and `kubernetes.io/change-cause`
+(Deployment); both are suppressed via `lifecycle.ignore_changes` on the native
+Deployments and fall outside the `kubernetes_annotations` field manager on the
+Helm ones, so Keel never fights tofu. Consequence: tofu state no longer records
+which digest is live, and rollback means repushing or repinning the tag rather
+than a tofu revert.
+
+Keel posts update notifications to the Apprise gateway
+(`notificationLevel: success` → one message per applied update, plus failures).
+Because Apprise reserves the `type` field for its severity enum and rejects
+Keel's `type="deployment update"`, the endpoint remaps it to the title
+(`&:type=title`) and feeds `message` to the body (`&:message=body`), routed to
+the `standard` group (ntfy `/alerts` push + Matrix `#alerts`).
+
+### WebAssembly (wasmCloud)
+
+WebAssembly components run on the **wasmCloud runtime-operator** (Helm chart,
+pinned `2.10.3`) in `wasmcloud-system`. The operator schedules components,
+declared as `WorkloadDeployment` CRs (`runtime.wasmcloud.dev/v1alpha1`), onto
+pools of shared **host pods**: `hostgroup-default` (2 replicas, 1Gi; aether's
+own components, pinned with `hostSelector: {hostgroup: default}`),
+`hostgroup-daimyo` (1 replica, 2Gi, `/var/molecule/workspace` volume; the
+molecule spike) and pop's `hostgroup-pop` (namespace `pop`). Host memory is
+mostly what its components cost: on 2.10.3 an idle host sits at 7–32Mi, a host
+with a 4.7MB component warm at ~315Mi (2.5.2 hosts idled near 400Mi). Each
+component's selector-less `Service` gets an operator-managed EndpointSlice
+(runtime-gateway disabled since 2.0.3); Istio Ambient provides mTLS.
+
+**Ownership split — artifact vs deploy.** Each component repo's CI builds and
+publishes the component as an **OCI `.wasm` artifact** (`wash oci push` to the
+home GitLab registry). Deployment is owned by **aether tofu**, inline per
+component (`Service` + `WorkloadDeployment` + optional `HTTPRoute`/trigger
+`CronJob`), following the repo's inline convention (arch-labeler, node
+remediator) — no shared module yet (revisit at a third component). Because
+`wasmcloud-system` is platform-tier and aether-owned, project repos are
+artifact factories; the deployer owns the namespace.
+
+**Config surface (verified against the live CRD).** Component config lives under
+`spec.template.spec.components[].localResources`, not a top-level env list:
+
+- `localResources.environment.config` — literal env vars (map). Secrets/
+  ConfigMaps via `environment.secretFrom` / `configFrom`.
+- `localResources.allowedHosts` — outbound host allowlist for
+  `wasi:http` outgoing-handler. **Without it, egress is denied** and a component
+  that makes outbound calls is a silent no-op.
+- `hostInterfaces` declares capability **plugins** the host wires in
+  (`wasi:http` `incoming-handler` / `outgoing-handler`). `wasi:cli/environment`
+  is **host-native — do NOT declare it** as a hostInterface; doing so fails the
+  workload with `bind_plugins: no plugins found`. Env still arrives via
+  `localResources.environment`.
+- An HTTP-exposed component's `HTTPRoute` needs a `URLRewrite` filter rewriting
+  the external hostname to the incoming-handler's registered host (the component
+  name), on the gateway `http` section.
+
+**Rollout.** Pin the image tag (or digest); bump + `tofu apply`; rollback =
+revert. Set the component `imagePullPolicy: Always` — the wasmCloud host caches
+components, so `IfNotPresent` serves stale code even on a digest bump and the
+update only lands after a manual `kubectl rollout restart deploy/hostgroup-*`.
+Keel cannot watch the `WorkloadDeployment` CRD and components are low-churn, so
+there is no auto-roller.
+
+Current components: `aether-wasm-hello` (canary, gateway-exposed —
+`aether_wasm_hello.tf`) and `aether-comfyui-reaper` (flushes idle GPU-resident
+ComfyUI model state, cron-triggered — `comfyui_reaper.tf`). Runtime owned by
+`tofu/home/kubernetes/wasmcloud.tf`.
+
+The ComfyUI reaper ticks every minute and unloads models plus the RAM weight
+cache after 300 seconds without an execution, provided `/queue` has neither
+running nor pending work. Queue/history request failures skip reclamation.
+The queue check and `/free` are separate requests: a prompt arriving between
+them can incur an extra model reload, but ComfyUI processes the free flags
+between executions rather than interrupting a running generation.
+On 2026-10-24, the existing `/free` mechanism reduced ComfyUI working set from
+23.92 GB to 5.12 GB and talos-neo GPU framebuffer usage from 85,766 MiB to
+73,810 MiB. Of 200 inter-generation gaps in the retained history, only two
+were between five and thirty minutes; cold executions had a median of
+18.89 seconds versus 8.42 seconds for warm executions (different prompts,
+so the median difference is not a controlled reload benchmark).
+Changing `localResources.environment.config` created a new WorkloadReplicaSet
+and the next cron response reported `idleWindowSeconds: 300`; no manual host
+restart was needed for the configuration change.
+
+**Version note.** The runtime was migrated `2.0.5 → 2.5.2` on 2026-07-12. It is
+**not a drop-in**, because the `Host` CRD scope changed `Cluster → Namespaced`
+and CRD scope is immutable. The migration therefore: (1) patched the
+`runtime.wasmcloud.dev/host-finalizer` off the live `Host` CRs and deleted the
+old `hosts.runtime.wasmcloud.dev` CRD; (2) applied the 2.5.2 chart CRDs
+out-of-band (`kubectl apply --server-side`, since Helm never upgrades `crds/`),
+recreating `Host` as `Namespaced`; (3) ran the `helm upgrade` via tofu. A naive
+`helm upgrade` alone crashloops the new operator (`Host is not namespaced, but
+its ByObject.Namespaces setting is not nil`) against the old cluster-scoped CRD.
+Hosts re-register automatically under the new CRD (`Host` now carries
+`ENVIRONMENT=<namespace>`) and the operator re-places components — brief
+workload unavailability, no node reboot. Repeat this CRD-first sequence for any
+future scope-changing bump.
+
+**2.5.2 → 2.10.3** (2026-10-13) changed no CRD scope: the five CRDs gained only
+optional fields and were applied server-side first as above (the `artifacts`
+CRD needed `--force-conflicts` to take `.spec.versions` from the original Helm
+install). Two consequences to know when writing manifests:
+
+- The CRDs now admit **at most one unnamed `hostInterface` per
+  `namespace:package`** (CEL validation). `incoming-handler` and
+  `outgoing-handler` go in ONE `wasi:http` entry; two entries are rejected and
+  an existing workload stops reconciling (the reaper did, until merged).
+- Hosts re-pull components after a restart, and a component carrying an
+  `imagePullSecret` with empty credentials fails with `Not authorized` (the
+  host sends empty Basic auth). Two retired pop smoke deploys from the old
+  `so/pop/functions` path still carry one and no longer start; current pop
+  omits the secret.
+
+### Access
+
+- API: `https://10.0.3.20:6443` (Talos API VIP)
+- Workload VIP: `10.0.3.19` (Cilium L2 LoadBalancer IP)
+- Ingress wildcard: `*.home.shdr.ch`
+- Headlamp: `https://headlamp.home.shdr.ch`
+- Hubble UI: `https://hubble.home.shdr.ch`
+- Goldilocks: `https://goldilocks.home.shdr.ch`
+- Kestra: `https://kestra.home.shdr.ch`
+
+### Kestra
+
+Kestra's platform resources are owned by
+`tofu/home/kubernetes/kestra.tf`. The automated Grafana alert workflow is owned
+by sibling `../inquest`: its flow IaC creates or updates GitLab incident issues
+and calls Holmes for a human-verified RCA. See `docs/monitoring.md` for the
+interactive and automated investigation boundaries.
+
+Kestra OSS is pinned to application and Helm chart **2.0.3**. It remains a
+standalone deployment with CNPG PostgreSQL, local file storage on the
+`kestra-storage` PVC, and basic API authentication. The deployment uses
+`Recreate` because the storage volume is ReadWriteOnce; upgrades interrupt the
+single pod. The embedded worker/controller use localhost gRPC on port 50051.
+
+Aether flows are managed by `task tofu:kestra-flows:apply`; Inquest has its own
+`task apply` and state. Both flow states use the Kestra 2.x provider. Upgrade
+the platform first, then apply the compatible flow definitions through each
+owner's workflow.
+
+For a 1.x → 2.x cutover, drain or explicitly cancel active/queued executions
+and back up both PostgreSQL and the storage PVC. The 2.0 schema migration
+rebuilds queues and rehashes basic-auth passwords; **an image downgrade alone
+is not a rollback**. Restore the pre-upgrade database and matching storage
+before returning to 1.x. See the
+[upstream migration guide](https://kestra.io/docs/migration-guide/v2.0.0).
+
+### x-bridge
+
+x-bridge is a read-only X/Twitter bridge declared in
+`tofu/home/kubernetes/x_bridge.tf`; code, image and CI live in the sibling
+repo `../x-bridge` (GitLab `so/x-bridge`). It drives the Deskplane session
+`x-bridge` (`chrome-cdp` image) and serves the archive through an
+OIDC-protected API at `https://x-bridge.home.shdr.ch`.
+
+- **Runtime:** namespace `x-bridge` (tier `app`, backup `standard`, GitLab
+  registry access), one replica with `Recreate`, UID 10001, read-only root
+  filesystem, `/tmp` emptyDir. The image is `:latest` and opts into Keel.
+- **Database:** single-instance CNPG cluster `x-bridge-pg` (5Gi on `ceph-rbd`,
+  database `app`), with Barman backups through `cnpg_backups.tf`. The app reads
+  the CNPG-generated `x-bridge-pg-app` Secret (key `uri`).
+- **Auth in:** Keycloak public client `x-bridge` (device grant,
+  `tofu/home/keycloak.tf`); its access tokens carry `aud: x-bridge`. Only the
+  operator subject (`XB_OPERATOR_SUBJECTS`) is accepted.
+- **Auth out:** a Deskplane static API token for `svc:x-bridge`, limited to
+  `/api/sessions`, generated in `deskplane.tf` and copied to the
+  `x-bridge-deskplane-token` Secret.
+- **MCP:** `/mcp` behind the static bearer `random_password.x_bridge_mcp_token`
+  (Secret `x-bridge-mcp-token`). The LiteLLM gateway registers it as `x_bridge`,
+  scoped to the `daimyo-orion` key only. It serves its own agent skill (`skill`
+  tool, `x-bridge://skill`) plus archive reads and `start_job`, `get_job`,
+  `list_jobs`; resuming a paused queue is not exposed.
+- **Network:** a CiliumNetworkPolicy on the app pod admits the gateway and the
+  LiteLLM pods on 8080, and allows egress to kube-dns, deskplane-serve (8080),
+  `auth.shdr.ch:443`, the CNPG cluster (5432) and the OTel daemonset collector
+  (4318).
+
+## Nextcloud
+
+`tofu/home/kubernetes/nextcloud.tf` owns the Nextcloud stack; SSO is in
+[Trust Model](trust-model.md#nextcloud-sso-authorization). Two post-install
+Jobs configure it on top of the server: `nextcloud_mcp_bootstrap` and
+`nextcloud_theme_bootstrap`.
+
+`nextcloud_mcp_bootstrap` installs the Calendar, Contacts and Tasks apps and
+creates an app password named `orion-mcp (litellm nextcloud-mcp)` on Shedrach's
+own Nextcloud account from `random_password.nextcloud_mcp_app_password`, for
+the Orion MCP server; Orion therefore reaches everything that account can, with
+nothing shared. Revoke that app password under Settings > Security > Devices &
+sessions to cut Orion's access. The tool policy is described in
+[Orion](orion.md#nextcloud).
+
+The theme is the third-party stylesheet from
+[lionfish2/Nextcloud-CSS-Redesign](https://github.com/lionfish2/Nextcloud-CSS-Redesign)
+(MIT, commit `2125fdc17fdbe4aeec128d548ff31993a385c017`), vendored verbatim as
+`tofu/home/kubernetes/nextcloud_theme/lionfish2-v2.min.css` with its
+`LICENSE.lionfish2`; never edit that file. Local changes go in
+`nextcloud_theme/overrides.css`, which `local.nextcloud_theme_css` concatenates
+after it. The `nextcloud_theme_bootstrap` Job installs the `theming_customcss`
+app (1.22.0 supports Nextcloud 34), disables the `unroundedcorners` app (the
+stylesheet sets its own radius scale), sets the theming `primary_color`
+`#0071E3` and `background_color` `#000000`, sets `backgroundMime=backgroundColor`
+(no background image), and writes the stylesheet to the app config key
+`theming_customcss/customcss` with a `cachebuster`. It does that through a
+`php -r` snippet because the 182 KB stylesheet exceeds the 128 KiB single-argument
+limit that `occ config:app:set` is subject to. The Job name carries a hash of
+the CSS and the two colours, so an edit to either CSS file or colour reruns it
+on the next `tofu apply`.
+
+Light and dark follow the device's `prefers-color-scheme`, not Nextcloud's
+appearance setting. Upstream is unmaintained and targets Nextcloud 35, while
+the cluster runs 34.0.5: re-check the pages after every Nextcloud upgrade and
+put fixes in `overrides.css`.
+
+### Request latency
+
+The server image runs Apache prefork with mod_php behind Caddy and the Envoy
+gateway. `nextcloud_apache_config` in `nextcloud.tf` mounts
+`/etc/apache2/conf-enabled/zz-aether-tuning.conf` with `KeepAlive Off` and a
+16/16/32 start/min-spare/max-spare worker pool. With the stock settings every
+idle upstream keep-alive connection pinned one worker for 5 s, and a page
+load's roughly 60 parallel requests queued behind a pool that starts at 5 and
+grows one spawn step per second: home-gateway Caddy logged 1.8 to 5.7 s
+responses in one-second steps after a login (2026-11-17). Against the same
+image in a local container, 60 parallel keep-alive requests for a static file
+took p50 4.8 s stock and 29 ms with this file; a larger spare pool with
+keep-alive left on still took 3.1 s. On the cluster, 60 parallel requests
+through `nextcloud.home.shdr.ch` went from p90 2.5 s / max 3.5 s to p90
+63-105 ms / max 91-109 ms for a static file, and from p90 3.8 s / max 4.7 s to
+p90 376-698 ms / max 486-852 ms for `status.php` (2026-11-17).
+
+`REDIS_HOST` on the server and cron Deployments, the Redis host in
+`nextcloud_config.php.tftpl` and `dbhost` in the install-state config end in a
+dot. Pods resolve with `ndots:5`, so a name without it walks the three search
+domains before every connection. Measured in the server pod: Redis connect
+and ping 4.0 ms to 1.9 ms, Postgres connect and `select 1` 13.7 ms to 10.0 ms.
+The image's `redis.config.php` sets `redis.host` from `REDIS_HOST` and loads
+after `nextcloud-k8s.config.php`, so where that variable is set it overrides
+the template's host (the template's timeouts still apply); only the task
+worker, which does not set it, takes its host from the template.
+
+Per-request PHP time is otherwise 30 to 70 ms in the pod; CPU, memory,
+OPcache, APCu, the 61 MB database and NFS were checked and are not the
+bottleneck. `nextcloud.home.shdr.ch` redirects to `nextcloud.shdr.ch`
+(`overwritehost`), so LAN browsers take the AWS public-gateway path, which
+adds about 75 to 80 ms per round trip.

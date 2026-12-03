@@ -1,0 +1,15 @@
+# Weekly nuclei pack (paths relative to nuclei-templates root).
+# Catalog directories + a few out-of-catalog critical CVEs. Nuclei profile
+# (severity + exclude-tags dos/fuzz/intrusive) is the safety filter; do not
+# add http/default-logins or code/headless here.
+http/exposures
+http/misconfiguration
+http/exposed-panels
+http/cves/2021/CVE-2021-44228.yaml
+http/cves/2021/CVE-2021-45046.yaml
+http/cves/2022/CVE-2022-22965.yaml
+http/cves/2023/CVE-2023-22515.yaml
+http/cves/2023/CVE-2023-49103.yaml
+http/cves/2024/CVE-2024-27198.yaml
+http/cves/2025/CVE-2025-24813.yaml
+http/cves/2026/CVE-2026-22557.yaml

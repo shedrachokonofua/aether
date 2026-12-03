@@ -1,0 +1,1021 @@
+{
+  log {
+    output stderr
+    level INFO
+  }
+  metrics {
+    per_host
+  }
+  cert_issuer acme {
+    dns cloudflare {{ secrets.cloudflare_dns_api_key }}
+    resolvers 1.1.1.1 8.8.8.8
+  }
+  # Loopback only: the admin API can rewrite the whole config and has no
+  # authentication. The local OTel agent scrapes /metrics from it.
+  admin localhost:2019
+  # Bind all routes to LAN IP only by default.
+  # Studio routes (GitLab etc.) explicitly bind to both LAN + Tailscale
+  # so shared co-founders can reach them, while everything else stays LAN-only.
+  default_bind 10.0.2.2
+}
+
+# HTTP access logs → stderr → container journal → OTel → Loki.
+# Site-level `log` is required: this Caddy build rejects global `servers.logs`.
+# Imported by every site except the OTel ingest hosts (otel/otel-grpc/
+# otel-metrics) — logging the log-shipping path would feed back into Loki.
+(access_logs) {
+  log {
+    output stderr
+  }
+}
+
+
+home.shdr.ch {
+  import access_logs
+  # Orion-only response compression (the rest of the vhosts stay as they were).
+  # Explicit type list instead of the default matcher: text/event-stream
+  # (answer/thread streams) must pass through untouched and unbuffered.
+  encode zstd gzip {
+    match {
+      header Content-Type text/html*
+      header Content-Type text/css*
+      header Content-Type text/plain*
+      header Content-Type text/javascript*
+      header Content-Type application/javascript*
+      header Content-Type application/json*
+      header Content-Type application/manifest+json*
+      header Content-Type image/svg+xml*
+    }
+  }
+  {% if secrets.turmeric is defined and secrets.turmeric.edge is defined and secrets.turmeric.edge.orion is defined %}
+  @no_turmeric_consent not header_regexp Cookie (^|;\s*)turmeric_consent=
+  header @no_turmeric_consent +Set-Cookie "turmeric_consent=analytics,replay,network; Path=/; Max-Age=31536000; SameSite=Lax; Secure"
+  turmeric {
+    api https://turmeric.home.shdr.ch
+    ingest https://turmeric.home.shdr.ch
+    project {{ secrets.turmeric.edge.orion.project }}
+    credential {{ secrets.turmeric.edge.orion.credential }}
+  }
+  {% endif %}
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+  }
+}
+
+
+niobe.home.shdr.ch {
+  import access_logs
+  reverse_proxy 192.168.2.201:8006 {
+    transport http {
+      tls
+      tls_insecure_skip_verify
+    }
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up Upgrade {http.request.header.Upgrade}
+    header_up Connection {http.request.header.Connection}
+  }
+}
+
+
+rack-switch.home.shdr.ch {
+  import access_logs
+  reverse_proxy 192.168.2.221
+}
+
+pi-switch.home.shdr.ch {
+  import access_logs
+  reverse_proxy 192.168.2.224
+}
+
+office-switch.home.shdr.ch {
+  import access_logs
+  reverse_proxy 192.168.2.222 {
+    transport http {
+      versions 1.1
+      keepalive off
+    }
+    # Remove all headers and add back only what's needed
+    header_up -*
+    header_up Host 192.168.2.222
+    header_up Authorization {http.request.header.Authorization}
+    header_up Connection "close"
+    # No buffering for CGI
+    flush_interval -1
+  }
+}
+
+# Technitium DNS admin UIs. Auth is Technitium-NATIVE OIDC (>= 15.0, config
+# pushed by scripts/technitium-apply.sh, client in tofu keycloak.tf) - no
+# Caddy forward_auth here; the console's /sso/callback must reach Technitium
+# directly. Local accounts + direct node access (http://192.168.2.23x:5380
+# from TRUSTED/MGMT) remain the break-glass path.
+# Home UI proxies the DNS VRRP VIP, not a fixed node: the admin portal
+# follows whichever home node is healthy (keepalived, docs/networking.md).
+dns.home.shdr.ch {
+  import access_logs
+  reverse_proxy 192.168.2.238:5380
+}
+
+# OCI offsite Technitium DNS admin UI, reached over the WireGuard fabric (10.3.0.10).
+dns.oci.shdr.ch {
+  import access_logs
+  reverse_proxy 10.3.0.10:5380
+}
+
+seaweed.home.shdr.ch {
+  import access_logs
+  reverse_proxy {{ vm.seaweedfs.ip }}:{{ vm.seaweedfs.ports.filer }} {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+  }
+}
+
+s3.seaweed.home.shdr.ch {
+  import access_logs
+  reverse_proxy {{ vm.seaweedfs.ip }}:{{ vm.seaweedfs.ports.s3 }} {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+  }
+}
+
+master.seaweed.home.shdr.ch {
+  import access_logs
+  reverse_proxy {{ vm.seaweedfs.ip }}:{{ vm.seaweedfs.ports.master }} {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+  }
+}
+
+# Siren SPA — static assets served from the SeaweedFS filer bucket path.
+# Unknown paths fall back to index.html (client-side routing).
+siren.home.shdr.ch {
+  import access_logs
+  @sirenRoot path /
+  rewrite @sirenRoot /buckets/siren-web/index.html
+  @sirenNotRoot not path /
+  rewrite @sirenNotRoot /buckets/siren-web{uri}
+
+  reverse_proxy {{ vm.seaweedfs.ip }}:{{ vm.seaweedfs.ports.filer }} {
+    @notFound status 404
+    handle_response @notFound {
+      rewrite * /buckets/siren-web/index.html
+      reverse_proxy {{ vm.seaweedfs.ip }}:{{ vm.seaweedfs.ports.filer }}
+    }
+  }
+}
+
+ap.home.shdr.ch {
+  import access_logs
+  reverse_proxy https://{{ vm.home_gateway_stack.ip }}:{{ vm.home_gateway_stack.ports.unifi_admin }} {
+    transport http {
+      tls
+      tls_insecure_skip_verify
+    }
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up Upgrade {http.request.header.Upgrade}
+    header_up Connection {http.request.header.Connection}
+  }
+}
+
+grafana.home.shdr.ch {
+  import access_logs
+  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  # Keep LAN + Tailscale access while the Gateway API route owns Grafana.
+  reverse_proxy 10.0.3.19 {
+    header_up Host {host}
+    header_up X-Forwarded-Proto https
+  }
+}
+
+# Cicada (k8s, HTTPRoute on main-gateway): LAN + Tailscale so the Seven30
+# co-founder, an operator in Cicada's [auth] operators, can reach the console.
+# Cicada itself requires a Keycloak sign-in.
+cicada.home.shdr.ch {
+  import access_logs
+  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  {% if secrets.turmeric is defined and secrets.turmeric.edge is defined and secrets.turmeric.edge.cicada is defined %}
+  @no_turmeric_consent not header_regexp Cookie (^|;\s*)turmeric_consent=
+  header @no_turmeric_consent +Set-Cookie "turmeric_consent=analytics,replay,network; Path=/; Max-Age=31536000; SameSite=Lax; Secure"
+  turmeric {
+    api https://turmeric.home.shdr.ch
+    ingest https://turmeric.home.shdr.ch
+    project {{ secrets.turmeric.edge.cicada.project }}
+    credential {{ secrets.turmeric.edge.cicada.credential }}
+  }
+  {% endif %}
+  reverse_proxy 10.0.3.19 {
+    header_up Host {host}
+    header_up X-Forwarded-Proto https
+    # Same as the *.home.shdr.ch wildcard this host used until now: envoy's
+    # Server header beside Caddy's is a duplicate strict clients reject.
+    header_down -Server
+  }
+}
+
+# CORS-stripping feed proxy for the Grafana home dashboard.
+# Lets the news panel fetch feeds whose origins don't send CORS headers.
+feeds.home.shdr.ch {
+  import access_logs
+  header {
+    Access-Control-Allow-Origin "https://grafana.home.shdr.ch"
+    Access-Control-Allow-Methods "GET, OPTIONS"
+    Access-Control-Allow-Headers "Content-Type"
+  }
+
+  @hn path /hn
+  handle @hn {
+    rewrite * /frontpage
+    reverse_proxy https://hnrss.org {
+      header_up Host hnrss.org
+    }
+  }
+
+  @lobsters path /lobsters
+  handle @lobsters {
+    rewrite * /rss
+    reverse_proxy https://lobste.rs {
+      header_up Host lobste.rs
+    }
+  }
+
+  @ars path /ars
+  handle @ars {
+    rewrite * /arstechnica/index
+    reverse_proxy https://feeds.arstechnica.com {
+      header_up Host feeds.arstechnica.com
+    }
+  }
+
+  @verge path /verge
+  handle @verge {
+    rewrite * /rss/index.xml
+    reverse_proxy https://www.theverge.com {
+      header_up Host www.theverge.com
+    }
+  }
+
+  # YouTube channel feed: /yt/<channel_id>  →  youtube.com/feeds/videos.xml?channel_id=<id>
+  @yt path_regexp ytch ^/yt/(UC[A-Za-z0-9_-]+)$
+  handle @yt {
+    rewrite * /feeds/videos.xml?channel_id={re.ytch.1}
+    reverse_proxy https://www.youtube.com {
+      header_up Host www.youtube.com
+    }
+  }
+
+  # YouTube playlist feed: /yt/playlist/<list_id>
+  @ytpl path_regexp ytpl ^/yt/playlist/([A-Za-z0-9_-]+)$
+  handle @ytpl {
+    rewrite * /feeds/videos.xml?playlist_id={re.ytpl.1}
+    reverse_proxy https://www.youtube.com {
+      header_up Host www.youtube.com
+    }
+  }
+}
+
+
+otel.home.shdr.ch {
+  reverse_proxy {{ vm.monitoring_stack.ip }}:{{ vm.monitoring_stack.ports.otel_http }}
+}
+
+otel-grpc.home.shdr.ch {
+  reverse_proxy {{ vm.monitoring_stack.ip }}:{{ vm.monitoring_stack.ports.otel_grpc }}
+}
+
+otel-metrics.home.shdr.ch {
+  reverse_proxy {{ vm.monitoring_stack.ip }}:{{ vm.monitoring_stack.ports.otel_metrics }}
+}
+
+clickhouse.home.shdr.ch {
+  import access_logs
+  reverse_proxy {{ vm.monitoring_stack.ip }}:{{ vm.monitoring_stack.ports.clickhouse }}
+}
+
+kvm.home.shdr.ch {
+  import access_logs
+  reverse_proxy 192.168.2.220
+}
+
+# Studio services: bind to both LAN and Tailscale IP so co-founders
+# with shared node access can reach them via Tailscale
+gitlab.home.shdr.ch {
+  import access_logs
+  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  reverse_proxy {{ vm.gitlab.ip }}
+}
+
+registry.gitlab.home.shdr.ch {
+  import access_logs
+  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  reverse_proxy {{ vm.gitlab.ip }}:{{ vm.gitlab.ports.gitlab_registry }}
+}
+
+
+pages.gitlab.home.shdr.ch {
+  import access_logs
+  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  reverse_proxy {{ vm.gitlab.ip }}:{{ vm.gitlab.ports.gitlab_pages }}
+}
+
+# vcluster API: LAN + Tailscale for co-founders (OIDC/cert auth on API server)
+k8s.seven30.xyz {
+  import access_logs
+  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  reverse_proxy https://10.0.3.21 {
+    transport http {
+      tls_insecure_skip_verify
+    }
+  }
+}
+
+mars.seven30.xyz, *.mars.seven30.xyz {
+  import access_logs
+  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    header_up X-Real-IP {http.request.remote}
+  }
+}
+
+seven30.xyz, *.seven30.xyz {
+  import access_logs
+  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    header_up X-Real-IP {http.request.remote}
+  }
+}
+
+# Catch-all for the Tailscale listener: reject anything that isn't a studio route
+:443 {
+  import access_logs
+  bind {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  respond 403
+}
+
+ha.home.shdr.ch {
+  import access_logs
+  # Avoid duplicate Server header (upstream + Caddy) — strict aiohttp
+  # clients reject it with 400. Needs both: header_down for normal
+  # responses, site-level header for the websocket 101 upgrade response.
+  header -Server
+  reverse_proxy {{ vm.iot_management_stack.ip }}:{{ vm.iot_management_stack.ports.home_assistant }} {
+    header_down -Server
+  }
+}
+
+z.ha.home.shdr.ch {
+  import access_logs
+  reverse_proxy {{ vm.iot_management_stack.ip }}:{{ vm.iot_management_stack.ports.zwavejs }}
+}
+
+m.ha.home.shdr.ch {
+  import access_logs
+  reverse_proxy {{ vm.iot_management_stack.ip }}:{{ vm.iot_management_stack.ports.matter_server }} {
+    header_up Upgrade {http.request.header.Upgrade}
+    header_up Connection {http.request.header.Connection}
+  }
+}
+
+sunshine.home.shdr.ch {
+  import access_logs
+  # Game server Sunshine web UI — now a k8s LoadBalancer VIP (reuses the retired
+  # VM 1014 IP, 10.0.3.13). Web UI only; Moonlight streaming connects to the VIP
+  # directly (multi-port TCP+UDP, can't traverse this HTTP gateway).
+  reverse_proxy 10.0.3.13:47990 {
+    transport http {
+      tls_insecure_skip_verify
+    }
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up Upgrade {http.request.header.Upgrade}
+    header_up Connection {http.request.header.Connection}
+  }
+}
+
+# matrix.home.shdr.ch + element.home.shdr.ch live on the Talos cluster now
+# (matrix namespace, HTTPRoutes on main-gateway); they fall through to the
+# *.home.shdr.ch wildcard below.
+
+ntfy.home.shdr.ch {
+  import access_logs
+  reverse_proxy {{ vm.notifications_stack.ip }}:{{ vm.notifications_stack.ports.ntfy }}
+}
+
+apprise.home.shdr.ch {
+  import access_logs
+  reverse_proxy {{ vm.notifications_stack.ip }}:{{ vm.notifications_stack.ports.apprise }}
+}
+
+
+litellm.home.shdr.ch {
+  import access_logs
+  redir /ui /ui/ 308
+  redir /ui/login /ui/login/ 308
+  redir /mcp /mcp/ 308
+
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+  }
+}
+
+ups.home.shdr.ch {
+  import access_logs
+  reverse_proxy 192.168.2.223 {
+    transport http {
+      versions 1.1
+      keepalive off
+    }
+    # Keep the original host header
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto {http.request.scheme}
+    header_up X-Forwarded-Host {http.request.host}
+    # Preserve cookies and auth
+    header_up Cookie {http.request.header.Cookie}
+    header_up Authorization {http.request.header.Authorization}
+    # No buffering for real-time updates
+    flush_interval -1
+  }
+}
+
+qbittorrent.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    flush_interval -1
+  }
+}
+
+prowlarr.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    flush_interval -1
+  }
+}
+
+sabnzbd.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    flush_interval -1
+  }
+}
+
+files.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    flush_interval -1
+  }
+}
+
+bastion.home.shdr.ch {
+  import access_logs
+  # oauth2-proxy + termix run on the bastion LXC. Auth (incl. admin-role gate)
+  # happens there; this gateway entry just terminates public TLS and forwards.
+  reverse_proxy {{ vm.bastion.ip }}:{{ vm.bastion.ports.oauth2_proxy }} {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    flush_interval -1
+  }
+}
+
+tv.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host tv.shdr.ch
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    flush_interval -1
+  }
+}
+
+sonarr.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    flush_interval -1
+  }
+}
+
+radarr.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    flush_interval -1
+  }
+}
+
+lidarr.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    flush_interval -1
+  }
+}
+
+aiostreams.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    flush_interval -1
+  }
+}
+
+stremthru.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    flush_interval -1
+  }
+}
+
+tuliprox.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+    flush_interval -1
+  }
+}
+
+stats.proxy.home.shdr.ch {
+  import access_logs
+  reverse_proxy localhost:{{ vm.home_gateway_stack.ports.rotating_proxy_metrics }}
+}
+
+temporal.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+  }
+}
+
+auth.shdr.ch {
+  import access_logs
+  reverse_proxy {{ vm.keycloak.ip }}:{{ vm.keycloak.ports.http }}
+}
+
+bao.home.shdr.ch {
+  import access_logs
+  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  reverse_proxy {{ vm.openbao.ip }}:{{ vm.openbao.ports.https }} {
+    transport http {
+      tls
+      tls_insecure_skip_verify
+    }
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up Upgrade {http.request.header.Upgrade}
+    header_up Connection {http.request.header.Connection}
+  }
+}
+
+backrest.home.shdr.ch {
+  import access_logs
+  reverse_proxy {{ vm.backup_stack.ip }}:{{ vm.backup_stack.ports.backrest }}
+}
+
+fleet.home.shdr.ch {
+  import access_logs
+  reverse_proxy {{ vm.monitoring_stack.ip }}:{{ vm.monitoring_stack.ports.fleet }}
+}
+
+# =============================================================================
+# Ceph RGW (S3-compatible object storage)
+# =============================================================================
+# Load balances across RGW instances on Proxmox nodes
+
+s3.home.shdr.ch {
+  import access_logs
+  # LAN + Tailscale: Seven30 co-founders read studio buckets with `s30 s3`
+  # (STS roles from their Keycloak login). On the LAN-only bind the shared
+  # tailnet listener answered them 403 before RGW saw the request.
+  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  # Handle CORS preflight at the edge — RGW rejects OPTIONS on presigned
+  # URLs that contain X-Amz-Security-Token query params (STS temp creds).
+  @preflight method OPTIONS
+
+  handle @preflight {
+    header Access-Control-Allow-Origin "{http.request.header.Origin}"
+    header Access-Control-Allow-Methods "GET, HEAD, PUT, POST, DELETE"
+    header Access-Control-Allow-Headers "*"
+    header Access-Control-Expose-Headers "ETag"
+    header Access-Control-Max-Age "3600"
+    header Vary "Origin"
+    respond 204
+  }
+
+  reverse_proxy 192.168.2.202:7480 192.168.2.204:7480 192.168.2.205:7480 {
+    lb_policy round_robin
+    health_uri /
+    health_interval 10s
+  }
+}
+
+shdr.ch {
+  import access_logs
+  @shdrchRoot path /
+  rewrite @shdrchRoot /shdrch/index.html
+  @shdrchNotRoot not path /
+  rewrite @shdrchNotRoot /shdrch{uri}
+
+  reverse_proxy 192.168.2.202:7480 192.168.2.204:7480 192.168.2.205:7480 {
+    header_up Host s3.home.shdr.ch
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+  }
+}
+
+# =============================================================================
+# Attaining studio (attain.ing)
+# =============================================================================
+# Private subtree: arpa.attain.ing and below. LAN-bound only (default_bind);
+# admin devices reach it over Tailscale subnet routes. Resolved by AdGuard/
+# Technitium + admin split DNS; the public :9443 listener 404s it explicitly.
+# Routes land on the Kubernetes Gateway's `*.arpa.attain.ing` internal listener.
+arpa.attain.ing, *.arpa.attain.ing {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+  }
+}
+
+# Pop edge. Preserve the client address without its source port for per-client
+# rate limits; the Kubernetes Gateway handles path routing. Strip the X-Pop-*
+# trust headers LAN clients could set — only the public edge (:9443) may
+# declare itself.
+#
+# The public custom domains (shdr.ch, attain.ing) are still served from RGW
+# by the :9443 handlers below. Their cutover to pop is a separate change,
+# made only after `pop deploy --prod` exists for both sites (pop.tf's
+# customDomains already renders the POP_CUSTOM_DOMAINS allowlist for it).
+pop.home.shdr.ch, *.pop.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up -X-Pop-Edge
+    header_up -X-Pop-Public-Host
+    header_up X-Real-IP {http.request.remote.host}
+    header_up X-Forwarded-For {http.request.remote.host}
+    header_up X-Forwarded-Proto https
+  }
+}
+
+# =============================================================================
+# Kubernetes Cluster (Talos + Cilium)
+# =============================================================================
+# Expose Kubernetes OIDC discovery + JWKS (for RGW STS validation)
+oidc.k8s.home.shdr.ch {
+  import access_logs
+  @oidc path /.well-known/openid-configuration /openid/v1/jwks
+
+  handle @oidc {
+    reverse_proxy https://10.0.3.20:6443 {
+      transport http {
+        tls_insecure_skip_verify
+      }
+    }
+  }
+
+  handle {
+    respond "Not Found" 404
+  }
+}
+
+# Routes to Cilium L2 VIP (10.0.3.19) - Gateway API handles routing inside k8s
+
+immichframe.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote}
+    header_up X-Forwarded-For {http.request.remote}
+    header_up X-Forwarded-Proto https
+  }
+}
+
+# IoT services listener — the VLAN 6 counterpart of :9443 (caddy_public):
+# one alternate port, host-matched handles, default 404. VyOS admits the IoT
+# subnet (10.0.6.0/24) to this port only; the whole :443 vhost surface stays
+# unreachable from VLAN 6. Unlike :9443 (which sits behind the AWS TLS
+# terminator) this faces LAN clients directly, so the hostnames live in the
+# site address — that is what lets Caddy issue the wildcard cert and serve
+# HTTPS. To expose a service to IoT: append its hostname to the site address
+# and add a host matcher + handle below.
+immichframe.home.shdr.ch:{{ vm.home_gateway_stack.ports.caddy_iot }} {
+  import access_logs
+  @immichframe host immichframe.home.shdr.ch
+
+  handle @immichframe {
+    reverse_proxy 10.0.3.19 {
+      header_up Host {http.request.host}
+      header_up X-Real-IP {http.request.remote}
+      header_up X-Forwarded-For {http.request.remote}
+      header_up X-Forwarded-Proto https
+    }
+  }
+
+  handle {
+    respond 404
+  }
+}
+
+# Siren gRPC-Web API: the gateway's Envoy mirrors the downstream protocol to
+# the backend, and tonic only accepts (transcoded) gRPC over HTTP/2 — so this
+# hop must be h2c rather than the wildcard's HTTP/1.1.
+api.siren.home.shdr.ch {
+  import access_logs
+  reverse_proxy h2c://10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote.host}
+    header_up X-Forwarded-For {http.request.remote.host}
+    header_up X-Forwarded-Proto {http.request.scheme}
+    header_down -Server
+  }
+}
+
+
+*.home.shdr.ch {
+  import access_logs
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up X-Real-IP {http.request.remote.host}
+    header_up X-Forwarded-For {http.request.remote.host}
+    header_up X-Forwarded-Proto {http.request.scheme}
+    # Strip envoy's Server header — combined with Caddy's own it produces a
+    # duplicate that strict HTTP clients (aiohttp) reject with 400.
+    header_down -Server
+  }
+}
+
+:9443 {
+  import access_logs
+  @shdrch host shdr.ch
+  @auth host auth.shdr.ch
+  @ai host ai.shdr.ch
+  @nextcloud host nextcloud.shdr.ch
+  @tv host tv.shdr.ch
+  @mars host mars.seven30.xyz
+  @seven30_k8s host k8s.seven30.xyz
+  @seven30 host seven30.xyz
+  @seven30_apps host *.seven30.xyz
+  @attaining host attain.ing
+  @attaining_arpa host arpa.attain.ing *.arpa.attain.ing
+  @attaining_apps host *.attain.ing
+
+  handle @mars {
+    respond 404
+  }
+
+  # vcluster service-account issuer: publish ONLY OIDC discovery + JWKS so
+  # Cloudflare Workers (and any off-LAN verifier) can check projected SA
+  # tokens. The API server itself stays LAN/Tailscale-only (k8s.seven30.xyz
+  # vhost above); everything else on this host 404s. Precedes @seven30_apps.
+  handle @seven30_k8s {
+    @oidc path /.well-known/openid-configuration /openid/v1/jwks
+    handle @oidc {
+      reverse_proxy https://10.0.3.21 {
+        header_up Host k8s.seven30.xyz
+        transport http {
+          tls_insecure_skip_verify
+          tls_server_name k8s.seven30.xyz
+        }
+      }
+    }
+    handle {
+      respond "Not Found" 404
+    }
+  }
+
+  # Private subtree must never be reachable from the public listener. This
+  # handle precedes @attaining_apps because handle blocks match in order.
+  handle @attaining_arpa {
+    respond 404
+  }
+
+  handle @shdrch {
+    @publicShdrchRoot path /
+    rewrite @publicShdrchRoot /shdrch/index.html
+    @publicShdrchNotRoot not path /
+    rewrite @publicShdrchNotRoot /shdrch{uri}
+
+    reverse_proxy 192.168.2.202:7480 192.168.2.204:7480 192.168.2.205:7480 {
+      header_up Host s3.home.shdr.ch
+      header_up X-Real-IP {http.request.header.X-Real-IP}
+      header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+      header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+    }
+  }
+
+  handle @auth {
+    # Block admin console and master realm from public internet
+    @admin_paths path /admin/* /realms/master/*
+    respond @admin_paths "Not Found" 404
+
+    # Allow public OIDC endpoints
+    reverse_proxy {{ vm.keycloak.ip }}:{{ vm.keycloak.ports.http }}
+  }
+
+  handle @ai {
+    reverse_proxy 10.0.3.19 {
+      header_up Host openwebui.home.shdr.ch
+      header_up X-Real-IP {http.request.header.X-Real-IP}
+      header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+      header_up X-Forwarded-Host {http.request.host}
+      header_up X-Forwarded-Proto https
+    }
+  }
+
+  handle @nextcloud {
+    reverse_proxy 10.0.3.19 {
+      header_up Host nextcloud.shdr.ch
+      header_up X-Real-IP {http.request.header.X-Real-IP}
+      header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+      header_up X-Forwarded-Host {http.request.host}
+      header_up X-Forwarded-Proto https
+    }
+  }
+
+  handle @tv {
+    reverse_proxy 10.0.3.19 {
+      header_up Host tv.shdr.ch
+      header_up X-Real-IP {http.request.header.X-Real-IP}
+      header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+      header_up X-Forwarded-Proto https
+      flush_interval -1
+    }
+  }
+
+  handle @seven30 {
+    reverse_proxy 10.0.3.19 {
+      header_up Host {http.request.host}
+      header_up X-Real-IP {http.request.header.X-Real-IP}
+      header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+      header_up X-Forwarded-Proto https
+    }
+  }
+
+  handle @seven30_apps {
+    reverse_proxy 10.0.3.19 {
+      header_up Host {http.request.host}
+      header_up X-Real-IP {http.request.header.X-Real-IP}
+      header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+      header_up X-Forwarded-Proto https
+    }
+  }
+
+  # attain.ing root: static site served from the attaining-www RGW bucket
+  # (deployed by so/attaining/www CI). Same shape as @shdrch above.
+  handle @attaining {
+    @publicAttainingRoot path /
+    rewrite @publicAttainingRoot /attaining-www/index.html
+    @publicAttainingNotRoot not path /
+    rewrite @publicAttainingNotRoot /attaining-www{uri}
+
+    reverse_proxy 192.168.2.202:7480 192.168.2.204:7480 192.168.2.205:7480 {
+      header_up Host s3.home.shdr.ch
+      header_up X-Real-IP {http.request.header.X-Real-IP}
+      header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+      header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+    }
+  }
+
+  # *.attain.ing products: Kubernetes Gateway public listener. Which hosts
+  # answer is decided in-cluster by HTTPRoutes in owner=attaining namespaces.
+  handle @attaining_apps {
+    reverse_proxy 10.0.3.19 {
+      header_up Host {http.request.host}
+      header_up X-Real-IP {http.request.header.X-Real-IP}
+      header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+      header_up X-Forwarded-Proto https
+    }
+  }
+
+  @pdf host pdf.shdr.ch
+  handle @pdf {
+    # oauth2-proxy auth endpoints (callback, sign_in, sign_out)
+    @oauth2 path /oauth2/*
+    handle @oauth2 {
+      reverse_proxy localhost:{{ vm.home_gateway_stack.ports.oauth2_proxy }}
+    }
+
+    # Protected content - forward_auth checks authentication
+    handle {
+      forward_auth localhost:{{ vm.home_gateway_stack.ports.oauth2_proxy }} {
+        uri /oauth2/auth
+        header_up X-Real-IP {http.request.header.X-Real-IP}
+        header_up X-Forwarded-Host {host}
+        header_up X-Forwarded-Uri {uri}
+        copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Access-Token
+      }
+      reverse_proxy 10.0.3.19 {
+        header_up Host "bentopdf.home.shdr.ch"
+        header_up X-Real-IP {http.request.header.X-Real-IP}
+        header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+        header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+      }
+    }
+  }
+
+  # Helios (so/helios, tofu/home/kubernetes/helios.tf): the whole site sits
+  # behind Keycloak (realm aether) through oauth2-proxy, and the app trusts
+  # only the X-Auth-Request-* headers copied here (so/helios decisions D-2).
+  # copy_headers replaces any client-sent value of those headers.
+  @helios host helios.shdr.ch
+  handle @helios {
+    @helios_oauth2 path /oauth2/*
+    handle @helios_oauth2 {
+      reverse_proxy localhost:{{ vm.home_gateway_stack.ports.oauth2_proxy }}
+    }
+
+    handle {
+      forward_auth localhost:{{ vm.home_gateway_stack.ports.oauth2_proxy }} {
+        uri /oauth2/auth
+        header_up X-Real-IP {http.request.header.X-Real-IP}
+        header_up X-Forwarded-Host {host}
+        header_up X-Forwarded-Uri {uri}
+        copy_headers X-Auth-Request-User X-Auth-Request-Email
+        # Not signed in: start the Keycloak login, then come back here.
+        @signin status 401
+        handle_response @signin {
+          redir * /oauth2/start?rd={http.request.uri.path}
+        }
+      }
+      reverse_proxy 10.0.3.19 {
+        header_up Host "helios.home.shdr.ch"
+        header_up X-Real-IP {http.request.header.X-Real-IP}
+        header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+        header_up X-Forwarded-Proto https
+      }
+    }
+  }
+
+  handle {
+    respond "Not Found" 404
+  }
+}

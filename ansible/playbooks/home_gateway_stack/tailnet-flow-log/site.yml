@@ -1,0 +1,63 @@
+---
+# Record every new connection that arrives from the tailnet.
+#
+# The admin subnet router rewrites the source of forwarded traffic to this VM's
+# LAN address (SNAT), so home hosts, Zeek and the router see 10.0.2.2 instead of
+# the tailnet device. This VM is the only place the real 100.x source is
+# visible. One log-only nftables rule on the two Tailscale interfaces writes a
+# kernel line per new connection; the monitoring agent ships kernel lines and
+# ClickHouse parses them into aether.tailnet_gateway_flows
+# (monitoring_stack/clickhouse/23-tailnet-gateway-flows.sql).
+#
+# The rule lives in its own nftables table. tailscaled rewrites the ts-* chains
+# in the iptables tables and never touches this one, so there is no ordering
+# race with it (unlike tailscale-shared-accept above). The chain's policy is
+# accept and its only statement is `log`: it cannot drop or alter a packet.
+#
+# This playbook never restarts Tailscale.
+- name: Log new tailnet connections on the home gateway
+  hosts: home-gateway-stack
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Install tailnet flow log ruleset
+      ansible.builtin.copy:
+        dest: /etc/nftables/tsflow.nft
+        mode: "0644"
+        content: |
+          # Managed by ansible (home_gateway_stack/tailnet-flow-log). Log only.
+          table inet tsflow
+          delete table inet tsflow
+          table inet tsflow {
+            chain prerouting {
+              type filter hook prerouting priority mangle; policy accept;
+              iifname { "tsadmin0", "tailscale0" } ct state new log prefix "TSFLOW " level info
+            }
+          }
+      register: tsflow_ruleset
+
+    - name: Install tailnet flow log unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/tailnet-flow-log.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Log new connections arriving from the tailnet
+          After=network-pre.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/sbin/nft -f /etc/nftables/tsflow.nft
+          ExecStop=/usr/sbin/nft delete table inet tsflow
+
+          [Install]
+          WantedBy=multi-user.target
+      register: tsflow_unit
+
+    - name: Enable and load tailnet flow log
+      ansible.builtin.systemd:
+        name: tailnet-flow-log.service
+        enabled: true
+        state: "{{ 'restarted' if (tsflow_ruleset.changed or tsflow_unit.changed) else 'started' }}"
+        daemon_reload: true

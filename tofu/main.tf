@@ -1,0 +1,140 @@
+terraform {
+  backend "s3" {
+    encrypt = true
+    region  = var.aws_region
+  }
+
+  required_providers {
+    sops = {
+      source  = "carlpett/sops"
+      version = "~> 1.0"
+    }
+
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "~> 5.4"
+    }
+
+    keycloak = {
+      source  = "keycloak/keycloak"
+      version = ">= 5.5.0"
+    }
+
+    tailscale = {
+      source  = "tailscale/tailscale"
+      version = "~> 0.20"
+    }
+
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 7.0"
+    }
+
+    oci = {
+      source  = "oracle/oci"
+      version = "~> 7.0"
+    }
+  }
+}
+
+module "aws" {
+  source                   = "./aws"
+  aws_region               = var.aws_region
+  aws_notification_email   = local.aws.notification_email
+  keycloak_shdrch_sub      = module.home.keycloak_shdrch_user_id
+  keycloak_cloud_audit_sub = module.home.cloud_audit_sub
+}
+
+module "google" {
+  count                    = local.google.project_id != "" ? 1 : 0
+  source                   = "./google"
+  project_id               = local.google.project_id
+  keycloak_shdrch_email    = local.home.keycloak.shdrch_email
+  keycloak_cloud_audit_sub = module.home.cloud_audit_sub
+  billing_account_id       = local.google.billing_account_id
+}
+
+provider "google" {
+  project               = local.google.project_id != "" ? local.google.project_id : null
+  user_project_override = true
+}
+
+# OCI uses keyless session-token auth (profile oci-aether from `oci session
+# authenticate` now, `task login` UPST later). Configured lazily; when the oci
+# module is count=0 (no tenancy set) this provider is never initialized.
+provider "oci" {
+  auth                = "SecurityToken"
+  config_file_profile = "oci-aether"
+  region              = "ca-toronto-1"
+}
+
+# Gated on secrets["oci.tenancy_ocid"]: inert until the tenancy OCID is added to
+# SOPS, exactly like module.google gates on project_id.
+module "oci" {
+  count                    = local.oci.tenancy_ocid != "" ? 1 : 0
+  source                   = "./oci"
+  tenancy_ocid             = local.oci.tenancy_ocid
+  keycloak_shdrch_sub      = module.home.keycloak_shdrch_user_id
+  keycloak_cloud_audit_sub = module.home.cloud_audit_sub
+  notification_email       = local.aws.notification_email
+}
+
+provider "cloudflare" {
+  api_token = local.cloudflare.api_token
+}
+
+provider "cloudflare" {
+  alias     = "seven30"
+  api_token = local.cloudflare.api_token
+}
+
+module "home" {
+  source                           = "./home"
+  secrets                          = data.sops_file.secrets.data
+  authorized_keys                  = local.authorized_keys
+  proxmox_endpoint                 = local.home.proxmox.endpoint
+  proxmox_username                 = local.home.proxmox.username
+  proxmox_password                 = local.home.proxmox.password
+  router_password                  = local.home.router_password
+  desktop_password                 = local.home.desktop_password
+  keycloak_admin_username          = local.home.keycloak.admin_username
+  keycloak_admin_password          = local.home.keycloak.admin_password
+  keycloak_shdrch_email            = local.home.keycloak.shdrch_email
+  keycloak_shdrch_initial_password = local.home.keycloak.shdrch_initial_password
+  litellm_google_maps_api_key      = local.litellm_google_maps_api_key
+  litellm_google_maps_enabled      = local.litellm_google_maps_enabled
+
+  # cloud-audit (vigil): provider-generated tokens -> Bao kv/aether/cloud-audit
+  cloud_audit_tailscale_client_id              = tailscale_oauth_client.cloud_audit.id
+  cloud_audit_tailscale_client_secret          = tailscale_oauth_client.cloud_audit.key
+  # Shared cloudflare_dns_api_key (SOPS) — the token gained Account Audit
+  # Logs Read in the dashboard 2026-07-25. The dedicated tofu-minted token
+  # (tofu/cloudflare_cloud_audit.tf) stays gated off.
+  cloud_audit_cloudflare_api_token             = data.sops_file.secrets.data["cloudflare_dns_api_key"]
+  cloud_audit_oci_token_exchange_client_id     = try(module.oci[0].tokenexchange_client_id, "")
+  cloud_audit_oci_token_exchange_client_secret = try(module.oci[0].tokenexchange_client_secret, "")
+
+  # cloud-audit (vigil): runtime config -> kubernetes/cloud_audit.tf
+  cloud_audit_aws_role_arn          = module.aws.cloud_audit_role_arn
+  cloud_audit_aws_region            = var.aws_region
+  cloud_audit_gcp_wif_provider      = try(module.google[0].cloud_audit_wif_provider, "")
+  cloud_audit_gcp_service_account   = try(module.google[0].cloud_audit_service_account_email, "")
+  cloud_audit_gcp_project_id        = local.google.project_id
+  cloud_audit_oci_domain_url        = try(module.oci[0].domain_url, "")
+  cloud_audit_oci_tenancy_ocid      = local.oci.tenancy_ocid
+  cloud_audit_tailnet               = local.tailscale.tailnet_name
+  cloud_audit_cloudflare_account_id = local.cloudflare.account_id
+}
+
+# Bring the kubernetes-typed IdP (created during the cloud-audit acceptance
+# investigation) under tofu management — see home/keycloak_cloud_audit.tf.
+import {
+  to = module.home.keycloak_oidc_identity_provider.talos_k8s
+  id = "aether/talos-k8s-fed"
+}
+
+provider "tailscale" {
+  tailnet             = local.tailscale.tailnet_name
+  oauth_client_id     = local.tailscale.oauth_client_id
+  oauth_client_secret = local.tailscale.oauth_client_secret
+}

@@ -1,0 +1,1920 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Ceph cluster health, I/O latency, BlueStore performance, and per-OSD breakdowns via the standalone ceph-exporter (:9926) on trinity/neo/smith.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 100,
+      "panels": [],
+      "title": "Cluster Overview",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "OSDs currently reporting metrics (one exporter per Proxmox host exposes its local OSDs).",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 4
+              },
+              {
+                "color": "green",
+                "value": 6
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 0,
+        "y": 1
+      },
+      "id": 1,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT count() AS value FROM (SELECT Attributes['ceph_daemon'] AS ceph_daemon FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_numpg' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY ceph_daemon)",
+          "refId": "A"
+        }
+      ],
+      "title": "OSDs Up",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Sum of client read + write ops/s across all OSDs.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 3,
+        "y": 1
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT sum(delta)/300 AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op' AND TimeUnix BETWEEN now() - INTERVAL 900 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 300 SECOND",
+          "refId": "A"
+        }
+      ],
+      "title": "Client IOPS",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Aggregate read + write throughput across OSDs.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "Bps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 6,
+        "y": 1
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT sum(delta)/300 AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName IN ('ceph_osd_op_in_bytes','ceph_osd_op_out_bytes') AND TimeUnix BETWEEN now() - INTERVAL 900 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 300 SECOND",
+          "refId": "A"
+        }
+      ],
+      "title": "Client Throughput",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Ops currently being processed on primaries. Growing values indicate the cluster is falling behind client load.",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 50
+              },
+              {
+                "color": "red",
+                "value": 200
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 9,
+        "y": 1
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT coalesce(sum(v),0) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_op_wip' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "refId": "A"
+        }
+      ],
+      "title": "Ops In Flight",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Recovery ops/s across all OSDs. Non-zero means the cluster is rebalancing or repairing replicas.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "orange",
+                "value": 50
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 12,
+        "y": 1
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT sum(delta)/300 AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_recovery_ops' AND TimeUnix BETWEEN now() - INTERVAL 900 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 300 SECOND",
+          "refId": "A"
+        }
+      ],
+      "title": "Recovery Ops/s",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Total monitor sessions open across all MONs. Drops correlate with client disconnects.",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 15,
+        "y": 1
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT coalesce(sum(v),0) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='ceph_mon_num_sessions' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "refId": "A"
+        }
+      ],
+      "title": "MON Sessions",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "MON elections within the last hour. Repeated elections indicate network flaps or MON instability.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 18,
+        "y": 1
+      },
+      "id": 7,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT coalesce(sum(delta),0) AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_mon_election_call' AND TimeUnix BETWEEN now() - INTERVAL 4200 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 3600 SECOND",
+          "refId": "A"
+        }
+      ],
+      "title": "Elections (1h)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "RGW requests/s across all gateways.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 21,
+        "y": 1
+      },
+      "id": 8,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT sum(delta)/300 AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_rgw_req' AND TimeUnix BETWEEN now() - INTERVAL 900 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 300 SECOND",
+          "refId": "A"
+        }
+      ],
+      "title": "RGW Requests",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "id": 101,
+      "panels": [],
+      "title": "Client I/O Latency — the money chart for slow-OSD diagnosis",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Average client write commit latency per OSD. This is the critical signal: Ceph blocks client writes on the slowest replica in the acting set, so a single slow OSD drags everyone.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.05
+              },
+              {
+                "color": "red",
+                "value": 0.1
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "id": 10,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_op_w_latency_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op_w_latency_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Write Commit Latency (avg per OSD)",
+      "interval": "1m",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Average client read latency per OSD.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "id": 11,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_op_r_latency_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op_r_latency_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Read Latency (avg per OSD)",
+      "interval": "1m",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 15
+      },
+      "id": 102,
+      "panels": [],
+      "title": "BlueStore / BlueFS — where client latency actually comes from",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "RocksDB KV commit latency. Spikes here propagate directly to client write latency.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 5,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 16
+      },
+      "id": 12,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE MetricName='ceph_bluestore_kv_commit_lat_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_bluestore_kv_commit_lat_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "KV Commit Latency",
+      "interval": "1m",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Time waiting on the kernel AIO queue to accept writes. Direct signal for NVMe slowness.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 5,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 16
+      },
+      "id": 13,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE MetricName='ceph_bluestore_state_aio_wait_lat_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_bluestore_state_aio_wait_lat_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "BlueStore AIO Wait Latency",
+      "interval": "1m",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "BlueFS fsync latency. High values correlate with DB_DEVICE_STALLED_READ alerts.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 5,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 16
+      },
+      "id": 14,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE MetricName='ceph_bluefs_fsync_lat_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_bluefs_fsync_lat_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "BlueFS fsync Latency",
+      "interval": "1m",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "id": 103,
+      "panels": [],
+      "title": "IOPS & Throughput per OSD",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Client read ops/s per OSD. Imbalance can indicate primary-affinity or CRUSH weight issues.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 25
+      },
+      "id": 15,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op_r' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Read IOPS per OSD",
+      "interval": "1m",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Client write ops/s per OSD.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 25
+      },
+      "id": 16,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op_w' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Write IOPS per OSD",
+      "interval": "1m",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Read (positive) and write (negative) throughput per OSD.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "Bps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 25
+      },
+      "id": 17,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, concat(Attributes['ceph_daemon'],' read') AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op_r_out_bytes' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, concat(ceph_daemon, ' write') AS ceph_daemon, -sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op_w_in_bytes' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
+          "refId": "B"
+        }
+      ],
+      "title": "Throughput per OSD",
+      "interval": "1m",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 33
+      },
+      "id": 104,
+      "panels": [],
+      "title": "Saturation, PGs & Recovery",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Ops currently being processed (primary replica). High/sticky values indicate backpressure from a slow OSD.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 34
+      },
+      "id": 18,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, Attributes['ceph_daemon'] AS ceph_daemon, avg(Value) AS value FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_op_wip' AND TimeUnix BETWEEN $__fromTime AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) GROUP BY time, ceph_daemon ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Ops In Flight per OSD",
+      "interval": "1m",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "PG count per OSD. Uneven distribution after primary-affinity or weight changes is normal; large imbalance suggests CRUSH/reweight action.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 200
+              },
+              {
+                "color": "red",
+                "value": 300
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 34
+      },
+      "id": 19,
+      "options": {
+        "displayMode": "gradient",
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "maxVizHeight": 300,
+        "minVizHeight": 16,
+        "minVizWidth": 8,
+        "namePlacement": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": true,
+        "sizing": "auto",
+        "valueMode": "color"
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT Attributes['ceph_daemon'] AS ceph_daemon, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_numpg' AND TimeUnix > now() - INTERVAL 5 MINUTE AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) GROUP BY ceph_daemon",
+          "refId": "A"
+        }
+      ],
+      "title": "PGs per OSD",
+      "type": "bargauge"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Recovery ops/s per OSD. Non-zero means the cluster is backfilling or repairing.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "normal"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 34
+      },
+      "id": 20,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_recovery_ops' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Recovery Ops/s per OSD",
+      "interval": "1m",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 42
+      },
+      "id": 105,
+      "panels": [],
+      "title": "Cluster Services & BlueFS Capacity",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Open client sessions per MON. A drop on one MON usually means clients re-elected to another.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 43
+      },
+      "id": 21,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, Attributes['ceph_daemon'] AS ceph_daemon, avg(Value) AS value FROM otel.otel_metrics_gauge WHERE MetricName='ceph_mon_num_sessions' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, ceph_daemon ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "MON Sessions",
+      "interval": "1m",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Messenger connections closed due to idle/ready timeouts. Sustained rate indicates network-layer issues between daemons.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "cps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 43
+      },
+      "id": 22,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName IN ('ceph_AsyncMessenger_Worker_msgr_connection_idle_timeouts','ceph_AsyncMessenger_Worker_msgr_connection_ready_timeouts') AND Attributes['ceph_daemon'] != '' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Messenger Connection Timeouts",
+      "interval": "1m",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "DB (RocksDB) device usage per OSD. Runaway DB usage precedes compaction storms and can stall reads.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "max": 1,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.6
+              },
+              {
+                "color": "red",
+                "value": 0.85
+              }
+            ]
+          },
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 43
+      },
+      "id": 23,
+      "options": {
+        "displayMode": "lcd",
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "maxVizHeight": 300,
+        "minVizHeight": 16,
+        "minVizWidth": 8,
+        "namePlacement": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": true,
+        "sizing": "auto",
+        "valueMode": "color"
+      },
+      "pluginVersion": "11.5.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT u.ceph_daemon AS ceph_daemon, u.v/nullIf(t.v,0) AS value FROM (SELECT Attributes['ceph_daemon'] AS ceph_daemon, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='ceph_bluefs_db_used_bytes' AND TimeUnix > now() - INTERVAL 5 MINUTE AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) GROUP BY ceph_daemon) u INNER JOIN (SELECT Attributes['ceph_daemon'] AS ceph_daemon, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='ceph_bluefs_db_total_bytes' AND TimeUnix > now() - INTERVAL 5 MINUTE AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) GROUP BY ceph_daemon) t ON u.ceph_daemon=t.ceph_daemon",
+          "refId": "A"
+        }
+      ],
+      "title": "BlueFS DB Usage per OSD",
+      "type": "bargauge"
+    }
+  ],
+  "preload": false,
+  "refresh": "30s",
+  "schemaVersion": 40,
+  "tags": [
+    "ceph",
+    "storage",
+    "infrastructure",
+    "monitoring"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT Attributes['ceph_daemon'] FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_numpg' AND TimeUnix > now() - INTERVAL 1 HOUR",
+        "description": "Filter by OSD",
+        "includeAll": true,
+        "label": "OSD",
+        "multi": true,
+        "name": "osd",
+        "options": [],
+        "query": "SELECT DISTINCT Attributes['ceph_daemon'] FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_numpg' AND TimeUnix > now() - INTERVAL 1 HOUR",
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Ceph",
+  "uid": "ceph-monitoring-main",
+  "version": 1,
+  "weekStart": ""
+}

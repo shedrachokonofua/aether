@@ -1,0 +1,16 @@
+---
+- name: Setup VM monitoring agents
+  hosts:
+    - dokploy
+    - game-server
+    - gateway-stack
+    - gitlab
+    - iot-management-stack
+    - notifications-stack
+    - home-gateway-stack
+    - monitoring-stack
+    - router
+    - nfs
+    - backup-stack
+  roles:
+    - vm_monitoring_agent

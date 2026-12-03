@@ -1,0 +1,132 @@
+---
+- name: Provision VyOS router
+  hosts: oracle
+  gather_facts: true
+  roles:
+    - common
+  tasks:
+    - name: Check if VyOS image exists
+      stat:
+        path: "/var/lib/vz/template/iso/vyos-1.5.qcow2.img"
+      register: vyos_image
+
+    - name: Fail if VyOS image does not exist
+      fail:
+        msg: "VyOS image does not exist"
+      when: not vyos_image.stat.exists
+
+    - name: Check if Router VM exists
+      community.general.proxmox_vm_info:
+        vmid: "{{ vm.router.id }}"
+        api_host: "{{secrets.proxmox.cluster_host}}"
+        api_user: "{{secrets.proxmox.cluster_username}}"
+        api_password: "{{secrets.proxmox.cluster_password}}"
+      register: previous_vm_info
+      ignore_errors: true
+
+    - name: Stop Router
+      community.general.proxmox_kvm:
+        vmid: "{{ vm.router.id }}"
+        name: "router"
+        api_host: "{{secrets.proxmox.cluster_host}}"
+        api_user: "{{secrets.proxmox.cluster_username}}"
+        api_password: "{{secrets.proxmox.cluster_password}}"
+        state: stopped
+      when: (previous_vm_info.proxmox_vms | length) > 0
+      register: stop_result
+      until: not stop_result.failed
+      retries: 5
+      delay: 5
+
+    - name: Delete existing Router
+      community.general.proxmox_kvm:
+        vmid: "{{ vm.router.id }}"
+        name: "router"
+        api_host: "{{secrets.proxmox.cluster_host}}"
+        api_user: "{{secrets.proxmox.cluster_username}}"
+        api_password: "{{secrets.proxmox.cluster_password}}"
+        state: absent
+      when: (previous_vm_info.proxmox_vms | length) > 0
+      register: delete_result
+      until: not delete_result.failed
+      retries: 5
+      delay: 5
+
+    - name: Create Router VM
+      community.general.proxmox_kvm:
+        vmid: "{{ vm.router.id }}"
+        name: "router"
+        node: "{{ vm.router.node }}"
+        api_host: "{{secrets.proxmox.cluster_host}}"
+        api_user: "{{secrets.proxmox.cluster_username}}"
+        api_password: "{{secrets.proxmox.cluster_password}}"
+        cores: "{{ vm.router.cores }}"
+        sockets: 1
+        memory: "{{ vm.router.memory }}"
+        cpu: host
+        ostype: "l26"
+        scsihw: "virtio-scsi-single"
+        onboot: true
+        net:
+          net0: "virtio,bridge=vmbr0,firewall=1"
+          net1: "virtio,bridge=vmbr0,firewall=1"
+          net2: "virtio,bridge=vmbr_mirror,firewall=0"  # Mirror output to IDS Stack
+        ipconfig:
+          ipconfig0: "ip={{vm.router.ip.gigahub}}/24,gw={{vm.router.gateway.gigahub}}"
+          ipconfig1: "ip={{vm.router.ip.vyos}}/24,gw={{vm.router.gateway.vyos}}"
+
+    - name: Create Router disk
+      command: "qm importdisk {{ vm.router.id }} /var/lib/vz/template/iso/vyos-1.5.qcow2.img local-lvm"
+
+    - name: Attach Router disk
+      command: "qm set {{ vm.router.id }} --scsi0 local-lvm:vm-{{ vm.router.id }}-disk-0"
+
+    - name: Set Router disk size
+      command: "qm resize {{ vm.router.id }} scsi0 {{ vm.router.disk_gb }}G"
+
+    - name: Set Router boot order
+      command: "qm set {{ vm.router.id }} --boot order=scsi0"
+
+    - name: Start Router
+      community.general.proxmox_kvm:
+        vmid: "{{ vm.router.id }}"
+        name: "router"
+        node: "{{ vm.router.node }}"
+        api_host: "{{secrets.proxmox.cluster_host}}"
+        api_user: "{{secrets.proxmox.cluster_username}}"
+        api_password: "{{secrets.proxmox.cluster_password}}"
+        state: started
+
+    - name: Wait for Router to be ready
+      wait_for:
+        host: "{{ vm.router.ip.gigahub }}"
+        port: 22
+        timeout: 300
+      register: wait_result
+      until: not wait_result.failed
+      retries: 5
+      delay: 5
+
+    # Router needs a reboot for effects of post-boot scripts to kick in
+    - name: Reboot Router
+      community.general.proxmox_kvm:
+        vmid: "{{ vm.router.id }}"
+        name: "router"
+        node: "{{ vm.router.node }}"
+        api_host: "{{secrets.proxmox.cluster_host}}"
+        api_user: "{{secrets.proxmox.cluster_username}}"
+        api_password: "{{secrets.proxmox.cluster_password}}"
+        state: restarted
+      until: not wait_result.failed
+      retries: 5
+      delay: 5
+
+    - name: Wait for Router to be ready
+      wait_for:
+        host: "{{ vm.router.ip.gigahub }}"
+        port: 22
+        timeout: 300
+      register: wait_result
+      until: not wait_result.failed
+      retries: 5
+      delay: 5

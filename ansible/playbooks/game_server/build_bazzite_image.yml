@@ -1,0 +1,95 @@
+---
+- name: Build Bazzite image using bootc-image-builder
+  hosts: bazzite-builder
+  gather_facts: true
+  roles:
+    - common
+    - dnf
+  tasks:
+    - name: Install required tools
+      dnf:
+        name:
+          - osbuild
+          - osbuild-tools
+        state: present
+      become: true
+
+    - name: Create build directory
+      file:
+        path: /home/aether/bazzite-build
+        state: directory
+        mode: "0755"
+
+    - name: Create output directory with correct permissions
+      file:
+        path: /home/aether/bazzite-build/output
+        state: directory
+        mode: "0777"
+      become: true
+
+    - name: Create config.toml
+      template:
+        src: builder_bootc_config.toml.j2
+        dest: /home/aether/bazzite-build/config.toml
+      become: true
+
+    - name: Pull bootc-image-builder image
+      containers.podman.podman_image:
+        name: quay.io/centos-bootc/bootc-image-builder:latest
+        state: present
+      become: true
+
+    - name: Write Containerfile
+      template:
+        src: Containerfile.j2
+        dest: /home/aether/bazzite-build/Containerfile
+      become: true
+
+    - name: Build Bazzite container image
+      containers.podman.podman_image:
+        name: bazzite-deck-cloudinit
+        path: /home/aether/bazzite-build
+        state: present
+      become: true
+
+    - name: Build Bazzite qcow2 using bootc-image-builder
+      containers.podman.podman_container:
+        name: bazzite-builder
+        image: quay.io/centos-bootc/bootc-image-builder:latest
+        state: started
+        rm: true
+        privileged: true
+        security_opt:
+          - label=type:unconfined_t
+        volumes:
+          - /home/aether/bazzite-build/config.toml:/config.toml
+          - /home/aether/bazzite-build/output:/output
+          - /var/lib/containers/storage:/var/lib/containers/storage
+        command:
+          - "--type"
+          - "qcow2"
+          - "--rootfs"
+          - "btrfs"
+          - "localhost/bazzite-deck-cloudinit:latest"
+      become: true
+
+    - name: Wait for build to complete
+      wait_for:
+        path: /home/aether/bazzite-build/output/qcow2/disk.qcow2
+        state: present
+        timeout: 1800
+
+    - name: Change disk ownership
+      file:
+        path: /home/aether/bazzite-build/output/qcow2/disk.qcow2
+        owner: aether
+        group: aether
+        mode: "0644"
+      become: true
+
+    - name: Copy bazzite image to Proxmox
+      synchronize:
+        mode: "pull"
+        src: "/home/aether/bazzite-build/output/qcow2/disk.qcow2"
+        dest: "/var/lib/vz/template/iso/bazzite.qcow2"
+      delegate_to: smith

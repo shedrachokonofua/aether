@@ -1,0 +1,1571 @@
+---
+# Create a dedicated Seven30 RGW IAM account with a fresh non-tenanted user.
+#
+# Why: Ceph RGW's ListAttachedRolePolicies (and other managed-policy APIs)
+#      only work for roles created under an IAM account. The old tenanted user
+#      "seven30$crossplane" creates non-account roles, which causes
+#      Crossplane's provider-aws-iam to fail with 405 MethodNotAllowed.
+#
+# What this does:
+#   1. Creates a non-tenanted "seven30" RGW account (idempotent)
+#   2. Creates an account root user with SOPS credentials
+#   3. Registers OIDC providers (GitLab, vcluster) under the account
+#   4. Writes the account_id + creds to OpenBao (kv/seven30/ceph-rgw)
+#
+# The old tenanted user (seven30$crossplane) is left untouched — it still
+# owns buckets and cannot be removed without --purge-data.
+#
+# After running:
+#   - Force-refresh the ExternalSecret (or wait 1h)
+#   - Delete vcluster IAM role/policy CRs so Crossplane recreates them
+#     under the new account context
+
+- name: Create Seven30 RGW IAM account
+  hosts: trinity
+  become: true
+  gather_facts: false
+  roles:
+    - common
+  vars:
+    rgw_admin_host: "trinity"
+    seven30_account_name: "seven30"
+    seven30_root_user_uid: "seven30-root"
+    seven30_root_user_display: "Seven30Root"
+    openbao_addr: "https://bao.home.shdr.ch"
+    openbao_secret_path: "kv/data/seven30/ceph-rgw"
+
+  tasks:
+    # =======================================================================
+    # 1. Create the seven30 RGW account (non-tenanted)
+    # =======================================================================
+
+    - name: Check for existing seven30 account
+      ansible.builtin.command:
+        cmd: radosgw-admin account get --account-name={{ seven30_account_name }}
+      register: rgw_account_check
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create seven30 RGW account
+      ansible.builtin.command:
+        cmd: radosgw-admin account create --account-name={{ seven30_account_name }}
+      register: rgw_account_create
+      when: rgw_account_check.rc != 0
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Set account info from existing account
+      ansible.builtin.set_fact:
+        seven30_account: "{{ rgw_account_check.stdout | from_json }}"
+      when: rgw_account_check.rc == 0
+      run_once: true
+
+    - name: Set account info from newly created account
+      ansible.builtin.set_fact:
+        seven30_account: "{{ rgw_account_create.stdout | from_json }}"
+      when: rgw_account_check.rc != 0
+      run_once: true
+
+    - name: Display account ID
+      ansible.builtin.debug:
+        msg: "Seven30 RGW account ID: {{ seven30_account.id }}"
+      run_once: true
+
+    # =======================================================================
+    # 2. Create account root user with generated credentials
+    # =======================================================================
+    # The old tenanted user (seven30$crossplane) still exists with buckets.
+    # We leave it alone and create a fresh non-tenanted user in the account.
+
+    - name: Check if account root user already exists
+      ansible.builtin.command:
+        cmd: radosgw-admin user info --uid={{ seven30_root_user_uid }}
+      register: rgw_root_user_check
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create account root user
+      ansible.builtin.command:
+        cmd: >
+          radosgw-admin user create
+          --uid={{ seven30_root_user_uid }}
+          --display-name={{ seven30_root_user_display }}
+          --account-id={{ seven30_account.id }}
+          --account-root
+          --access-key={{ secrets.ceph.seven30_account_access_key }}
+          --secret={{ secrets.ceph.seven30_account_secret_key }}
+      register: rgw_root_user_create
+      when: rgw_root_user_check.rc != 0
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      no_log: true
+
+    - name: Set user info from existing user
+      ansible.builtin.set_fact:
+        root_user: "{{ rgw_root_user_check.stdout | from_json }}"
+      when: rgw_root_user_check.rc == 0
+      run_once: true
+
+    - name: Set user info from newly created user
+      ansible.builtin.set_fact:
+        root_user: "{{ rgw_root_user_create.stdout | from_json }}"
+      when: rgw_root_user_check.rc != 0
+      run_once: true
+
+    - name: Confirm account root user
+      ansible.builtin.debug:
+        msg: "Account root user: {{ seven30_root_user_uid }} (account {{ root_user.account_id | default('pending') }})"
+      run_once: true
+
+    # =======================================================================
+    # 3. Register OIDC providers under the seven30 account
+    # =======================================================================
+    # The global OIDC providers (registered by the admin user) aren't visible
+    # to account users. We re-register them under the account so STS
+    # AssumeRoleWithWebIdentity works for account roles.
+
+    - name: List existing OIDC providers (account-scoped)
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.seven30_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.seven30_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam list-open-id-connect-providers
+      register: account_oidc_list
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Set OIDC provider ARN list
+      ansible.builtin.set_fact:
+        account_oidc_arns: "{{ (account_oidc_list.stdout | from_json).OpenIDConnectProviderList | map(attribute='Arn') | list }}"
+      run_once: true
+
+    # --- GitLab OIDC ---
+    - name: Get GitLab OIDC thumbprint
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          HOST="gitlab.home.shdr.ch"
+          INTERMEDIATE_CERT=$(echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" -showcerts 2>/dev/null \
+            | awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/{if(/BEGIN/)n++;if(n==2)print}')
+          if [ -n "$INTERMEDIATE_CERT" ]; then
+            echo "$INTERMEDIATE_CERT" | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          else
+            echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" 2>/dev/null \
+              | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          fi
+      register: gitlab_oidc_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Register GitLab OIDC provider in seven30 account
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.seven30_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.seven30_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-open-id-connect-provider \
+            --url "https://gitlab.home.shdr.ch" \
+            --client-id-list "https://gitlab.home.shdr.ch" \
+            --thumbprint-list "{{ gitlab_oidc_thumbprint.stdout }}"
+      when:
+        - gitlab_oidc_thumbprint.stdout | length > 0
+        - "'oidc-provider/gitlab.home.shdr.ch' not in account_oidc_arns | join(' ')"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    # --- Home K8s cluster OIDC ---
+    # The home Talos cluster's --service-account-issuer is
+    # https://oidc.k8s.home.shdr.ch (see tofu/home/talos_cluster.tf).
+    # Caddy proxies the discovery paths to the API server VIP; the
+    # `oidc-discovery-public` ClusterRoleBinding (tofu/home/kubernetes/
+    # oidc_discovery.tf) grants anonymous read on those paths.
+    - name: Get Home K8s OIDC thumbprint
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          HOST="oidc.k8s.home.shdr.ch"
+          INTERMEDIATE_CERT=$(echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" -showcerts 2>/dev/null \
+            | awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/{if(/BEGIN/)n++;if(n==2)print}')
+          if [ -n "$INTERMEDIATE_CERT" ]; then
+            echo "$INTERMEDIATE_CERT" | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          else
+            echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" 2>/dev/null \
+              | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          fi
+      register: home_k8s_oidc_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Register Home K8s OIDC provider in seven30 account
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.seven30_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.seven30_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-open-id-connect-provider \
+            --url "https://oidc.k8s.home.shdr.ch" \
+            --client-id-list "sts.amazonaws.com" \
+            --thumbprint-list "{{ home_k8s_oidc_thumbprint.stdout }}"
+      when:
+        - home_k8s_oidc_thumbprint.stdout | length > 0
+        - "'oidc-provider/oidc.k8s.home.shdr.ch' not in account_oidc_arns | join(' ')"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    # --- Seven30 vcluster OIDC ---
+    - name: Get Seven30 vcluster OIDC thumbprint
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          VIP="10.0.3.21"
+          HOST="k8s.seven30.xyz"
+          THUMBPRINT=$(echo | openssl s_client -servername "$HOST" -connect "${VIP}:443" 2>/dev/null \
+            | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2)
+          if [ -z "$THUMBPRINT" ] || [ $(expr length "$THUMBPRINT") -lt 40 ]; then
+            echo "Failed to derive OIDC thumbprint from ${VIP} (SNI: ${HOST})" >&2
+            exit 1
+          fi
+          echo "$THUMBPRINT"
+      register: seven30_oidc_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      become: false
+
+    - name: Register Seven30 vcluster OIDC provider in seven30 account
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.seven30_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.seven30_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-open-id-connect-provider \
+            --url "https://k8s.seven30.xyz" \
+            --client-id-list "sts.amazonaws.com" \
+            --thumbprint-list "{{ seven30_oidc_thumbprint.stdout }}"
+      when:
+        - seven30_oidc_thumbprint.stdout | length > 0
+        - "'oidc-provider/k8s.seven30.xyz' not in account_oidc_arns | join(' ')"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    # =======================================================================
+    # 3b. seven30-provisioner role (keyless CI for crossplane->tofu migration)
+    # =======================================================================
+    # Allows seven30 GitLab CI to assume this role via OIDC web identity and
+    # provision S3 buckets + IAM roles on Ceph RGW without static credentials.
+    # Scopes sub claim to seven30/* projects. See
+    # docs/worklogs/crossplane-s3-migration-2026-07.md.
+
+    - name: Build seven30-provisioner trust policy
+      ansible.builtin.set_fact:
+        seven30_provisioner_trust_policy:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Federated: "arn:aws:iam::{{ seven30_account.id }}:oidc-provider/gitlab.home.shdr.ch"
+              Action: "sts:AssumeRoleWithWebIdentity"
+              Condition:
+                StringEquals:
+                  "gitlab.home.shdr.ch:aud": "https://gitlab.home.shdr.ch"
+                StringLike:
+                  "gitlab.home.shdr.ch:sub": "project_path:seven30/*"
+      run_once: true
+
+    - name: Check if seven30-provisioner role exists
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.seven30_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.seven30_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam get-role --role-name seven30-provisioner >/dev/null 2>&1 && echo EXISTS || echo MISSING
+      register: seven30_provisioner_role_check
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Create seven30-provisioner role
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.seven30_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.seven30_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-role \
+            --role-name seven30-provisioner \
+            --assume-role-policy-document '{{ seven30_provisioner_trust_policy | to_json }}' \
+            --max-session-duration 43200
+      when: seven30_provisioner_role_check.stdout == "MISSING"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Update seven30-provisioner role trust policy (idempotent)
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.seven30_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.seven30_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam update-assume-role-policy \
+            --role-name seven30-provisioner \
+            --policy-document '{{ seven30_provisioner_trust_policy | to_json }}'
+      when: seven30_provisioner_role_check.stdout == "EXISTS"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      no_log: true
+
+    - name: Attach IAM/S3 policy to seven30-provisioner
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.seven30_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.seven30_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam put-role-policy \
+            --role-name seven30-provisioner \
+            --policy-name provisioner \
+            --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*","iam:*"],"Resource":"*"}]}'
+      run_once: true
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      no_log: true
+
+
+    # =======================================================================
+    # 4. Write account_id + creds to OpenBao (if not already done)
+    # =======================================================================
+
+    - name: Build AWS credentials file
+      ansible.builtin.set_fact:
+        aws_creds_content: "[default]\naws_access_key_id = {{ secrets.ceph.seven30_account_access_key }}\naws_secret_access_key = {{ secrets.ceph.seven30_account_secret_key }}\n"
+      run_once: true
+      no_log: true
+
+    - name: Write account_id and creds to OpenBao
+      ansible.builtin.uri:
+        url: "{{ openbao_addr }}/v1/{{ openbao_secret_path }}"
+        method: POST
+        headers:
+          X-Vault-Token: "{{ lookup('ansible.builtin.env', 'VAULT_TOKEN') }}"
+          Content-Type: "application/json"
+        body_format: json
+        body:
+          data:
+            account_id: "{{ seven30_account.id }}"
+            creds: "{{ aws_creds_content }}"
+        status_code: [200, 204]
+      delegate_to: localhost
+      become: false
+      run_once: true
+      when: lookup('ansible.builtin.env', 'VAULT_TOKEN') | length > 0
+      no_log: true
+
+    - name: OpenBao update skipped (no VAULT_TOKEN)
+      ansible.builtin.debug:
+        msg: >-
+          VAULT_TOKEN not set — re-run with VAULT_TOKEN or update manually.
+      run_once: true
+      when: lookup('ansible.builtin.env', 'VAULT_TOKEN') | length == 0
+
+    # =======================================================================
+    # 5. Summary
+    # =======================================================================
+
+    - name: Migration summary
+      ansible.builtin.debug:
+        msg: |
+          Account:   {{ seven30_account_name }} ({{ seven30_account.id }})
+          Root user: {{ seven30_root_user_uid }}
+          Creds:     new (generated, written to OpenBao)
+
+          Next steps:
+            1. Force ESO refresh (or wait 1h):
+               KUBECONFIG=./kubeconfig.yaml kubectl annotate externalsecret crossplane-ceph-rgw-creds \
+                 -n crossplane-system force-sync=$(date +%s) --overwrite
+
+            2. Delete vcluster IAM CRs so Crossplane recreates them under the account:
+               KUBECONFIG=./kubeconfig.yaml kubectl delete roles.iam.aws.upbound.io --all
+               KUBECONFIG=./kubeconfig.yaml kubectl delete rolepolicies.iam.aws.upbound.io --all
+
+            3. Re-apply via tofu to recreate the CRs:
+               cd demo && task tofu:apply
+
+            4. Update infra/tofu/openbao_secrets.tf account_id to: {{ seven30_account.id }}
+               Then: cd infra && tofu state rm vault_kv_secret_v2.ceph_rgw && task tofu:apply
+      run_once: true
+
+# =============================================================================
+# Aether RGW IAM account
+# =============================================================================
+# Mirrors the seven30 account setup but for the home Talos cluster ("aether").
+# Creates a non-tenanted IAM account, a root user, and registers the GitLab
+# CI + home K8s OIDC providers under it so AssumeRoleWithWebIdentity works
+# for account-scoped roles created by aether-side workloads (shdrch, etc).
+#
+# Run with:
+#   task ansible:run -- playbooks/configure_ceph_rgw_accounts.yml --tags aether
+
+- name: Create Aether RGW IAM account
+  hosts: trinity
+  become: true
+  gather_facts: false
+  roles:
+    - common
+  tags:
+    - aether
+  vars:
+    rgw_admin_host: "trinity"
+    aether_account_name: "aether"
+    aether_root_user_uid: "aether-root"
+    aether_root_user_display: "AetherRoot"
+    openbao_addr: "https://bao.home.shdr.ch"
+    openbao_secret_path: "kv/data/aether/ceph-rgw"
+
+  tasks:
+    # =======================================================================
+    # 1. Create the aether RGW account
+    # =======================================================================
+
+    - name: Check for existing aether account
+      ansible.builtin.command:
+        cmd: radosgw-admin account get --account-name={{ aether_account_name }}
+      register: rgw_aether_account_check
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create aether RGW account
+      ansible.builtin.command:
+        cmd: radosgw-admin account create --account-name={{ aether_account_name }}
+      register: rgw_aether_account_create
+      when: rgw_aether_account_check.rc != 0
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Set account info from existing account
+      ansible.builtin.set_fact:
+        aether_account: "{{ rgw_aether_account_check.stdout | from_json }}"
+      when: rgw_aether_account_check.rc == 0
+      run_once: true
+
+    - name: Set account info from newly created account
+      ansible.builtin.set_fact:
+        aether_account: "{{ rgw_aether_account_create.stdout | from_json }}"
+      when: rgw_aether_account_check.rc != 0
+      run_once: true
+
+    - name: Display account ID
+      ansible.builtin.debug:
+        msg: "Aether RGW account ID: {{ aether_account.id }}"
+      run_once: true
+
+    # =======================================================================
+    # 2. Create account root user
+    # =======================================================================
+
+    - name: Check if aether root user already exists
+      ansible.builtin.command:
+        cmd: radosgw-admin user info --uid={{ aether_root_user_uid }}
+      register: rgw_aether_root_user_check
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create aether account root user
+      ansible.builtin.command:
+        cmd: >
+          radosgw-admin user create
+          --uid={{ aether_root_user_uid }}
+          --display-name={{ aether_root_user_display }}
+          --account-id={{ aether_account.id }}
+          --account-root
+          --access-key={{ secrets.ceph.aether_account_access_key }}
+          --secret={{ secrets.ceph.aether_account_secret_key }}
+      register: rgw_aether_root_user_create
+      when: rgw_aether_root_user_check.rc != 0
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      no_log: true
+
+    - name: Set user info from existing user
+      ansible.builtin.set_fact:
+        aether_root_user: "{{ rgw_aether_root_user_check.stdout | from_json }}"
+      when: rgw_aether_root_user_check.rc == 0
+      run_once: true
+
+    - name: Set user info from newly created user
+      ansible.builtin.set_fact:
+        aether_root_user: "{{ rgw_aether_root_user_create.stdout | from_json }}"
+      when: rgw_aether_root_user_check.rc != 0
+      run_once: true
+
+    - name: Confirm account root user
+      ansible.builtin.debug:
+        msg: "Account root user: {{ aether_root_user_uid }} (account {{ aether_root_user.account_id | default('pending') }})"
+      run_once: true
+
+    # =======================================================================
+    # 3. Register OIDC providers under the aether account
+    # =======================================================================
+
+    - name: List existing OIDC providers (account-scoped)
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.aether_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.aether_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam list-open-id-connect-providers
+      register: aether_oidc_list
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Set OIDC provider ARN list
+      ansible.builtin.set_fact:
+        aether_oidc_arns: "{{ (aether_oidc_list.stdout | from_json).OpenIDConnectProviderList | map(attribute='Arn') | list }}"
+      run_once: true
+
+    # --- GitLab OIDC ---
+    - name: Get GitLab OIDC thumbprint
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          HOST="gitlab.home.shdr.ch"
+          INTERMEDIATE_CERT=$(echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" -showcerts 2>/dev/null \
+            | awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/{if(/BEGIN/)n++;if(n==2)print}')
+          if [ -n "$INTERMEDIATE_CERT" ]; then
+            echo "$INTERMEDIATE_CERT" | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          else
+            echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" 2>/dev/null \
+              | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          fi
+      register: aether_gitlab_oidc_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Register GitLab OIDC provider in aether account
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.aether_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.aether_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-open-id-connect-provider \
+            --url "https://gitlab.home.shdr.ch" \
+            --client-id-list "https://gitlab.home.shdr.ch" \
+            --thumbprint-list "{{ aether_gitlab_oidc_thumbprint.stdout }}"
+      when:
+        - aether_gitlab_oidc_thumbprint.stdout | length > 0
+        - "'oidc-provider/gitlab.home.shdr.ch' not in aether_oidc_arns | join(' ')"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    # --- Home K8s OIDC ---
+    - name: Get Home K8s OIDC thumbprint
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          HOST="oidc.k8s.home.shdr.ch"
+          INTERMEDIATE_CERT=$(echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" -showcerts 2>/dev/null \
+            | awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/{if(/BEGIN/)n++;if(n==2)print}')
+          if [ -n "$INTERMEDIATE_CERT" ]; then
+            echo "$INTERMEDIATE_CERT" | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          else
+            echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" 2>/dev/null \
+              | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          fi
+      register: aether_home_k8s_oidc_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Register Home K8s OIDC provider in aether account
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.aether_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.aether_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-open-id-connect-provider \
+            --url "https://oidc.k8s.home.shdr.ch" \
+            --client-id-list "sts.amazonaws.com" \
+            --thumbprint-list "{{ aether_home_k8s_oidc_thumbprint.stdout }}"
+      when:
+        - aether_home_k8s_oidc_thumbprint.stdout | length > 0
+        - "'oidc-provider/oidc.k8s.home.shdr.ch' not in aether_oidc_arns | join(' ')"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    # --- Keycloak (Aether SSO) OIDC ---
+    # Registers Keycloak so humans running tofu locally can federate via
+    # `task auth` (in shdrch or any other app repo) → Keycloak JWT →
+    # AssumeRoleWithWebIdentity → aether-admin role.
+    #
+    # Ceph RGW compares the registered thumbprintList against the JWT
+    # *signing cert* extracted from the JWKS x5c, NOT the IDP's TLS cert.
+    # We pull the JWT signing cert from /protocol/openid-connect/certs and
+    # hash that. (For OIDC providers whose JWKS has no x5c — e.g. raw K8s
+    # SA tokens — RGW skips the thumbprint check entirely and uses the
+    # public key directly, which is why the K8s OIDC provider works with
+    # any thumbprint registered.)
+    - name: Get Keycloak JWT signing cert thumbprint
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          CERT=$(curl -sSf https://auth.shdr.ch/realms/aether/protocol/openid-connect/certs \
+            | jq -r '.keys[] | select(.use=="sig") | .x5c[0]')
+          PEM=$(printf '%s\n%s\n%s\n' \
+            "-----BEGIN CERTIFICATE-----" \
+            "$(echo "$CERT" | fold -w 64)" \
+            "-----END CERTIFICATE-----")
+          echo "$PEM" | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+      register: aether_keycloak_oidc_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Register Keycloak OIDC provider in aether account
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.aether_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.aether_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-open-id-connect-provider \
+            --url "https://auth.shdr.ch/realms/aether" \
+            --client-id-list "toolbox" \
+            --thumbprint-list "{{ aether_keycloak_oidc_thumbprint.stdout }}"
+      when:
+        - aether_keycloak_oidc_thumbprint.stdout | length > 0
+        - "'oidc-provider/auth.shdr.ch/realms/aether' not in aether_oidc_arns | join(' ')"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    # =======================================================================
+    # 3b. aether-admin role (humans via Keycloak SSO)
+    # =======================================================================
+    # Federated identity for humans running tofu locally against the aether
+    # account. Each app's tofu does:
+    #   provider "aws" {
+    #     assume_role_with_web_identity {
+    #       role_arn                = "arn:...:role/aether-admin"
+    #       web_identity_token_file = "~/.aether-toolbox/keycloak/id_token"
+    #     }
+    #   }
+    # No app holds aether-root; root creds live only in OpenBao for ansible
+    # bootstrap. Trust policy is keyed on the operator's Keycloak `sub` so
+    # only that user (with toolbox client) can assume.
+
+    - name: Look up Keycloak user ID for aether-admin trust policy
+      ansible.builtin.uri:
+        url: "https://auth.shdr.ch/realms/master/protocol/openid-connect/token"
+        method: POST
+        body_format: form-urlencoded
+        body:
+          client_id: admin-cli
+          username: "{{ secrets.keycloak.bootstrap_admin_user }}"
+          password: "{{ secrets.keycloak.bootstrap_admin_password }}"
+          grant_type: password
+        return_content: true
+        status_code: 200
+      register: kc_token_resp
+      delegate_to: localhost
+      become: false
+      run_once: true
+      no_log: true
+
+    - name: Get shdrch user from Keycloak
+      ansible.builtin.uri:
+        url: "https://auth.shdr.ch/admin/realms/aether/users?username=shdrch&exact=true"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ (kc_token_resp.content | from_json).access_token }}"
+        return_content: true
+        status_code: 200
+      register: kc_user_resp
+      delegate_to: localhost
+      become: false
+      run_once: true
+      no_log: true
+
+    - name: Set aether admin sub
+      ansible.builtin.set_fact:
+        aether_admin_sub: "{{ (kc_user_resp.content | from_json)[0].id }}"
+      run_once: true
+
+    - name: Build aether-admin trust policy
+      ansible.builtin.set_fact:
+        aether_admin_trust_policy:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Federated: "arn:aws:iam::{{ aether_account.id }}:oidc-provider/auth.shdr.ch/realms/aether"
+              Action: "sts:AssumeRoleWithWebIdentity"
+              Condition:
+                # Keycloak issues `aud` as a JSON array (e.g.
+                # ["toolbox","openbao"]). ForAnyValue:StringEquals matches
+                # against any element of an array claim.
+                "ForAnyValue:StringEquals":
+                  "auth.shdr.ch/realms/aether:aud": "toolbox"
+                StringEquals:
+                  "auth.shdr.ch/realms/aether:sub": "{{ aether_admin_sub }}"
+      run_once: true
+
+    - name: Check if aether-admin role exists
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.aether_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.aether_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam get-role --role-name aether-admin >/dev/null 2>&1 && echo EXISTS || echo MISSING
+      register: aether_admin_role_check
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Create aether-admin role
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.aether_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.aether_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-role \
+            --role-name aether-admin \
+            --assume-role-policy-document '{{ aether_admin_trust_policy | to_json }}' \
+            --max-session-duration 43200
+      when: aether_admin_role_check.stdout == "MISSING"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Update aether-admin role trust policy (idempotent)
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.aether_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.aether_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam update-assume-role-policy \
+            --role-name aether-admin \
+            --policy-document '{{ aether_admin_trust_policy | to_json }}'
+      when: aether_admin_role_check.stdout == "EXISTS"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      no_log: true
+
+    - name: Attach broad IAM/S3 policy to aether-admin
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.aether_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.aether_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam put-role-policy \
+            --role-name aether-admin \
+            --policy-name aether-admin-full \
+            --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["iam:*","s3:*","sts:*"],"Resource":"*"}]}'
+      run_once: true
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      no_log: true
+
+    # =======================================================================
+    # 4. Write account_id + creds to OpenBao
+    # =======================================================================
+
+    - name: Build AWS credentials file
+      ansible.builtin.set_fact:
+        aether_aws_creds_content: "[default]\naws_access_key_id = {{ secrets.ceph.aether_account_access_key }}\naws_secret_access_key = {{ secrets.ceph.aether_account_secret_key }}\n"
+      run_once: true
+      no_log: true
+
+    - name: Write account_id and creds to OpenBao
+      ansible.builtin.uri:
+        url: "{{ openbao_addr }}/v1/{{ openbao_secret_path }}"
+        method: POST
+        headers:
+          X-Vault-Token: "{{ lookup('ansible.builtin.env', 'VAULT_TOKEN') }}"
+          Content-Type: "application/json"
+        body_format: json
+        body:
+          data:
+            account_id: "{{ aether_account.id }}"
+            creds: "{{ aether_aws_creds_content }}"
+        status_code: [200, 204]
+      delegate_to: localhost
+      become: false
+      run_once: true
+      when: lookup('ansible.builtin.env', 'VAULT_TOKEN') | length > 0
+      no_log: true
+
+    - name: OpenBao update skipped (no VAULT_TOKEN)
+      ansible.builtin.debug:
+        msg: >-
+          VAULT_TOKEN not set — re-run with VAULT_TOKEN or update manually.
+      run_once: true
+      when: lookup('ansible.builtin.env', 'VAULT_TOKEN') | length == 0
+
+    # =======================================================================
+    # 5. Summary
+    # =======================================================================
+
+    - name: Check for the Pop bucket in the Aether account
+      ansible.builtin.command:
+        argv:
+          - aws
+          - --endpoint-url
+          - "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480"
+          - s3api
+          - head-bucket
+          - --bucket
+          - pop
+      environment:
+        AWS_ACCESS_KEY_ID: "{{ secrets.ceph.aether_account_access_key }}"
+        AWS_SECRET_ACCESS_KEY: "{{ secrets.ceph.aether_account_secret_key }}"
+      register: pop_bucket_check
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Create the Pop bucket in the Aether account
+      ansible.builtin.command:
+        argv:
+          - aws
+          - --endpoint-url
+          - "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480"
+          - s3api
+          - create-bucket
+          - --bucket
+          - pop
+      environment:
+        AWS_ACCESS_KEY_ID: "{{ secrets.ceph.aether_account_access_key }}"
+        AWS_SECRET_ACCESS_KEY: "{{ secrets.ceph.aether_account_secret_key }}"
+      when: pop_bucket_check.rc != 0
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Ensure Pop workload IAM roles and scoped policies
+      vars:
+        pop_roles:
+          - name: pop-api
+            service_account: pop-api
+            trust:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Principal:
+                    Federated: "arn:aws:iam::{{ aether_account.id }}:oidc-provider/oidc.k8s.home.shdr.ch"
+                  Action: "sts:AssumeRoleWithWebIdentity"
+                  Condition:
+                    StringEquals:
+                      "oidc.k8s.home.shdr.ch:sub": "system:serviceaccount:pop:pop-api"
+                      "oidc.k8s.home.shdr.ch:aud": "sts.amazonaws.com"
+            policy:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: ["s3:ListBucket"]
+                  Resource: "arn:aws:s3:::pop"
+                - Effect: Allow
+                  Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+                  Resource: "arn:aws:s3:::pop/*"
+          - name: pop-origin
+            service_account: pop-origin
+            trust:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Principal:
+                    Federated: "arn:aws:iam::{{ aether_account.id }}:oidc-provider/oidc.k8s.home.shdr.ch"
+                  Action: "sts:AssumeRoleWithWebIdentity"
+                  Condition:
+                    StringEquals:
+                      "oidc.k8s.home.shdr.ch:sub": "system:serviceaccount:pop:pop-origin"
+                      "oidc.k8s.home.shdr.ch:aud": "sts.amazonaws.com"
+            policy:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: ["s3:GetObject"]
+                  Resource: ["arn:aws:s3:::pop/blobs/*", "arn:aws:s3:::pop/manifests/*"]
+                - Effect: Deny
+                  Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+                  Resource: "arn:aws:s3:::pop/uploads/*"
+      ansible.builtin.shell:
+        # set -euo pipefail under bash: a failed create-role or
+        # update-assume-role-policy must not be masked by the succeeding
+        # put-role-policy that follows it (no_log hides the stderr).
+        cmd: |
+          set -euo pipefail
+          export AWS_ACCESS_KEY_ID="{{ secrets.ceph.aether_account_access_key }}"
+          export AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.aether_account_secret_key }}"
+          endpoint="http://{{ hostvars[rgw_admin_host].ansible_host }}:7480"
+          if ! aws --endpoint-url "$endpoint" iam get-role --role-name "{{ item.name }}" >/dev/null 2>&1; then
+            aws --endpoint-url "$endpoint" iam create-role --role-name "{{ item.name }}" --assume-role-policy-document '{{ item.trust | to_json }}'
+          else
+            aws --endpoint-url "$endpoint" iam update-assume-role-policy --role-name "{{ item.name }}" --policy-document '{{ item.trust | to_json }}'
+          fi
+          aws --endpoint-url "$endpoint" iam put-role-policy --role-name "{{ item.name }}" --policy-name "{{ item.name }}-bucket" --policy-document '{{ item.policy | to_json }}'
+        executable: /bin/bash
+      loop: "{{ pop_roles }}"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      no_log: true
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: |
+          Account:    {{ aether_account_name }} ({{ aether_account.id }})
+          Root user:  {{ aether_root_user_uid }}
+          OIDC:       gitlab.home.shdr.ch + oidc.k8s.home.shdr.ch + auth.shdr.ch/realms/aether
+          aether-admin: arn:aws:iam::{{ aether_account.id }}:role/aether-admin
+          OpenBao:    {{ openbao_secret_path }}
+
+          Workloads in the home cluster (shdrch, etc.) should reference:
+            arn:aws:iam::{{ aether_account.id }}:role/<role-name>
+            arn:aws:iam::{{ aether_account.id }}:oidc-provider/<issuer>
+
+          Humans running tofu locally federate via Keycloak SSO:
+            client_id: toolbox
+            assume role: arn:aws:iam::{{ aether_account.id }}:role/aether-admin
+      run_once: true
+
+# =============================================================================
+# Attaining RGW IAM account
+# =============================================================================
+# Mirrors the aether account play for the Attaining studio (attain.ing).
+# Attaining runs as guest namespaces on the host cluster (no vcluster), so the
+# OIDC providers are the same three as aether's: GitLab CI, home K8s SA
+# tokens, and Keycloak (operator SSO). Two roles:
+#   attaining-admin        humans (Keycloak sub) running platform tofu locally
+#   attaining-provisioner  so/attaining/* GitLab CI (keyless bucket/IAM tofu)
+#
+# Run with:
+#   task ansible:run -- playbooks/configure_ceph_rgw_accounts.yml --tags attaining
+
+- name: Create Attaining RGW IAM account
+  hosts: trinity
+  become: true
+  gather_facts: false
+  roles:
+    - common
+  tags:
+    - attaining
+  vars:
+    rgw_admin_host: "trinity"
+    attaining_account_name: "attaining"
+    attaining_root_user_uid: "attaining-root"
+    attaining_root_user_display: "AttainingRoot"
+    openbao_addr: "https://bao.home.shdr.ch"
+    openbao_secret_path: "kv/data/attaining/ceph-rgw"
+
+  tasks:
+    # =======================================================================
+    # 1. Create the attaining RGW account
+    # =======================================================================
+
+    - name: Check for existing attaining account
+      ansible.builtin.command:
+        cmd: radosgw-admin account get --account-name={{ attaining_account_name }}
+      register: rgw_attaining_account_check
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create attaining RGW account
+      ansible.builtin.command:
+        cmd: radosgw-admin account create --account-name={{ attaining_account_name }}
+      register: rgw_attaining_account_create
+      when: rgw_attaining_account_check.rc != 0
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Set account info from existing account
+      ansible.builtin.set_fact:
+        attaining_account: "{{ rgw_attaining_account_check.stdout | from_json }}"
+      when: rgw_attaining_account_check.rc == 0
+      run_once: true
+
+    - name: Set account info from newly created account
+      ansible.builtin.set_fact:
+        attaining_account: "{{ rgw_attaining_account_create.stdout | from_json }}"
+      when: rgw_attaining_account_check.rc != 0
+      run_once: true
+
+    - name: Display account ID
+      ansible.builtin.debug:
+        msg: "Attaining RGW account ID: {{ attaining_account.id }}"
+      run_once: true
+
+    # =======================================================================
+    # 2. Create account root user
+    # =======================================================================
+
+    - name: Check if attaining root user already exists
+      ansible.builtin.command:
+        cmd: radosgw-admin user info --uid={{ attaining_root_user_uid }}
+      register: rgw_attaining_root_user_check
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create attaining account root user
+      ansible.builtin.command:
+        cmd: >
+          radosgw-admin user create
+          --uid={{ attaining_root_user_uid }}
+          --display-name={{ attaining_root_user_display }}
+          --account-id={{ attaining_account.id }}
+          --account-root
+          --access-key={{ secrets.ceph.attaining_account_access_key }}
+          --secret={{ secrets.ceph.attaining_account_secret_key }}
+      register: rgw_attaining_root_user_create
+      when: rgw_attaining_root_user_check.rc != 0
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      no_log: true
+
+    - name: Set user info from existing user
+      ansible.builtin.set_fact:
+        attaining_root_user: "{{ rgw_attaining_root_user_check.stdout | from_json }}"
+      when: rgw_attaining_root_user_check.rc == 0
+      run_once: true
+
+    - name: Set user info from newly created user
+      ansible.builtin.set_fact:
+        attaining_root_user: "{{ rgw_attaining_root_user_create.stdout | from_json }}"
+      when: rgw_attaining_root_user_check.rc != 0
+      run_once: true
+
+    - name: Confirm account root user
+      ansible.builtin.debug:
+        msg: "Account root user: {{ attaining_root_user_uid }} (account {{ attaining_root_user.account_id | default('pending') }})"
+      run_once: true
+
+    # =======================================================================
+    # 3. Register OIDC providers under the attaining account
+    # =======================================================================
+
+    - name: List existing OIDC providers (account-scoped)
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.attaining_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.attaining_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam list-open-id-connect-providers
+      register: attaining_oidc_list
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Set OIDC provider ARN list
+      ansible.builtin.set_fact:
+        attaining_oidc_arns: "{{ (attaining_oidc_list.stdout | from_json).OpenIDConnectProviderList | map(attribute='Arn') | list }}"
+      run_once: true
+
+    # --- GitLab OIDC ---
+    - name: Get GitLab OIDC thumbprint
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          HOST="gitlab.home.shdr.ch"
+          INTERMEDIATE_CERT=$(echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" -showcerts 2>/dev/null \
+            | awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/{if(/BEGIN/)n++;if(n==2)print}')
+          if [ -n "$INTERMEDIATE_CERT" ]; then
+            echo "$INTERMEDIATE_CERT" | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          else
+            echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" 2>/dev/null \
+              | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          fi
+      register: attaining_gitlab_oidc_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Register GitLab OIDC provider in attaining account
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.attaining_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.attaining_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-open-id-connect-provider \
+            --url "https://gitlab.home.shdr.ch" \
+            --client-id-list "https://gitlab.home.shdr.ch" \
+            --thumbprint-list "{{ attaining_gitlab_oidc_thumbprint.stdout }}"
+      when:
+        - attaining_gitlab_oidc_thumbprint.stdout | length > 0
+        - "'oidc-provider/gitlab.home.shdr.ch' not in attaining_oidc_arns | join(' ')"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    # --- Home K8s OIDC ---
+    - name: Get Home K8s OIDC thumbprint
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          HOST="oidc.k8s.home.shdr.ch"
+          INTERMEDIATE_CERT=$(echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" -showcerts 2>/dev/null \
+            | awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/{if(/BEGIN/)n++;if(n==2)print}')
+          if [ -n "$INTERMEDIATE_CERT" ]; then
+            echo "$INTERMEDIATE_CERT" | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          else
+            echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" 2>/dev/null \
+              | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          fi
+      register: attaining_home_k8s_oidc_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Register Home K8s OIDC provider in attaining account
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.attaining_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.attaining_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-open-id-connect-provider \
+            --url "https://oidc.k8s.home.shdr.ch" \
+            --client-id-list "sts.amazonaws.com" \
+            --thumbprint-list "{{ attaining_home_k8s_oidc_thumbprint.stdout }}"
+      when:
+        - attaining_home_k8s_oidc_thumbprint.stdout | length > 0
+        - "'oidc-provider/oidc.k8s.home.shdr.ch' not in attaining_oidc_arns | join(' ')"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    # --- Keycloak (Aether SSO) OIDC ---
+    # Thumbprint is the JWT signing cert from the realm JWKS (see the aether
+    # play for why RGW compares against that, not the TLS cert).
+    - name: Get Keycloak JWT signing cert thumbprint
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          CERT=$(curl -sSf https://auth.shdr.ch/realms/aether/protocol/openid-connect/certs \
+            | jq -r '.keys[] | select(.use=="sig") | .x5c[0]')
+          PEM=$(printf '%s\n%s\n%s\n' \
+            "-----BEGIN CERTIFICATE-----" \
+            "$(echo "$CERT" | fold -w 64)" \
+            "-----END CERTIFICATE-----")
+          echo "$PEM" | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+      register: attaining_keycloak_oidc_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Register Keycloak OIDC provider in attaining account
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.attaining_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.attaining_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-open-id-connect-provider \
+            --url "https://auth.shdr.ch/realms/aether" \
+            --client-id-list "toolbox" \
+            --thumbprint-list "{{ attaining_keycloak_oidc_thumbprint.stdout }}"
+      when:
+        - attaining_keycloak_oidc_thumbprint.stdout | length > 0
+        - "'oidc-provider/auth.shdr.ch/realms/aether' not in attaining_oidc_arns | join(' ')"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    # =======================================================================
+    # 3b. attaining-admin role (operator via Keycloak SSO)
+    # =======================================================================
+
+    - name: Look up Keycloak user ID for attaining-admin trust policy
+      ansible.builtin.uri:
+        url: "https://auth.shdr.ch/realms/master/protocol/openid-connect/token"
+        method: POST
+        body_format: form-urlencoded
+        body:
+          client_id: admin-cli
+          username: "{{ secrets.keycloak.bootstrap_admin_user }}"
+          password: "{{ secrets.keycloak.bootstrap_admin_password }}"
+          grant_type: password
+        return_content: true
+        status_code: 200
+      register: attaining_kc_token_resp
+      delegate_to: localhost
+      become: false
+      run_once: true
+      no_log: true
+
+    - name: Get shdrch user from Keycloak
+      ansible.builtin.uri:
+        url: "https://auth.shdr.ch/admin/realms/aether/users?username=shdrch&exact=true"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ (attaining_kc_token_resp.content | from_json).access_token }}"
+        return_content: true
+        status_code: 200
+      register: attaining_kc_user_resp
+      delegate_to: localhost
+      become: false
+      run_once: true
+      no_log: true
+
+    - name: Set attaining admin sub
+      ansible.builtin.set_fact:
+        attaining_admin_sub: "{{ (attaining_kc_user_resp.content | from_json)[0].id }}"
+      run_once: true
+
+    - name: Build attaining-admin trust policy
+      ansible.builtin.set_fact:
+        attaining_admin_trust_policy:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Federated: "arn:aws:iam::{{ attaining_account.id }}:oidc-provider/auth.shdr.ch/realms/aether"
+              Action: "sts:AssumeRoleWithWebIdentity"
+              Condition:
+                "ForAnyValue:StringEquals":
+                  "auth.shdr.ch/realms/aether:aud": "toolbox"
+                StringEquals:
+                  "auth.shdr.ch/realms/aether:sub": "{{ attaining_admin_sub }}"
+      run_once: true
+
+    - name: Check if attaining-admin role exists
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.attaining_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.attaining_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam get-role --role-name attaining-admin >/dev/null 2>&1 && echo EXISTS || echo MISSING
+      register: attaining_admin_role_check
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Create attaining-admin role
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.attaining_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.attaining_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-role \
+            --role-name attaining-admin \
+            --assume-role-policy-document '{{ attaining_admin_trust_policy | to_json }}' \
+            --max-session-duration 43200
+      when: attaining_admin_role_check.stdout == "MISSING"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Update attaining-admin role trust policy (idempotent)
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.attaining_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.attaining_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam update-assume-role-policy \
+            --role-name attaining-admin \
+            --policy-document '{{ attaining_admin_trust_policy | to_json }}'
+      when: attaining_admin_role_check.stdout == "EXISTS"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      no_log: true
+
+    - name: Attach broad IAM/S3 policy to attaining-admin
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.attaining_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.attaining_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam put-role-policy \
+            --role-name attaining-admin \
+            --policy-name attaining-admin-full \
+            --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["iam:*","s3:*","sts:*"],"Resource":"*"}]}'
+      run_once: true
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      no_log: true
+
+    # =======================================================================
+    # 3c. attaining-provisioner role (keyless so/attaining/* CI)
+    # =======================================================================
+    # Platform/product tofu in GitLab CI assumes this via OIDC web identity to
+    # provision buckets + IAM roles without static credentials.
+
+    - name: Build attaining-provisioner trust policy
+      ansible.builtin.set_fact:
+        attaining_provisioner_trust_policy:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Federated: "arn:aws:iam::{{ attaining_account.id }}:oidc-provider/gitlab.home.shdr.ch"
+              Action: "sts:AssumeRoleWithWebIdentity"
+              Condition:
+                StringEquals:
+                  "gitlab.home.shdr.ch:aud": "https://gitlab.home.shdr.ch"
+                StringLike:
+                  "gitlab.home.shdr.ch:sub": "project_path:so/attaining/*"
+      run_once: true
+
+    - name: Check if attaining-provisioner role exists
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.attaining_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.attaining_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam get-role --role-name attaining-provisioner >/dev/null 2>&1 && echo EXISTS || echo MISSING
+      register: attaining_provisioner_role_check
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Create attaining-provisioner role
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.attaining_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.attaining_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam create-role \
+            --role-name attaining-provisioner \
+            --assume-role-policy-document '{{ attaining_provisioner_trust_policy | to_json }}' \
+            --max-session-duration 43200
+      when: attaining_provisioner_role_check.stdout == "MISSING"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Update attaining-provisioner role trust policy (idempotent)
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.attaining_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.attaining_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam update-assume-role-policy \
+            --role-name attaining-provisioner \
+            --policy-document '{{ attaining_provisioner_trust_policy | to_json }}'
+      when: attaining_provisioner_role_check.stdout == "EXISTS"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      no_log: true
+
+    - name: Attach IAM/S3 policy to attaining-provisioner
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.attaining_account_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.attaining_account_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            iam put-role-policy \
+            --role-name attaining-provisioner \
+            --policy-name provisioner \
+            --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*","iam:*"],"Resource":"*"}]}'
+      run_once: true
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      no_log: true
+
+    # =======================================================================
+    # 4. Write account_id + creds to OpenBao
+    # =======================================================================
+
+    - name: Build AWS credentials file
+      ansible.builtin.set_fact:
+        attaining_aws_creds_content: "[default]\naws_access_key_id = {{ secrets.ceph.attaining_account_access_key }}\naws_secret_access_key = {{ secrets.ceph.attaining_account_secret_key }}\n"
+      run_once: true
+      no_log: true
+
+    - name: Write account_id and creds to OpenBao
+      ansible.builtin.uri:
+        url: "{{ openbao_addr }}/v1/{{ openbao_secret_path }}"
+        method: POST
+        headers:
+          X-Vault-Token: "{{ lookup('ansible.builtin.env', 'VAULT_TOKEN') }}"
+          Content-Type: "application/json"
+        body_format: json
+        body:
+          data:
+            account_id: "{{ attaining_account.id }}"
+            creds: "{{ attaining_aws_creds_content }}"
+        status_code: [200, 204]
+      delegate_to: localhost
+      become: false
+      run_once: true
+      when: lookup('ansible.builtin.env', 'VAULT_TOKEN') | length > 0
+      no_log: true
+
+    - name: OpenBao update skipped (no VAULT_TOKEN)
+      ansible.builtin.debug:
+        msg: >-
+          VAULT_TOKEN not set — re-run with VAULT_TOKEN or update manually.
+      run_once: true
+      when: lookup('ansible.builtin.env', 'VAULT_TOKEN') | length == 0
+
+    # =======================================================================
+    # 5. Summary
+    # =======================================================================
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: |
+          Account:    {{ attaining_account_name }} ({{ attaining_account.id }})
+          Root user:  {{ attaining_root_user_uid }}
+          OIDC:       gitlab.home.shdr.ch + oidc.k8s.home.shdr.ch + auth.shdr.ch/realms/aether
+          attaining-admin:       arn:aws:iam::{{ attaining_account.id }}:role/attaining-admin
+          attaining-provisioner: arn:aws:iam::{{ attaining_account.id }}:role/attaining-provisioner
+          OpenBao:    {{ openbao_secret_path }}
+      run_once: true
+
+# =============================================================================
+# Nextcloud RGW user + bucket
+# =============================================================================
+# Creates a dedicated RGW user for Nextcloud's S3 primary objectstore and
+# ensures the nextcloud bucket exists. The generated access/secret keys must
+# be added to secrets.yml under ceph.nextcloud_s3_access_key and
+# ceph.nextcloud_s3_secret_key, then `task tofu:apply` will pick them up.
+#
+# Run this play once before applying the Nextcloud Tofu stack:
+#   task ansible:run -- playbooks/configure_ceph_rgw_accounts.yml --tags nextcloud
+#
+# The user is non-tenanted and lives in the default (admin) account context.
+
+- name: Provision Nextcloud RGW user and bucket
+  hosts: trinity
+  become: true
+  gather_facts: false
+  roles:
+    - common
+  tags:
+    - nextcloud
+  vars:
+    rgw_admin_host: "trinity"
+    nextcloud_rgw_uid: "nextcloud"
+    nextcloud_rgw_display: "Nextcloud Primary Objectstore"
+    nextcloud_bucket: "nextcloud"
+
+  tasks:
+    - name: Check if nextcloud RGW user already exists
+      ansible.builtin.command:
+        cmd: radosgw-admin user info --uid={{ nextcloud_rgw_uid }}
+      register: rgw_nc_user_check
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create nextcloud RGW user
+      ansible.builtin.command:
+        cmd: >
+          radosgw-admin user create
+          --uid={{ nextcloud_rgw_uid }}
+          --display-name="{{ nextcloud_rgw_display }}"
+          --access-key={{ secrets.ceph.nextcloud_s3_access_key }}
+          --secret={{ secrets.ceph.nextcloud_s3_secret_key }}
+      register: rgw_nc_user_create
+      when: rgw_nc_user_check.rc != 0
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      no_log: true
+
+    - name: Set quota — no global max, but allow large uploads
+      ansible.builtin.command:
+        cmd: >
+          radosgw-admin quota set
+          --quota-scope=user
+          --uid={{ nextcloud_rgw_uid }}
+          --max-size=-1
+          --max-objects=-1
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      when: rgw_nc_user_check.rc != 0
+
+    - name: Create nextcloud bucket (idempotent via AWS CLI)
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ secrets.ceph.nextcloud_s3_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ secrets.ceph.nextcloud_s3_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480" \
+            s3 mb s3://{{ nextcloud_bucket }} 2>&1 || true
+      register: bucket_result
+      changed_when: "'make_bucket' in bucket_result.stdout"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: |
+          Nextcloud RGW user: {{ nextcloud_rgw_uid }}
+          Bucket:             {{ nextcloud_bucket }}
+          Status:             {{ 'already existed' if rgw_nc_user_check.rc == 0 else 'created' }}
+
+          Add these to secrets.yml (sops edit secrets/secrets.yml):
+            ceph:
+              nextcloud_s3_access_key: <value from secrets>
+              nextcloud_s3_secret_key: <value from secrets>
+
+          Then commit secrets.yml and run: task tofu:apply
+      run_once: true

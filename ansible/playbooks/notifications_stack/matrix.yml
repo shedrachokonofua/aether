@@ -1,0 +1,264 @@
+---
+- name: Deploy matrix pod
+  hosts: messaging-stack
+  gather_facts: true
+  tasks:
+    - name: Create required directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /home/aether/synapse/data
+        - /home/aether/element/config
+        - /home/aether/postgres-init
+        - /home/aether/mautrix-whatsapp/data
+        - /home/aether/mautrix-gmessages/data
+
+    - name: Write postgres initialization script for bridge databases
+      template:
+        src: init-matrix-bridge-dbs.sql.j2
+        dest: /home/aether/postgres-init/init-bridge-dbs.sql
+        mode: "0644"
+
+    - name: Create matrix pod
+      containers.podman.podman_pod:
+        name: matrix
+        state: quadlet
+        restart_policy: on-failure
+        recreate: true
+        ports:
+          - "{{ vm.messaging_stack.ports.synapse }}:8008"
+          - "{{ vm.messaging_stack.ports.synapse_metrics }}:{{ vm.messaging_stack.ports.synapse_metrics }}"
+          - "{{ vm.messaging_stack.ports.element }}:{{ vm.messaging_stack.ports.element }}"
+          - "{{ vm.messaging_stack.ports.matrix_pg }}:{{ vm.messaging_stack.ports.matrix_pg }}"
+        quadlet_options:
+          - |
+            [Install]
+            WantedBy=default.target
+
+    - name: Create synapse postgres storage volume
+      containers.podman.podman_volume:
+        name: synapse_postgres_storage
+        state: quadlet
+
+    - name: Create postgres container
+      containers.podman.podman_container:
+        name: postgres
+        image: docker.io/postgres:alpine
+        state: quadlet
+        pod: matrix.pod
+        volumes:
+          - synapse_postgres_storage.volume:/var/lib/postgresql/data:Z
+          - /home/aether/postgres-init:/docker-entrypoint-initdb.d:Z
+        env:
+          POSTGRES_USER: "{{ secrets.matrix.database_user }}"
+          POSTGRES_PASSWORD: "{{ secrets.matrix.database_password }}"
+          POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+          LC_COLLATE: C
+          LC_CTYPE: C
+        user: "0:0"
+
+    - name: Ensure synapse data is owned by ansible user (for rootless podman)
+      file:
+        path: /home/aether/synapse/data
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        recurse: yes
+        mode: "0755"
+
+    - name: Write homeserver.yaml
+      template:
+        src: homeserver.yaml.j2
+        dest: /home/aether/synapse/data/homeserver.yaml
+        mode: "0755"
+
+    - name: Write doublepuppet.yaml
+      template:
+        src: doublepuppet.yaml.j2
+        dest: /home/aether/synapse/data/doublepuppet.yaml
+        mode: "0755"
+
+    - name: Check if mautrix-whatsapp config exists
+      stat:
+        path: /home/aether/mautrix-whatsapp/data/config.yaml
+      register: whatsapp_config_file
+
+    - name: Write initial mautrix-whatsapp configuration
+      template:
+        src: mautrix-whatsapp-config.yaml.j2
+        dest: /home/aether/mautrix-whatsapp/data/config.yaml
+        variable_start_string: "[["
+        variable_end_string: "]]"
+      when: not whatsapp_config_file.stat.exists
+
+    - name: Check if mautrix-gmessages config exists
+      stat:
+        path: /home/aether/mautrix-gmessages/data/config.yaml
+      register: gmessages_config_file
+
+    - name: Write initial mautrix-gmessages configuration
+      template:
+        src: mautrix-gmessages-config.yaml.j2
+        dest: /home/aether/mautrix-gmessages/data/config.yaml
+        variable_start_string: "[["
+        variable_end_string: "]]"
+      when: not gmessages_config_file.stat.exists
+
+    - name: Write log config
+      copy:
+        src: synapse-log.config
+        dest: /home/aether/synapse/data/matrix.home.shdr.ch.log.config
+        mode: "0755"
+
+    - name: Write signing key
+      copy:
+        content: "{{ secrets.matrix.signing_key }}"
+        dest: /home/aether/synapse/data/matrix.home.shdr.ch.signing.key
+        mode: "0755"
+
+    - name: Create synapse container
+      containers.podman.podman_container:
+        name: synapse
+        image: docker.io/matrixdotorg/synapse:latest
+        state: quadlet
+        pod: matrix.pod
+        volumes:
+          - /home/aether/synapse/data:/data:Z
+        env:
+          UID: "0"
+          GID: "0"
+
+    - name: Write element config
+      copy:
+        src: element-config.json
+        dest: /home/aether/element/config/config.json
+        mode: "0755"
+
+    - name: Create element container
+      containers.podman.podman_container:
+        name: element
+        image: docker.io/vectorim/element-web:latest
+        state: quadlet
+        pod: matrix.pod
+        volumes:
+          - /home/aether/element/config:/app/config
+        env:
+          ELEMENT_WEB_PORT: "{{ vm.messaging_stack.ports.element }}"
+
+    - name: Check if whatsapp registration file exists
+      stat:
+        path: /home/aether/mautrix-whatsapp/data/registration.yaml
+      register: registration_file
+
+    - name: Generate mautrix-whatsapp registration file
+      command: >
+        podman run --rm
+        -v /home/aether/mautrix-whatsapp/data:/data:z
+        dock.mau.dev/mautrix/whatsapp:latest
+      when: not registration_file.stat.exists
+      register: registration_result
+      ignore_errors: yes
+
+    - name: Copy whatsapp registration file to Synapse data directory
+      copy:
+        src: /home/aether/mautrix-whatsapp/data/registration.yaml
+        dest: /home/aether/synapse/data/whatsapp-registration.yaml
+        mode: "0755"
+        remote_src: yes
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+      become: true
+      when: registration_file.stat.exists or registration_result is succeeded
+
+    - name: Create whatsapp bridge container
+      containers.podman.podman_container:
+        name: mautrix-whatsapp
+        image: dock.mau.dev/mautrix/whatsapp:latest
+        state: quadlet
+        pod: matrix.pod
+        volumes:
+          - /home/aether/mautrix-whatsapp/data:/data:Z
+
+    - name: Check if gmessages registration file exists
+      stat:
+        path: /home/aether/mautrix-gmessages/data/registration.yaml
+      register: gmessages_registration_file
+
+    - name: Generate mautrix-gmessages registration file
+      command: >
+        podman run --rm
+        -v /home/aether/mautrix-gmessages/data:/data:z
+        dock.mau.dev/mautrix/gmessages:latest
+      when: not gmessages_registration_file.stat.exists
+      register: gmessages_registration_result
+      ignore_errors: yes
+
+    - name: Copy gmessages registration file to Synapse data directory
+      copy:
+        src: /home/aether/mautrix-gmessages/data/registration.yaml
+        dest: /home/aether/synapse/data/gmessages-registration.yaml
+        mode: "0755"
+        remote_src: yes
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+      become: true
+      when: gmessages_registration_file.stat.exists or gmessages_registration_result is succeeded
+
+    - name: Create gmessages bridge container
+      containers.podman.podman_container:
+        name: mautrix-gmessages
+        image: dock.mau.dev/mautrix/gmessages:latest
+        state: quadlet
+        pod: matrix.pod
+        volumes:
+          - /home/aether/mautrix-gmessages/data:/data:Z
+
+    - name: Reload systemd
+      systemd:
+        daemon_reload: yes
+        scope: user
+
+    - name: Start matrix quadlet
+      systemd:
+        name: matrix-pod
+        state: restarted
+        scope: user
+
+    - name: Wait for matrix to be ready
+      wait_for:
+        host: localhost
+        port: "{{ vm.messaging_stack.ports.synapse }}"
+        timeout: 30
+      register: wait_result
+      until: not wait_result.failed
+      retries: 5
+      delay: 5
+
+    - name: Create matrix admin user
+      command: >
+        podman exec synapse
+        register_new_matrix_user
+        -c /data/homeserver.yaml
+        -u "{{ secrets.matrix.admin_user }}"
+        -p "{{ secrets.matrix.admin_password }}"
+        -a
+        --exists-ok
+      register: register_new_matrix_user_result
+      until: not register_new_matrix_user_result.failed
+      retries: 5
+      delay: 5
+
+    - name: Create aether bot user
+      command: >
+        podman exec synapse
+        register_new_matrix_user
+        -c /data/homeserver.yaml
+        -u "{{ secrets.matrix.aether_bot_user }}"
+        -p "{{ secrets.matrix.aether_bot_password }}"
+        --no-admin
+        --exists-ok
+      register: register_aether_bot_result
+      until: not register_aether_bot_result.failed
+      retries: 5
+      delay: 5

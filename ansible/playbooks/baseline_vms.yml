@@ -1,0 +1,9 @@
+---
+- name: Apply baseline configuration to all VMs
+  hosts: vms:!router:!vyos-packer
+  gather_facts: true
+  become: true
+  roles:
+    - common
+    - dnf
+    - vm_baseline

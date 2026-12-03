@@ -1,0 +1,260 @@
+receivers:
+{% if otlp_receiver_enabled | default(true) %}
+  otlp:
+    protocols:
+      grpc:
+        endpoint: "127.0.0.1:{{ otlp_receiver_grpc_port | default(4317) }}"
+      http:
+        endpoint: "127.0.0.1:{{ otlp_receiver_http_port | default(4318) }}"
+{% endif %}
+  journald:
+    directory: /var/log/journal/
+    storage: file_storage/journald_cursor_storage
+    convert_message_bytes: true
+    matches:
+      - _UID: "1000"
+{# journald matches are exact: _SYSTEMD_UNIT is "sshd.service", never "sshd". #}
+{% for unit in (monitored_systemd_units + (monitored_systemd_units_extra | default([]))) %}
+      - _SYSTEMD_UNIT: {{ unit if '.' in unit else unit ~ '.service' }}
+{% endfor %}
+{% for identifier in (monitored_syslog_identifiers | default([])) %}
+      - SYSLOG_IDENTIFIER: {{ identifier }}
+{% endfor %}
+    operators:
+      - type: copy
+        from: body._SYSTEMD_UNIT
+        to: attributes["journald.unit.name"]
+        if: body._SYSTEMD_UNIT != nil
+      - type: copy
+        from: body.PRIORITY
+        to: attributes["journald.priority.number"]
+        if: body.PRIORITY != nil
+      - type: copy
+        from: body.SYSLOG_IDENTIFIER
+        to: attributes["syslog.identifier"]
+        if: body.SYSLOG_IDENTIFIER != nil
+      - type: copy
+        from: body.CONTAINER_NAME
+        to: attributes["container.name"]
+        if: body.CONTAINER_NAME != nil
+      - type: move
+        id: set-body
+        from: body.MESSAGE
+        to: body
+        if: body.MESSAGE != nil
+{% if qss_observations_enabled | default(false) %}
+  # Sealed qss-exporter observation files; deleted only after the OTLP
+  # exporter accepts them (delete_after_read + persistent cursor).
+  filelog/qss_observations:
+    include:
+      - /var/lib/qss-exporter/observations/*.ndjson
+    exclude:
+      - /var/lib/qss-exporter/observations/*.tmp
+      - /var/lib/qss-exporter/observations/quarantine/*
+    start_at: beginning
+    storage: file_storage/qss_observation_cursor
+    delete_after_read: true
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+    operators:
+      - type: json_parser
+        parse_from: body
+        parse_to: attributes
+        timestamp:
+          parse_from: attributes.timestamp
+          layout: '%Y-%m-%dT%H:%M:%S.%LZ'
+      - type: add
+        field: attributes["log.source"]
+        value: qss_observations
+    max_log_size: 1MiB
+{% endif %}
+{% if gigahub_observations_enabled | default(false) %}
+  # Sealed gigahub-exporter host observations.
+  filelog/gigahub_observations:
+    include:
+      - /var/lib/gigahub-exporter/observations/*.ndjson
+    exclude:
+      - /var/lib/gigahub-exporter/observations/*.tmp
+      - /var/lib/gigahub-exporter/observations/quarantine/*
+    start_at: beginning
+    storage: file_storage/gigahub_observation_cursor
+    delete_after_read: true
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+    operators:
+      - type: json_parser
+        parse_from: body
+        parse_to: attributes
+        timestamp:
+          parse_from: attributes.timestamp
+          layout: '%Y-%m-%dT%H:%M:%S.%LZ'
+      - type: add
+        field: attributes["log.source"]
+        value: gigahub_observations
+    max_log_size: 1MiB
+{% endif %}
+
+  filelog:
+    storage: file_storage/filelog_cursor_storage
+    include:
+{% for pattern in file_log_patterns %}
+      - {{ pattern }}
+{% endfor %}
+  hostmetrics:
+    collection_interval: {{ host_metrics_collection_interval | default('30s') }}
+    initial_delay: {{ host_metrics_initial_delay | default('1s') }}
+    scrapers:
+      cpu:
+      disk:
+      filesystem:
+      load:
+      memory:
+      network:
+      paging:
+      processes:
+      process:
+      system:
+{% if has_podman_socket | default(false) %}
+  podman_stats:
+    endpoint: unix://{{ podman_socket_path | default('/run/podman/podman.sock') }}
+    collection_interval: {{ podman_metrics_collection_interval | default('15s') }}
+    initial_delay: {{ podman_metrics_initial_delay | default('1s') }}
+    timeout: 5s
+{% endif %}
+{% if has_docker_socket | default(false) %}
+  docker_stats:
+    endpoint: unix:///var/run/docker.sock
+    api_version: "1.44"
+    collection_interval: {{ docker_metrics_collection_interval | default('15s') }}
+    initial_delay: {{ docker_metrics_initial_delay | default('1s') }}
+    timeout: 5s
+{% endif %}
+{% if prometheus_scrape_configs | default([]) | length > 0 %}
+  prometheus:
+    config:
+      scrape_configs:
+{{ prometheus_scrape_configs | to_nice_yaml(indent=2) | indent(8, first=True) }}
+{% endif %}
+
+processors:
+{% if otel_memory_limit_mib | int > 0 %}
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: {{ otel_memory_limit_mib }}
+    spike_limit_mib: {{ otel_memory_spike_limit_mib }}
+{% endif %}
+  batch:
+    send_batch_size: 1000
+    timeout: 10s
+  resource:
+    attributes:
+      - key: host.name
+        value: "{{ inventory_hostname }}"
+        action: insert
+      - key: service.name
+        value: "{{ inventory_hostname }}"
+        action: insert
+      - key: os.type
+        value: "{{ ansible_distribution }}"
+        action: insert
+      - key: os.version
+        value: "{{ ansible_distribution_version }}"
+        action: insert
+
+{% if qss_observations_enabled | default(false) %}
+  resource/qss_observations:
+    attributes:
+      - key: host.name
+        value: "{{ inventory_hostname }}"
+        action: insert
+      - key: service.name
+        value: "{{ inventory_hostname }}"
+        action: insert
+      - key: log.source
+        value: "qss_observations"
+        action: insert
+{% endif %}
+{% if gigahub_observations_enabled | default(false) %}
+  resource/gigahub_observations:
+    attributes:
+      - key: host.name
+        value: "{{ inventory_hostname }}"
+        action: insert
+      - key: service.name
+        value: "{{ inventory_hostname }}"
+        action: insert
+      - key: log.source
+        value: "gigahub_observations"
+        action: insert
+{% endif %}
+
+extensions:
+  file_storage/journald_cursor_storage:
+    directory: {{ otel_collector_storage_path }}
+  file_storage/filelog_cursor_storage:
+    directory: {{ otel_collector_storage_path }}
+
+{% if qss_observations_enabled | default(false) %}
+  file_storage/qss_observation_cursor:
+    directory: /var/lib/qss-exporter/otel-storage
+    timeout: 1s
+    compaction:
+      on_start: true
+      directory: /var/lib/qss-exporter/otel-storage
+{% endif %}
+{% if gigahub_observations_enabled | default(false) %}
+  file_storage/gigahub_observation_cursor:
+    directory: /var/lib/gigahub-exporter/otel-storage
+    timeout: 1s
+    compaction:
+      on_start: true
+      directory: /var/lib/gigahub-exporter/otel-storage
+{% endif %}
+
+exporters:
+  otlphttp:
+    endpoint: {{ otlp_endpoint }}
+
+service:
+  telemetry:
+    # Only log warnings/errors - info level logs file discovery spam
+    logs:
+      level: warn
+    metrics:
+      readers:
+        - periodic:
+            exporter:
+              otlp:
+                protocol: http/protobuf
+                endpoint: {{ otlp_endpoint }}
+  extensions: [file_storage/journald_cursor_storage, file_storage/filelog_cursor_storage{% if qss_observations_enabled | default(false) %}, file_storage/qss_observation_cursor{% endif %}{% if gigahub_observations_enabled | default(false) %}, file_storage/gigahub_observation_cursor{% endif %}]
+
+  pipelines:
+    metrics:
+      receivers: [{% if otlp_receiver_enabled | default(true) %}otlp, {% endif %}hostmetrics{% if has_podman_socket | default(false) %}, podman_stats{% endif %}{% if has_docker_socket | default(false) %}, docker_stats{% endif %}{% if prometheus_scrape_configs | default([]) | length > 0 %}, prometheus{% endif %}]
+      processors: [{% if otel_memory_limit_mib | int > 0 %}memory_limiter, {% endif %}batch, resource]
+      exporters: [otlphttp]
+    logs:
+      receivers: [{% if otlp_receiver_enabled | default(true) %}otlp, {% endif %}journald, filelog]
+      processors: [{% if otel_memory_limit_mib | int > 0 %}memory_limiter, {% endif %}batch, resource]
+      exporters: [otlphttp]
+{% if qss_observations_enabled | default(false) %}
+    logs/qss_observations:
+      receivers: [filelog/qss_observations]
+      processors: [{% if otel_memory_limit_mib | int > 0 %}memory_limiter, {% endif %}batch, resource/qss_observations]
+      exporters: [otlphttp]
+{% endif %}
+{% if gigahub_observations_enabled | default(false) %}
+    logs/gigahub_observations:
+      receivers: [filelog/gigahub_observations]
+      processors: [{% if otel_memory_limit_mib | int > 0 %}memory_limiter, {% endif %}batch, resource/gigahub_observations]
+      exporters: [otlphttp]
+{% endif %}
+{% if otlp_receiver_enabled | default(true) %}
+    traces:
+      receivers: [otlp]
+      processors: [{% if otel_memory_limit_mib | int > 0 %}memory_limiter, {% endif %}batch, resource]
+      exporters: [otlphttp]
+{% endif %}

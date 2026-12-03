@@ -1,0 +1,32 @@
+# Gitleaks Configuration
+# https://github.com/gitleaks/gitleaks
+#
+# Custom rules for this repository
+
+title = "Aether Gitleaks Config"
+
+# Extend the default rules
+[extend]
+useDefault = true
+
+# Global allowlist: encrypted SOPS files, and lines that name a secret
+# (an env var, a Secret key, an ExternalSecret path) without holding its value
+[allowlist]
+description = "SOPS encrypted files and references to secrets by name"
+paths = ['''secrets/.*\.yml$''', '''.*\.enc\..*''']
+regexTarget = "line"
+regexes = [
+  '''\bkey\s*=\s*"[A-Z][A-Z0-9_]*"''',
+  '''\b(username|password)Key\s*=\s*"[A-Z][A-Z0-9_]*"''',
+  '''remoteRef\s*=\s*\{\s*key\s*=\s*"[a-z0-9/_-]+"''',
+]
+
+# Custom rules
+[[rules]]
+id = "age-private-key"
+description = "Age private key"
+regex = '''AGE-SECRET-KEY-[A-Z0-9]{58}'''
+tags = ["key", "age"]
+
+# Note: SOPS encryption check is handled by pre-commit hook, not gitleaks
+# The regex-based approach causes false positives on ENC[...] values

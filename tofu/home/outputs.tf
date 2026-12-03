@@ -1,0 +1,139 @@
+output "gateway_stack_console_password" {
+  value     = random_password.gateway_stack_console_password.result
+  sensitive = true
+}
+
+output "monitoring_stack_console_password" {
+  value     = random_password.monitoring_stack_console_password.result
+  sensitive = true
+}
+
+output "backup_stack_password" {
+  value     = random_password.backup_stack_password.result
+  sensitive = true
+}
+
+output "iot_management_stack_password" {
+  value     = random_password.iot_management_stack_console_password.result
+  sensitive = true
+}
+
+
+
+
+output "keycloak_grafana_client_secret" {
+  value     = keycloak_openid_client.grafana.client_secret
+  sensitive = true
+}
+
+output "keycloak_openwebui_client_secret" {
+  value     = keycloak_openid_client.openwebui.client_secret
+  sensitive = true
+}
+
+output "keycloak_gitlab_client_secret" {
+  value     = keycloak_openid_client.gitlab.client_secret
+  sensitive = true
+}
+
+output "keycloak_oauth2_proxy_client_secret" {
+  value     = keycloak_openid_client.oauth2_proxy.client_secret
+  sensitive = true
+}
+
+output "keycloak_karakeep_client_secret" {
+  value     = keycloak_openid_client.karakeep.client_secret
+  sensitive = true
+}
+
+output "keycloak_memos_client_secret" {
+  value     = keycloak_openid_client.memos.client_secret
+  sensitive = true
+}
+
+output "keycloak_cicada_client_secret" {
+  description = "Keycloak client secret for the cicada service account (client credentials, realm aether)"
+  value       = keycloak_openid_client.cicada.client_secret
+  sensitive   = true
+}
+
+output "keycloak_cicada_automation_client_secret" {
+  description = "Keycloak client secret for the cicada-automation operator service account (client credentials, realm aether)"
+  value       = keycloak_openid_client.cicada_automation.client_secret
+  sensitive   = true
+}
+
+output "keycloak_ceph_rgw_client_id" {
+  value = keycloak_openid_client.ceph_rgw.client_id
+}
+
+output "keycloak_realm_url" {
+  description = "Keycloak aether realm OIDC issuer URL"
+  value       = "https://auth.shdr.ch/realms/aether"
+}
+
+output "keycloak_shdrch_user_id" {
+  description = "Keycloak shdrch user subject ID (for AWS OIDC sub claim)"
+  value       = keycloak_user.shdrch_aether.id
+}
+
+# =============================================================================
+# Talos Kubernetes Cluster
+# =============================================================================
+
+output "talos_kubeconfig" {
+  description = "Kubeconfig for the Talos Kubernetes cluster"
+  value       = talos_cluster_kubeconfig.this.kubeconfig_raw
+  sensitive   = true
+}
+
+output "talos_client_configuration" {
+  description = "Talosctl client configuration"
+  value       = data.talos_client_configuration.this.talos_config
+  sensitive   = true
+}
+
+output "talos_cluster_endpoint" {
+  description = "Kubernetes API server endpoint (uses API VIP)"
+  value       = local.talos_cluster_endpoint
+}
+
+output "talos_api_vip" {
+  description = "Talos native VIP for API server / kubectl"
+  value       = local.talos_api_vip
+}
+
+output "talos_workload_vip" {
+  description = "Cilium L2 announced VIP for LoadBalancer services"
+  value       = local.talos_workload_vip
+}
+
+output "talos_machine_secrets" {
+  description = "Talos machine secrets for generating configs"
+  value       = talos_machine_secrets.this.machine_secrets
+  sensitive   = true
+}
+
+# =============================================================================
+# Kubernetes Module Outputs
+# =============================================================================
+
+output "k8s_storage_class" {
+  description = "Default Kubernetes storage class"
+  value       = module.kubernetes.storage_class
+}
+
+output "k8s_otel_endpoint" {
+  description = "OTLP endpoint for apps to send telemetry"
+  value       = module.kubernetes.otel_daemonset_service
+}
+
+output "openwebui_k8s_url" {
+  description = "OpenWebUI URL running in Kubernetes"
+  value       = module.kubernetes.openwebui_url
+}
+
+output "synthetic_probe_targets" {
+  description = "HTTP synthetic probe targets from Kubernetes namespace contracts and explicit off-Kubernetes services"
+  value       = distinct(concat(module.kubernetes.synthetic_probe_targets, local.synthetic_probe_off_k8s_targets))
+}

@@ -1,0 +1,972 @@
+---
+- name: Configure Router
+  hosts: router
+  gather_facts: false
+  roles:
+    - common
+  vars:
+    ansible_persistent_connect_timeout: 0
+    aether_identity:
+      fabric: aether
+      site: home
+      host: router
+    site_wireguard_peer:
+      site: aws
+      host: link
+  tasks:
+    - name: Remove default vyos user
+      vyos.vyos.vyos_config:
+        lines:
+          - delete system login user vyos
+        save: true
+
+    - name: Disable IPv6
+      vyos.vyos.vyos_config:
+        lines:
+          # `system ipv6 disable` was removed in VyOS 1.5 (drift check caught
+          # the dead declaration 2026-07-18); disable-forwarding is the
+          # surviving knob and matches live config.
+          - set system ipv6 disable-forwarding
+          - set interfaces ethernet eth0 ipv6 address no-default-link-local
+          - set interfaces ethernet eth1 ipv6 address no-default-link-local
+        save: true
+
+    - name: Configure WAN
+      # no_log: result echoes pushed lines incl. PPPoE credentials
+      vyos.vyos.vyos_config:
+        lines:
+          - set interfaces pppoe pppoe0 authentication username {{ secrets.pppoe_username }}
+          - set interfaces pppoe pppoe0 authentication password {{ secrets.pppoe_password }}
+          - set interfaces pppoe pppoe0 source-interface eth0
+          - set interfaces pppoe pppoe0 ip adjust-mss 1452
+        save: true
+      no_log: true
+
+    - name: Configure routed WireGuard site fabric
+      vyos.vyos.vyos_config:
+        lines:
+          - set interfaces wireguard wg10 address 10.254.0.2/32
+          - set interfaces wireguard wg10 description 'Fabric {{ aether_identity.fabric }}; site {{ aether_identity.site }}; host {{ aether_identity.host }}'
+          - set interfaces wireguard wg10 mtu 1380
+          - set interfaces wireguard wg10 private-key {{ secrets.wireguard.vyos_private_key }}
+          - delete interfaces wireguard wg10 peer aws-hub
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} address {{ tf_outputs.aws_public_gateway_ip.value }}
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} description 'Fabric {{ aether_identity.fabric }}; site {{ site_wireguard_peer.site }}; host {{ site_wireguard_peer.host }}'
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} port 51820
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} public-key {{ secrets.wireguard.aws_public_key }}
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} persistent-keepalive 25
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.1.0.0/16
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.2.0.0/16
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.254.0.1/32
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.254.0.3/32
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.3.0.0/16
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.254.0.4/32
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.53.0.1/32
+          - set protocols static route 10.1.0.0/16 interface wg10
+          - set protocols static route 10.2.0.0/16 interface wg10
+          - set protocols static route 10.3.0.0/16 interface wg10
+          # Keep the OCI anycast leg in the kernel independently of
+          # vyos-failover. During the 2026-08-09 home DNS outage the tracked
+          # wg10 next-hop never carried client traffic, while the resolver and
+          # tunnel were healthy. The primary tracked route below has metric 10;
+          # this interface route is the always-present distance-20 fallback.
+          - set protocols static route 10.53.0.1/32 interface wg10 distance 20
+        save: true
+      no_log: true
+      tags: [site-wireguard]
+
+    - name: Configure NAT
+      vyos.vyos.vyos_config:
+        lines:
+          # WAN
+          # DNS attribution (east-west-nat-removal phase 2, scoped to ns2):
+          # DNAT'd client DNS toward the Technitium resolver must keep its real
+          # source address or the querylog logs the router again. ns2 carries a
+          # 10.0.0.0/8 return route via 192.168.2.231, so no SNAT is needed.
+          # Rule 95 sorts before the 101-103 masquerades; everything else on
+          # the mgmt net still gets masqueraded.
+          - set nat source rule 95 description 'No SNAT toward Technitium ns2 (route-capable)'
+          - set nat source rule 95 outbound-interface name eth0
+          - set nat source rule 95 source address 10.0.0.0/16
+          - set nat source rule 95 destination address 192.168.2.237/32
+          - set nat source rule 95 exclude
+          - set nat source rule 100 outbound-interface name pppoe0
+          - set nat source rule 100 source address 10.0.0.0/16
+          - set nat source rule 100 translation address masquerade
+          # VLAN 2 to Gigahub network
+          - set nat source rule 101 description "VLAN 2 to Gigahub network"
+          - set nat source rule 101 source address 10.0.2.0/24
+          - set nat source rule 101 outbound-interface name eth0
+          - set nat source rule 101 destination address 192.168.2.0/24
+          - set nat source rule 101 translation address masquerade
+          # VLAN 3 to Gigahub network (Ceph storage access)
+          - set nat source rule 103 description "VLAN 3 to Gigahub network"
+          - set nat source rule 103 source address 10.0.3.0/24
+          - set nat source rule 103 outbound-interface name eth0
+          - set nat source rule 103 destination address 192.168.2.0/24
+          - set nat source rule 103 translation address masquerade
+          # VLAN 4 to Gigahub network
+          - set nat source rule 102 description "VLAN 4 to Gigahub network"
+          - set nat source rule 102 source address 10.0.4.0/24
+          - set nat source rule 102 outbound-interface name eth0
+          - set nat source rule 102 destination address 192.168.2.0/24
+          - set nat source rule 102 translation address masquerade
+        save: true
+
+    # Failover semantics: the VIP hop is checked by ARP, not tcp:53 - the VIP
+    # is a routing next-hop only (nodes bind their own IP + 10.53.0.1, never
+    # the VIP; a wildcard bind would answer UDP from the wrong source). ARP
+    # for .238 is answered only by a live keepalived MASTER, and keepalived
+    # withdraws the VIP when its dig health check fails, so ARP presence ==
+    # "a home node passed a real DNS query". The OCI backup is an ordinary
+    # distance-20 interface route declared with the WireGuard fabric above.
+    # Keeping it outside vyos-failover makes it independent of the daemon that
+    # removes/reinstalls the preferred distance-10 home route.
+    # ORDER MATTERS: this task MUST precede the DNS DNAT cutover below -
+    # 2026-07-18 outage: DNAT to 10.53.0.1 committed before the route existed,
+    # blackholing all client DNS (and with it the SOPS/KMS lookups the rest of
+    # this play needed).
+    - name: Configure DNS anycast failover routing
+      vyos.vyos.vyos_config:
+        lines:
+          - set protocols failover route 10.53.0.1/32 next-hop 192.168.2.238 metric 10
+          - set protocols failover route 10.53.0.1/32 next-hop 192.168.2.238 check type arp
+          - set protocols failover route 10.53.0.1/32 next-hop 192.168.2.238 check target 192.168.2.238
+          - set protocols failover route 10.53.0.1/32 next-hop 192.168.2.238 interface eth0
+          - delete protocols failover route 10.53.0.1/32 next-hop 10.3.0.10
+        save: true
+
+    # Per-VLAN DNS interception: clients keep asking 10.0.x.1 (stable service
+    # address forever), and the router steers it to the DNS anycast service IP.
+    # The home failover route prefers the VRRP VIP 192.168.2.238 (keepalived on
+    # ns1/ns2 with real dig health checks) and falls back to rama over wg10.
+    # DNAT preserves each client source address end to end for per-client
+    # attribution; PROXY is not needed, and no SNAT rule matches 10.53.0.1.
+    # Rollback per VLAN = delete one rule; the VyOS pdns forwarding below stays
+    # configured as the shadow fallback.
+    - name: Configure DNS DNAT to Technitium
+      vyos.vyos.vyos_config:
+        lines:
+          - set nat destination rule 60 description 'eth1 native DNS -> DNS anycast 10.53.0.1'
+          - set nat destination rule 60 inbound-interface name eth1
+          - set nat destination rule 60 destination address 10.0.0.1/32
+          - set nat destination rule 60 destination port 53
+          - set nat destination rule 60 protocol tcp_udp
+          - set nat destination rule 60 translation address 10.53.0.1
+          - set nat destination rule 62 description 'VLAN2 DNS -> DNS anycast 10.53.0.1'
+          - set nat destination rule 62 inbound-interface name eth1.2
+          - set nat destination rule 62 destination address 10.0.2.1/32
+          - set nat destination rule 62 destination port 53
+          - set nat destination rule 62 protocol tcp_udp
+          - set nat destination rule 62 translation address 10.53.0.1
+          - set nat destination rule 63 description 'VLAN3 DNS -> DNS anycast 10.53.0.1'
+          - set nat destination rule 63 inbound-interface name eth1.3
+          - set nat destination rule 63 destination address 10.0.3.1/32
+          - set nat destination rule 63 destination port 53
+          - set nat destination rule 63 protocol tcp_udp
+          - set nat destination rule 63 translation address 10.53.0.1
+          - set nat destination rule 64 description 'VLAN4 DNS -> DNS anycast 10.53.0.1'
+          - set nat destination rule 64 inbound-interface name eth1.4
+          - set nat destination rule 64 destination address 10.0.4.1/32
+          - set nat destination rule 64 destination port 53
+          - set nat destination rule 64 protocol tcp_udp
+          - set nat destination rule 64 translation address 10.53.0.1
+          - set nat destination rule 65 description 'VLAN5 DNS -> DNS anycast 10.53.0.1'
+          - set nat destination rule 65 inbound-interface name eth1.5
+          - set nat destination rule 65 destination address 10.0.5.1/32
+          - set nat destination rule 65 destination port 53
+          - set nat destination rule 65 protocol tcp_udp
+          - set nat destination rule 65 translation address 10.53.0.1
+          - set nat destination rule 66 description 'VLAN6 DNS -> DNS anycast 10.53.0.1'
+          - set nat destination rule 66 inbound-interface name eth1.6
+          - set nat destination rule 66 destination address 10.0.6.1/32
+          - set nat destination rule 66 destination port 53
+          - set nat destination rule 66 protocol tcp_udp
+          - set nat destination rule 66 translation address 10.53.0.1
+          - set nat destination rule 67 description 'VLAN7 DNS -> DNS anycast 10.53.0.1'
+          - set nat destination rule 67 inbound-interface name eth1.7
+          - set nat destination rule 67 destination address 10.0.7.1/32
+          - set nat destination rule 67 destination port 53
+          - set nat destination rule 67 protocol tcp_udp
+          - set nat destination rule 67 translation address 10.53.0.1
+        save: true
+
+    - name: Configure DNS Forwarding
+      vyos.vyos.vyos_config:
+        lines:
+          - set service dns forwarding listen-address 10.0.0.1
+          - set service dns forwarding listen-address 10.0.2.1
+          - set service dns forwarding listen-address 10.0.3.1
+          - set service dns forwarding listen-address 10.0.4.1
+          - set service dns forwarding listen-address 10.0.5.1
+          - set service dns forwarding listen-address 10.0.6.1
+          - set service dns forwarding listen-address 10.0.7.1
+          - set service dns forwarding listen-address 192.168.2.231
+          - set service dns forwarding allow-from 10.0.0.0/16
+          - set service dns forwarding allow-from 192.168.2.0/24
+          - set service dns forwarding cache-size 50000
+          - set service dns forwarding negative-ttl 0
+          - set service dns forwarding name-server {{ vm.adguard.ip }}
+          - set service dns forwarding name-server {{ vm.adguard_secondary.ip }}
+          # OCI offsite AdGuard resolver over WireGuard. PowerDNS Recursor
+          # speed-selects forwarders, so the LAN LXCs above serve normal traffic
+          # (~0ms) and OCI (~40ms offsite) acts as a de-facto backup.
+          - set service dns forwarding name-server 10.3.0.10
+          # Serve expired cache entries (up to 1440 x 30s = 12h) when upstreams
+          # time out or SERVFAIL. 2026-07-16 incident: both LAN AdGuards thrashed
+          # (accepting but stalling), which poisons speed-based forwarder
+          # selection faster than throttling can evict them - the OCI backup
+          # never took over and clients saw SERVFAIL. Stale answers bridge that.
+          - set service dns forwarding serve-stale-extension 1440
+          # Bound the per-forwarder wait so a black-holed LAN resolver costs
+          # 0.5s, not 1.5s - all three forwarders fit inside the ~5s budget
+          # of client stub resolvers.
+          - set service dns forwarding timeout 500
+          # NOTE 2026-07-17: do NOT add EDNS Client Subnet options here.
+          # pdns-recursor 4.8.8 with ecs toward the AdGuard forwarders
+          # (edns-subnet-allow-list + ecs-add-for) SERVFAILs most uncached
+          # zones regardless of prefix length - and it poisons all three
+          # forwarders at once, defeating the OCI backup. Per-client DNS
+          # attribution needs an owned recursor (dnstap/protobuf), not ECS.
+        save: true
+
+    - name: Configure VLAN interfaces
+      vyos.vyos.vyos_config:
+        lines:
+          - set interfaces ethernet eth1 vif 2 description "Infrastructure"
+          - set interfaces ethernet eth1 vif 2 address 10.0.2.1/24
+          - set interfaces ethernet eth1 vif 3 description "Services"
+          - set interfaces ethernet eth1 vif 3 address 10.0.3.1/24
+          - set interfaces ethernet eth1 vif 4 description "Personal"
+          - set interfaces ethernet eth1 vif 4 address 10.0.4.1/24
+          - set interfaces ethernet eth1 vif 5 description "Media"
+          - set interfaces ethernet eth1 vif 5 address 10.0.5.1/24
+          - set interfaces ethernet eth1 vif 6 description "IoT"
+          - set interfaces ethernet eth1 vif 6 address 10.0.6.1/24
+          - set interfaces ethernet eth1 vif 7 description "Guest"
+          - set interfaces ethernet eth1 vif 7 address 10.0.7.1/24
+        save: true
+
+    # -------------------------------------------------------------------------
+    # IDS Mirror - Send copy of all trunk traffic to IDS Stack via eth2
+    # eth2 connects to vmbr_mirror (isolated bridge to IDS Stack only)
+    # -------------------------------------------------------------------------
+    - name: Configure IDS traffic mirror
+      vyos.vyos.vyos_config:
+        lines:
+          - set interfaces ethernet eth2 description "IDS Mirror Output"
+          - set interfaces ethernet eth1 mirror ingress eth2
+          - set interfaces ethernet eth1 mirror egress eth2
+        save: true
+
+    - name: Configure SSH
+      vyos.vyos.vyos_config:
+        lines:
+          - set service ssh disable-password-authentication
+          - set service ssh port 22
+          - set service ssh listen-address 10.0.2.1
+          - set service ssh listen-address 10.0.4.1
+          - set service ssh listen-address 192.168.2.231
+        save: true
+
+    # -------------------------------------------------------------------------
+    # SSH CA Trust (step-ca ECDSA workaround)
+    # VyOS pki openssh only supports ssh-rsa. The infrastructure (patch script,
+    # bootup script, systemd drop-in) is baked into the image via packer.
+    # Here we just deploy the CA key and principals from step-ca.
+    # -------------------------------------------------------------------------
+    - name: Fetch SSH user CA public key from step-ca
+      # Pinned to the checked-in Aether root (files/step-ca-root.crt,
+      # SHA256 0F905AB355CD4378D09A36797E8CED5B75AA424BCBBE6387D5E4BB15D3B4FEDF).
+      # This key is the router's admin trust anchor - never fetch unverified.
+      ansible.builtin.uri:
+        url: "https://ca.shdr.ch/1.0/ssh/federation"
+        return_content: true
+        validate_certs: true
+        ca_path: "{{ playbook_dir }}/files/step-ca-root.crt"
+      register: ca_pubkey_response
+      delegate_to: localhost
+      retries: 3
+      delay: 5
+
+    - name: Set SSH CA key fact
+      ansible.builtin.set_fact:
+        ssh_ca_pubkey: "ecdsa-sha2-nistp256 {{ ca_pubkey_response.json.userKey[0] }}"
+
+    - name: Deploy SSH CA public key
+      vyos.vyos.vyos_command:
+        commands:
+          - "echo '{{ ssh_ca_pubkey }}' | sudo tee /config/ssh-ca/step-ca.pub"
+          - "sudo chmod 644 /config/ssh-ca/step-ca.pub"
+
+    - name: Deploy authorized principals for aether user
+      vyos.vyos.vyos_command:
+        commands:
+          - "echo 'admin' | sudo tee /config/ssh-ca/auth_principals/aether"
+          - "sudo chmod 644 /config/ssh-ca/auth_principals/aether"
+
+    - name: Ensure systemd drop-in exists and restart SSH
+      vyos.vyos.vyos_command:
+        commands:
+          - "sudo mkdir -p /etc/systemd/system/ssh@.service.d"
+          - "echo -e '[Service]\\nExecStartPre=/config/scripts/patch-sshd-config.sh' | sudo tee /etc/systemd/system/ssh@.service.d/99-ssh-ca-trust.conf"
+          - "sudo systemctl daemon-reload"
+          - "sudo python3 /usr/libexec/vyos/conf_mode/service_ssh.py"
+          - "sudo systemctl restart ssh@default.service"
+
+    - name: Configure DHCP Server
+      vyos.vyos.vyos_config:
+        lines:
+          # Infrastructure
+          - set service dhcp-server shared-network-name INFRA authoritative
+          - set service dhcp-server shared-network-name INFRA subnet 10.0.2.0/24 subnet-id 2
+          - set service dhcp-server shared-network-name INFRA subnet 10.0.2.0/24 option default-router "10.0.2.1"
+          - set service dhcp-server shared-network-name INFRA subnet 10.0.2.0/24 option name-server "10.0.2.1"
+          - set service dhcp-server shared-network-name INFRA subnet 10.0.2.0/24 option domain-name "home.shdr.ch"
+          - set service dhcp-server shared-network-name INFRA subnet 10.0.2.0/24 lease "86400"
+          - set service dhcp-server shared-network-name INFRA subnet 10.0.2.0/24 range 0 start "10.0.2.240"
+          - set service dhcp-server shared-network-name INFRA subnet 10.0.2.0/24 range 0 stop "10.0.2.254"
+
+          # Services
+          - set service dhcp-server shared-network-name SERVICES authoritative
+          - set service dhcp-server shared-network-name SERVICES subnet 10.0.3.0/24 subnet-id 3
+          - set service dhcp-server shared-network-name SERVICES subnet 10.0.3.0/24 option default-router "10.0.3.1"
+          - set service dhcp-server shared-network-name SERVICES subnet 10.0.3.0/24 option name-server "10.0.3.1"
+          - set service dhcp-server shared-network-name SERVICES subnet 10.0.3.0/24 option domain-name "home.shdr.ch"
+          - set service dhcp-server shared-network-name SERVICES subnet 10.0.3.0/24 lease "86400"
+          - set service dhcp-server shared-network-name SERVICES subnet 10.0.3.0/24 range 0 start "10.0.3.240"
+          - set service dhcp-server shared-network-name SERVICES subnet 10.0.3.0/24 range 0 stop "10.0.3.254"
+
+          # Personal
+          - set service dhcp-server shared-network-name PERSONAL authoritative
+          - set service dhcp-server shared-network-name PERSONAL subnet 10.0.4.0/24 subnet-id 4
+          - set service dhcp-server shared-network-name PERSONAL subnet 10.0.4.0/24 option default-router "10.0.4.1"
+          - set service dhcp-server shared-network-name PERSONAL subnet 10.0.4.0/24 option name-server "10.0.4.1"
+          - set service dhcp-server shared-network-name PERSONAL subnet 10.0.4.0/24 option domain-name "home.shdr.ch"
+          - set service dhcp-server shared-network-name PERSONAL subnet 10.0.4.0/24 lease "86400"
+          - set service dhcp-server shared-network-name PERSONAL subnet 10.0.4.0/24 range 0 start "10.0.4.2"
+          - set service dhcp-server shared-network-name PERSONAL subnet 10.0.4.0/24 range 0 stop "10.0.4.254"
+          # Media
+          - set service dhcp-server shared-network-name MEDIA authoritative
+          - set service dhcp-server shared-network-name MEDIA subnet 10.0.5.0/24 subnet-id 5
+          - set service dhcp-server shared-network-name MEDIA subnet 10.0.5.0/24 option default-router "10.0.5.1"
+          - set service dhcp-server shared-network-name MEDIA subnet 10.0.5.0/24 option name-server "10.0.5.1"
+          - set service dhcp-server shared-network-name MEDIA subnet 10.0.5.0/24 option domain-name "home.shdr.ch"
+          - set service dhcp-server shared-network-name MEDIA subnet 10.0.5.0/24 lease "86400"
+          - set service dhcp-server shared-network-name MEDIA subnet 10.0.5.0/24 range 0 start "10.0.5.2"
+          - set service dhcp-server shared-network-name MEDIA subnet 10.0.5.0/24 range 0 stop "10.0.5.254"
+          # IoT
+          - set service dhcp-server shared-network-name IOT authoritative
+          - set service dhcp-server shared-network-name IOT subnet 10.0.6.0/24 subnet-id 6
+          - set service dhcp-server shared-network-name IOT subnet 10.0.6.0/24 option default-router "10.0.6.1"
+          - set service dhcp-server shared-network-name IOT subnet 10.0.6.0/24 option name-server "10.0.6.1"
+          - set service dhcp-server shared-network-name IOT subnet 10.0.6.0/24 option domain-name "home.shdr.ch"
+          - set service dhcp-server shared-network-name IOT subnet 10.0.6.0/24 lease "86400"
+          - set service dhcp-server shared-network-name IOT subnet 10.0.6.0/24 range 0 start "10.0.6.2"
+          - set service dhcp-server shared-network-name IOT subnet 10.0.6.0/24 range 0 stop "10.0.6.254"
+          # Lenovo Smart Frame static mapping intentionally sits inside the
+          # dynamic .2-.254 range; VyOS 1.4+ permits this.
+          - set service dhcp-server shared-network-name IOT subnet 10.0.6.0/24 static-mapping lenovo-smart-frame mac "84:b8:b8:a4:44:d0"
+          - set service dhcp-server shared-network-name IOT subnet 10.0.6.0/24 static-mapping lenovo-smart-frame ip-address "10.0.6.14"
+          # Guest
+          - set service dhcp-server shared-network-name GUEST authoritative
+          - set service dhcp-server shared-network-name GUEST subnet 10.0.7.0/24 subnet-id 7
+          - set service dhcp-server shared-network-name GUEST subnet 10.0.7.0/24 option default-router "10.0.7.1"
+          - set service dhcp-server shared-network-name GUEST subnet 10.0.7.0/24 option name-server "10.0.7.1"
+          - set service dhcp-server shared-network-name GUEST subnet 10.0.7.0/24 option domain-name "home.shdr.ch"
+          - set service dhcp-server shared-network-name GUEST subnet 10.0.7.0/24 lease "86400"
+          - set service dhcp-server shared-network-name GUEST subnet 10.0.7.0/24 range 0 start "10.0.7.2"
+          - set service dhcp-server shared-network-name GUEST subnet 10.0.7.0/24 range 0 stop "10.0.7.254"
+        save: true
+
+    - name: Configure mDNS repeater
+      vyos.vyos.vyos_config:
+        lines:
+          - set service mdns repeater interface eth1.3
+          - set service mdns repeater interface eth1.4
+          - set service mdns repeater interface eth1.5
+          - set service mdns repeater interface eth1.6
+        save: true
+
+    - name: Configure firewall
+      vyos.vyos.vyos_config:
+        save: true
+        lines:
+          # Define WAN zone
+          - set firewall zone WAN description 'Internet facing interface'
+          - set firewall zone WAN member interface pppoe0
+          - set firewall zone WAN default-action drop
+
+          # Routed cloud sites. The tunnel is transport only; these policies
+          # retain least privilege and preserve source addresses without NAT.
+          - set firewall zone CLOUD description 'AWS, GCP, and OCI routed WireGuard sites'
+          - set firewall zone CLOUD member interface wg10
+          - set firewall zone CLOUD default-action drop
+
+          # Define MGMT zone for Gigahub network
+          - set firewall zone MGMT description 'Gigahub management network'
+          - set firewall zone MGMT member interface eth0
+          - set firewall zone MGMT default-action drop
+
+          # Define TRUSTED zone - full access networks
+          - set firewall zone TRUSTED description 'Trusted internal networks'
+          - set firewall zone TRUSTED member interface eth1.2
+          - set firewall zone TRUSTED member interface eth1.4
+          - set firewall zone TRUSTED default-action drop
+
+          # Define SERVICES zone - application services
+          - set firewall zone SERVICES description 'Application services network'
+          - set firewall zone SERVICES member interface eth1.3
+          - set firewall zone SERVICES default-action drop
+
+          # Define MEDIA zone - limited access
+          - set firewall zone MEDIA description 'Media devices network'
+          - set firewall zone MEDIA member interface eth1.5
+          - set firewall zone MEDIA default-action drop
+
+          # Define UNTRUSTED zone - minimal access
+          - set firewall zone UNTRUSTED description 'IoT and Guest networks'
+          - set firewall zone UNTRUSTED member interface eth1.6
+          - set firewall zone UNTRUSTED member interface eth1.7
+          # Native (untagged) eth1 carries 10.0.0.1/16 from the image but has
+          # no declared tenants (no DHCP subnet, empty neighbor table). Zoned
+          # here so any stray untagged device is governed, not ambiguous.
+          - set firewall zone UNTRUSTED member interface eth1
+          - set firewall zone UNTRUSTED default-action drop
+
+          # Define LOCAL zone for router itself
+          - set firewall zone LOCAL local-zone
+          - set firewall zone LOCAL description 'Router local zone'
+          - set firewall zone LOCAL default-action drop
+
+          # Configure outbound internet access for all zones
+          - set firewall ipv4 name ZONES-to-WAN default-action accept
+          - set firewall ipv4 name ZONES-to-WAN description 'Allow all zones to access internet'
+
+          # Configure inbound WAN protection
+          - set firewall ipv4 name WAN-to-ZONES default-action drop
+          - set firewall ipv4 name WAN-to-ZONES rule 10 action accept
+          - set firewall ipv4 name WAN-to-ZONES rule 10 state established
+          - set firewall ipv4 name WAN-to-ZONES rule 10 state related
+
+          # Create TRUSTED to LOCAL firewall rules
+          - set firewall ipv4 name TRUSTED-to-LOCAL default-action accept
+          - set firewall ipv4 name TRUSTED-to-LOCAL description 'Full access from trusted networks'
+
+          # Create MEDIA to LOCAL firewall rules
+          - set firewall ipv4 name MEDIA-to-LOCAL default-action drop
+          - set firewall ipv4 name MEDIA-to-LOCAL description 'Limited access from media network'
+          - set firewall ipv4 name MEDIA-to-LOCAL rule 10 action accept
+          - set firewall ipv4 name MEDIA-to-LOCAL rule 10 state established
+          - set firewall ipv4 name MEDIA-to-LOCAL rule 10 state related
+          - set firewall ipv4 name MEDIA-to-LOCAL rule 20 action accept
+          - set firewall ipv4 name MEDIA-to-LOCAL rule 20 protocol tcp_udp
+          - set firewall ipv4 name MEDIA-to-LOCAL rule 20 destination port 53,67-68,5353
+          - set firewall ipv4 name MEDIA-to-LOCAL rule 20 description 'Allow DNS, DHCP, mDNS'
+          - set firewall ipv4 name MEDIA-to-LOCAL rule 30 action accept
+          - set firewall ipv4 name MEDIA-to-LOCAL rule 30 protocol icmp
+          - set firewall ipv4 name MEDIA-to-LOCAL rule 30 description 'Allow ping'
+
+          # Create UNTRUSTED to LOCAL firewall rules
+          - set firewall ipv4 name UNTRUSTED-to-LOCAL default-action drop
+          - set firewall ipv4 name UNTRUSTED-to-LOCAL description 'Minimal access from untrusted networks'
+          - set firewall ipv4 name UNTRUSTED-to-LOCAL rule 10 action accept
+          - set firewall ipv4 name UNTRUSTED-to-LOCAL rule 10 state established
+          - set firewall ipv4 name UNTRUSTED-to-LOCAL rule 10 state related
+          - set firewall ipv4 name UNTRUSTED-to-LOCAL rule 20 action accept
+          - set firewall ipv4 name UNTRUSTED-to-LOCAL rule 20 protocol tcp_udp
+          - set firewall ipv4 name UNTRUSTED-to-LOCAL rule 20 destination port 53,67-68,5353
+          - set firewall ipv4 name UNTRUSTED-to-LOCAL rule 20 description 'Allow DNS, DHCP, mDNS'
+
+          # Create SERVICES to LOCAL firewall rules
+          - set firewall ipv4 name SERVICES-to-LOCAL default-action drop
+          - set firewall ipv4 name SERVICES-to-LOCAL description 'Limited access from services network'
+          - set firewall ipv4 name SERVICES-to-LOCAL rule 10 action accept
+          - set firewall ipv4 name SERVICES-to-LOCAL rule 10 state established
+          - set firewall ipv4 name SERVICES-to-LOCAL rule 10 state related
+          - set firewall ipv4 name SERVICES-to-LOCAL rule 20 action accept
+          - set firewall ipv4 name SERVICES-to-LOCAL rule 20 protocol tcp_udp
+          - set firewall ipv4 name SERVICES-to-LOCAL rule 20 destination port 53,67-68
+          - set firewall ipv4 name SERVICES-to-LOCAL rule 20 description 'Allow DNS and DHCP only'
+
+          # Create MGMT to LOCAL firewall rules
+          - set firewall ipv4 name MGMT-to-LOCAL default-action drop
+          - set firewall ipv4 name MGMT-to-LOCAL rule 10 action accept
+          - set firewall ipv4 name MGMT-to-LOCAL rule 10 state established
+          - set firewall ipv4 name MGMT-to-LOCAL rule 10 state related
+          - set firewall ipv4 name MGMT-to-LOCAL rule 20 action accept
+          - set firewall ipv4 name MGMT-to-LOCAL rule 20 protocol tcp
+          - set firewall ipv4 name MGMT-to-LOCAL rule 20 destination port 22
+          - set firewall ipv4 name MGMT-to-LOCAL rule 20 source address 192.168.2.0/24
+          - set firewall ipv4 name MGMT-to-LOCAL rule 20 description 'Allow SSH from Gigahub network'
+          # Adopted 2026-07-18 from live drift (hand-added 2025-12-21, found by
+          # the archive sweep): Gigahub-side clients query the router's pdns
+          # listener on 192.168.2.231 - allow-from and listen-address were
+          # always declared, this firewall leg never was.
+          - set firewall ipv4 name MGMT-to-LOCAL rule 30 action accept
+          - set firewall ipv4 name MGMT-to-LOCAL rule 30 protocol tcp_udp
+          - set firewall ipv4 name MGMT-to-LOCAL rule 30 destination port 53
+          - set firewall ipv4 name MGMT-to-LOCAL rule 30 source address 192.168.2.0/24
+          - set firewall ipv4 name MGMT-to-LOCAL rule 30 description 'Allow DNS from Gigahub network'
+
+          # Create WAN to LOCAL firewall rules
+          - set firewall ipv4 name WAN-to-LOCAL default-action drop
+          - set firewall ipv4 name WAN-to-LOCAL rule 10 action accept
+          - set firewall ipv4 name WAN-to-LOCAL rule 10 state established
+          - set firewall ipv4 name WAN-to-LOCAL rule 10 state related
+
+          # Configure router outbound internet access
+          - set firewall ipv4 name LOCAL-to-WAN default-action accept
+          - set firewall ipv4 name LOCAL-to-WAN description 'Allow router to access internet'
+
+          # Configure router access to internal zones
+          - set firewall ipv4 name LOCAL-to-ZONES default-action accept
+          - set firewall ipv4 name LOCAL-to-ZONES description 'Allow router to access all zones'
+
+          # Site-fabric policy. AWS public ingress reaches only home Caddy;
+          # GCP retains uptime checks; monitoring alone may pull site journals.
+          - set firewall ipv4 name CLOUD-to-TRUSTED default-action drop
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 10 action accept
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 10 state established
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 10 state related
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 action accept
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 protocol tcp
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 source address 10.1.0.10/32
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 destination address {{ vm.home_gateway_stack.ip }}
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 destination port {{ vm.home_gateway_stack.ports.caddy_public }}
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 description 'AWS public gateway to home Caddy public listener'
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 action accept
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 protocol tcp
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 source address 10.2.0.10/32
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 destination address {{ vm.home_gateway_stack.ip }}
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 destination port {{ vm.home_gateway_stack.ports.caddy_public }}
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 description 'GCP uptime monitor to home Caddy public listener'
+          - set firewall ipv4 name TRUSTED-to-CLOUD default-action drop
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 10 action accept
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 10 state established
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 10 state related
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 20 action accept
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 20 protocol tcp
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 20 source address {{ vm.monitoring_stack.ip }}
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 20 destination address 10.1.0.10/32
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 20 destination port 6060,9100,9586,19531
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 20 description 'Monitoring pulls AWS metrics and journals'
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 30 action accept
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 30 protocol tcp
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 30 source address {{ vm.monitoring_stack.ip }}
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 30 destination address 10.2.0.10/32
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 30 destination port 9100,9586,19531
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 30 description 'Monitoring pulls GCP metrics and journals'
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 31 action accept
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 31 protocol tcp
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 31 source address {{ vm.monitoring_stack.ip }}
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 31 destination address 10.3.0.10/32
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 31 destination port 9100,9586,19531
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 31 description 'Monitoring pulls OCI metrics and journals'
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 32 action accept
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 32 protocol tcp
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 32 source address {{ vm.home_gateway_stack.ip }}
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 32 destination address 10.3.0.10/32
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 32 destination port 5380
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 32 description 'Home gateway Caddy to OCI Technitium admin UI'
+          # Personal clients retain full site-host management over WireGuard.
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 40 action accept
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 40 source address 10.0.4.0/24
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 40 description 'Personal VLAN manages site hosts over WireGuard'
+          # Estate scanner discovers declared AWS/GCP WG site identities (top-N TCP).
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 50 action accept
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 50 protocol tcp
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 50 source address {{ vm.estate_scanner.ip }}
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 50 destination address 10.1.0.10/32
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 50 description 'Estate scanner discovers AWS WG identity'
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 51 action accept
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 51 protocol tcp
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 51 source address {{ vm.estate_scanner.ip }}
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 51 destination address 10.2.0.10/32
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 51 description 'Estate scanner discovers GCP WG identity'
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 60 action accept
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 60 protocol tcp_udp
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 60 destination address 10.53.0.1/32
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 60 destination port 53
+          - set firewall ipv4 name TRUSTED-to-CLOUD rule 60 description 'DNS to DNS anycast 10.53.0.1 via rama failover'
+          - set firewall ipv4 name CLOUD-to-LOCAL default-action drop
+          - set firewall ipv4 name CLOUD-to-LOCAL rule 10 action accept
+          - set firewall ipv4 name CLOUD-to-LOCAL rule 10 state established
+          - set firewall ipv4 name CLOUD-to-LOCAL rule 10 state related
+          - set firewall ipv4 name CLOUD-to-SERVICES default-action drop
+          - set firewall ipv4 name CLOUD-to-SERVICES rule 10 action accept
+          - set firewall ipv4 name CLOUD-to-SERVICES rule 10 state established
+          - set firewall ipv4 name CLOUD-to-SERVICES rule 10 state related
+          - set firewall ipv4 name LOCAL-to-CLOUD default-action accept
+          # Technitium DNS cluster mesh: home nodes ns1 (.236) + ns2 (.237)
+          # <-> ns3 (rama, OCI 10.3.0.10). Catalog + member AXFR/IXFR on
+          # tcp/53 (TSIG), DNS SOA/NOTIFY on udp/53, HTTPS cluster API on
+          # tcp/53443. Least privilege: only this node set, only those ports.
+          - set firewall ipv4 name MGMT-to-CLOUD default-action drop
+          - set firewall ipv4 name MGMT-to-CLOUD rule 10 action accept
+          - set firewall ipv4 name MGMT-to-CLOUD rule 10 state established
+          - set firewall ipv4 name MGMT-to-CLOUD rule 10 state related
+          - set firewall ipv4 name MGMT-to-CLOUD rule 20 action accept
+          - set firewall ipv4 name MGMT-to-CLOUD rule 20 protocol tcp
+          - set firewall ipv4 name MGMT-to-CLOUD rule 20 source address 192.168.2.237/32
+          - set firewall ipv4 name MGMT-to-CLOUD rule 20 destination address 10.3.0.10/32
+          - set firewall ipv4 name MGMT-to-CLOUD rule 20 destination port 53,53443
+          - set firewall ipv4 name MGMT-to-CLOUD rule 20 description 'Technitium ns2 to rama (cluster API + zone push)'
+          - set firewall ipv4 name MGMT-to-CLOUD rule 21 action accept
+          - set firewall ipv4 name MGMT-to-CLOUD rule 21 protocol tcp
+          - set firewall ipv4 name MGMT-to-CLOUD rule 21 source address 192.168.2.236/32
+          - set firewall ipv4 name MGMT-to-CLOUD rule 21 destination address 10.3.0.10/32
+          - set firewall ipv4 name MGMT-to-CLOUD rule 21 destination port 53,53443
+          - set firewall ipv4 name MGMT-to-CLOUD rule 21 description 'Technitium ns1 to rama (cluster API + zone push)'
+          - set firewall ipv4 name MGMT-to-CLOUD rule 22 action accept
+          - set firewall ipv4 name MGMT-to-CLOUD rule 22 protocol udp
+          - set firewall ipv4 name MGMT-to-CLOUD rule 22 source address 192.168.2.236/32
+          - set firewall ipv4 name MGMT-to-CLOUD rule 22 destination address 10.3.0.10/32
+          - set firewall ipv4 name MGMT-to-CLOUD rule 22 destination port 53
+          - set firewall ipv4 name MGMT-to-CLOUD rule 22 description 'Technitium ns1 to rama (DNS NOTIFY udp)'
+          - set firewall ipv4 name MGMT-to-CLOUD rule 23 action accept
+          - set firewall ipv4 name MGMT-to-CLOUD rule 23 protocol udp
+          - set firewall ipv4 name MGMT-to-CLOUD rule 23 source address 192.168.2.237/32
+          - set firewall ipv4 name MGMT-to-CLOUD rule 23 destination address 10.3.0.10/32
+          - set firewall ipv4 name MGMT-to-CLOUD rule 23 destination port 53
+          - set firewall ipv4 name MGMT-to-CLOUD rule 23 description 'Technitium ns2 to rama (DNS NOTIFY udp)'
+          - set firewall ipv4 name CLOUD-to-MGMT default-action drop
+          - set firewall ipv4 name CLOUD-to-MGMT rule 10 action accept
+          - set firewall ipv4 name CLOUD-to-MGMT rule 10 state established
+          - set firewall ipv4 name CLOUD-to-MGMT rule 10 state related
+          - set firewall ipv4 name CLOUD-to-MGMT rule 20 action accept
+          - set firewall ipv4 name CLOUD-to-MGMT rule 20 protocol tcp
+          - set firewall ipv4 name CLOUD-to-MGMT rule 20 source address 10.3.0.10/32
+          - set firewall ipv4 name CLOUD-to-MGMT rule 20 destination address 192.168.2.237/32
+          - set firewall ipv4 name CLOUD-to-MGMT rule 20 destination port 53,53443
+          - set firewall ipv4 name CLOUD-to-MGMT rule 20 description 'rama to Technitium ns2 (AXFR + cluster API)'
+          - set firewall ipv4 name CLOUD-to-MGMT rule 21 action accept
+          - set firewall ipv4 name CLOUD-to-MGMT rule 21 protocol tcp
+          - set firewall ipv4 name CLOUD-to-MGMT rule 21 source address 10.3.0.10/32
+          - set firewall ipv4 name CLOUD-to-MGMT rule 21 destination address 192.168.2.236/32
+          - set firewall ipv4 name CLOUD-to-MGMT rule 21 destination port 53,53443
+          - set firewall ipv4 name CLOUD-to-MGMT rule 21 description 'rama to Technitium ns1 (AXFR + cluster API)'
+          - set firewall ipv4 name CLOUD-to-MGMT rule 22 action accept
+          - set firewall ipv4 name CLOUD-to-MGMT rule 22 protocol udp
+          - set firewall ipv4 name CLOUD-to-MGMT rule 22 source address 10.3.0.10/32
+          - set firewall ipv4 name CLOUD-to-MGMT rule 22 destination address 192.168.2.236/32
+          - set firewall ipv4 name CLOUD-to-MGMT rule 22 destination port 53
+          - set firewall ipv4 name CLOUD-to-MGMT rule 22 description 'rama to Technitium ns1 (DNS SOA udp)'
+          - set firewall ipv4 name CLOUD-to-MGMT rule 23 action accept
+          - set firewall ipv4 name CLOUD-to-MGMT rule 23 protocol udp
+          - set firewall ipv4 name CLOUD-to-MGMT rule 23 source address 10.3.0.10/32
+          - set firewall ipv4 name CLOUD-to-MGMT rule 23 destination address 192.168.2.237/32
+          - set firewall ipv4 name CLOUD-to-MGMT rule 23 destination port 53
+          - set firewall ipv4 name CLOUD-to-MGMT rule 23 description 'rama to Technitium ns2 (DNS SOA udp)'
+
+          # Configure trusted zones full access
+          - set firewall ipv4 name TRUSTED-to-MGMT default-action accept
+          - set firewall ipv4 name TRUSTED-to-MEDIA default-action accept
+          - set firewall ipv4 name TRUSTED-to-UNTRUSTED default-action accept
+          - set firewall ipv4 name TRUSTED-to-SERVICES default-action accept
+          - set firewall ipv4 name MGMT-to-TRUSTED default-action accept
+          - set firewall ipv4 name MGMT-to-MEDIA default-action accept
+          - set firewall ipv4 name MGMT-to-UNTRUSTED default-action accept
+          - set firewall ipv4 name MGMT-to-SERVICES default-action accept
+          - set firewall ipv4 name SERVICES-to-MGMT default-action drop
+          - set firewall ipv4 name SERVICES-to-MGMT rule 10 action accept
+          - set firewall ipv4 name SERVICES-to-MGMT rule 10 state established
+          - set firewall ipv4 name SERVICES-to-MGMT rule 10 state related
+          - set firewall ipv4 name SERVICES-to-MGMT rule 50 action accept
+          - set firewall ipv4 name SERVICES-to-MGMT rule 50 protocol tcp_udp
+          - set firewall ipv4 name SERVICES-to-MGMT rule 50 destination address 10.53.0.1/32
+          - set firewall ipv4 name SERVICES-to-MGMT rule 50 destination port 53
+          - set firewall ipv4 name SERVICES-to-MGMT rule 50 description 'DNS to DNS anycast 10.53.0.1 (DNAT from 10.0.3.1)'
+          # Step-CA access for certificate operations
+          - set firewall ipv4 name SERVICES-to-MGMT rule 20 action accept
+          - set firewall ipv4 name SERVICES-to-MGMT rule 20 protocol tcp
+          - set firewall ipv4 name SERVICES-to-MGMT rule 20 destination port {{ vm.step_ca.ports.https }}
+          - set firewall ipv4 name SERVICES-to-MGMT rule 20 destination address {{ vm.step_ca.ip }}
+          - set firewall ipv4 name SERVICES-to-MGMT rule 20 description 'Allow HTTPS to step-ca'
+          # Ceph storage - monitors (3300=v2, 6789=v1) and OSDs (6800-7300) on Proxmox hosts
+          - set firewall ipv4 name SERVICES-to-MGMT rule 30 action accept
+          - set firewall ipv4 name SERVICES-to-MGMT rule 30 protocol tcp
+          - set firewall ipv4 name SERVICES-to-MGMT rule 30 destination port 3300,6789,6800-7300
+          - set firewall ipv4 name SERVICES-to-MGMT rule 30 destination address 192.168.2.201/32
+          - set firewall ipv4 name SERVICES-to-MGMT rule 30 description 'Allow Ceph to Niobe'
+          - set firewall ipv4 name SERVICES-to-MGMT rule 31 action accept
+          - set firewall ipv4 name SERVICES-to-MGMT rule 31 protocol tcp
+          - set firewall ipv4 name SERVICES-to-MGMT rule 31 destination port 3300,6789,6800-7300
+          - set firewall ipv4 name SERVICES-to-MGMT rule 31 destination address 192.168.2.202/32
+          - set firewall ipv4 name SERVICES-to-MGMT rule 31 description 'Allow Ceph to Trinity'
+          - set firewall ipv4 name SERVICES-to-MGMT rule 32 action accept
+          - set firewall ipv4 name SERVICES-to-MGMT rule 32 protocol tcp
+          - set firewall ipv4 name SERVICES-to-MGMT rule 32 destination port 3300,6789,6800-7300
+          - set firewall ipv4 name SERVICES-to-MGMT rule 32 destination address 192.168.2.204/32
+          - set firewall ipv4 name SERVICES-to-MGMT rule 32 description 'Allow Ceph to Smith'
+          - set firewall ipv4 name SERVICES-to-MGMT rule 33 action accept
+          - set firewall ipv4 name SERVICES-to-MGMT rule 33 protocol tcp
+          - set firewall ipv4 name SERVICES-to-MGMT rule 33 destination port 3300,6789,6800-7300
+          - set firewall ipv4 name SERVICES-to-MGMT rule 33 destination address 192.168.2.205/32
+          - set firewall ipv4 name SERVICES-to-MGMT rule 33 description 'Allow Ceph to Neo'
+          - set firewall ipv4 name SERVICES-to-MGMT rule 40 action accept
+          - set firewall ipv4 name SERVICES-to-MGMT rule 40 protocol tcp_udp
+          - set firewall ipv4 name SERVICES-to-MGMT rule 40 destination port 80,161
+          - set firewall ipv4 name SERVICES-to-MGMT rule 40 destination address 192.168.2.223
+          - set firewall ipv4 name SERVICES-to-MGMT rule 40 description 'Allow UPS monitoring from Services'
+
+          # Configure media zone restrictions
+          - set firewall ipv4 name MEDIA-to-TRUSTED default-action drop
+          - set firewall ipv4 name MEDIA-to-TRUSTED rule 10 action accept
+          - set firewall ipv4 name MEDIA-to-TRUSTED rule 10 state established
+          - set firewall ipv4 name MEDIA-to-TRUSTED rule 10 state related
+          - set firewall ipv4 name MEDIA-to-MGMT default-action drop
+          - set firewall ipv4 name MEDIA-to-MGMT rule 10 action accept
+          - set firewall ipv4 name MEDIA-to-MGMT rule 10 state established
+          - set firewall ipv4 name MEDIA-to-MGMT rule 10 state related
+          - set firewall ipv4 name MEDIA-to-MGMT rule 50 action accept
+          - set firewall ipv4 name MEDIA-to-MGMT rule 50 protocol tcp_udp
+          - set firewall ipv4 name MEDIA-to-MGMT rule 50 destination address 10.53.0.1/32
+          - set firewall ipv4 name MEDIA-to-MGMT rule 50 destination port 53
+          - set firewall ipv4 name MEDIA-to-MGMT rule 50 description 'DNS to DNS anycast 10.53.0.1 (DNAT from 10.0.5.1)'
+          - set firewall ipv4 name MEDIA-to-UNTRUSTED default-action drop
+          - set firewall ipv4 name UNTRUSTED-to-MEDIA default-action drop
+          - set firewall ipv4 name MEDIA-to-CLOUD default-action drop
+          - set firewall ipv4 name MEDIA-to-CLOUD rule 10 action accept
+          - set firewall ipv4 name MEDIA-to-CLOUD rule 10 state established
+          - set firewall ipv4 name MEDIA-to-CLOUD rule 10 state related
+          - set firewall ipv4 name MEDIA-to-CLOUD rule 20 action accept
+          - set firewall ipv4 name MEDIA-to-CLOUD rule 20 protocol tcp_udp
+          - set firewall ipv4 name MEDIA-to-CLOUD rule 20 destination address 10.53.0.1/32
+          - set firewall ipv4 name MEDIA-to-CLOUD rule 20 destination port 53
+          - set firewall ipv4 name MEDIA-to-CLOUD rule 20 description 'DNS to DNS anycast 10.53.0.1 via rama failover'
+          - set firewall ipv4 name CLOUD-to-MEDIA default-action drop
+          - set firewall ipv4 name CLOUD-to-MEDIA rule 10 action accept
+          - set firewall ipv4 name CLOUD-to-MEDIA rule 10 state established
+          - set firewall ipv4 name CLOUD-to-MEDIA rule 10 state related
+
+          # Configure services zone policies
+          - set firewall ipv4 name SERVICES-to-TRUSTED default-action drop
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 10 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 10 state established
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 10 state related
+          # Home Gateway Stack - DNS, HTTPS, Proxy
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 20 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 20 protocol tcp_udp
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 20 destination port 53,{{ vm.home_gateway_stack.ports.caddy_https }},{{ vm.home_gateway_stack.ports.rotating_proxy }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 20 destination address {{ vm.home_gateway_stack.ip }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 20 description 'Allow DNS, HTTPS, proxy to Home Gateway'
+          # NFS - portmapper and NFS
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 21 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 21 protocol tcp_udp
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 21 destination port 111,2049
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 21 destination address {{ vm.nfs.ip.vyos }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 21 description 'Allow NFS to Network File Server'
+          # Monitoring Stack - OTEL
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 22 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 22 protocol tcp
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 22 destination port {{ vm.monitoring_stack.ports.otel_grpc }},{{ vm.monitoring_stack.ports.otel_http }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 22 destination address {{ vm.monitoring_stack.ip }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 22 description 'Allow OTEL to Monitoring Stack'
+          # OpenBao - secrets management (vault-agent auth)
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 23 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 23 protocol tcp
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 23 destination port {{ vm.openbao.ports.https }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 23 destination address {{ vm.openbao.ip }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 23 description 'Allow HTTPS to OpenBao'
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 24 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 24 protocol tcp
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 24 destination port {{ vm.notifications_stack.ports.smtp }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 24 destination address {{ vm.notifications_stack.ip }}
+          # Widened from vm.gitlab.ip on 2026-06-27 (live) - k8s pods also
+          # relay SMTP; adopted into IaC 2026-07-18 after an apply stomped it.
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 24 source address 10.0.3.0/24
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 24 description 'Allow SMTP from Services VLAN (GitLab, k8s) to notifications relay'
+          # SeaweedFS S3 + Filer (live rule 25; keep declared so full applies do not stomp it)
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 25 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 25 protocol tcp
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 25 destination port {{ vm.seaweedfs.ports.s3 }},{{ vm.seaweedfs.ports.filer }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 25 destination address {{ vm.seaweedfs.ip }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 25 description 'Allow S3 and Filer to SeaweedFS'
+          # Estate scanner — Kestra typed SSH dispatch only (dst estate-scanner:22).
+          # Source = Talos node IPs (Cilium SNATs pod egress to the node).
+          # Do not reuse rule 25 (SeaweedFS). Not MGMT / Proxmox.
+          - set firewall group address-group TALOS-NODES address {{ vm.talos_trinity.ip }}
+          - set firewall group address-group TALOS-NODES address {{ vm.talos_neo.ip }}
+          - set firewall group address-group TALOS-NODES address {{ vm.talos_niobe.ip }}
+          - set firewall group address-group TALOS-NODES address {{ vm.talos_smith.ip }}
+          - set firewall group address-group TALOS-NODES address {{ vm.talos_tank.ip }}
+          - set firewall group address-group TALOS-NODES address {{ vm.talos_dozer.ip }}
+          - set firewall group address-group TALOS-NODES address {{ vm.talos_mouse.ip }}
+          - set firewall group address-group TALOS-NODES address {{ vm.talos_sparks.ip }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 26 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 26 protocol tcp
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 26 destination port 22
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 26 destination address {{ vm.estate_scanner.ip }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 26 source group address-group TALOS-NODES
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 26 description 'Allow Kestra SSH dispatch to estate-scanner'
+          # Talos kernel logs (KmsgLogConfig) -> monitoring-stack tcp_log receiver.
+          # Source = TALOS-NODES: kmsg is sent by the node itself, never a pod.
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 protocol tcp
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 destination port {{ vm.monitoring_stack.ports.talos_kmsg }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 destination address {{ vm.monitoring_stack.ip }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 source group address-group TALOS-NODES
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 description 'Allow Talos kernel logs to Monitoring Stack'
+          # Kestra reconciles the home WAN CrowdSec allowlist through the AWS
+          # gateway's forced-command account; no other cloud destination/port.
+          - set firewall ipv4 name SERVICES-to-CLOUD default-action drop
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 10 action accept
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 10 state established
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 10 state related
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 20 action accept
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 20 protocol tcp
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 20 destination port 22
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 20 destination address 10.1.0.10/32
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 20 source group address-group TALOS-NODES
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 20 description 'Allow Kestra CrowdSec IP sync over WireGuard'
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 30 action accept
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 30 protocol tcp_udp
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 30 destination address 10.53.0.1/32
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 30 destination port 53
+          - set firewall ipv4 name SERVICES-to-CLOUD rule 30 description 'DNS to DNS anycast 10.53.0.1 via rama failover'
+          - set firewall ipv4 name SERVICES-to-MEDIA default-action accept
+          - set firewall ipv4 name SERVICES-to-UNTRUSTED default-action drop
+          - set firewall ipv4 name SERVICES-to-UNTRUSTED rule 10 action accept
+          - set firewall ipv4 name SERVICES-to-UNTRUSTED rule 10 state established
+          - set firewall ipv4 name SERVICES-to-UNTRUSTED rule 10 state related
+          - set firewall ipv4 name SERVICES-to-UNTRUSTED rule 20 action accept
+          - set firewall ipv4 name SERVICES-to-UNTRUSTED rule 20 destination address 10.0.6.0/24
+          - set firewall ipv4 name SERVICES-to-UNTRUSTED rule 20 description 'Allow access to IoT (VLAN 6) only'
+          - set firewall ipv4 name MEDIA-to-SERVICES default-action accept
+
+          # Configure untrusted zone isolation
+          # Intra-zone isolation - prevent IoT/Guest devices from attacking each other
+          - set firewall ipv4 name UNTRUSTED-INTRA default-action drop
+          - set firewall ipv4 name UNTRUSTED-INTRA description 'Isolate IoT and Guest devices from each other'
+          - set firewall ipv4 name UNTRUSTED-INTRA rule 10 action accept
+          - set firewall ipv4 name UNTRUSTED-INTRA rule 10 state established
+          - set firewall ipv4 name UNTRUSTED-INTRA rule 10 state related
+          - set firewall zone UNTRUSTED intra-zone-filtering firewall name UNTRUSTED-INTRA
+
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED default-action drop
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 10 action accept
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 10 state established
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 10 state related
+          # IoT VLAN -> gateway Caddy IoT services listener (caddy_iot). The
+          # listener serves only IoT-blessed vhosts (mirrors caddy_public);
+          # guest VLAN 7 shares the UNTRUSTED zone but is excluded by source.
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 20 action accept
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 20 protocol tcp
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 20 source address 10.0.6.0/24
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 20 destination address {{ vm.home_gateway_stack.ip }}
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 20 destination port {{ vm.home_gateway_stack.ports.caddy_iot }}
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 20 description 'IoT VLAN to Caddy IoT services listener'
+          - set firewall ipv4 name UNTRUSTED-to-MGMT default-action drop
+          - set firewall ipv4 name UNTRUSTED-to-MGMT rule 10 action accept
+          - set firewall ipv4 name UNTRUSTED-to-MGMT rule 10 state established
+          - set firewall ipv4 name UNTRUSTED-to-MGMT rule 10 state related
+          - set firewall ipv4 name UNTRUSTED-to-MGMT rule 50 action accept
+          - set firewall ipv4 name UNTRUSTED-to-MGMT rule 50 protocol tcp_udp
+          - set firewall ipv4 name UNTRUSTED-to-MGMT rule 50 destination address 10.53.0.1/32
+          - set firewall ipv4 name UNTRUSTED-to-MGMT rule 50 destination port 53
+          - set firewall ipv4 name UNTRUSTED-to-MGMT rule 50 description 'DNS to DNS anycast 10.53.0.1 (DNAT from 10.0.6.1/10.0.7.1)'
+          - set firewall ipv4 name UNTRUSTED-to-SERVICES default-action drop
+          - set firewall ipv4 name UNTRUSTED-to-SERVICES rule 10 action accept
+          - set firewall ipv4 name UNTRUSTED-to-SERVICES rule 10 state established
+          - set firewall ipv4 name UNTRUSTED-to-SERVICES rule 10 state related
+
+          - set firewall ipv4 name UNTRUSTED-to-CLOUD default-action drop
+          - set firewall ipv4 name UNTRUSTED-to-CLOUD rule 10 action accept
+          - set firewall ipv4 name UNTRUSTED-to-CLOUD rule 10 state established
+          - set firewall ipv4 name UNTRUSTED-to-CLOUD rule 10 state related
+          - set firewall ipv4 name UNTRUSTED-to-CLOUD rule 20 action accept
+          - set firewall ipv4 name UNTRUSTED-to-CLOUD rule 20 protocol tcp_udp
+          - set firewall ipv4 name UNTRUSTED-to-CLOUD rule 20 destination address 10.53.0.1/32
+          - set firewall ipv4 name UNTRUSTED-to-CLOUD rule 20 destination port 53
+          - set firewall ipv4 name UNTRUSTED-to-CLOUD rule 20 description 'DNS to DNS anycast 10.53.0.1 via rama failover'
+          # Default-drop logging: every drop policy logs its default verdict so
+          # the detection stack (journal -> OTel -> Loki/ClickHouse) sees what
+          # the firewall itself rejects - the eth2 mirror only taps eth1, so
+          # router-local and WAN-side drops are otherwise invisible. WAN-facing
+          # policies included deliberately: internet background radiation is
+          # the signal CrowdSec/Suricata correlate against.
+          - set firewall ipv4 name WAN-to-ZONES default-log
+          - set firewall ipv4 name WAN-to-LOCAL default-log
+          - set firewall ipv4 name MEDIA-to-LOCAL default-log
+          - set firewall ipv4 name UNTRUSTED-to-LOCAL default-log
+          - set firewall ipv4 name SERVICES-to-LOCAL default-log
+          - set firewall ipv4 name MGMT-to-LOCAL default-log
+          - set firewall ipv4 name CLOUD-to-TRUSTED default-log
+          - set firewall ipv4 name TRUSTED-to-CLOUD default-log
+          - set firewall ipv4 name CLOUD-to-LOCAL default-log
+          - set firewall ipv4 name CLOUD-to-SERVICES default-log
+          - set firewall ipv4 name MGMT-to-CLOUD default-log
+          - set firewall ipv4 name CLOUD-to-MGMT default-log
+          - set firewall ipv4 name SERVICES-to-MGMT default-log
+          - set firewall ipv4 name SERVICES-to-TRUSTED default-log
+          - set firewall ipv4 name SERVICES-to-CLOUD default-log
+          - set firewall ipv4 name SERVICES-to-UNTRUSTED default-log
+          - set firewall ipv4 name MEDIA-to-TRUSTED default-log
+          - set firewall ipv4 name MEDIA-to-MGMT default-log
+          - set firewall ipv4 name MEDIA-to-UNTRUSTED default-log
+          - set firewall ipv4 name MEDIA-to-CLOUD default-log
+          - set firewall ipv4 name UNTRUSTED-to-CLOUD default-log
+          - set firewall ipv4 name UNTRUSTED-to-MEDIA default-log
+          - set firewall ipv4 name UNTRUSTED-INTRA default-log
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED default-log
+          - set firewall ipv4 name UNTRUSTED-to-MGMT default-log
+          - set firewall ipv4 name UNTRUSTED-to-SERVICES default-log
+
+          # Apply WAN zone firewall policies
+          - set firewall zone WAN from TRUSTED firewall name ZONES-to-WAN
+          - set firewall zone WAN from SERVICES firewall name ZONES-to-WAN
+          - set firewall zone WAN from MEDIA firewall name ZONES-to-WAN
+          - set firewall zone WAN from UNTRUSTED firewall name ZONES-to-WAN
+          - set firewall zone WAN from LOCAL firewall name LOCAL-to-WAN
+          - set firewall zone TRUSTED from WAN firewall name WAN-to-ZONES
+          - set firewall zone SERVICES from WAN firewall name WAN-to-ZONES
+          - set firewall zone MEDIA from WAN firewall name WAN-to-ZONES
+          - set firewall zone UNTRUSTED from WAN firewall name WAN-to-ZONES
+          - set firewall zone LOCAL from WAN firewall name WAN-to-LOCAL
+
+          # Apply LOCAL zone firewall policies
+          - set firewall zone LOCAL from TRUSTED firewall name TRUSTED-to-LOCAL
+          - set firewall zone LOCAL from SERVICES firewall name SERVICES-to-LOCAL
+          - set firewall zone LOCAL from MEDIA firewall name MEDIA-to-LOCAL
+          - set firewall zone LOCAL from UNTRUSTED firewall name UNTRUSTED-to-LOCAL
+          - set firewall zone LOCAL from MGMT firewall name MGMT-to-LOCAL
+          - set firewall zone TRUSTED from LOCAL firewall name LOCAL-to-ZONES
+          - set firewall zone SERVICES from LOCAL firewall name LOCAL-to-ZONES
+          - set firewall zone MEDIA from LOCAL firewall name LOCAL-to-ZONES
+          - set firewall zone UNTRUSTED from LOCAL firewall name LOCAL-to-ZONES
+          - set firewall zone MGMT from LOCAL firewall name LOCAL-to-ZONES
+          - set firewall zone CLOUD from LOCAL firewall name LOCAL-to-CLOUD
+          - set firewall zone LOCAL from CLOUD firewall name CLOUD-to-LOCAL
+
+          # Apply inter-zone firewall policies
+          - set firewall zone MGMT from TRUSTED firewall name TRUSTED-to-MGMT
+          - set firewall zone MEDIA from TRUSTED firewall name TRUSTED-to-MEDIA
+          - set firewall zone UNTRUSTED from TRUSTED firewall name TRUSTED-to-UNTRUSTED
+          - set firewall zone SERVICES from TRUSTED firewall name TRUSTED-to-SERVICES
+          - set firewall zone TRUSTED from MGMT firewall name MGMT-to-TRUSTED
+          - set firewall zone MEDIA from MGMT firewall name MGMT-to-MEDIA
+          - set firewall zone UNTRUSTED from MGMT firewall name MGMT-to-UNTRUSTED
+          - set firewall zone SERVICES from MGMT firewall name MGMT-to-SERVICES
+          - set firewall zone MGMT from SERVICES firewall name SERVICES-to-MGMT
+          - set firewall zone TRUSTED from SERVICES firewall name SERVICES-to-TRUSTED
+          - set firewall zone MEDIA from SERVICES firewall name SERVICES-to-MEDIA
+          - set firewall zone UNTRUSTED from SERVICES firewall name SERVICES-to-UNTRUSTED
+          - set firewall zone CLOUD from TRUSTED firewall name TRUSTED-to-CLOUD
+          - set firewall zone TRUSTED from CLOUD firewall name CLOUD-to-TRUSTED
+          - set firewall zone CLOUD from SERVICES firewall name SERVICES-to-CLOUD
+          - set firewall zone CLOUD from MEDIA firewall name MEDIA-to-CLOUD
+          - set firewall zone MEDIA from CLOUD firewall name CLOUD-to-MEDIA
+          - set firewall zone CLOUD from UNTRUSTED firewall name UNTRUSTED-to-CLOUD
+          - set firewall zone SERVICES from CLOUD firewall name CLOUD-to-SERVICES
+          - set firewall zone CLOUD from MGMT firewall name MGMT-to-CLOUD
+          - set firewall zone MGMT from CLOUD firewall name CLOUD-to-MGMT
+          - set firewall zone SERVICES from MEDIA firewall name MEDIA-to-SERVICES
+          - set firewall zone TRUSTED from MEDIA firewall name MEDIA-to-TRUSTED
+          - set firewall zone MGMT from MEDIA firewall name MEDIA-to-MGMT
+          - set firewall zone UNTRUSTED from MEDIA firewall name MEDIA-to-UNTRUSTED
+          - set firewall zone MEDIA from UNTRUSTED firewall name UNTRUSTED-to-MEDIA
+          - set firewall zone TRUSTED from UNTRUSTED firewall name UNTRUSTED-to-TRUSTED
+          - set firewall zone MGMT from UNTRUSTED firewall name UNTRUSTED-to-MGMT
+          - set firewall zone SERVICES from UNTRUSTED firewall name UNTRUSTED-to-SERVICES
+      tags: [site-wireguard]

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Publish the sanitized snapshot to the public repo.
+#
+# The public repo's main branch is a chain of snapshot commits ("sync: <date>"),
+# one per publish, with none of the private history. This script:
+#   1. reads the public main and refuses to build on it unless every commit in
+#      it is a snapshot commit
+#   2. runs scripts/public-export.sh --commit, which builds the snapshot of
+#      <ref>, runs the leak guards, and records it as a child of the public main
+#   3. pushes that commit, fast-forward only
+#
+# Usage: task public:publish [-- --ref <ref>] [--remote <url>] [--replace-history]
+#   --ref <ref>        commit to publish (default HEAD)
+#   --remote <url>     public repo (default $PUBLIC_MIRROR_URL or the GitHub repo)
+#   --replace-history  one-time cutover: publish the snapshot as a new root
+#                      commit and force-replace the public main with it
+#
+# CI runs this on every push to main (.gitlab-ci.yml, job public-mirror).
+set -euo pipefail
+
+REMOTE="${PUBLIC_MIRROR_URL:-git@github.com:shedrachokonofua/aether.git}"
+BRANCH="${PUBLIC_MIRROR_BRANCH:-main}"
+SNAPSHOT_REF="refs/public-export/main"
+REF="HEAD"
+REPLACE=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ref) REF="${2:?--ref needs a value}"; shift 2 ;;
+    --remote) REMOTE="${2:?--remote needs a value}"; shift 2 ;;
+    --replace-history) REPLACE=1; shift ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+# Identity for snapshot commits (CI has none configured).
+if [ -n "${PUBLIC_MIRROR_GIT_NAME:-}" ]; then
+  export GIT_AUTHOR_NAME="$PUBLIC_MIRROR_GIT_NAME" GIT_COMMITTER_NAME="$PUBLIC_MIRROR_GIT_NAME"
+fi
+if [ -n "${PUBLIC_MIRROR_GIT_EMAIL:-}" ]; then
+  export GIT_AUTHOR_EMAIL="$PUBLIC_MIRROR_GIT_EMAIL" GIT_COMMITTER_EMAIL="$PUBLIC_MIRROR_GIT_EMAIL"
+fi
+
+remote_sha="$(git ls-remote "$REMOTE" "refs/heads/$BRANCH" | cut -f1)"
+echo "public:   $REMOTE $BRANCH @ ${remote_sha:-<empty>}"
+
+if [ "$REPLACE" -eq 1 ] || [ -z "$remote_sha" ]; then
+  # New root commit: forget any earlier local snapshot chain.
+  git update-ref -d "$SNAPSHOT_REF" 2>/dev/null || true
+else
+  git fetch --quiet --no-tags "$REMOTE" "+refs/heads/$BRANCH:$SNAPSHOT_REF"
+  foreign="$(git log --format='%h %s' "$SNAPSHOT_REF" | grep -v -E '^[0-9a-f]+ sync: ' | head -3 || true)"
+  if [ -n "$foreign" ]; then
+    echo "BLOCKED:  the public $BRANCH is not a snapshot chain; it contains:" >&2
+    echo "$foreign" | sed 's/^/            /' >&2
+    echo "          Publish once with --replace-history to cut it over." >&2
+    exit 1
+  fi
+fi
+
+bash "$repo_root/scripts/public-export.sh" --ref "$REF" --commit
+
+new_sha="$(git rev-parse --verify "$SNAPSHOT_REF")"
+if [ "$REPLACE" -eq 1 ]; then
+  git push --quiet --force-with-lease="refs/heads/$BRANCH:$remote_sha" "$REMOTE" "$SNAPSHOT_REF:refs/heads/$BRANCH"
+else
+  git push --quiet "$REMOTE" "$SNAPSHOT_REF:refs/heads/$BRANCH"
+fi
+
+live_sha="$(git ls-remote "$REMOTE" "refs/heads/$BRANCH" | cut -f1)"
+if [ "$live_sha" != "$new_sha" ]; then
+  echo "ERROR: public $BRANCH is at $live_sha, expected $new_sha" >&2
+  exit 1
+fi
+echo "published: $REMOTE $BRANCH @ $new_sha"

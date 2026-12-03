@@ -1,0 +1,95 @@
+---
+# OTEL Collector configuration
+otel_collector_version: "0.139.0"
+otel_collector_download_url:
+  "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v{{ otel_collector_version }}/otelcol-contrib_{{ otel_collector_version }}_linux_amd64.tar.gz"
+otel_collector_binary_path: "/usr/local/bin/otelcol-contrib"
+otel_collector_config_path: "/etc/aether-monitoring-agent/otel-config.yml"
+otel_collector_storage_path: "/var/lib/otelcol/storage"
+# Optional per-host limits; unset keeps existing collector behavior.
+otel_go_memory_limit: ""
+otel_memory_limit_mib: 0
+otel_memory_spike_limit_mib: 0
+otel_service_memory_max: ""
+
+# OTLP Exporter endpoint
+otlp_endpoint: "https://otel.home.shdr.ch"
+
+# OTLP Receiver configuration (local apps can send to this agent)
+# Set to false to disable the OTLP receiver (useful when another collector is running)
+otlp_receiver_enabled: true
+otlp_receiver_grpc_port: 4317
+otlp_receiver_http_port: 4318
+
+# Service configuration
+monitoring_agent_config_dir: "/etc/aether-monitoring-agent"
+monitoring_agent_service_user: "root"
+
+# Host Metrics Configuration
+host_metrics_collection_interval: "15s"
+host_metrics_initial_delay: "1s"
+
+# Podman Metrics Configuration (when Podman is installed)
+podman_metrics_collection_interval: "15s"
+podman_metrics_initial_delay: "1s"
+
+# Docker Metrics Configuration (when Docker is installed)
+docker_metrics_collection_interval: "15s"
+docker_metrics_initial_delay: "1s"
+
+# Journald units to monitor (can be overridden in inventory/group_vars).
+# A name without a suffix gets ".service" appended in the collector config.
+monitored_systemd_units:
+  - sshd
+  - auditd
+  - systemd-journald
+  - systemd-logind
+  - systemd-oomd
+  - NetworkManager
+  - aether-otel-collector
+
+# Extra journald units to monitor on top of monitored_systemd_units (per-host override).
+# Defaults to empty so existing hosts are unchanged.
+monitored_systemd_units_extra: []
+
+# Journald entries to ship by syslog identifier, whatever unit they ran under.
+# SSH is "ssh.service" on Debian, "sshd.service" on Fedora and
+# "sshd@<conn>.service" when socket-activated, and sudo logs under the calling
+# session's scope, so the unit list cannot catch them. These feed
+# aether.host_auth_events (monitoring_stack/clickhouse/21-host-auth-events.sql).
+monitored_syslog_identifiers:
+  - sshd
+  - sshd-session
+  - sudo
+  - su
+
+# File log patterns
+file_log_patterns:
+  - "/var/log/*.log"
+  - "/var/lib/docker/containers/*/*-json.log"
+  - "/run/containers/storage/overlay-containers/*/userdata/ctr.log"
+
+# Prometheus scrape configs (optional)
+# Define Prometheus scrape configs to collect metrics from services
+# Example:
+# prometheus_scrape_configs:
+#   - job_name: 'caddy'
+#     scrape_interval: 30s
+#     static_configs:
+#       - targets: ['localhost:2019']
+#   - job_name: 'node-exporter'
+#     scrape_interval: 15s
+#     static_configs:
+#       - targets: ['localhost:9100']
+prometheus_scrape_configs: []
+
+# NVIDIA GPU Exporter configuration (auto-detected)
+nvidia_gpu_exporter_version: "1.3.1"
+nvidia_gpu_exporter_download_url:
+  "https://github.com/utkuozdemir/nvidia_gpu_exporter/releases/download/v{{ nvidia_gpu_exporter_version }}/nvidia_gpu_exporter_{{ nvidia_gpu_exporter_version }}_linux_x86_64.tar.gz"
+nvidia_gpu_exporter_binary_path: "/usr/local/bin/nvidia_gpu_exporter"
+nvidia_gpu_exporter_port: 9835
+nvidia_gpu_exporter_scrape_interval: "5s"
+
+# Osquery / Fleet agent (plain osquery enrollment)
+osquery_fleet_hostname: "fleet.home.shdr.ch"

@@ -1,0 +1,46 @@
+stages:
+  - drift
+  - publish
+
+nightly-tofu-drift:
+  stage: drift
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+  script:
+    - nix develop --command task tofu:init
+    - nix develop --command task tofu:plan -- -detailed-exitcode
+
+# Publishes the sanitized snapshot of main to the public GitHub repo.
+# This GitLab project is the private, canonical copy; GitHub only ever receives
+# what scripts/public-export.sh lets through (see docs/secrets.md, Public mirror).
+# Needs the protected file variable PUBLIC_MIRROR_SSH_KEY: the private half of
+# the write deploy key on the GitHub repo.
+public-mirror:
+  stage: publish
+  image: nixos/nix:2.21.2
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")'
+  resource_group: public-mirror
+  interruptible: false
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+    GIT_DEPTH: "1"
+    # SSH over 443: works wherever HTTPS egress works.
+    PUBLIC_MIRROR_URL: "ssh://git@ssh.github.com:443/shedrachokonofua/aether.git"
+    PUBLIC_MIRROR_GIT_NAME: "Shedrach Okonofua"
+    PUBLIC_MIRROR_GIT_EMAIL: "3976718+shedrachokonofua@users.noreply.github.com"
+  script:
+    - |
+      set -eu
+      # Always publish the newest main, so a late job cannot publish an older tree.
+      git fetch --quiet --depth=1 origin "$CI_DEFAULT_BRANCH"
+      git checkout --quiet --detach FETCH_HEAD
+      ssh_dir="$(mktemp -d)"
+      { cat "$PUBLIC_MIRROR_SSH_KEY"; echo; } > "$ssh_dir/key"
+      chmod 600 "$ssh_dir/key"
+      # GitHub's published host key (https://api.github.com/meta, ssh_keys).
+      echo "[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$ssh_dir/known_hosts"
+      export GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts -o StrictHostKeyChecking=yes"
+      # gitleaks and jq from the nixpkgs revision pinned in flake.lock.
+      rev="$(nix eval --raw --impure --expr 'let l = builtins.fromJSON (builtins.readFile ./flake.lock); in l.nodes.${l.nodes.root.inputs.nixpkgs}.locked.rev')"
+      nix shell "github:NixOS/nixpkgs/$rev#gitleaks" "github:NixOS/nixpkgs/$rev#jq" --command bash scripts/public-publish.sh

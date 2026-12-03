@@ -1,0 +1,38 @@
+---
+- name: Reload systemd for journal-gatewayd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  become: true
+  listen: reload journal-gatewayd systemd
+
+- name: Restart journal-gatewayd socket
+  ansible.builtin.systemd:
+    name: systemd-journal-gatewayd.socket
+    state: restarted
+  become: true
+  listen: restart journal-gatewayd socket
+
+- name: Restart journal-gatewayd service
+  ansible.builtin.systemd:
+    name: systemd-journal-gatewayd.service
+    state: restarted
+  become: true
+  failed_when: false
+  listen: restart journal-gatewayd service
+
+- name: Restart journal-gatewayd ghostunnel
+  ansible.builtin.systemd:
+    name: "{{ journal_gateway_ghostunnel_service }}"
+    state: restarted
+    daemon_reload: true
+  become: true
+  listen: restart journal-gatewayd ghostunnel
+
+# The renewal daemon keeps the certificate it started with in memory.
+- name: Restart journal-gatewayd certificate renewal
+  ansible.builtin.systemd:
+    name: "{{ journal_gateway_cert_renew_service }}.service"
+    state: restarted
+    daemon_reload: true
+  become: true
+  listen: restart journal-gatewayd cert renewal

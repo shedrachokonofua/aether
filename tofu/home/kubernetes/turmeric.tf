@@ -1,0 +1,508 @@
+# =============================================================================
+# Turmeric — self-hosted product analytics & session intelligence (so/turmeric)
+# =============================================================================
+# Sibling repo ../turmeric (ssh://git@ssh.gitlab.home.shdr.ch:2222/so/turmeric.git,
+# mirrored to https://github.com/shedrachokonofua/turmeric). That repo owns the
+# binary, browser SDK, embedded UI, Go Caddy module, container image (pinned by
+# digest from CI), and Helm chart (deploy/helm/turmeric); aether owns every
+# cluster object around it: namespace contract, CNPG cluster, SeaweedFS bucket
+# and scoped identity, ClickHouse user, secrets, Helm release (with its 3-node
+# NATS JetStream subchart), and HTTPRoute.
+#
+# Stages (targeted plans, smallest blast radius first):
+#   1. namespace contract: module.namespace["turmeric"]
+#   2. ClickHouse user + DBs: terraform_data.turmeric_clickhouse_user
+#   3. backing stores: turmeric_cnpg_cluster, turmeric_buckets, SeaweedFS S3
+#      identity (then `task seaweedfs:s3-identities:deploy`)
+#   4. runtime secrets + helm_release.turmeric + HTTPRoute (turmeric.home.shdr.ch)
+#   5. bootstrap org/projects + project-readers Secret (`turmeric bootstrap`)
+#   6. Caddy edge module build + `turmeric { ... }` blocks for pilot UIs
+
+locals {
+  # Works both from ~/projects/aether and from ~/projects/aether-wt/<name>.
+  turmeric_chart_path = (
+    fileexists("${path.module}/../../../../turmeric/deploy/helm/turmeric/Chart.yaml")
+    ? "${path.module}/../../../../turmeric/deploy/helm/turmeric"
+    : "${path.module}/../../../../../turmeric/deploy/helm/turmeric"
+  )
+
+  turmeric_namespace = module.namespace["turmeric"].name
+  turmeric_host      = "turmeric.home.shdr.ch"
+  turmeric_labels = {
+    "app.kubernetes.io/name"       = "turmeric"
+    "app.kubernetes.io/part-of"    = "turmeric"
+    "app.kubernetes.io/managed-by" = "opentofu"
+  }
+
+  turmeric_image_repo   = "${local.gitlab_registry_host}/so/turmeric/turmeric"
+  turmeric_image_digest = "sha256:09bc77f5d419ef7bda32926ab62f0cccabb8d5686bd09a721e9d793c6177d7e9"
+
+  turmeric_cnpg          = "turmeric-cnpg"
+  turmeric_database      = "turmeric"
+  turmeric_database_user = "turmeric"
+
+  turmeric_s3_endpoint = "https://s3.seaweed.home.shdr.ch"
+  turmeric_s3_bucket   = "turmeric-replay"
+
+  turmeric_clickhouse_url  = "https://clickhouse.home.shdr.ch"
+  turmeric_clickhouse_user = "turmeric"
+
+  turmeric_otel_endpoint = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
+}
+
+resource "terraform_data" "turmeric_chart_present" {
+  lifecycle {
+    precondition {
+      condition     = fileexists("${local.turmeric_chart_path}/Chart.yaml")
+      error_message = "Expected sibling turmeric Helm chart at ${local.turmeric_chart_path}/Chart.yaml."
+    }
+  }
+}
+
+# --- Generated credentials ----------------------------------------------------
+
+resource "random_password" "turmeric_database_password" {
+  length  = 32
+  special = false
+}
+
+resource "random_password" "turmeric_s3_access_key" {
+  length  = 20
+  special = false
+}
+
+resource "random_password" "turmeric_s3_secret_key" {
+  length  = 40
+  special = false
+}
+
+resource "random_password" "turmeric_clickhouse_password" {
+  length  = 32
+  special = false
+}
+
+# 32-byte AES-256-GCM key encryption key for per-session replay envelopes (spec §8.2).
+resource "random_bytes" "turmeric_replay_kek_v1" {
+  length = 32
+}
+
+# --- ClickHouse database & writer/admin identity ------------------------------
+# ClickHouse runs on monitoring-stack (https://clickhouse.home.shdr.ch) with
+# CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1. Provision a dedicated `turmeric` user
+# scoped to the `turmeric` and `turmeric_internal` databases plus read-only
+# `otel.otel_traces` (for click-to-root-cause joins) and access management so
+# `turmeric-chaccess` can create per-project `turmeric_ro_*` reader users.
+
+resource "terraform_data" "turmeric_clickhouse_user" {
+  triggers_replace = [
+    local.turmeric_clickhouse_user,
+    sha256(random_password.turmeric_clickhouse_password.result),
+  ]
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      set -euo pipefail
+      PW_HASH=$(printf '%s' "$TURMERIC_CH_PASS" | shasum -a 256 | awk '{print $1}')
+      run_ch() {
+        curl -fsS --user "aether:$ADMIN_CH_PASS" --data-binary "$1" "${local.turmeric_clickhouse_url}/" >/dev/null
+      }
+      run_ch "CREATE DATABASE IF NOT EXISTS turmeric"
+      run_ch "CREATE DATABASE IF NOT EXISTS turmeric_internal"
+      run_ch "CREATE USER IF NOT EXISTS ${local.turmeric_clickhouse_user} IDENTIFIED WITH sha256_hash BY '$PW_HASH' HOST LOCAL, IP '10.0.2.2'"
+      run_ch "ALTER USER ${local.turmeric_clickhouse_user} IDENTIFIED WITH sha256_hash BY '$PW_HASH' HOST LOCAL, IP '10.0.2.2'"
+      run_ch "GRANT ALL ON turmeric.* TO ${local.turmeric_clickhouse_user} WITH GRANT OPTION"
+      run_ch "GRANT ALL ON turmeric_internal.* TO ${local.turmeric_clickhouse_user} WITH GRANT OPTION"
+      run_ch "GRANT SELECT ON otel.otel_traces TO ${local.turmeric_clickhouse_user}"
+      run_ch "GRANT ACCESS MANAGEMENT ON *.* TO ${local.turmeric_clickhouse_user}"
+      run_ch "GRANT SELECT ON system.* TO ${local.turmeric_clickhouse_user}"
+      run_ch "GRANT SHOW ON *.* TO ${local.turmeric_clickhouse_user}"
+      run_ch "GRANT dictGet ON turmeric.* TO ${local.turmeric_clickhouse_user} WITH GRANT OPTION"
+    EOT
+    environment = {
+      ADMIN_CH_PASS    = var.secrets["clickhouse.password"]
+      TURMERIC_CH_PASS = random_password.turmeric_clickhouse_password.result
+    }
+  }
+}
+
+# --- Secrets ------------------------------------------------------------------
+
+# basic-auth: CNPG bootstrap reads username/password for the database owner.
+resource "kubernetes_secret_v1" "turmeric_cnpg_app" {
+  depends_on = [module.namespace["turmeric"]]
+
+  metadata {
+    name      = "turmeric-cnpg-app"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  type = "kubernetes.io/basic-auth"
+  data = {
+    username = local.turmeric_database_user
+    password = random_password.turmeric_database_password.result
+  }
+}
+
+resource "kubernetes_secret_v1" "turmeric_control" {
+  depends_on = [module.namespace["turmeric"]]
+
+  metadata {
+    name      = "turmeric-control"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  type = "Opaque"
+  data = {
+    TURMERIC_DATABASE_URL = "postgres://${local.turmeric_database_user}:${random_password.turmeric_database_password.result}@${local.turmeric_cnpg}-rw.${local.turmeric_namespace}.svc.cluster.local:5432/${local.turmeric_database}"
+  }
+}
+
+resource "kubernetes_secret_v1" "turmeric_s3" {
+  depends_on = [module.namespace["turmeric"]]
+
+  metadata {
+    name      = "turmeric-object-storage"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  type = "Opaque"
+  data = {
+    "access-key-id"     = random_password.turmeric_s3_access_key.result
+    "secret-access-key" = random_password.turmeric_s3_secret_key.result
+  }
+}
+
+resource "kubernetes_secret_v1" "turmeric_secrets" {
+  depends_on = [module.namespace["turmeric"]]
+
+  metadata {
+    name      = "turmeric-secrets"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  type = "Opaque"
+  data = {
+    "clickhouse-password" = random_password.turmeric_clickhouse_password.result
+    "replay-keks"         = "k1=${replace(replace(trimsuffix(trimsuffix(random_bytes.turmeric_replay_kek_v1.base64, "="), "="), "+", "-"), "/", "_")}"
+    "replay-active-kid"   = "k1"
+  }
+}
+
+# In-chart NATS URLs per role (spec §8.2 / helm README).
+resource "kubernetes_secret_v1" "turmeric_nats" {
+  depends_on = [module.namespace["turmeric"]]
+
+  metadata {
+    name      = "turmeric-nats"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  type = "Opaque"
+  data = {
+    "ingest-url" = "nats://turmeric-nats.${local.turmeric_namespace}.svc.cluster.local:4222"
+    "worker-url" = "nats://turmeric-nats.${local.turmeric_namespace}.svc.cluster.local:4222"
+    "api-url"    = "nats://turmeric-nats.${local.turmeric_namespace}.svc.cluster.local:4222"
+  }
+}
+
+# Version-2 ClickHouse project-reader manifest (spec §10). Bootstrapped empty
+# so the API starts cleanly; `turmeric bootstrap clickhouse-sync` updates it as
+# projects and restricted access policies are provisioned.
+resource "kubernetes_secret_v1" "turmeric_project_readers" {
+  depends_on = [module.namespace["turmeric"]]
+
+  metadata {
+    name      = "turmeric-project-readers"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  type = "Opaque"
+  data = {
+    "credentials.json" = jsonencode({
+      version    = 2
+      projects   = {}
+      restricted = {}
+    })
+  }
+
+  lifecycle {
+    ignore_changes = [data]
+  }
+}
+
+resource "kubernetes_secret_v1" "turmeric_registry" {
+  depends_on = [module.namespace["turmeric"]]
+
+  metadata {
+    name      = "turmeric-gitlab-registry"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  type = "kubernetes.io/dockerconfigjson"
+  data = {
+    ".dockerconfigjson" = jsonencode({
+      auths = {
+        (local.gitlab_registry_host) = {
+          username = var.secrets["gitlab.root_email"]
+          password = var.secrets["gitlab.root_password"]
+          auth     = base64encode("${var.secrets["gitlab.root_email"]}:${var.secrets["gitlab.root_password"]}")
+        }
+      }
+    })
+  }
+}
+
+# --- Object storage bucket (SeaweedFS S3) -------------------------------------
+# Scoped identity is registered in db_backups.tf (`seaweedfs-s3.json`).
+
+resource "terraform_data" "turmeric_buckets" {
+  triggers_replace = [local.turmeric_s3_bucket]
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      aws --endpoint-url "$S3_ENDPOINT" s3api head-bucket --bucket "$S3_BUCKET" >/dev/null 2>&1 || \
+        aws --endpoint-url "$S3_ENDPOINT" s3api create-bucket --bucket "$S3_BUCKET" >/dev/null
+    EOT
+    environment = {
+      AWS_ACCESS_KEY_ID         = var.secrets["seaweedfs.s3_admin_access_key"]
+      AWS_SECRET_ACCESS_KEY     = var.secrets["seaweedfs.s3_admin_secret_key"]
+      AWS_DEFAULT_REGION        = "us-east-1"
+      AWS_EC2_METADATA_DISABLED = "true"
+      S3_ENDPOINT               = local.turmeric_s3_endpoint
+      S3_BUCKET                 = local.turmeric_s3_bucket
+    }
+  }
+}
+
+# --- Postgres (CNPG) ----------------------------------------------------------
+
+resource "kubectl_manifest" "turmeric_cnpg_cluster" {
+  depends_on = [
+    helm_release.cnpg,
+    helm_release.cnpg_barman_cloud,
+    kubectl_manifest.cnpg_require_ceph_rbd_storage,
+    kubectl_manifest.cnpg_barman_object_store["turmeric"],
+    kubernetes_secret_v1.turmeric_cnpg_app,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "postgresql.cnpg.io/v1"
+    kind       = "Cluster"
+    metadata = {
+      name      = local.turmeric_cnpg
+      namespace = local.turmeric_namespace
+      labels    = merge(local.turmeric_labels, { "aether.sh/arm-ok" = "true" })
+    }
+    spec = {
+      instances            = 1
+      smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
+      enablePDB            = !local.cnpg_node_maintenance
+      imageName            = "ghcr.io/cloudnative-pg/postgresql:17.9"
+      resources = {
+        requests = { cpu = "100m", memory = "256Mi" }
+        limits   = { cpu = "1000m", memory = "1Gi" }
+      }
+      storage = {
+        size         = "10Gi"
+        storageClass = local.cnpg_storage_class
+      }
+      plugins = local.cnpg_plugin_specs["turmeric"]
+      bootstrap = {
+        initdb = {
+          database = local.turmeric_database
+          owner    = local.turmeric_database_user
+          secret   = { name = kubernetes_secret_v1.turmeric_cnpg_app.metadata[0].name }
+        }
+      }
+    }
+  })
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# --- Helm release (local chart from sibling checkout) -------------------------
+
+
+resource "kubernetes_secret_v1" "turmeric_oidc" {
+  metadata {
+    name      = "turmeric-oidc"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  data = {
+    TURMERIC_OIDC_ISSUER        = "https://auth.shdr.ch/realms/aether"
+    TURMERIC_OIDC_CLIENT_ID     = "turmeric"
+    TURMERIC_OIDC_CLIENT_SECRET = var.turmeric_oauth_client_secret
+    TURMERIC_OIDC_REDIRECT_URI  = "https://turmeric.home.shdr.ch/auth/callback"
+  }
+}
+
+resource "helm_release" "turmeric" {
+  depends_on = [
+    terraform_data.turmeric_chart_present,
+    terraform_data.turmeric_clickhouse_user,
+    terraform_data.turmeric_buckets,
+    kubectl_manifest.turmeric_cnpg_cluster,
+    kubernetes_secret_v1.turmeric_control,
+    kubernetes_secret_v1.turmeric_s3,
+    kubernetes_secret_v1.turmeric_secrets,
+    kubernetes_secret_v1.turmeric_nats,
+    kubernetes_secret_v1.turmeric_project_readers,
+    kubernetes_secret_v1.turmeric_registry,
+    kubernetes_secret_v1.turmeric_oidc,
+  ]
+
+  name      = "turmeric"
+  namespace = local.turmeric_namespace
+  chart     = local.turmeric_chart_path
+  wait      = true
+  timeout   = 300
+
+  values = [yamlencode({
+    chartFilesSha1 = sha1(join("", [
+      for f in sort(fileset(local.turmeric_chart_path, "{Chart.yaml,values.yaml,templates/**}")) :
+      filesha1("${local.turmeric_chart_path}/${f}")
+    ]))
+    image = {
+      repository  = local.turmeric_image_repo
+      digest      = local.turmeric_image_digest
+      pullSecrets = [{ name = kubernetes_secret_v1.turmeric_registry.metadata[0].name }]
+    }
+    telemetry = {
+      otlpEndpoint = local.turmeric_otel_endpoint
+    }
+    control = {
+      existingSecret = kubernetes_secret_v1.turmeric_control.metadata[0].name
+    }
+    objectStorage = {
+      endpoint       = local.turmeric_s3_endpoint
+      bucket         = local.turmeric_s3_bucket
+      region         = "us-east-1"
+      pathStyle      = true
+      existingSecret = kubernetes_secret_v1.turmeric_s3.metadata[0].name
+    }
+    secrets = {
+      name = kubernetes_secret_v1.turmeric_secrets.metadata[0].name
+    }
+    oidc = {
+      existingSecret = kubernetes_secret_v1.turmeric_oidc.metadata[0].name
+    }
+    projectReaders = {
+      existingSecret = kubernetes_secret_v1.turmeric_project_readers.metadata[0].name
+    }
+    config = {
+      clickhouse = {
+        url  = local.turmeric_clickhouse_url
+        user = local.turmeric_clickhouse_user
+      }
+    }
+    turmeric = {
+      nats = {
+        existingSecret = kubernetes_secret_v1.turmeric_nats.metadata[0].name
+        cutover        = "in-chart"
+        streamReplicas = 3
+      }
+      ingest = {
+        replicas = 1
+        resources = {
+          requests = { cpu = "50m", memory = "64Mi" }
+          limits   = { cpu = "500m", memory = "256Mi" }
+        }
+      }
+      worker = {
+        replicas = 1
+        resources = {
+          requests = { cpu = "50m", memory = "64Mi" }
+          limits   = { cpu = "500m", memory = "512Mi" }
+        }
+      }
+      api = {
+        replicas = 1
+        resources = {
+          requests = { cpu = "50m", memory = "64Mi" }
+          limits   = { cpu = "500m", memory = "256Mi" }
+        }
+      }
+      migrate = {
+        resources = {
+          requests = { cpu = "50m", memory = "64Mi" }
+          limits   = { cpu = "500m", memory = "256Mi" }
+        }
+      }
+    }
+    nats = {
+      enabled = true
+      config = {
+        cluster = {
+          enabled  = true
+          replicas = 3
+        }
+        jetstream = {
+          enabled = true
+          fileStore = {
+            enabled = true
+            pvc = {
+              enabled          = true
+              storageClassName = local.cnpg_storage_class
+              size             = "10Gi"
+            }
+          }
+        }
+      }
+    }
+  })]
+}
+
+# --- Gateway HTTPRoute (turmeric.home.shdr.ch) --------------------------------
+# Paths are disjoint: `/_turmeric/*` goes to ingest (:8081), everything else
+# (`/api/v1/*`, `/app/*`, `/`) goes to api (:8082).
+
+resource "kubernetes_manifest" "turmeric_route" {
+  depends_on = [kubernetes_manifest.main_gateway, helm_release.turmeric]
+
+  manifest = {
+    apiVersion = "gateway.networking.k8s.io/v1"
+    kind       = "HTTPRoute"
+    metadata = {
+      name      = "turmeric"
+      namespace = local.turmeric_namespace
+      labels    = local.turmeric_labels
+    }
+    spec = {
+      parentRefs = [{ name = "main-gateway", namespace = "default" }]
+      hostnames  = [local.turmeric_host]
+      rules = [
+        {
+          matches = [{ path = { type = "PathPrefix", value = "/_turmeric" } }]
+          filters = [{
+            type = "RequestHeaderModifier"
+            requestHeaderModifier = {
+              set = [{ name = "X-Forwarded-Proto", value = "https" }]
+            }
+          }]
+          backendRefs = [{ name = "turmeric-turmeric-ingest", port = 8081 }]
+        },
+        {
+          matches = [{ path = { type = "PathPrefix", value = "/" } }]
+          filters = [{
+            type = "RequestHeaderModifier"
+            requestHeaderModifier = {
+              set = [{ name = "X-Forwarded-Proto", value = "https" }]
+            }
+          }]
+          backendRefs = [{ name = "turmeric-turmeric-api", port = 8082 }]
+        },
+      ]
+    }
+  }
+}

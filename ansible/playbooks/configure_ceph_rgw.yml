@@ -1,0 +1,698 @@
+---
+# Configure Ceph RGW (S3) with Keycloak OIDC + K8s OIDC + STS
+
+- name: Configure Ceph RGW with Keycloak OIDC + K8s OIDC + STS
+  hosts:
+    - trinity
+    - neo
+    - smith
+  become: true
+  gather_facts: false
+  roles:
+    - common
+  vars:
+    rgw_admin_host: "trinity"
+
+    rgw_realm: "default"
+    rgw_zonegroup: "default"
+    rgw_zone: "default"
+
+    rgw_port: 7480
+    rgw_frontends: "beast port={{ rgw_port }}"
+    rgw_enable_apis: "s3, sts, admin, iam"
+
+    rgw_instance: "rgw.{{ inventory_hostname }}"
+    rgw_client: "client.rgw.{{ inventory_hostname }}"
+    rgw_keyring_path: "/etc/pve/priv/ceph.{{ rgw_client }}.keyring"
+
+    rgw_dns_name: "{{ secrets.ceph.rgw_dns_name | default('') }}"
+    rgw_s3_auth_use_sts: "true"
+    rgw_sts_key: "{{ secrets.ceph.rgw_sts_key }}"
+
+    rgw_oidc_provider_url: "https://auth.shdr.ch/realms/aether"
+    rgw_oidc_client_ids:
+      - "ceph-rgw"   # Direct S3 client
+      - "toolbox"    # CLI toolbox (login.bb)
+    rgw_oidc_claim_prefix: "{{ rgw_oidc_provider_url | regex_replace('^https?://', '') }}"
+    rgw_oidc_provider_arn: "arn:aws:iam:::oidc-provider/{{ rgw_oidc_claim_prefix }}"
+    rgw_oidc_required_role: "admin"
+
+    rgw_admin_role_name: "rgw-admin"
+    rgw_admin_role_policy_name: "rgw-admin-policy"
+
+    # Kubernetes OIDC issuer (for workload identity / IRSA-style STS)
+    k8s_oidc_provider_url: "https://oidc.k8s.home.shdr.ch"
+    k8s_oidc_client_ids:
+      - "sts.amazonaws.com"
+    k8s_oidc_claim_prefix: "{{ k8s_oidc_provider_url | regex_replace('^https?://', '') }}"
+    k8s_oidc_provider_arn: "arn:aws:iam:::oidc-provider/{{ k8s_oidc_claim_prefix }}"
+
+    # GitLab OIDC issuer (for CI/CD S3 access)
+    gitlab_oidc_provider_url: "https://gitlab.home.shdr.ch"
+    gitlab_oidc_client_ids:
+      - "https://gitlab.home.shdr.ch"
+    gitlab_oidc_claim_prefix: "{{ gitlab_oidc_provider_url | regex_replace('^https?://', '') }}"
+    gitlab_oidc_provider_arn: "arn:aws:iam:::oidc-provider/{{ gitlab_oidc_claim_prefix }}"
+
+    # Seven30 vcluster OIDC issuer (for pod workload identity via STS)
+    seven30_oidc_provider_url: "https://k8s.seven30.xyz"
+    seven30_oidc_client_ids:
+      - "sts.amazonaws.com"
+    seven30_oidc_claim_prefix: "{{ seven30_oidc_provider_url | regex_replace('^https?://', '') }}"
+    seven30_oidc_provider_arn: "arn:aws:iam:::oidc-provider/{{ seven30_oidc_claim_prefix }}"
+    seven30_vcluster_vip: "10.0.3.21"
+
+    # Admin user for OIDC provider management (REST API)
+    rgw_api_admin_uid: "admin"
+    rgw_api_admin_display_name: "Admin"
+    rgw_api_admin_access_key: "{{ secrets.ceph.rgw_admin_access_key }}"
+    rgw_api_admin_secret_key: "{{ secrets.ceph.rgw_admin_secret_key }}"
+
+    rgw_assume_role_policy_json: >-
+      {"Version":"2012-10-17","Statement":[{"Effect":"Allow",
+      "Principal":{"Federated":"{{ rgw_oidc_provider_arn }}"},
+      "Action":"sts:AssumeRoleWithWebIdentity",
+      "Condition":{"ForAnyValue:StringEquals":
+      {"{{ rgw_oidc_claim_prefix }}:roles":"{{ rgw_oidc_required_role }}"}}}]}
+    rgw_admin_policy_json: >
+      {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*"}]}
+
+  tasks:
+    # =========================================================================
+    # Network setup for OIDC (Proxmox hosts need to reach internal VLANs)
+    # =========================================================================
+    - name: Add route to internal networks via VyOS
+      ansible.builtin.command:
+        cmd: ip route replace 10.0.0.0/8 via 192.168.2.231
+      changed_when: false
+
+    - name: Ensure hosts entry for GitLab (via home gateway)
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^.*gitlab\.home\.shdr\.ch'
+        line: "10.0.2.2 gitlab.home.shdr.ch"
+        state: present
+
+    - name: Ensure hosts entry for Seven30 vcluster (via VIP)
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^.*k8s\.seven30\.xyz'
+        line: "{{ seven30_vcluster_vip }} k8s.seven30.xyz"
+        state: present
+
+    # Public DNS for oidc.k8s.home.shdr.ch resolves to Cloudflare's edge
+    # (proxied), and trinity/neo/smith can't terminate TLS to that path
+    # reliably from their network position. Override to the home gateway
+    # Caddy, which proxies the discovery + JWKS endpoints to the K8s API VIP
+    # internally. Required for STS AssumeRoleWithWebIdentity validation
+    # against home-cluster SA tokens.
+    - name: Ensure hosts entry for home K8s OIDC (via home gateway)
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^.*oidc\.k8s\.home\.shdr\.ch'
+        line: "10.0.2.2 oidc.k8s.home.shdr.ch"
+        state: present
+
+    # =========================================================================
+    # Install RGW
+    # =========================================================================
+    - name: Install RGW package
+      ansible.builtin.apt:
+        name:
+          - radosgw
+        state: present
+
+    # =========================================================================
+    # Bootstrap RGW realm/zone (run once)
+    # =========================================================================
+    - name: List RGW realms
+      ansible.builtin.command:
+        cmd: radosgw-admin realm list --format json
+      register: rgw_realm_list
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create RGW realm
+      ansible.builtin.command:
+        cmd: radosgw-admin realm create --rgw-realm "{{ rgw_realm }}" --default
+      when: rgw_realm not in ((rgw_realm_list.stdout | from_json).realms | default([]))
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: List RGW zonegroups
+      ansible.builtin.command:
+        cmd: radosgw-admin zonegroup list --format json
+      register: rgw_zonegroup_list
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create RGW zonegroup
+      ansible.builtin.command:
+        cmd: radosgw-admin zonegroup create --rgw-zonegroup "{{ rgw_zonegroup }}" --master --default
+      when: rgw_zonegroup not in ((rgw_zonegroup_list.stdout | from_json).zonegroups | default([]))
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: List RGW zones
+      ansible.builtin.command:
+        cmd: radosgw-admin zone list --format json
+      register: rgw_zone_list
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create RGW zone
+      ansible.builtin.command:
+        cmd: >
+          radosgw-admin zone create
+          --rgw-realm "{{ rgw_realm }}"
+          --rgw-zonegroup "{{ rgw_zonegroup }}"
+          --rgw-zone "{{ rgw_zone }}"
+          --master --default
+      when: rgw_zone not in ((rgw_zone_list.stdout | from_json).zones | default([]))
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Commit RGW period updates
+      ansible.builtin.command:
+        cmd: radosgw-admin period update --commit
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    # =========================================================================
+    # Create admin user for OIDC management (run once)
+    # =========================================================================
+    - name: Check for OIDC admin user
+      ansible.builtin.command:
+        cmd: radosgw-admin user info --uid="{{ rgw_api_admin_uid }}"
+      register: rgw_api_admin_check
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create OIDC admin user
+      ansible.builtin.command:
+        cmd: >
+          radosgw-admin user create
+          --uid="{{ rgw_api_admin_uid }}"
+          --display-name="{{ rgw_api_admin_display_name }}"
+          --access-key="{{ rgw_api_admin_access_key }}"
+          --secret="{{ rgw_api_admin_secret_key }}"
+      when: rgw_api_admin_check.rc != 0
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      no_log: true
+
+    - name: Add oidc-provider caps to admin user
+      ansible.builtin.command:
+        cmd: radosgw-admin caps add --uid="{{ rgw_api_admin_uid }}" --caps="oidc-provider=*;roles=*"
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      changed_when: false
+
+    # =========================================================================
+    # Create Crossplane service account (run once)
+    # =========================================================================
+    # Crossplane needs full S3/bucket permissions to manage buckets via CRDs
+    - name: Check for Crossplane service account
+      ansible.builtin.command:
+        cmd: radosgw-admin user info --uid="crossplane"
+      register: rgw_crossplane_check
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create Crossplane service account
+      ansible.builtin.command:
+        cmd: >
+          radosgw-admin user create
+          --uid="crossplane"
+          --display-name="Crossplane"
+          --access-key="{{ secrets.ceph.crossplane_access_key }}"
+          --secret="{{ secrets.ceph.crossplane_secret_key }}"
+      when: rgw_crossplane_check.rc != 0
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      no_log: true
+
+    - name: Add admin caps to Crossplane user
+      ansible.builtin.command:
+        cmd: radosgw-admin caps add --uid="crossplane" --caps="buckets=*;users=*"
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      changed_when: false
+
+    # =========================================================================
+    # Seven30 tenanted Crossplane user (run once)
+    # =========================================================================
+    # Separate tenanted user so seven30's Crossplane can manage buckets, IAM
+    # roles, and OIDC providers within the seven30 RGW tenant only.
+
+    - name: Check for Seven30 Crossplane service account
+      ansible.builtin.command:
+        cmd: radosgw-admin user info --uid='seven30$crossplane'
+      register: rgw_seven30_crossplane_check
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create Seven30 Crossplane service account (tenanted)
+      ansible.builtin.command:
+        cmd: >
+          radosgw-admin user create
+          --tenant="seven30"
+          --uid="crossplane"
+          --display-name="Seven30 Crossplane"
+          --access-key="{{ secrets.ceph.seven30_crossplane_access_key }}"
+          --secret="{{ secrets.ceph.seven30_crossplane_secret_key }}"
+      when: rgw_seven30_crossplane_check.rc != 0
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      no_log: true
+
+    - name: Add admin caps to Seven30 Crossplane user
+      ansible.builtin.command:
+        cmd: radosgw-admin caps add --uid='seven30$crossplane' --caps='buckets=*;users=*;roles=*;oidc-provider=*'
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      changed_when: false
+
+    # =========================================================================
+    # Create IAM role for STS (run once)
+    # =========================================================================
+    - name: Check for RGW admin role
+      ansible.builtin.command:
+        cmd: radosgw-admin role get --role-name "{{ rgw_admin_role_name }}" --format json
+      register: rgw_admin_role
+      failed_when: false
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Create RGW admin role
+      ansible.builtin.command:
+        cmd: >
+          radosgw-admin role create
+          --role-name="{{ rgw_admin_role_name }}"
+          --assume-role-policy-doc='{{ rgw_assume_role_policy_json }}'
+      when: rgw_admin_role.rc != 0
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    - name: Attach policy to RGW admin role
+      ansible.builtin.command:
+        cmd: >
+          radosgw-admin role policy put
+          --role-name="{{ rgw_admin_role_name }}"
+          --policy-name="{{ rgw_admin_role_policy_name }}"
+          --policy-doc='{{ rgw_admin_policy_json }}'
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+
+    # =========================================================================
+    # RGW daemon configuration
+    # =========================================================================
+    - name: Create RGW keyring
+      ansible.builtin.command:
+        cmd: >
+          ceph auth get-or-create "{{ rgw_client }}"
+          mon "allow rw"
+          osd "allow rwx"
+          -o "{{ rgw_keyring_path }}"
+      args:
+        creates: "{{ rgw_keyring_path }}"
+
+    - name: Ensure RGW keyring permissions
+      ansible.builtin.file:
+        path: "{{ rgw_keyring_path }}"
+        mode: "0600"
+
+    - name: Read rgw_realm
+      ansible.builtin.command:
+        cmd: ceph config get "{{ rgw_client }}" rgw_realm
+      register: rgw_realm_current
+      changed_when: false
+      failed_when: false
+
+    - name: Set rgw_realm
+      ansible.builtin.command:
+        cmd: ceph config set "{{ rgw_client }}" rgw_realm "{{ rgw_realm }}"
+      when: rgw_realm_current.stdout != rgw_realm
+      notify: Restart RGW
+
+    - name: Read rgw_zonegroup
+      ansible.builtin.command:
+        cmd: ceph config get "{{ rgw_client }}" rgw_zonegroup
+      register: rgw_zonegroup_current
+      changed_when: false
+      failed_when: false
+
+    - name: Set rgw_zonegroup
+      ansible.builtin.command:
+        cmd: ceph config set "{{ rgw_client }}" rgw_zonegroup "{{ rgw_zonegroup }}"
+      when: rgw_zonegroup_current.stdout != rgw_zonegroup
+      notify: Restart RGW
+
+    - name: Read rgw_zone
+      ansible.builtin.command:
+        cmd: ceph config get "{{ rgw_client }}" rgw_zone
+      register: rgw_zone_current
+      changed_when: false
+      failed_when: false
+
+    - name: Set rgw_zone
+      ansible.builtin.command:
+        cmd: ceph config set "{{ rgw_client }}" rgw_zone "{{ rgw_zone }}"
+      when: rgw_zone_current.stdout != rgw_zone
+      notify: Restart RGW
+
+    - name: Read rgw_frontends
+      ansible.builtin.command:
+        cmd: ceph config get "{{ rgw_client }}" rgw_frontends
+      register: rgw_frontends_current
+      changed_when: false
+      failed_when: false
+
+    - name: Set rgw_frontends
+      ansible.builtin.command:
+        cmd: ceph config set "{{ rgw_client }}" rgw_frontends "{{ rgw_frontends }}"
+      when: rgw_frontends_current.stdout != rgw_frontends
+      notify: Restart RGW
+
+    - name: Read rgw_enable_apis
+      ansible.builtin.command:
+        cmd: ceph config get "{{ rgw_client }}" rgw_enable_apis
+      register: rgw_apis_current
+      changed_when: false
+      failed_when: false
+
+    - name: Set rgw_enable_apis
+      ansible.builtin.command:
+        cmd: ceph config set "{{ rgw_client }}" rgw_enable_apis "{{ rgw_enable_apis }}"
+      when: rgw_apis_current.stdout != rgw_enable_apis
+      notify: Restart RGW
+
+    - name: Read rgw_s3_auth_use_sts
+      ansible.builtin.command:
+        cmd: ceph config get "{{ rgw_client }}" rgw_s3_auth_use_sts
+      register: rgw_sts_current
+      changed_when: false
+      failed_when: false
+
+    - name: Set rgw_s3_auth_use_sts
+      ansible.builtin.command:
+        cmd: ceph config set "{{ rgw_client }}" rgw_s3_auth_use_sts "{{ rgw_s3_auth_use_sts }}"
+      when: rgw_sts_current.stdout != rgw_s3_auth_use_sts
+      notify: Restart RGW
+
+    - name: Read rgw_sts_key
+      ansible.builtin.command:
+        cmd: ceph config get "{{ rgw_client }}" rgw_sts_key
+      register: rgw_sts_key_current
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Set rgw_sts_key
+      ansible.builtin.command:
+        cmd: ceph config set "{{ rgw_client }}" rgw_sts_key "{{ rgw_sts_key }}"
+      when: rgw_sts_key_current.stdout != rgw_sts_key
+      notify: Restart RGW
+      no_log: true
+
+    - name: Read rgw_dns_name
+      ansible.builtin.command:
+        cmd: ceph config get "{{ rgw_client }}" rgw_dns_name
+      register: rgw_dns_current
+      changed_when: false
+      failed_when: false
+      when: rgw_dns_name | length > 0
+
+    - name: Set rgw_dns_name
+      ansible.builtin.command:
+        cmd: ceph config set "{{ rgw_client }}" rgw_dns_name "{{ rgw_dns_name }}"
+      when:
+        - rgw_dns_name | length > 0
+        - rgw_dns_current.stdout != rgw_dns_name
+      notify: Restart RGW
+
+    - name: Read rgw_enable_static_website
+      ansible.builtin.command:
+        cmd: ceph config get "{{ rgw_client }}" rgw_enable_static_website
+      register: rgw_static_website_current
+      changed_when: false
+      failed_when: false
+
+    - name: Enable rgw_enable_static_website
+      ansible.builtin.command:
+        cmd: ceph config set "{{ rgw_client }}" rgw_enable_static_website true
+      when: rgw_static_website_current.stdout != "true"
+      notify: Restart RGW
+
+    - name: Enable and start RGW service
+      ansible.builtin.systemd:
+        name: "ceph-radosgw@{{ rgw_instance }}"
+        state: started
+        enabled: true
+
+    - name: Wait for RGW to be ready
+      ansible.builtin.wait_for:
+        port: "{{ rgw_port }}"
+        timeout: 60
+
+    # =========================================================================
+    # Register OIDC provider via AWS CLI (run once, from localhost)
+    # =========================================================================
+    - name: Get Keycloak JWKS signing certificate thumbprint
+      ansible.builtin.shell:
+        cmd: |
+          # Get the JWKS signing certificate (not TLS cert) - this is what Ceph RGW validates
+          JWKS=$(curl -s "{{ rgw_oidc_provider_url }}/protocol/openid-connect/certs")
+          X5C=$(echo "$JWKS" | jq -r '.keys[] | select(.use=="sig") | .x5c[0]')
+          echo "-----BEGIN CERTIFICATE-----" > /tmp/keycloak_jwks_signing.crt
+          echo "$X5C" | fold -w 64 >> /tmp/keycloak_jwks_signing.crt
+          echo "-----END CERTIFICATE-----" >> /tmp/keycloak_jwks_signing.crt
+          openssl x509 -in /tmp/keycloak_jwks_signing.crt -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2
+          rm -f /tmp/keycloak_jwks_signing.crt
+      register: keycloak_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Check if OIDC provider exists
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ rgw_api_admin_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ rgw_api_admin_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:{{ rgw_port }}" \
+            iam list-open-id-connect-providers --output json 2>/dev/null || echo '{"OpenIDConnectProviderList":[]}'
+      register: oidc_provider_list
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Create OIDC provider
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ rgw_api_admin_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ rgw_api_admin_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:{{ rgw_port }}" \
+            iam create-open-id-connect-provider \
+            --url "{{ rgw_oidc_provider_url }}" \
+            --client-id-list {{ rgw_oidc_client_ids | join(' ') }} \
+            --thumbprint-list "{{ keycloak_thumbprint.stdout }}"
+      when: rgw_oidc_provider_arn not in (oidc_provider_list.stdout | from_json).OpenIDConnectProviderList | map(attribute='Arn') | list
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Update OIDC provider thumbprint
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ rgw_api_admin_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ rgw_api_admin_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:{{ rgw_port }}" \
+            iam update-open-id-connect-provider-thumbprint \
+            --open-id-connect-provider-arn "{{ rgw_oidc_provider_arn }}" \
+            --thumbprint-list "{{ keycloak_thumbprint.stdout }}"
+      when: rgw_oidc_provider_arn in (oidc_provider_list.stdout | from_json).OpenIDConnectProviderList | map(attribute='Arn') | list
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Get Kubernetes OIDC signing certificate thumbprint
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          OIDC_URL="{{ k8s_oidc_provider_url }}"
+          THUMBPRINT=""
+
+          # Prefer JWKS x5c (OIDC signing cert) when available
+          OIDC_CONFIG=$(curl -fsS "${OIDC_URL}/.well-known/openid-configuration" || true)
+          if [ -n "$OIDC_CONFIG" ]; then
+            JWKS_URL=$(echo "$OIDC_CONFIG" | jq -r '.jwks_uri' || true)
+            if [ -n "$JWKS_URL" ] && [ "$JWKS_URL" != "null" ]; then
+              JWKS=$(curl -fsS "$JWKS_URL" || true)
+              X5C=$(echo "$JWKS" | jq -r '.keys[] | select(.use=="sig") | .x5c[0]' | head -n1 || true)
+              if [ -n "$X5C" ] && [ "$X5C" != "null" ]; then
+                echo "-----BEGIN CERTIFICATE-----" > /tmp/k8s_oidc_jwks_signing.crt
+                echo "$X5C" | fold -w 64 >> /tmp/k8s_oidc_jwks_signing.crt
+                echo "-----END CERTIFICATE-----" >> /tmp/k8s_oidc_jwks_signing.crt
+                THUMBPRINT=$(openssl x509 -in /tmp/k8s_oidc_jwks_signing.crt -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2)
+                rm -f /tmp/k8s_oidc_jwks_signing.crt
+              fi
+            fi
+          fi
+
+          # Fallback: use TLS cert from the issuer host
+          if [ -z "$THUMBPRINT" ]; then
+            HOST=$(echo "$OIDC_URL" | sed -E 's#^https?://##' | sed -E 's#/.*##')
+            THUMBPRINT=$(echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" 2>/dev/null \
+              | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2)
+          fi
+
+          if [ -z "$THUMBPRINT" ] || [ $(expr length "$THUMBPRINT") -lt 40 ]; then
+            echo "Failed to derive OIDC thumbprint from ${OIDC_URL}" >&2
+            exit 1
+          fi
+
+          echo "$THUMBPRINT"
+      register: k8s_oidc_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Create Kubernetes OIDC provider
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ rgw_api_admin_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ rgw_api_admin_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:{{ rgw_port }}" \
+            iam create-open-id-connect-provider \
+            --url "{{ k8s_oidc_provider_url }}" \
+            --client-id-list {{ k8s_oidc_client_ids | join(' ') }} \
+            --thumbprint-list "{{ k8s_oidc_thumbprint.stdout }}"
+      when:
+        - k8s_oidc_thumbprint.stdout | length > 0
+        - k8s_oidc_provider_arn not in (oidc_provider_list.stdout | from_json).OpenIDConnectProviderList | map(attribute='Arn') | list
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    # =========================================================================
+    # Register GitLab OIDC provider
+    # =========================================================================
+    - name: Get GitLab OIDC signing certificate thumbprint (intermediate CA)
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          OIDC_URL="{{ gitlab_oidc_provider_url }}"
+          HOST=$(echo "$OIDC_URL" | sed -E 's#^https?://##' | sed -E 's#/.*##')
+          THUMBPRINT=""
+
+          # GitLab JWKS doesn't include x5c certificates, so we use TLS cert chain.
+          # Use the INTERMEDIATE CA cert (2nd in chain) for stability across renewals.
+          # The leaf cert changes on every renewal, but intermediate CA is stable.
+          INTERMEDIATE_CERT=$(echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" -showcerts 2>/dev/null \
+            | awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/{if(/BEGIN/)n++;if(n==2)print}')
+
+          if [ -n "$INTERMEDIATE_CERT" ]; then
+            THUMBPRINT=$(echo "$INTERMEDIATE_CERT" | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2)
+          fi
+
+          # Fallback to leaf cert if no intermediate (shouldn't happen with Let's Encrypt)
+          if [ -z "$THUMBPRINT" ] || [ $(expr length "$THUMBPRINT") -lt 40 ]; then
+            THUMBPRINT=$(echo | openssl s_client -servername "$HOST" -connect "${HOST}:443" 2>/dev/null \
+              | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2)
+          fi
+
+          if [ -z "$THUMBPRINT" ] || [ $(expr length "$THUMBPRINT") -lt 40 ]; then
+            echo "Failed to derive OIDC thumbprint from ${OIDC_URL}" >&2
+            exit 1
+          fi
+
+          echo "$THUMBPRINT"
+      register: gitlab_oidc_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Create GitLab OIDC provider
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ rgw_api_admin_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ rgw_api_admin_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:{{ rgw_port }}" \
+            iam create-open-id-connect-provider \
+            --url "{{ gitlab_oidc_provider_url }}" \
+            --client-id-list {{ gitlab_oidc_client_ids | join(' ') }} \
+            --thumbprint-list "{{ gitlab_oidc_thumbprint.stdout }}"
+      when:
+        - gitlab_oidc_thumbprint.stdout | length > 0
+        - gitlab_oidc_provider_arn not in (oidc_provider_list.stdout | from_json).OpenIDConnectProviderList | map(attribute='Arn') | list
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    # =========================================================================
+    # Register Seven30 vcluster OIDC provider
+    # =========================================================================
+    - name: Get Seven30 vcluster OIDC thumbprint (via VIP, matching RGW's view)
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          # Connect to the vcluster VIP directly — this is the same cert RGW
+          # will see via the /etc/hosts entry, so the thumbprint stays consistent.
+          # The vcluster API server's self-signed cert is stable for the cluster's
+          # lifetime (no Let's Encrypt rotation to worry about).
+          VIP="{{ seven30_vcluster_vip }}"
+          HOST="k8s.seven30.xyz"
+
+          THUMBPRINT=$(echo | openssl s_client -servername "$HOST" -connect "${VIP}:443" 2>/dev/null \
+            | openssl x509 -fingerprint -sha1 -noout | sed 's/://g' | cut -d= -f2)
+
+          if [ -z "$THUMBPRINT" ] || [ $(expr length "$THUMBPRINT") -lt 40 ]; then
+            echo "Failed to derive OIDC thumbprint from ${VIP} (SNI: ${HOST})" >&2
+            exit 1
+          fi
+
+          echo "$THUMBPRINT"
+      register: seven30_oidc_thumbprint
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      become: false
+
+    - name: Create Seven30 vcluster OIDC provider
+      ansible.builtin.shell:
+        cmd: |
+          AWS_ACCESS_KEY_ID="{{ rgw_api_admin_access_key }}" \
+          AWS_SECRET_ACCESS_KEY="{{ rgw_api_admin_secret_key }}" \
+          aws --endpoint-url "http://{{ hostvars[rgw_admin_host].ansible_host }}:{{ rgw_port }}" \
+            iam create-open-id-connect-provider \
+            --url "{{ seven30_oidc_provider_url }}" \
+            --client-id-list {{ seven30_oidc_client_ids | join(' ') }} \
+            --thumbprint-list "{{ seven30_oidc_thumbprint.stdout }}"
+      when:
+        - seven30_oidc_thumbprint.stdout | length > 0
+        - seven30_oidc_provider_arn not in (oidc_provider_list.stdout | from_json).OpenIDConnectProviderList | map(attribute='Arn') | list
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+  handlers:
+    - name: Restart RGW
+      ansible.builtin.systemd:
+        name: "ceph-radosgw@{{ rgw_instance }}"
+        state: restarted

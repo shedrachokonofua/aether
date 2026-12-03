@@ -1,0 +1,149 @@
+{
+  "deploymentMetadata": {
+    "labels": {
+      "app": "orion"
+    },
+    "annotations": {
+      "keel.sh/matchTag": "true",
+      "keel.sh/policy": "force",
+      "keel.sh/trigger": "poll"
+    }
+  },
+  "deploymentSpec": {
+    "progressDeadlineSeconds": 600,
+    "replicas": 1,
+    "revisionHistoryLimit": 10,
+    "selector": {
+      "matchLabels": {
+        "app": "orion"
+      }
+    },
+    "strategy": {
+      "type": "Recreate"
+    },
+    "template": {
+      "metadata": {
+        "annotations": {
+          "aether.shdr.ch/env-checksum": "ea4de91fc760b00e4178f93ade876cb60d98a9bbdadfc807d34dd0c7c25975d1",
+          "kubectl.kubernetes.io/restartedAt": "2026-10-15T23:47:30-04:00"
+        },
+        "labels": {
+          "app": "orion"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": true,
+        "containers": [
+          {
+            "envFrom": [
+              {
+                "secretRef": {
+                  "name": "orion-env",
+                  "optional": false
+                }
+              }
+            ],
+            "image": "registry.gitlab.home.shdr.ch/so/orion/main:d13849f22cb7e16d9abff4a5a33ea5255e468d0e",
+            "imagePullPolicy": "Always",
+            "name": "orion",
+            "ports": [
+              {
+                "containerPort": 3000,
+                "name": "http",
+                "protocol": "TCP"
+              }
+            ],
+            "readinessProbe": {
+              "failureThreshold": 3,
+              "httpGet": {
+                "path": "/login",
+                "port": 3000,
+                "scheme": "HTTP"
+              },
+              "initialDelaySeconds": 5,
+              "periodSeconds": 15,
+              "successThreshold": 1,
+              "timeoutSeconds": 1
+            },
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "1Gi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "512Mi"
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/vault",
+                "mountPropagation": "None",
+                "name": "vault"
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "enableServiceLinks": false,
+        "imagePullSecrets": [
+          {
+            "name": "orion-gitlab-registry"
+          }
+        ],
+        "priorityClassName": "aether-app",
+        "restartPolicy": "Always",
+        "schedulerName": "default-scheduler",
+        "securityContext": {},
+        "shareProcessNamespace": false,
+        "terminationGracePeriodSeconds": 30,
+        "volumes": [
+          {
+            "name": "vault",
+            "persistentVolumeClaim": {
+              "claimName": "orion-vault"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "serviceMetadata": {
+    "labels": {
+      "app": "orion"
+    },
+    "annotations": {}
+  },
+  "serviceSpec": {
+    "clusterIP": "10.107.17.60",
+    "clusterIPs": [
+      "10.107.17.60"
+    ],
+    "internalTrafficPolicy": "Cluster",
+    "ipFamilies": [
+      "IPv4"
+    ],
+    "ipFamilyPolicy": "SingleStack",
+    "ports": [
+      {
+        "name": "http",
+        "port": 3000,
+        "protocol": "TCP",
+        "targetPort": 3000
+      }
+    ],
+    "selector": {
+      "app": "orion"
+    },
+    "sessionAffinity": "None",
+    "type": "ClusterIP"
+  },
+  "envChecksum": "ea4de91fc760b00e4178f93ade876cb60d98a9bbdadfc807d34dd0c7c25975d1",
+  "serviceAccount": {
+    "create": false,
+    "name": "orion",
+    "annotations": {}
+  }
+}

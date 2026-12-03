@@ -1,0 +1,898 @@
+version: "3"
+
+# Minimal Taskfile for Nix workflow
+# Most tools are just available: tofu, ansible, sops, aws, step, bao
+# This file only contains multi-step workflows and playbook shortcuts
+
+vars:
+  CACHE_DIR: ${HOME}/.aether-toolbox
+  AETHER_SSH_AGENT_SOCK:
+    sh: 'printf "%s" "${AETHER_SSH_AUTH_SOCK:-${AETHER_CACHE_DIR:-$HOME/.aether-toolbox}/ssh/agent.sock}"'
+  TASK_SSH_AUTH_SOCK:
+    sh: 'printf "%s" "${SSH_AUTH_SOCK:-${AETHER_SSH_AUTH_SOCK:-${AETHER_CACHE_DIR:-$HOME/.aether-toolbox}/ssh/agent.sock}}"'
+
+env:
+  ANSIBLE_CONFIG: ./ansible/ansible.cfg
+  LC_ALL: C.UTF-8
+  LANG: C.UTF-8
+  AWS_REGION: us-east-1
+  SSH_AUTH_SOCK: "{{.TASK_SSH_AUTH_SOCK}}"
+  AETHER_SSH_AUTH_SOCK: "{{.AETHER_SSH_AGENT_SOCK}}"
+
+tasks:
+  # ===========================================================================
+  # Bootstrap
+  # ===========================================================================
+  bootstrap:
+    desc: Bootstrap the project
+    cmds:
+      - chmod +x ./bootstrap/bootstrap.sh
+      - ./bootstrap/bootstrap.sh {{.CLI_ARGS}}
+
+  bootstrap:sops:
+    desc: Bootstrap SOPS
+    cmds:
+      - task: age-keygen
+        vars:
+          CLI_ARGS: -o config/age-key.txt
+
+  # ===========================================================================
+  # Auth (multi-step flows worth wrapping)
+  # ===========================================================================
+  login:
+    desc: Unified SSO login (AWS, Google WIF, OpenBao, Ceph RGW, OCI, SSH cert)
+    cmds:
+      - mkdir -p {{.CACHE_DIR}}/bao {{.CACHE_DIR}}/step
+      - AETHER_CACHE_DIR={{.CACHE_DIR}} ./scripts/login.bb {{.CLI_ARGS}}
+
+  login:status:
+    desc: Check auth status
+    cmds:
+      - AETHER_CACHE_DIR={{.CACHE_DIR}} ./scripts/login.bb --status
+
+  login:oci-renew:
+    desc: Silently re-mint the OCI UPST from the cached Keycloak session (no browser)
+    cmds:
+      - AETHER_CACHE_DIR={{.CACHE_DIR}} ./scripts/login.bb --oci-renew
+
+  seaweedfs:s3-identities:deploy:
+    desc: Deploy Tofu-generated scoped SeaweedFS S3 identities and restart only the S3 gateway
+    cmds:
+      - ansible-playbook ansible/playbooks/seaweedfs/deploy_s3_config.yml {{.CLI_ARGS}}
+
+  bao:
+    desc: OpenBao CLI
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        bao {{.CLI_ARGS}}
+
+  ctl:
+    desc: Ops CLI (status, backups, etc.)
+    cmds:
+      - bb scripts/aetherctl.bb {{.CLI_ARGS}}
+
+  # ===========================================================================
+  # Tofu (only compound operations)
+  # ===========================================================================
+  tofu:init:
+    desc: Init with backend config
+    cmds:
+      - sh ./scripts/create-tofu-state-config.sh
+      - tofu -chdir=tofu init -backend-config=../config/tofu-state.config -upgrade -reconfigure
+
+  tofu:write-outputs:
+    desc: Write outputs to secrets/tf-outputs.json
+    cmds:
+      - tofu -chdir=tofu output -json > ./secrets/tf-outputs.json
+
+  tofu:apply:
+    desc: Apply + write outputs + export k8s auth
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        [ -f "{{.CACHE_DIR}}/google-env" ] && set -a && . "{{.CACHE_DIR}}/google-env" && set +a
+        tofu -chdir=tofu apply {{.CLI_ARGS}}
+      - tofu -chdir=tofu output -json > ./secrets/tf-outputs.json
+      - task: k8s:auth
+
+  tofu:plan:
+    desc: Plan changes
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        [ -f "{{.CACHE_DIR}}/google-env" ] && set -a && . "{{.CACHE_DIR}}/google-env" && set +a
+        tofu -chdir=tofu plan {{.CLI_ARGS}}
+
+  tofu:refresh:
+    desc: Refresh + write outputs
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        [ -f "{{.CACHE_DIR}}/google-env" ] && set -a && . "{{.CACHE_DIR}}/google-env" && set +a
+        tofu -chdir=tofu refresh {{.CLI_ARGS}}
+      - tofu -chdir=tofu output -json > ./secrets/tf-outputs.json
+
+  tofu:import:
+    desc: Import existing resource into state
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        [ -f "{{.CACHE_DIR}}/google-env" ] && set -a && . "{{.CACHE_DIR}}/google-env" && set +a
+        tofu -chdir=tofu import {{.CLI_ARGS}}
+
+  tofu:apply:gitlab-runner:
+    desc: Apply only the k8s GitLab Runner (Helm) — avoids full stack plan
+    cmds:
+      - task: tofu:apply
+        vars:
+          {
+            CLI_ARGS: "-target=module.home.module.kubernetes.helm_release.gitlab_runner -auto-approve",
+          }
+
+  tofu:unlock:
+    desc: Unlock state
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        [ -f "{{.CACHE_DIR}}/google-env" ] && set -a && . "{{.CACHE_DIR}}/google-env" && set +a
+        tofu -chdir=tofu force-unlock {{.CLI_ARGS}}
+
+  tofu:kestra-flows:init:
+    desc: Init separate S3 state for Aether Kestra flows (not Helm / not Inquest)
+    cmds:
+      - sh ./scripts/create-tofu-state-config.sh
+      - |
+        tofu -chdir=tofu/home/kestra-flows init \
+          -backend-config=../../../config/tofu-state.config \
+          -backend-config=backend.hcl \
+          -upgrade -reconfigure
+
+  tofu:kestra-flows:plan:
+    desc: Plan Aether Kestra flow IaC
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        tofu -chdir=tofu/home/kestra-flows plan {{.CLI_ARGS}}
+
+  tofu:kestra-flows:apply:
+    desc: Apply Aether Kestra flow IaC
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        tofu -chdir=tofu/home/kestra-flows apply {{.CLI_ARGS}}
+
+  k8s:auth:
+    desc: Export kubeconfig + talosconfig for cluster access
+    cmds:
+      - |
+        mkdir -p ~/.kube ~/.talos
+        if tofu -chdir=tofu output -raw talos_kubeconfig > ~/.kube/config 2>/dev/null && \
+           tofu -chdir=tofu output -raw talos_client_configuration > ~/.talos/config 2>/dev/null; then
+          echo "✅ Exported ~/.kube/config (kubectl) and ~/.talos/config (talosctl)"
+        else
+          echo "⏭️  No k8s cluster in state, skipping auth export"
+        fi
+
+  # ===========================================================================
+  # Talos
+  # ===========================================================================
+  talos:schematics:
+    desc: Generate Talos Image Factory schematic IDs for Talos VM images
+    cmds:
+      - |
+        set -euo pipefail
+
+        standard_id="$(curl -fsS -X POST \
+          -H 'Content-Type: application/yaml' \
+          --data-binary @- \
+          https://factory.talos.dev/schematics <<'YAML' | jq -r '.id'
+        customization:
+          systemExtensions:
+            officialExtensions:
+              - siderolabs/binfmt-misc
+              - siderolabs/gvisor
+              - siderolabs/kata-containers
+              - siderolabs/lldpd
+              - siderolabs/qemu-guest-agent
+              - siderolabs/stargz-snapshotter
+        YAML
+        )"
+
+        nvidia_id="$(curl -fsS -X POST \
+          -H 'Content-Type: application/yaml' \
+          --data-binary @- \
+          https://factory.talos.dev/schematics <<'YAML' | jq -r '.id'
+        customization:
+          systemExtensions:
+            officialExtensions:
+              - siderolabs/binfmt-misc
+              - siderolabs/gvisor
+              - siderolabs/kata-containers
+              - siderolabs/lldpd
+              - siderolabs/nvidia-container-toolkit-lts
+              - siderolabs/nvidia-open-gpu-kernel-modules-lts
+              - siderolabs/qemu-guest-agent
+              - siderolabs/stargz-snapshotter
+        YAML
+        )"
+
+        printf 'talos_schematic = "%s"\n' "$standard_id"
+        printf 'talos_nvidia_schematic = "%s"\n' "$nvidia_id"
+
+  # ===========================================================================
+  # Secrets (only needs Bao env vars - AWS uses ~/.aws/credentials, age uses .sops.yaml)
+  # ===========================================================================
+  sv:
+    desc: View secrets
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        sops -d ./secrets/secrets.yml
+
+  se:
+    desc: Edit secrets
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        sops ./secrets/secrets.yml
+
+  sg:
+    desc: "Get secret (usage: task sg -- .path.to.key)"
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        sops -d ./secrets/secrets.yml | yq '{{.CLI_ARGS}}'
+
+  sl:
+    desc: List secret keys
+    cmds:
+      - |
+        # [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        sops -d ./secrets/secrets.yml | yq '.. | path | select(length > 0) | "." + join(".")'
+
+  sops:rotate:
+    desc: Rotate all secrets with current keys
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        find secrets -name '*.yml' -o -name '*.yaml' | xargs -I{} sops updatekeys --yes {}
+
+  gmail:reauth:
+    desc: Reauthorize Mnemo Gmail and update gmail.refresh_token in SOPS
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        bb ./scripts/gmail-oauth-reauth.bb {{.CLI_ARGS}}
+
+  muse:login:
+    desc: Authorize Muse Code and store subscription credentials in OpenBao
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        bridge_repo="${MUSE_BRIDGE_REPO:-../muse-bridge}"
+        test -f "$bridge_repo/scripts/login.ts"
+        bun "$bridge_repo/scripts/login.ts"
+
+  grok:login:
+    desc: Authorize SuperGrok and store subscription credentials in OpenBao
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        bridge_repo="${GROK_BRIDGE_REPO:-../grok-bridge}"
+        test -f "$bridge_repo/scripts/login.ts"
+        bun "$bridge_repo/scripts/login.ts"
+
+  claude:login:
+    desc: Authorize Claude subscription and store credentials in OpenBao
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        bridge_repo="${CLAUDE_BRIDGE_REPO:-../claude-bridge}"
+        test -f "$bridge_repo/scripts/login.ts"
+        bun "$bridge_repo/scripts/login.ts"
+
+  litellm:login:chatgpt:
+    desc: Authorize ChatGPT subscription access and persist OAuth tokens on the LiteLLM PVC
+    cmds:
+      - |
+        test "$(kubectl config current-context)" = admin@aether-k8s || {
+          echo "Expected Kubernetes context admin@aether-k8s" >&2
+          exit 1
+        }
+        kubectl -n litellm exec -i deployment/litellm -c litellm -- python - <<'PY'
+        import os
+
+        token_dir = os.environ["CHATGPT_TOKEN_DIR"]
+        os.umask(0o077)
+        os.makedirs(token_dir, mode=0o700, exist_ok=True)
+        os.chmod(token_dir, 0o700)
+
+        from litellm.llms.chatgpt.authenticator import Authenticator
+
+        auth = Authenticator()
+        auth.get_access_token()
+        os.chmod(auth.auth_file, 0o600)
+        print("ChatGPT OAuth ready; credentials persisted on the LiteLLM PVC.", flush=True)
+        PY
+
+  # ===========================================================================
+  # Ansible Galaxy (worth automating)
+  # ===========================================================================
+  galaxy:
+    desc: Install Ansible dependencies
+    dir: ./ansible
+    cmds:
+      - ansible-galaxy collection install -r requirements.yml
+      - ansible-galaxy role install -r requirements.yml
+
+  # ===========================================================================
+  # NixOS Base Images
+  # ===========================================================================
+  nix:build-vm-image:
+    desc: Build NixOS VM base image (qcow2 for Proxmox + Terraform)
+    vars:
+      STEP_CA_IP:
+        sh: yq '.step_ca.ip' config/vm.yml
+    cmds:
+      - |
+        echo "Fetching SSH CA public key from step-ca..."
+        SSH_CA_PUBKEY=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.STEP_CA_IP}} cat /etc/step-ca/certs/ssh_user_ca_key.pub)
+        echo "Building VM base image (qcow2)..."
+        rm -rf .nix-vm-image
+        SSH_CA_PUBKEY="$SSH_CA_PUBKEY" nix build .#vm-base-image --impure -o .nix-vm-image
+        echo "✅ Image built: $(ls .nix-vm-image/*.qcow2)"
+
+  nix:build-lxc-image:
+    desc: Build NixOS LXC base image (tar.xz for Proxmox)
+    vars:
+      STEP_CA_IP:
+        sh: yq '.step_ca.ip' config/vm.yml
+    cmds:
+      - |
+        echo "Fetching SSH CA public key from step-ca..."
+        SSH_CA_PUBKEY=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.STEP_CA_IP}} cat /etc/step-ca/certs/ssh_user_ca_key.pub)
+        echo "Building LXC base image..."
+        rm -rf .nix-lxc-image
+        SSH_CA_PUBKEY="$SSH_CA_PUBKEY" nix build .#lxc-base-image --impure -o .nix-lxc-image
+        echo "✅ Image built: $(ls .nix-lxc-image/tarball/*.tar.xz)"
+
+  nix:upload-vm-image:
+    desc: Upload VM base image to cephfs (for Terraform)
+    deps: [nix:build-vm-image]
+    vars:
+      SMITH_IP: 192.168.2.204
+    cmds:
+      - |
+        echo "Uploading VM image to cephfs..."
+        ssh root@{{.SMITH_IP}} "mkdir -p /mnt/pve/cephfs/template/iso"
+        rsync -avP .nix-vm-image/*.qcow2 root@{{.SMITH_IP}}:/mnt/pve/cephfs/template/iso/nixos-base-vm.qcow2.img
+        echo "✅ Uploaded to cephfs:iso/nixos-base-vm.qcow2.img"
+        echo ""
+        echo "Reference in Terraform:"
+        echo '  file_id = "cephfs:iso/nixos-base-vm.qcow2.img"'
+
+  nix:upload-lxc-image:
+    desc: Upload LXC base image to cephfs (shared across all nodes)
+    deps: [nix:build-lxc-image]
+    vars:
+      SMITH_IP: 192.168.2.204
+    cmds:
+      - |
+        echo "Uploading LXC image to cephfs..."
+        ssh root@{{.SMITH_IP}} "mkdir -p /mnt/pve/cephfs/template/cache"
+        rsync -avP .nix-lxc-image/tarball/*.tar.xz root@{{.SMITH_IP}}:/mnt/pve/cephfs/template/cache/nixos-base-lxc.tar.xz
+        echo "✅ Uploaded to cephfs:vztmpl/nixos-base-lxc.tar.xz"
+
+  # ===========================================================================
+  # Playbooks
+  # ===========================================================================
+  provision:infra:
+    cmds: [task: tofu:init, task: tofu:apply]
+
+  ansible:playbook:
+    cmds:
+      - ansible-playbook ansible/playbooks/{{.CLI_ARGS}}
+  provision:router:
+    cmds:
+      - ansible-playbook ansible/playbooks/home_router/site.yml
+  configure:router:
+    cmds:
+      - ansible-playbook ansible/playbooks/home_router/configure_router.yml
+      # Refresh the declared snapshot in ClickHouse so the nightly Kestra
+      # comparator (both sides from CH) diffs live against deployed intent.
+      - task: publish:router-declared
+  configure:router-config-snapshot:
+    desc: Deploy the router config-snapshot producer + hourly task-scheduler
+    cmds: [ansible-playbook ansible/playbooks/home_router/configure_config_snapshot.yml]
+  publish:router-declared:
+    desc: Render declared router config and publish it to ClickHouse (drift baseline)
+    cmds:
+      - CH_ADMIN_PASSWORD=$(sops -d --extract '["clickhouse"]["password"]' secrets/secrets.yml) ./scripts/router-drift.py --publish-declared
+  audit:router-drift:
+    desc: Live-vs-IaC drift check over admin SSH (exit 1 on drift)
+    cmds:
+      - ./scripts/router-drift.py
+  audit:router-drift-remote:
+    desc: Drift check with NO router access — live+declared both from ClickHouse
+    cmds:
+      - GRAFANA_SA_TOKEN=$(sops -d --extract '["grafana_sa_token"]' secrets/secrets.yml) ./scripts/router-drift.py --clickhouse --declared-source clickhouse
+  configure:router-estate-scanner-dispatch:
+    desc: Surgical SERVICES-to-TRUSTED rule 26 — Talos→estate-scanner:22 only
+    cmds:
+      - ansible-playbook ansible/playbooks/home_router/allow_estate_scanner_dispatch.yml
+  configure:router-talos-kmsg:
+    desc: Surgical SERVICES-to-TRUSTED rule 27 — Talos→monitoring-stack kmsg port only
+    cmds:
+      - ansible-playbook ansible/playbooks/home_router/allow_talos_kmsg.yml
+  configure:vyos-exporter:
+    desc: Deploy pinned VyOS exporter release to the home router
+    cmds:
+      - ansible-playbook ansible/playbooks/home_router/configure_vyos_exporter.yml
+  configure:vyos-observations:
+    desc: Reconcile the central ClickHouse schema and OTel route for VyOS observations
+    cmds:
+      - ansible-playbook ansible/playbooks/monitoring_stack/configure_vyos_observations.yml
+  deploy:vyos-exporter:
+    desc: Deploy the pinned router exporter with OTel and ClickHouse ingestion
+    cmds:
+      - task: configure:vyos-observations
+      - ansible-playbook ansible/playbooks/home_router/configure_otel.yml
+      - task: configure:vyos-exporter
+  provision:nfs:
+    cmds: [ansible-playbook ansible/playbooks/network_file_server/site.yml]
+  configure:gateway:
+    cmds: [ansible-playbook ansible/playbooks/home_gateway_stack/site.yml]
+  configure:caddy:
+    cmds: [ansible-playbook ansible/playbooks/home_gateway_stack/caddy/site.yml]
+  configure:tailnet-flow-log:
+    desc: Log new tailnet connections on the home gateway (never restarts Tailscale)
+    cmds: ['ansible-playbook ansible/playbooks/home_gateway_stack/tailnet-flow-log/site.yml {{.CLI_ARGS}}']
+  configure:dnsmasq:
+    cmds: [ansible-playbook ansible/playbooks/home_gateway_stack/dnsmasq/site.yml]
+  configure:monitoring:
+    cmds:
+      - ansible-playbook ansible/playbooks/monitoring_stack/site.yml {{.CLI_ARGS}}
+  configure:argos:
+    desc: Stage and validate Argos contracts on monitoring-stack; service remains disabled by default
+    cmds:
+      - ansible-playbook ansible/playbooks/monitoring_stack/site.yml --tags argos {{.CLI_ARGS}}
+  configure:estate-scan-schema:
+    desc: Apply estate_scan ClickHouse schema + writer identity on monitoring-stack
+    cmds:
+      - ansible-playbook ansible/playbooks/monitoring_stack/site.yml --tags estate-scan {{.CLI_ARGS}}
+  configure:estate-scanner-credentials:
+    desc: Deploy estate_scan ClickHouse writer password to the estate-scanner guest
+    cmds:
+      - ansible-playbook ansible/playbooks/estate_scanner/configure_credentials.yml {{.CLI_ARGS}}
+  configure:journal-forwarder:
+    desc: Deploy the OTel journal forwarder on monitoring-stack
+    cmds:
+      - ansible-playbook ansible/playbooks/monitoring_stack/site.yml --tags journal-forwarder {{.CLI_ARGS}}
+  configure:gigahub-exporter:
+    desc: Deploy the pinned GigaHub exporter on monitoring-stack
+    cmds:
+      - ansible-playbook ansible/playbooks/monitoring_stack/site.yml --tags gigahub-exporter {{.CLI_ARGS}}
+  deploy:gigahub-exporter:
+    desc: Deploy the GigaHub exporter and refresh the node agent scrape config
+    cmds:
+      - task: configure:gigahub-exporter
+      - ansible-playbook ansible/playbooks/monitoring_stack/site.yml --tags monitoring-agent {{.CLI_ARGS}}
+  configure:qss-exporter:
+    desc: Deploy the pinned QSS switch exporter on monitoring-stack
+    cmds:
+      - ansible-playbook ansible/playbooks/monitoring_stack/site.yml --tags qss-exporter {{.CLI_ARGS}}
+  deploy:qss-exporter:
+    desc: Deploy the QSS exporter and refresh the node agent scrape config
+    cmds:
+      - task: configure:qss-exporter
+      - ansible-playbook ansible/playbooks/setup_vm_monitoring_agents.yml --limit monitoring-stack
+  configure:journal-gateways:
+    desc: Deploy systemd-journal-gatewayd (mTLS) to the Proxmox hypervisors
+    cmds:
+      - ansible-playbook ansible/playbooks/setup_journal_gateways.yml {{.CLI_ARGS}}
+  configure:ceph-exporter:
+    cmds: [ansible-playbook ansible/playbooks/configure_ceph_exporter.yml]
+  configure:gitlab:
+    cmds: [ansible-playbook ansible/playbooks/gitlab/site.yml]
+  configure:backup:
+    cmds: [ansible-playbook ansible/playbooks/backup_stack/site.yml]
+  configure:iot:
+    cmds: [ansible-playbook ansible/playbooks/iot_management_stack/site.yml]
+  configure:vm-agents:
+    cmds: [ansible-playbook ansible/playbooks/setup_vm_monitoring_agents.yml]
+  configure:host-agents:
+    cmds: [ansible-playbook ansible/playbooks/setup_host_monitoring_agents.yml]
+  configure:vm-serial-consoles:
+    desc: Record serial consoles of serial_console VMs to the Proxmox host journal
+    cmds: [ansible-playbook ansible/playbooks/setup_vm_serial_consoles.yml]
+  configure:litellm-keys:
+    desc: Register SOPS-backed LiteLLM virtual keys by alias
+    cmds: ['ansible-playbook ansible/playbooks/register_litellm_virtual_keys.yml {{.CLI_ARGS}}']
+  configure:notifications-stack:
+    cmds: [ansible-playbook ansible/playbooks/notifications_stack/site.yml]
+  configure:notifications:
+    cmds: [ansible-playbook ansible/playbooks/notifications_stack/postfix.yml]
+  provision:keycloak:
+    cmds: [ansible-playbook ansible/playbooks/keycloak/site.yml]
+  configure:keycloak:
+    cmds: [ansible-playbook ansible/playbooks/keycloak/deploy_keycloak.yml]
+  configure:public-gateway:
+    cmds: [ansible-playbook ansible/playbooks/public_gateway_stack/site.yml]
+  configure:site-fabric:
+    desc: Reconcile the aether fabric across home, AWS, GCP, and OCI
+    cmds:
+      - ansible-playbook ansible/playbooks/home_router/configure_router.yml --tags site-wireguard
+      - ansible-playbook ansible/playbooks/public_gateway_stack/site.yml --tags site-wireguard
+      - ansible-playbook ansible/playbooks/uptime_monitor_stack/site.yml --tags site-wireguard
+      - ansible-playbook ansible/playbooks/oci_dns_stack/site.yml --tags site-wireguard
+  configure:site-metrics:
+    desc: Deploy and scrape services attached to the aether fabric
+    cmds:
+      - task: configure:site-fabric
+      - ansible-playbook ansible/playbooks/public_gateway_stack/site.yml --tags site-metrics
+      - ansible-playbook ansible/playbooks/uptime_monitor_stack/site.yml --tags site-metrics
+      - ansible-playbook ansible/playbooks/oci_dns_stack/site.yml --tags site-metrics
+      - ansible-playbook ansible/playbooks/monitoring_stack/site.yml --tags otel,clickhouse,journal-forwarder
+  configure:uptime-monitor:
+    desc: Deploy the GCP uptime monitor and its routed WireGuard site connection
+    cmds: [ansible-playbook ansible/playbooks/uptime_monitor_stack/site.yml]
+  configure:oci-dns:
+    desc: Deploy the OCI offsite AdGuard DNS resolver and its routed WireGuard spoke
+    cmds: [ansible-playbook ansible/playbooks/oci_dns_stack/site.yml]
+  provision:step-ca:
+    cmds: [ansible-playbook ansible/playbooks/step_ca/site.yml]
+  provision:step-ca-trust:
+    cmds: [ansible-playbook ansible/playbooks/step_ca/provision_aws_trust.yml]
+  configure:step-ca:
+    cmds: [ansible-playbook ansible/playbooks/step_ca/deploy_step_ca.yml]
+  backup:step-ca:
+    desc: Back up step-ca CA key material to SOPS-encrypted secrets/step-ca-backup.yml
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        ansible-playbook ansible/playbooks/step_ca/backup_keys.yml
+  backup:git-bundle:
+    desc: Upload a full-history git bundle of this repo to the offsite S3 bucket
+    cmds:
+      - ./scripts/git-bundle-backup.sh {{.CLI_ARGS}}
+  public:export:
+    desc: Build the sanitized public snapshot and run the leak guards (never pushes)
+    cmds:
+      - ./scripts/public-export.sh {{.CLI_ARGS}}
+  public:publish:
+    desc: Publish the sanitized snapshot to the public repo (CI does this on every push to main)
+    cmds:
+      - ./scripts/public-publish.sh {{.CLI_ARGS}}
+  secrets:breakglass:
+    desc: Write an age-encrypted copy of the secrets files for offline storage (never commit it)
+    cmds:
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        ./scripts/secrets-breakglass.sh {{.CLI_ARGS}}
+  provision:adguard:
+    desc: Provision AdGuard LXC from base image
+    cmds: [ansible-playbook ansible/playbooks/adguard/site.yml]
+  provision:adguard-secondary:
+    desc: Provision secondary AdGuard LXC from base image
+    cmds: [ansible-playbook ansible/playbooks/adguard/secondary.yml]
+  provision:bastion:
+    desc: Provision bastion LXC from base image
+    cmds: [ansible-playbook ansible/playbooks/bastion/site.yml]
+  # ===========================================================================
+  # NixOS Deploy Helper (internal)
+  # ===========================================================================
+  nix:builder:start:
+    desc: Start the generic Nix builder on Neo and wait for SSH
+    vars:
+      BUILDER_ID:
+        sh: yq '.nix_builder.id' config/vm.yml
+      BUILDER_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+      NODE_IP:
+        sh: yq '.all.children.home.children.machines.hosts.neo.ansible_host' ansible/inventory/hosts.yml
+    cmds:
+      - |
+        set -euo pipefail
+        SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+        STATUS=$(ssh $SSH_OPTS root@{{.NODE_IP}} "qm status {{.BUILDER_ID}}" | awk '{print $2}')
+        if [ "$STATUS" != "running" ]; then
+          ssh $SSH_OPTS root@{{.NODE_IP}} "qm start {{.BUILDER_ID}}"
+        fi
+        for attempt in $(seq 1 30); do
+          if ssh $SSH_OPTS -o ConnectTimeout=2 root@{{.BUILDER_IP}} true 2>/dev/null; then
+            ssh $SSH_OPTS root@{{.BUILDER_IP}} "mkdir -p /var/lib/nix-builder && touch /var/lib/nix-builder/last-use"
+            exit 0
+          fi
+          sleep 2
+        done
+        echo "nix-builder did not become reachable within 60 seconds" >&2
+        exit 1
+      - task: configure:nix-builder-cert
+
+  nix:builder:stop:
+    desc: Power off the generic Nix builder immediately
+    vars:
+      BUILDER_ID:
+        sh: yq '.nix_builder.id' config/vm.yml
+      NODE_IP:
+        sh: yq '.all.children.home.children.machines.hosts.neo.ansible_host' ansible/inventory/hosts.yml
+    cmds:
+      - ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.NODE_IP}} "qm shutdown {{.BUILDER_ID}} --timeout 60"
+
+  _nixos-deploy:
+    internal: true
+    desc: |
+      Internal helper for NixOS deployments. Rsyncs the repo to the target,
+      then runs nixos-rebuild on the target so the (x86_64-linux) IFD inputs
+      build natively — supports running deploys from non-Linux laptops.
+    vars:
+      STEP_CA_IP:
+        sh: yq '.step_ca.ip' config/vm.yml
+      REMOTE_PATH: '{{.REMOTE_PATH | default "/root/aether"}}'
+      BUILD_IP: '{{.BUILD_IP | default ""}}'
+      REMOTE_BUILD_PATH: '{{.REMOTE_BUILD_PATH | default "/root/aether-build"}}'
+    cmds:
+      - |
+        set -euo pipefail
+        SSH_CA_PUBKEY=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.STEP_CA_IP}} cat /etc/step-ca/certs/ssh_user_ca_key.pub)
+        if [ -n "{{.BUILD_IP}}" ]; then
+          task nix:builder:start
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.BUILD_IP}} \
+            "mkdir -p /var/lib/nix-builder && touch /var/lib/nix-builder/last-use"
+          rsync -aH --delete --delete-excluded \
+            -e "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" \
+            --exclude=.git \
+            --exclude=.terraform \
+            --exclude=secrets/ \
+            --exclude=tofu/.terraform \
+            --exclude=node_modules \
+            ./ root@{{.BUILD_IP}}:{{.REMOTE_BUILD_PATH}}/
+          SYSTEM_PATH=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.BUILD_IP}} \
+            "cd {{.REMOTE_BUILD_PATH}} && SSH_CA_PUBKEY=\"$SSH_CA_PUBKEY\" nix --extra-experimental-features 'nix-command flakes' build --print-out-paths .#nixosConfigurations.\"{{.FLAKE_TARGET}}\".config.system.build.toplevel --no-link --impure")
+          export NIX_SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+          nix copy --no-check-sigs \
+            --from ssh-ng://root@{{.BUILD_IP}} \
+            --to ssh-ng://root@{{.TARGET_IP}} \
+            "$SYSTEM_PATH"
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.TARGET_IP}} \
+            "nix-env -p /nix/var/nix/profiles/system --set '$SYSTEM_PATH' && '$SYSTEM_PATH/bin/switch-to-configuration' switch"
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.BUILD_IP}} \
+            "touch /var/lib/nix-builder/last-use"
+        else
+          rsync -aH --delete --delete-excluded \
+            -e "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" \
+            --exclude=.git \
+            --exclude=.terraform \
+            --exclude=secrets/ \
+            --exclude=tofu/.terraform \
+            --exclude=node_modules \
+            ./ root@{{.TARGET_IP}}:{{.REMOTE_PATH}}/
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.TARGET_IP}} \
+            "cd {{.REMOTE_PATH}} && SSH_CA_PUBKEY=\"$SSH_CA_PUBKEY\" nix --extra-experimental-features 'nix-command flakes' run nixpkgs#nixos-rebuild -- switch --flake .#{{.FLAKE_TARGET}} --impure"
+        fi
+
+  configure:seaweedfs:
+    desc: |
+      Deploy NixOS configuration to the SeaweedFS LXC.
+
+      This host is the backup store for every namespace. The flake already
+      pins seaweedfs 4.39 while the host has been running 3.97, so the first
+      run of this is a major version jump. Before it: snapshot the LXC on
+      smith (`pct snapshot 1022 pre-seaweed-4x`) and back up filer metadata
+      (`weed filer.meta.backup`). Rollback is `nixos-rebuild --rollback` on
+      the target for the software, the LXC snapshot for the data.
+
+      4.05+ is what makes keyless S3 possible: it adds the STS
+      AssumeRoleWithWebIdentity endpoint the cluster's OIDC issuer can feed.
+    vars:
+      TARGET_IP:
+        sh: yq '.seaweedfs.ip' config/vm.yml
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          FLAKE_TARGET: seaweedfs
+
+  configure:adguard:
+    desc: Deploy NixOS configuration to AdGuard LXC
+    vars:
+      TARGET_IP:
+        sh: yq '.adguard.ip' config/vm.yml
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          FLAKE_TARGET: adguard
+  configure:adguard-secondary:
+    desc: Deploy NixOS configuration to secondary AdGuard LXC
+    vars:
+      TARGET_IP:
+        sh: yq '.adguard_secondary.ip' config/vm.yml
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          FLAKE_TARGET: adguard-secondary
+  deploy:adguard:
+    desc: Full deploy - provision LXC + configure NixOS
+    cmds:
+      - task: provision:adguard
+      - task: configure:adguard
+  deploy:adguard-secondary:
+    desc: Full deploy - provision secondary LXC + configure NixOS
+    cmds:
+      - task: provision:adguard-secondary
+      - task: configure:adguard-secondary
+  configure:bastion:
+    desc: Deploy NixOS configuration to bastion LXC
+    vars:
+      TARGET_IP:
+        sh: yq '.bastion.ip' config/vm.yml
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          FLAKE_TARGET: bastion
+  configure:bastion-cert:
+    desc: Reissue and install the bastion step-ca machine certificate
+    cmds:
+      - ansible-playbook ansible/playbooks/bastion/reissue_machine_cert.yml {{.CLI_ARGS}}
+  deploy:bastion:
+    desc: Full deploy - provision bastion LXC + configure NixOS
+    cmds:
+      - task: provision:bastion
+      - task: configure:bastion
+  configure:nix-builder-cert:
+    desc: Reissue and install the Nix builder step-ca machine certificate
+    cmds:
+      - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=nix_builder {{.CLI_ARGS}}
+
+  configure:nix-builder:
+    desc: Deploy the generic NixOS remote builder on Neo
+    vars:
+      TARGET_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: nix:builder:start
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          FLAKE_TARGET: nix-builder
+  provision:estate-scanner:
+    desc: Provision estate-scanner LXC on neo (gated; requires explicit approval env)
+    cmds:
+      - >-
+        ansible-playbook ansible/playbooks/estate_scanner/site.yml
+        -e estate_scanner_provision_approved={{.ESTATE_SCANNER_PROVISION_APPROVED | default "false"}}
+        {{.CLI_ARGS}}
+  configure:estate-scanner:
+    desc: Deploy NixOS configuration to estate-scanner LXC (guest must already exist)
+    vars:
+      TARGET_IP:
+        sh: yq '.estate_scanner.ip' config/vm.yml
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: estate-scanner:inventory-declared
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          REMOTE_BUILD_PATH: /root/aether-build
+          FLAKE_TARGET: estate-scanner
+
+  estate-scanner:inventory-declared:
+    desc: Bake inventory-declared.generated.json from tofu synthetic_probe_targets (*.shdr.ch)
+    cmds:
+      - |
+        set -euo pipefail
+        OUT=nix/hosts/neo/estate-scanner/inventory-declared.generated.json
+        if [ ! -f secrets/tf-outputs.json ]; then
+          echo "missing secrets/tf-outputs.json — run task tofu:refresh or tofu:apply" >&2
+          exit 1
+        fi
+        jq -c '
+          (.synthetic_probe_targets.value // [])
+          | map(select(
+              (.hostname // "" | ascii_downcase | sub("\\.$"; "")) as $n
+              | ($n | test("\\.shdr\\.ch$"))
+                and ($n | startswith("*.") | not)
+            ))
+          | map({
+              name: (.hostname | ascii_downcase | sub("\\.$"; "")),
+              kind: "hostname",
+              url: .url,
+              provenance: "synthetic_probe",
+              owning_source_file: "tofu output synthetic_probe_targets",
+              namespace: (.namespace // ""),
+              exposure: (.exposure // ""),
+              criticality: (.criticality // ""),
+              declared: 1,
+              l7_scan_enabled: 1
+            })
+          | {
+              generated_from: "tofu output synthetic_probe_targets (*.shdr.ch)",
+              entry_count: length,
+              entries: .
+            }
+        ' secrets/tf-outputs.json > "$OUT.tmp"
+        REV=$(sha256sum "$OUT.tmp" | awk '{print $1}')
+        jq -c --arg rev "$REV" '. + {inventory_revision: $rev}' "$OUT.tmp" > "$OUT"
+        rm -f "$OUT.tmp"
+        echo "wrote $OUT entries=$(jq -r .entry_count "$OUT") rev=$(jq -r .inventory_revision "$OUT" | cut -c1-12)"
+  deploy:estate-scanner:
+    desc: Full deploy — provision gated LXC then configure NixOS (do not run without approval)
+    cmds:
+      - task: provision:estate-scanner
+        vars:
+          ESTATE_SCANNER_PROVISION_APPROVED: "{{.ESTATE_SCANNER_PROVISION_APPROVED | default \"false\"}}"
+      - task: configure:estate-scanner
+  deploy:nix-builder:
+    desc: Provision and configure the generic NixOS remote builder on Neo
+    cmds:
+      - task: tofu:apply
+        vars:
+          {
+            CLI_ARGS: "-target=module.home.proxmox_virtual_environment_vm.nix_builder",
+          }
+      - task: configure:nix-builder
+  provision:ids-mirror-bridge:
+    desc: Create isolated bridge for IDS mirror traffic (one-time)
+    cmds:
+      [ansible-playbook ansible/playbooks/home_router/create_mirror_bridge.yml]
+  configure:ids-stack:
+    desc: Build IDS Stack on nix-builder, copy the closure, and activate it
+    vars:
+      TARGET_IP:
+        sh: yq '.ids_stack.ip' config/vm.yml
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          REMOTE_BUILD_PATH: /root/aether-build
+          FLAKE_TARGET: ids-stack
+  deploy:ids-stack:
+    desc: Full deploy - provision VM + configure NixOS
+    cmds:
+      - task: provision:ids-mirror-bridge
+      - task: tofu:apply
+        vars: { CLI_ARGS: "-target=proxmox_virtual_environment_vm.ids_stack" }
+      - task: configure:ids-stack
+  configure:ids-stack-cert:
+    desc: Reissue and install the IDS Stack step-ca machine certificate (restores vault-agent secrets)
+    cmds:
+      - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=ids_stack {{.CLI_ARGS}}
+  provision:openbao:
+    cmds: [ansible-playbook ansible/playbooks/openbao/site.yml]
+  provision:openbao-kms:
+    cmds: [ansible-playbook ansible/playbooks/openbao/provision_aws_kms.yml]
+  configure:openbao:
+    cmds: [ansible-playbook ansible/playbooks/openbao/deploy_openbao.yml]
+  configure:ssh-ca:
+    cmds: [ansible-playbook ansible/playbooks/configure_ssh_ca_trust.yml]
+  configure:ssh-keys:
+    cmds: [ansible-playbook ansible/playbooks/update_authorized_keys.yml]
+  baseline:machines:
+    cmds: [ansible-playbook ansible/playbooks/baseline_machines.yml]
+  baseline:vms:
+    cmds: [ansible-playbook ansible/playbooks/baseline_vms.yml]
+  upgrade:pve:
+    desc: Upgrade Proxmox VE 8 to 9 (serial, one node at a time)
+    cmds:
+      - ansible-playbook ansible/playbooks/upgrade_pve_8_to_9.yml {{.CLI_ARGS}}

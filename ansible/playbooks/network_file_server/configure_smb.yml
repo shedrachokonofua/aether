@@ -1,0 +1,117 @@
+---
+- name: Configure SMB Server
+  hosts: nfs
+  become: yes
+  vars:
+    smb_shares:
+      - name: personal
+        path: /mnt/nvme/personal
+        browseable: "yes"
+        writable: "yes"
+        guest_ok: "no"
+        create_mask: "0644"
+        directory_mask: "0755"
+        valid_users: "aether"
+        comment: "Personal data storage"
+      - name: data
+        path: /mnt/nvme/data
+        browseable: "yes"
+        writable: "yes"
+        guest_ok: "no"
+        create_mask: "0644"
+        directory_mask: "0755"
+        comment: "Generic data storage"
+        valid_users: "@smbusers"
+      - name: hdd_data
+        path: /mnt/hdd/data
+        browseable: "yes"
+        writable: "yes"
+        guest_ok: "no"
+        create_mask: "0644"
+        directory_mask: "0755"
+        comment: "HDD data storage"
+        valid_users: "@smbusers"
+    smb_users:
+      - username: aether
+        password: "{{ secrets.smb_passwords.aether }}"
+  roles:
+    - common
+  tasks:
+    - name: Install required packages
+      dnf:
+        name:
+          - samba
+          - samba-common
+          - samba-client
+        state: present
+
+    - name: Ensure Samba user exists
+      user:
+        name: "{{ item.username }}"
+        shell: /sbin/nologin
+        createhome: no
+        system: yes
+      loop: "{{ smb_users }}"
+
+    - name: Create Samba user passwords
+      shell: |
+        (echo "{{ item.password }}"; echo "{{ item.password }}") | smbpasswd -s -a "{{ item.username }}"
+      loop: "{{ smb_users }}"
+      no_log: true
+
+    - name: Ensure the smbusers group exists
+      group:
+        name: smbusers
+        system: yes
+
+    - name: Add Samba users to smbusers group
+      user:
+        name: "{{ item.username }}"
+        groups: smbusers
+        append: yes
+      loop: "{{ smb_users }}"
+
+    - name: Ensure share directory roots exist with correct ownership / mode
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: smbusers
+        mode: "2775" # drwxrwsr-x  (set-gid keeps group on new files)
+      loop: "{{ smb_shares }}"
+
+    - name: Recursively normalize group ownership and permissions on share contents
+      ansible.builtin.shell: |
+        set -euo pipefail
+        chgrp -R smbusers {{ item.path | quote }}
+        chmod -R g+rwX {{ item.path | quote }}
+        find {{ item.path | quote }} -type d -exec chmod g+s {} +
+      loop: "{{ smb_shares }}"
+      changed_when: false
+
+    - name: Write smb.conf configuration file
+      template:
+        src: smb.conf.j2
+        dest: /etc/samba/smb.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart Samba
+
+    - name: Ensure Samba services are enabled and started
+      systemd:
+        name: "{{ item }}"
+        enabled: yes
+        state: started
+      loop:
+        - smb
+        - nmb
+
+  handlers:
+    - name: Restart Samba
+      systemd:
+        name: "{{ item }}"
+        state: restarted
+      loop:
+        - smb
+        - nmb

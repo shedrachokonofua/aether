@@ -1,0 +1,17 @@
+apiVersion: 1
+
+# Explicit deletion is required: removing the old file leaves rules in Grafana.
+# Colony was undeployed after Cicada replaced it; retained data stays backed up.
+deleteRules:
+  - orgId: 1
+    uid: colony-worker-telemetry-absent
+  - orgId: 1
+    uid: colony-agent-failure-ratio
+  - orgId: 1
+    uid: colony-agent-progress-stalled
+  - orgId: 1
+    uid: colony-agent-p95-slow
+  - orgId: 1
+    uid: colony-agent-limit-exceeded
+  - orgId: 1
+    uid: colony-http-server-errors
