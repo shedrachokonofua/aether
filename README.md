@@ -4,16 +4,28 @@ Declarative infrastructure as code for a multi-site private cloud spanning a
 9-node home rack (Proxmox VE and bare-metal ARM Talos Kubernetes), AWS, Google
 Cloud, Oracle Cloud, Cloudflare, and Tailscale.
 
-**What it powers:** A self-hosted developer platform (Git, CI/CD, Nix binary
-caches, and isolated sandboxes), private multimodal AI inference and autonomous
-agent execution, local smart-home automation, and personal cloud services
-(media, photos, files, secrets, and encrypted messaging).
-
 Built around a four-site WireGuard fabric behind an AWS Lightsail DMZ and
 7-VLAN VyOS firewall, a single cryptographic root of trust with zero static
-credentials in daily workflows, 96 GB of dedicated inference VRAM, a
-multi-tenant AI agent control plane, cross-site failover, and single-store
-ClickHouse observability.
+credentials in daily workflows, 96 GB of dedicated inference VRAM, cross-site
+failover, and single-store ClickHouse observability.
+
+**What it powers:**
+
+- **Developer cloud & PaaS:** Self-hosted Git and CI/CD, isolated virtual
+  Kubernetes clusters, remote dev workspaces, Nix binary caches and on-demand
+  remote builds, static/preview site hosting, managed PostgreSQL, and S3 object
+  storage.
+- **Private AI & agent execution:** Local LLM, speech, and diffusion image
+  generation, unified model and MCP/skills gateways, multi-tenant autonomous
+  agents in Kata microVMs and WebAssembly sandboxes, and durable workflow
+  orchestration.
+- **Self-hosted SecOps & SRE:** Mirrored network IDS and flow analytics, active
+  attack-surface scanning, eBPF runtime auditing, multi-cloud control-plane
+  audit ingestion, and automated read-only incident triage.
+- **Home, streaming & personal cloud:** Local smart-home automation,
+  GPU-accelerated media and game streaming, dedicated game servers, photos,
+  documents, knowledge management, password vaulting, and federated encrypted
+  messaging.
 
 [Architecture](#architecture) · [Hardware & Topology](#hardware--topology) ·
 [Highlights](#highlights) ·
