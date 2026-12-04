@@ -282,7 +282,6 @@ locals {
       }
       so-skills = {
         skills = "https://gitlab.home.shdr.ch/so/skills.git#${local.meridian_so_skills_commit}"
-        path   = "skills"
       }
     },
     {
