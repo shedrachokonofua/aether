@@ -152,6 +152,16 @@
             sshCaModule
           ];
         };
+        iot-management-stack = nixpkgs.lib.nixosSystem {
+          inherit system;
+          specialArgs = sharedSpecialArgs;
+          modules = [
+            { nixpkgs.overlays = [ otelFixOverlay ]; }
+            quadlet-nix.nixosModules.quadlet
+            ./nix/hosts/niobe/iot-management-stack
+            sshCaModule
+          ];
+        };
         seaweedfs = nixpkgs.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;

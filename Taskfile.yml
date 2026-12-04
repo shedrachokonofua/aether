@@ -896,6 +896,20 @@ tasks:
           BUILD_IP: "{{.BUILD_IP}}"
           REMOTE_BUILD_PATH: /root/aether-build
           FLAKE_TARGET: notifications-stack
+  configure:iot-management-stack-nix:
+    desc: Build the NixOS IoT management stack on nix-builder, copy the closure, and activate it
+    vars:
+      TARGET_IP:
+        sh: yq '.iot_management_stack_nix.ip' config/vm.yml
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          REMOTE_BUILD_PATH: /root/aether-build
+          FLAKE_TARGET: iot-management-stack
   deploy:ids-stack:
     desc: Full deploy - provision VM + configure NixOS
     cmds:

@@ -24,6 +24,9 @@ in
           job_name = mkOption { type = types.str; };
           scrape_interval = mkOption { type = types.str; default = "15s"; };
           targets = mkOption { type = types.listOf types.str; };
+          metrics_path = mkOption { type = types.nullOr types.str; default = null; };
+          # A file holding a bearer token, readable by the collector.
+          bearer_token_file = mkOption { type = types.nullOr types.str; default = null; };
         };
       });
       default = [];
@@ -177,6 +180,13 @@ in
                   job_name = sc.job_name;
                   scrape_interval = sc.scrape_interval;
                   static_configs = [{ targets = sc.targets; }];
+                } // optionalAttrs (sc.metrics_path != null) {
+                  metrics_path = sc.metrics_path;
+                } // optionalAttrs (sc.bearer_token_file != null) {
+                  authorization = {
+                    type = "Bearer";
+                    credentials_file = sc.bearer_token_file;
+                  };
                 }) cfg.prometheusScrapeConfigs;
               };
             };
