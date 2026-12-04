@@ -31,7 +31,7 @@
 # VMs and LXCs
 # -----------------------------------------------------------------------------
 - name: Configure SSH CA trust on VMs
-  hosts: vms:!router:!vyos-packer
+  hosts: vms:!router:!vyos-packer:!nixos
   become: true
   gather_facts: true
   roles:

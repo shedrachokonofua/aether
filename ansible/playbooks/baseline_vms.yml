@@ -1,6 +1,6 @@
 ---
 - name: Apply baseline configuration to all VMs
-  hosts: vms:!router:!vyos-packer
+  hosts: vms:!router:!vyos-packer:!nixos
   gather_facts: true
   become: true
   roles:

@@ -43,6 +43,7 @@ does not imply removing Ansible where it still owns provisioning or integration.
 | `ids-stack` | Oracle VM | `task configure:ids-stack` / `task deploy:ids-stack` |
 | `notifications-stack` | Niobe VM | `task configure:notifications-stack` |
 | `iot-management-stack` | Niobe VM | `task configure:iot-management-stack` |
+| `openbao` | Oracle LXC | `task configure:openbao` / `task provision:openbao` |
 | `step-ca` | Oracle LXC | `task configure:step-ca` / `task provision:step-ca` |
 | `network-file-server` | Smith LXC | `task configure:network-file-server` / `task provision:network-file-server` |
 

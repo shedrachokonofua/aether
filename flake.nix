@@ -195,25 +195,13 @@
         # OpenBao on oracle, on the 26.11 module. nixos-26.11 packages 2.7.3
         # (unstable 2.5.5); the Fedora guest runs 2.4.4, which is what the
         # `nixpkgs` (25.11) pin packages, so the server takes exactly that
-        # build and the host asserts the version. `openbao-rehearsal` is the
-        # same configuration advertising the build address and cut off from
-        # the live node's cluster port, for proving a copy of the Raft data.
+        # build and the host asserts the version.
         openbao = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
             { nixpkgs.overlays = [ otelFromPinOverlay openbaoFromPinOverlay ]; }
             ./nix/hosts/oracle/openbao
-            sshCaModule
-          ];
-        };
-        openbao-rehearsal = nixos.lib.nixosSystem {
-          inherit system;
-          specialArgs = sharedSpecialArgs;
-          modules = [
-            { nixpkgs.overlays = [ otelFromPinOverlay openbaoFromPinOverlay ]; }
-            ./nix/hosts/oracle/openbao
-            { aether.openbao.rehearsal = true; }
             sshCaModule
           ];
         };

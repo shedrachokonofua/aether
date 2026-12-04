@@ -1,14 +1,9 @@
 ---
-# Creates the NixOS OpenBao container (LXC 1043 on oracle) beside the Fedora
-# one, or brings an existing one to the declared address. It never deletes a
-# container and never touches the Fedora container except in the final phase.
+# Creates the NixOS OpenBao container (LXC on oracle), or brings an existing one
+# to the declared address. It never deletes a container.
 #
-# Needs OpenBao (SOPS decrypts secrets.yml through it), so every run happens
-# while the old node still serves. Nothing here needs OpenBao on the guest.
-#
-#   build phase (default): the guest answers on vm.openbao_next.ip (10.0.2.18)
-#   final phase (-e openbao_phase=final): the Fedora container must be stopped;
-#     it is set to not start on boot, and the guest moves to final_ip (10.0.2.9)
+# Needs OpenBao for SOPS only through its AWS KMS fallback when the server is
+# down; nothing here needs OpenBao on the guest.
 #
 # What the guest needs before its first start of OpenBao, seeded here:
 #   /etc/ssl/certs/machine.crt, /etc/ssl/private/machine.key (CN bao.home.shdr.ch,
@@ -25,13 +20,12 @@
   roles:
     - common
   vars:
-    ob: "{{ vm.openbao_next }}"
+    ob: "{{ vm.openbao }}"
     ob_aws: "{{ lookup('file', aether_root + '/config/openbao-aws.json') | from_json }}"
-    openbao_phase: build
     reseed_identity: false
     nixos_template: "cephfs:vztmpl/nixos-base-lxc.tar.xz"
     nixos_template_path: "/mnt/pve/cephfs/template/cache/nixos-base-lxc.tar.xz"
-    target_ip: "{{ ob.final_ip if openbao_phase == 'final' else ob.ip }}"
+    target_ip: "{{ ob.ip }}"
     step_ca_url: "https://{{ vm.step_ca.ip }}:{{ vm.step_ca.ports.https }}"
     step_ca_provisioner: machine-bootstrap
     step_ca_provisioner_password: "{{ secrets.step_ca.provisioner_password }}"
@@ -40,7 +34,6 @@
       - "bao.home.shdr.ch"
       - "openbao.home.shdr.ch"
       - "openbao"
-      - "{{ ob.final_ip }}"
       - "{{ ob.ip }}"
       - localhost
       - 127.0.0.1
@@ -102,25 +95,6 @@
       ansible.builtin.command: pct config {{ ob.id }}
       register: pct_config
       changed_when: false
-
-    # Final phase only: the Fedora container holds 10.0.2.9 until it is stopped
-    # and must not come back on a reboot of oracle.
-    - name: Read the Fedora container's state
-      ansible.builtin.command: pct status {{ ob.legacy_id }}
-      register: legacy_status
-      changed_when: false
-      when: openbao_phase == 'final'
-
-    - name: The Fedora container must be stopped before the guest takes its address
-      ansible.builtin.assert:
-        that: "'stopped' in legacy_status.stdout"
-        fail_msg: "Container {{ ob.legacy_id }} is not stopped; refusing to move {{ ob.name }} to {{ ob.final_ip }}."
-      when: openbao_phase == 'final'
-
-    - name: Keep the Fedora container from starting on boot
-      ansible.builtin.command: pct set {{ ob.legacy_id }} --onboot 0
-      when: openbao_phase == 'final'
-      changed_when: true
 
     - name: Declared address (the MAC address is kept)
       ansible.builtin.shell: |

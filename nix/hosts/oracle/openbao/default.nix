@@ -29,19 +29,17 @@
 
 let
   cfg = config.aether.openbao;
-  vm = facts.vm.openbao_next;
+  vm = facts.vm.openbao;
   # KMS seal identifiers; kept out of config/vm.yml (see the file).
   aws = builtins.fromJSON (builtins.readFile ../../../../config/openbao-aws.json);
 
-  # The address this server advertises to its own Raft cluster. The stored
-  # Raft configuration names openbao-1 at final_ip:8201, so that is what a
-  # real node announces. The rehearsal copy announces the build address and
-  # is cut off from the live node's cluster port.
-  clusterIp = if cfg.rehearsal then vm.ip else vm.final_ip;
-  apiAddr = if cfg.rehearsal then "https://${vm.ip}:${toString vm.ports.https}" else facts.infra.openbao_url;
+  # The address this server advertises to its own Raft cluster: the stored
+  # Raft configuration names openbao-1 at this address.
+  clusterIp = vm.ip;
+  apiAddr = facts.infra.openbao_url;
 
   certName = "bao.home.shdr.ch";
-  certSans = [ certName "openbao.home.shdr.ch" "openbao" vm.final_ip vm.ip "localhost" "127.0.0.1" ];
+  certSans = [ certName "openbao.home.shdr.ch" "openbao" vm.ip "localhost" "127.0.0.1" ];
 
   crt = "/etc/ssl/certs/machine.crt";
   key = "/etc/ssl/private/machine.key";
@@ -148,12 +146,6 @@ in
   ];
 
   options.aether.openbao = {
-    rehearsal = lib.mkEnableOption ''
-      rehearsal build: the server advertises the build address instead of the
-      live cluster address, and outgoing traffic to the live node's cluster
-      port is rejected, so a copy of the Raft data cannot reach the live
-      cluster
-    '';
     shipAudit = lib.mkEnableOption "shipping the audit log to ClickHouse through the OTel agent (about 440 MB a day)";
   };
 
@@ -165,9 +157,7 @@ in
       message = "OpenBao is ${config.services.openbao.package.version}, the Fedora guest runs 2.4.4";
     }];
 
-    # The rehearsal build has its own name so that Fleet and the OTel agent do
-    # not mix it up with the Fedora guest, which is still called "openbao".
-    networking.hostName = lib.mkOverride 10 (if cfg.rehearsal then "openbao-next" else "openbao");
+    networking.hostName = lib.mkOverride 10 "openbao";
     networking.nameservers = [
       vm.gateway
       facts.vm.adguard.ip
@@ -347,14 +337,6 @@ in
     # --- Firewall ----------------------------------------------------------------
     # SSH comes from base.nix. 8201 (Raft) stays closed: there is one node.
     networking.firewall.allowedTCPPorts = [ vm.ports.https ];
-    networking.firewall.extraCommands = lib.mkIf cfg.rehearsal ''
-      # A copy of the live Raft data lists the live node as openbao-1; never
-      # let it talk to the live cluster port.
-      iptables -I OUTPUT -d ${vm.final_ip} -p tcp --dport ${toString vm.ports.cluster} -j REJECT
-    '';
-    networking.firewall.extraStopCommands = lib.mkIf cfg.rehearsal ''
-      iptables -D OUTPUT -d ${vm.final_ip} -p tcp --dport ${toString vm.ports.cluster} -j REJECT || true
-    '';
 
     # --- Audit log -----------------------------------------------------------------
     # Daily, 14 kept compressed. SIGHUP (reload) makes the audit device reopen

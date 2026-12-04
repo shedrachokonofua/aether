@@ -25,7 +25,7 @@ services may have additional passthrough devices, datasets, or mount points.
 | `seaweedfs` | `seaweedfs` | Smith | LXC | 4 | 4 GiB | 32 GB | Ansible SeaweedFS provisioning |
 | `keycloak` | `keycloak` | Oracle | LXC | 2 | 2 GiB | 32 GB | Ansible Keycloak provisioning |
 | `step_ca` | `step-ca` | Oracle | LXC (NixOS) | 2 | 1 GiB | 16 GB | `nix/hosts/oracle/step-ca`, `ansible/playbooks/step_ca/provision_nixos_lxc.yml` |
-| `openbao` | `openbao` | Oracle | LXC | 2 | 1 GiB | 32 GB | Ansible OpenBao provisioning |
+| `openbao` | `openbao` | Oracle | LXC (NixOS) | 2 | 2 GiB | 32 GB | `nix/hosts/oracle/openbao`, `ansible/playbooks/openbao/provision_nixos_lxc.yml` |
 | `adguard` | `adguard` | Oracle | LXC | 1 | 2 GiB | 20 GB | Ansible provision, NixOS configure |
 | `adguard_secondary` | `adguard-secondary` | Trinity | LXC | 1 | 2 GiB | 20 GB | Ansible provision, NixOS configure |
 | `bastion` | `bastion` | Oracle | LXC | 2 | 2 GiB | 32 GB | Ansible provision, NixOS configure |

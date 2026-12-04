@@ -1008,25 +1008,17 @@ tasks:
     desc: Reissue and install the IDS Stack step-ca machine certificate (restores vault-agent secrets)
     cmds:
       - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=ids_stack {{.CLI_ARGS}}
-  provision:openbao:
-    cmds: [ansible-playbook ansible/playbooks/openbao/site.yml]
   provision:openbao-kms:
     cmds: [ansible-playbook ansible/playbooks/openbao/provision_aws_kms.yml]
-  configure:openbao:
-    cmds: [ansible-playbook ansible/playbooks/openbao/deploy_openbao.yml]
-  provision:openbao-nixos:
-    desc: Create the NixOS OpenBao container (1043) or reconcile its address; seeds the machine identity. Needs the old OpenBao serving. -e openbao_phase=final moves it to the live address.
+  provision:openbao:
+    desc: Create the NixOS OpenBao container or reconcile its address; seeds the machine identity when it has none (never deletes)
     cmds:
       - ansible-playbook ansible/playbooks/openbao/provision_nixos_lxc.yml {{.CLI_ARGS}}
-  migrate:openbao-raft-data:
-    desc: Copy the Raft directory into the NixOS OpenBao container (both stopped). -e source_ctid=<id> -e rehearsal=true for a rehearsal copy.
-    cmds:
-      - ansible-playbook ansible/playbooks/openbao/migrate_raft_data.yml {{.CLI_ARGS}}
-  configure:openbao-nixos:
+  configure:openbao:
     desc: Build the NixOS OpenBao on nix-builder and activate it (never restarts the server; restart it by hand when the unit changed)
     vars:
       TARGET_IP:
-        sh: yq '.openbao_next.ip' config/vm.yml
+        sh: yq '.openbao.ip' config/vm.yml
       BUILD_IP:
         sh: yq '.nix_builder.ip' config/vm.yml
     cmds:
@@ -1035,19 +1027,6 @@ tasks:
           TARGET_IP: "{{.TARGET_IP}}"
           BUILD_IP: "{{.BUILD_IP}}"
           FLAKE_TARGET: openbao
-  configure:openbao-nixos-rehearsal:
-    desc: Same as configure:openbao-nixos but the rehearsal build (build address advertised, live cluster port blocked)
-    vars:
-      TARGET_IP:
-        sh: yq '.openbao_next.ip' config/vm.yml
-      BUILD_IP:
-        sh: yq '.nix_builder.ip' config/vm.yml
-    cmds:
-      - task: _nixos-deploy
-        vars:
-          TARGET_IP: "{{.TARGET_IP}}"
-          BUILD_IP: "{{.BUILD_IP}}"
-          FLAKE_TARGET: openbao-rehearsal
   configure:ssh-ca:
     cmds: [ansible-playbook ansible/playbooks/configure_ssh_ca_trust.yml]
   configure:ssh-keys:

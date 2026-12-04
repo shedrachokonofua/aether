@@ -278,24 +278,10 @@ step_ca:
 # resolves to it. See docs/nixos.md and the cutover runbook in the task.
 
 
+# NixOS LXC since 2026-12-04. The KMS seal identifiers (no credentials) are in
+# config/openbao-aws.json, which the public snapshot leaves out: it names the
+# AWS account.
 openbao:
-  id: 1026
-  name: "openbao"
-  node: "oracle"
-  admin: "root"
-  cores: 2
-  memory: 1024
-  disk_gb: 32
-  ip: "10.0.2.9"
-  gateway: "10.0.2.1"
-  ports:
-    https: 8200
-    cluster: 8201
-
-# NixOS replacement for the Fedora LXC above, built beside it. While both exist
-# it answers on `ip` (the build address); at the cutover it takes over
-# `final_ip` (the address above).
-openbao_next:
   id: 1043
   name: "openbao"
   node: "oracle"
@@ -303,15 +289,12 @@ openbao_next:
   cores: 2
   memory: 2048
   disk_gb: 32
-  ip: "10.0.2.18"
-  final_ip: "10.0.2.9"
+  ip: "10.0.2.9"
   gateway: "10.0.2.1"
-  legacy_id: 1026
   ports:
     https: 8200
     cluster: 8201
-  # The KMS seal identifiers (no credentials) are in config/openbao-aws.json,
-  # which the public snapshot leaves out: it names the AWS account.
+
 
 adguard:
   id: 1027
