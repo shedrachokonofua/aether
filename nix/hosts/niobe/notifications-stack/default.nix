@@ -1,0 +1,174 @@
+# Notifications stack (NixOS): ntfy, Apprise API and the SES mail relay.
+#
+# Replaces the Fedora guest of the same name (VM 1016, rootless podman pods
+# from ansible/playbooks/notifications_stack). ntfy and Postfix run as native
+# services; Apprise API has no NixOS module and stays a container, pinned by
+# digest.
+#
+# State: none worth moving. ntfy keeps a 12-hour message cache and Postfix a
+# mail queue; both start empty here.
+#
+# Secrets Flow:
+# - SOPS / tofu outputs -> Terraform -> OpenBao kv/aether/notifications-stack
+#   -> vault-agent -> /run/secrets/
+{ config, lib, pkgs, facts, ... }:
+
+let
+  svc = facts.vm.notifications_stack;
+  ports = svc.ports;
+  secret = field: ''{{ with secret "kv/data/aether/notifications-stack" }}{{ .Data.data.${field} }}{{ end }}'';
+in
+{
+  imports = [
+    ../../../modules/vm-hardware.nix
+    ../../../modules/vm-common.nix
+    ../../../modules/base.nix
+    ../../../modules/step-ca-cert.nix
+    ../../../modules/openbao-agent.nix
+    ../../../modules/osquery-agent.nix
+  ];
+
+  aether.step-ca-cert = {
+    enable = true;
+    onRenew = [ "vault-agent.service" ];
+  };
+  aether.osquery-agent.enable = true;
+
+  aether.openbao-agent = {
+    enable = true;
+    templates."postfix-sasl" = {
+      # texthash: needs no postmap, so the file can live on tmpfs as rendered.
+      contents = ''
+        [email-smtp.us-east-1.amazonaws.com]:587 ${secret "ses_smtp_username"}:${secret "ses_smtp_password"}
+      '';
+      perms = "0400";
+      restartServices = [ "postfix.service" ];
+    };
+    templates."apprise.yml" = {
+      contents = ''
+        version: 1
+
+        urls:
+          - "ntfy://127.0.0.1:${toString ports.ntfy}/alerts":
+              tag: alerts
+
+          - "ntfy://127.0.0.1:${toString ports.ntfy}/system":
+              tag: system
+
+          - "ntfy://127.0.0.1:${toString ports.ntfy}/security":
+              tag: security-feed
+
+          - "matrixs://${secret "matrix_bot_user"}:${secret "matrix_bot_password"}@matrix.home.shdr.ch/#alerts":
+              tag: chat
+
+          - "mailto://127.0.0.1:${toString ports.smtp}?from=notifications@shdr.ch&to=${secret "notification_email"}":
+              tag: email
+
+        groups:
+          - critical: alerts, system, chat, email
+          - standard: alerts, chat
+          - quiet: chat
+          - push: alerts
+          - security: security-feed, chat
+      '';
+      perms = "0444"; # read by the container's own user; /run/secrets is root-owned tmpfs
+      restartServices = [ "apprise.service" ];
+    };
+  };
+
+  # --- ntfy ---------------------------------------------------------------
+  services.ntfy-sh = {
+    enable = true;
+    settings = {
+      base-url = "http://${svc.ip}:${toString ports.ntfy}";
+      listen-http = ":${toString ports.ntfy}";
+      cache-file = "/var/lib/ntfy-sh/cache.db";
+      cache-duration = "12h";
+      attachment-cache-dir = "/var/lib/ntfy-sh/attachments";
+      attachment-total-size-limit = "5G";
+      attachment-file-size-limit = "100M";
+      attachment-expiry-duration = "168h";
+      behind-proxy = true;
+      metrics-listen-http = ":${toString ports.ntfy_metrics}";
+    };
+  };
+
+  # --- Postfix relay to SES -------------------------------------------------
+  services.postfix = {
+    enable = true;
+    settings.main = {
+      myhostname = "mail.home.shdr.ch";
+      mydestination = "";
+      inet_interfaces = "all";
+      mynetworks = [
+        "127.0.0.0/8"
+        "10.0.0.0/8"
+        "192.168.2.0/24"
+        "172.16.0.0/12"
+        "169.254.0.0/16"
+      ];
+      relayhost = [ "[email-smtp.us-east-1.amazonaws.com]:587" ];
+      smtp_sasl_auth_enable = true;
+      smtp_sasl_password_maps = "texthash:/run/secrets/postfix-sasl";
+      smtp_sasl_security_options = "noanonymous";
+      smtp_tls_security_level = "encrypt";
+      # Only our own domains may be used as sender (ALLOWED_SENDER_DOMAINS on
+      # the old relay).
+      smtpd_sender_restrictions = [
+        "check_sender_access inline:{shdr.ch=OK, home.shdr.ch=OK}"
+        "reject"
+      ];
+      smtpd_relay_restrictions = [ "permit_mynetworks" "reject" ];
+    };
+  };
+  systemd.services.postfix = {
+    after = [ "vault-agent.service" ];
+    wants = [ "vault-agent.service" ];
+  };
+
+  services.prometheus.exporters.postfix = {
+    enable = true;
+    port = ports.postfix_metrics;
+    systemd.enable = true;
+  };
+
+  # --- Apprise API ----------------------------------------------------------
+  virtualisation.podman.enable = true;
+  virtualisation.quadlet.containers.apprise = {
+    autoStart = true;
+    containerConfig = {
+      # v2.3.0, the image the Fedora guest was running on 2026-12-04.
+      image = "docker.io/caronc/apprise@sha256:8a7654c329ce3821848b8052ba915bcf5a3e02dd3ce817c8fa1427fb60bdeae7";
+      volumes = [ "/run/secrets/apprise.yml:/config/aether.yml:ro" ];
+      environments = {
+        APPRISE_STATEFUL_MODE = "simple";
+        APPRISE_CONFIG_LOCK = "no";
+        APPRISE_RECURSION_DEPTH = "1";
+        APPRISE_ATTACH_SIZE = "10485760";
+        APPRISE_BODY_SIZE = "65536";
+      };
+      podmanArgs = [ "--network=host" ];
+    };
+    serviceConfig = {
+      Restart = "always";
+      RestartSec = "10";
+    };
+    unitConfig = {
+      Description = "Apprise API gateway";
+      After = [ "vault-agent.service" "ntfy-sh.service" ];
+      Wants = [ "vault-agent.service" ];
+      ConditionPathExists = "/run/secrets/apprise.yml";
+    };
+  };
+
+  networking.firewall.allowedTCPPorts = [
+    ports.ntfy
+    ports.smtp
+    ports.apprise
+  ];
+
+  aether.otel-agent.prometheusScrapeConfigs = [
+    { job_name = "ntfy"; targets = [ "localhost:${toString ports.ntfy_metrics}" ]; }
+    { job_name = "postfix"; targets = [ "localhost:${toString ports.postfix_metrics}" ]; }
+  ];
+}

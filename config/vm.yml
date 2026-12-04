@@ -158,6 +158,19 @@ notifications_stack:
     postfix_metrics: 9154
     apprise: 8000
 
+# NixOS replacement for notifications_stack, built beside it. It takes over
+# 10.0.2.6 and this entry folds into notifications_stack at the switch.
+notifications_stack_nix:
+  id: 1037
+  name: "notifications-stack-nix"
+  node: "niobe"
+  admin: "aether"
+  cores: 2
+  memory: 2048
+  disk_gb: 32
+  ip: "10.0.2.14"
+  gateway: "10.0.2.1"
+
 seaweedfs:
   id: 1022
   name: "seaweedfs"

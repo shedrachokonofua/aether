@@ -95,6 +95,9 @@ provider "cloudflare" {
 }
 
 module "home" {
+  notifications_ses_smtp_username  = module.aws.ses_smtp_username
+  notifications_ses_smtp_password  = module.aws.ses_smtp_password
+  notification_email               = local.aws.notification_email
   source                           = "./home"
   secrets                          = data.sops_file.secrets.data
   authorized_keys                  = local.authorized_keys
@@ -111,8 +114,8 @@ module "home" {
   litellm_google_maps_enabled      = local.litellm_google_maps_enabled
 
   # cloud-audit (vigil): provider-generated tokens -> Bao kv/aether/cloud-audit
-  cloud_audit_tailscale_client_id              = tailscale_oauth_client.cloud_audit.id
-  cloud_audit_tailscale_client_secret          = tailscale_oauth_client.cloud_audit.key
+  cloud_audit_tailscale_client_id     = tailscale_oauth_client.cloud_audit.id
+  cloud_audit_tailscale_client_secret = tailscale_oauth_client.cloud_audit.key
   # Its own read-only token, minted in tofu/cloudflare_cloud_audit.tf.
   cloud_audit_cloudflare_api_token             = cloudflare_api_token.cloud_audit.value
   cloud_audit_oci_token_exchange_client_id     = try(module.oci[0].tokenexchange_client_id, "")

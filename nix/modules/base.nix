@@ -63,6 +63,7 @@ in
       settings = {
         PermitRootLogin = "prohibit-password";
         PasswordAuthentication = false;
+        KbdInteractiveAuthentication = false;
         # StrictModes must be disabled for NixOS because principals/CA files
         # are symlinks into /nix/store which has permissions sshd doesn't like
         StrictModes = false;
