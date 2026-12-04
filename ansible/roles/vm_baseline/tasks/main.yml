@@ -16,3 +16,27 @@
   register: linger_result
   changed_when: linger_result.rc == 0
   failed_when: false
+
+# cloud-init deletes and regenerates the SSH host keys whenever it sees a new
+# instance id. Proxmox derives that id from the cloud-init data it generates
+# for the VM, so a change there gave the guest new host keys on its next
+# reboot (seen on five guests on 2026-12-03/04). A drop-in works for every
+# guest whether or not it has a cicustom snippet attached.
+- name: Check for cloud-init
+  ansible.builtin.stat:
+    path: /etc/cloud/cloud.cfg.d
+  register: vm_baseline_cloud_cfg_d
+  tags: [cloud-init-host-keys]
+
+- name: Keep SSH host keys when cloud-init sees a new instance
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/99-keep-ssh-host-keys.cfg
+    content: |
+      # Managed by Ansible (role vm_baseline).
+      ssh_deletekeys: false
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  when: vm_baseline_cloud_cfg_d.stat.isdir | default(false)
+  tags: [cloud-init-host-keys]
