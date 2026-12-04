@@ -1,29 +1,9 @@
-# Notifications Stack
+# Notifications stack
 
-This playbook configures the Fedora `notifications-stack` VM declared in
-`config/vm.yml` and provisioned by `tofu/home/notifications_stack.tf`.
+ntfy, Apprise API and the SES mail relay moved to NixOS on 2026-12-04. The
+host is defined in `nix/hosts/niobe/notifications-stack` and
+`tofu/home/notifications_stack.tf`; deploy with
+`task configure:notifications-stack`.
 
-Current VM services:
-
-- Apprise notification gateway
-- ntfy push notifications
-- Postfix relay through AWS SES
-- VM OpenTelemetry monitoring agent
-
-Matrix Synapse and its bridges moved to Talos Kubernetes and are declared in
-`tofu/home/kubernetes/matrix.tf`. The old Matrix playbook and decommission
-playbook remain only as migration history.
-
-## Usage
-
-```bash
-task configure:notifications-stack
-```
-
-## Focused Configuration
-
-```bash
-task configure:notifications
-task ansible:playbook -- notifications_stack/apprise.yml
-task ansible:playbook -- notifications_stack/ntfy.yml
-```
+What remains here are the Matrix playbooks and templates from when this guest
+was the messaging stack.

@@ -6,7 +6,6 @@
     - gateway-stack
     - gitlab
     - iot-management-stack
-    - notifications-stack
     - home-gateway-stack
     - monitoring-stack
     - router

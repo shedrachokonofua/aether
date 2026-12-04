@@ -1,7 +1,7 @@
 # Notifications stack (NixOS): ntfy, Apprise API and the SES mail relay.
 #
-# Replaces the Fedora guest of the same name (VM 1016, rootless podman pods
-# from ansible/playbooks/notifications_stack). ntfy and Postfix run as native
+# Replaced the Fedora guest of the same name (VM 1016, rootless podman pods)
+# on 2026-12-04. ntfy and Postfix run as native
 # services; Apprise API has no NixOS module and stays a container, pinned by
 # digest.
 #
@@ -27,6 +27,10 @@ in
     ../../../modules/openbao-agent.nix
     ../../../modules/osquery-agent.nix
   ];
+
+  # The cloud-init seed still carries the build-time name.
+  networking.hostName = "notifications-stack";
+  systemd.services.cloud-init-hostname.enable = false;
 
   aether.step-ca-cert = {
     enable = true;

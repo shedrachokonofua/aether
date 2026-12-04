@@ -1,7 +1,6 @@
 ---
 - name: Upgrade Fedora VMs
   hosts:
-    - notifications-stack
     - gitlab
     - iot-management-stack
     - dokploy

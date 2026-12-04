@@ -1,37 +1,61 @@
-# Formerly messaging-stack — renamed in place (same vmid 1016) after Matrix
-# moved to the Talos cluster. Hosts ntfy + postfix (SES relay) + apprise on
-# VLAN 2 (Infrastructure). See docs/worklogs/messaging-stack-migration.md.
+# Notifications stack on NixOS. It replaced the Fedora guest (VM 1016) on
+# 2026-12-04 and took over its address. The resources keep their build-time
+# names (`notifications_stack_nix`); the seed snippet and machine certificate
+# keep the build-time host name and are never re-read after first boot.
+#
+# Config: nix/hosts/niobe/notifications-stack. Deploy: task configure:notifications-stack.
+# The machine certificate is seeded through cloud-init and used by vault-agent
+# to read kv/aether/notifications-stack.
 
-moved {
-  from = proxmox_virtual_environment_vm.messaging_stack
-  to   = proxmox_virtual_environment_vm.notifications_stack
+variable "notifications_ses_smtp_username" {
+  type      = string
+  sensitive = true
 }
 
-moved {
-  from = random_password.messaging_stack_console_password
-  to   = random_password.notifications_stack_console_password
+variable "notifications_ses_smtp_password" {
+  type      = string
+  sensitive = true
 }
 
-moved {
-  from = module.messaging_stack_user
-  to   = module.notifications_stack_user
+variable "notification_email" {
+  type = string
 }
 
-moved {
-  from = proxmox_virtual_environment_haresource.messaging_stack
-  to   = proxmox_virtual_environment_haresource.notifications_stack
+resource "vault_kv_secret_v2" "notifications_stack" {
+  mount = vault_mount.kv.path
+  name  = "aether/notifications-stack"
+
+  data_json = jsonencode({
+    ses_smtp_username   = var.notifications_ses_smtp_username
+    ses_smtp_password   = var.notifications_ses_smtp_password
+    matrix_bot_user     = var.secrets["matrix.aether_bot_user"]
+    matrix_bot_password = var.secrets["matrix.aether_bot_password"]
+    notification_email  = var.notification_email
+  })
 }
 
-resource "proxmox_virtual_environment_vm" "notifications_stack" {
+module "notifications_stack_nix_cloud_config" {
+  source = "./modules/nixos_cloud_config"
+
+  name = "notifications-stack-nix"
+  # The build address and the live one. Changing either re-requests the seed
+  # certificate for nothing.
+  ip_addresses         = ["10.0.2.14", local.vm.notifications_stack.ip]
+  node_name            = local.vm.notifications_stack.node
+  provisioner_password = var.secrets["step_ca.provisioner_password"]
+}
+
+resource "proxmox_virtual_environment_vm" "notifications_stack_nix" {
   vm_id       = local.vm.notifications_stack.id
   name        = local.vm.notifications_stack.name
   node_name   = local.vm.notifications_stack.node
-  description = "Notifications Stack"
+  description = "Notifications Stack (NixOS) - ntfy, Apprise, SES relay"
 
   stop_on_destroy = true
 
   cpu {
     cores = local.vm.notifications_stack.cores
+    type  = "host"
   }
 
   memory {
@@ -45,7 +69,7 @@ resource "proxmox_virtual_environment_vm" "notifications_stack" {
 
   disk {
     datastore_id = "ceph-vm-disks"
-    file_id      = proxmox_virtual_environment_download_file.fedora_image.id
+    file_id      = local.nixos_vm_image
     size         = local.vm.notifications_stack.disk_gb
     interface    = "virtio0"
   }
@@ -64,31 +88,10 @@ resource "proxmox_virtual_environment_vm" "notifications_stack" {
       servers = [local.vm.notifications_stack.gateway]
     }
 
-    user_data_file_id = module.notifications_stack_user.cloud_config_id
+    user_data_file_id = module.notifications_stack_nix_cloud_config.file_id
   }
 
   lifecycle {
-    prevent_destroy = true
-    ignore_changes  = [disk[0].file_id, initialization[0].user_data_file_id, node_name]
+    ignore_changes = [disk[0].file_id, initialization[0].user_data_file_id, node_name]
   }
-}
-
-resource "random_password" "notifications_stack_console_password" {
-  length = 8
-}
-
-module "notifications_stack_user" {
-  source           = "./modules/vm_user_cloudinit"
-  node_name        = local.vm.notifications_stack.node
-  authorized_keys  = var.authorized_keys
-  file_prefix      = local.vm.notifications_stack.name
-  console_password = random_password.notifications_stack_console_password.result
-}
-
-resource "proxmox_virtual_environment_haresource" "notifications_stack" {
-  resource_id  = "vm:${proxmox_virtual_environment_vm.notifications_stack.vm_id}"
-  state        = "started"
-  group        = proxmox_virtual_environment_hagroup.ceph_workloads.group
-  max_restart  = 3
-  max_relocate = 2
 }

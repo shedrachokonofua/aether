@@ -514,10 +514,6 @@ tasks:
   configure:litellm-keys:
     desc: Register SOPS-backed LiteLLM virtual keys by alias
     cmds: ['ansible-playbook ansible/playbooks/register_litellm_virtual_keys.yml {{.CLI_ARGS}}']
-  configure:notifications-stack:
-    cmds: [ansible-playbook ansible/playbooks/notifications_stack/site.yml]
-  configure:notifications:
-    cmds: [ansible-playbook ansible/playbooks/notifications_stack/postfix.yml]
   provision:keycloak:
     cmds: [ansible-playbook ansible/playbooks/keycloak/site.yml]
   configure:keycloak:
@@ -872,11 +868,11 @@ tasks:
           BUILD_IP: "{{.BUILD_IP}}"
           REMOTE_BUILD_PATH: /root/aether-build
           FLAKE_TARGET: ids-stack
-  configure:notifications-stack-nix:
+  configure:notifications-stack:
     desc: Build the NixOS notifications stack on nix-builder, copy the closure, and activate it
     vars:
       TARGET_IP:
-        sh: yq '.notifications_stack_nix.ip' config/vm.yml
+        sh: yq '.notifications_stack.ip' config/vm.yml
       BUILD_IP:
         sh: yq '.nix_builder.ip' config/vm.yml
     cmds:
