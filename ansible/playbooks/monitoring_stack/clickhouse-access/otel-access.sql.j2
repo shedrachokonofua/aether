@@ -23,9 +23,13 @@ CREATE SETTINGS PROFILE OR REPLACE hyperdx_reader_profile SETTINGS
     max_concurrent_queries_for_user = 8 READONLY
 TO hyperdx_reader_role;
 
+-- Password rotation without a login gap: put the new value under the usual
+-- key and the old value under <key>_previous in secrets.clickhouse, run the
+-- clickhouse-access tag (both are accepted), move every consumer to the new
+-- value, then delete <key>_previous and run the tag again (old one refused).
 {% for user, password_key, hosts in [('grafana_readonly', 'grafana_readonly_password', "LOCAL, IP '10.0.2.2'"), ('hyperdx_reader', 'hyperdx_password', "IP '10.0.2.2'"), ('agent_reader', 'agent_reader_password', "LOCAL, IP '10.0.2.2'")] %}
 CREATE USER IF NOT EXISTS {{ user }} IDENTIFIED WITH sha256_hash BY '{{ secrets.clickhouse[password_key] | hash("sha256") }}' HOST {{ hosts }};
-ALTER USER {{ user }} IDENTIFIED WITH sha256_hash BY '{{ secrets.clickhouse[password_key] | hash("sha256") }}' HOST {{ hosts }} GRANTEES NONE;
+ALTER USER {{ user }} IDENTIFIED WITH sha256_hash BY '{{ secrets.clickhouse[password_key] | hash("sha256") }}'{% if secrets.clickhouse[password_key ~ '_previous'] is defined %}, sha256_hash BY '{{ secrets.clickhouse[password_key ~ '_previous'] | hash("sha256") }}'{% endif %} HOST {{ hosts }} GRANTEES NONE;
 {% if user == 'hyperdx_reader' %}
 REVOKE staff_reader_role FROM {{ user }};
 GRANT hyperdx_reader_role TO {{ user }};

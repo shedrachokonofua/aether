@@ -80,6 +80,23 @@ datasources, and service accounts are declared from `config/tenants.yml` in
 scope logs/session replay, and `service_namespace` metric attributes also scope
 metrics. The server is fail-closed for users without row policies.
 
+To replace the password of `grafana_readonly`, `hyperdx_reader` or
+`agent_reader` without a login gap: put the new value under the usual key in
+`secrets.clickhouse` and the old value under `<key>_previous`, then run
+`ansible-playbook ansible/playbooks/monitoring_stack/site.yml --tags clickhouse-access`.
+ClickHouse now accepts both. Apply the consumers (`grafana.tf`, `holmesgpt.tf`,
+`orion.tf`, `hyperdx.tf`), delete `<key>_previous`, and run the tag again: the
+old password is refused. The `turmeric` user's password is a
+`random_password` in `turmeric.tf`; replace it with `tofu apply -replace` and
+restart Turmeric's three deployments, because the chart does not restart them
+when the Secret changes. Its `turmeric_ro_*` project readers are rotated by
+Turmeric itself (`turmeric bootstrap clickhouse-sync --rotate --project <id>`).
+
+Every one of these clients sends its password in the `X-ClickHouse-Key` request
+header. Both gateways' Caddy remove that header, and the other credential
+headers, from their logs before the lines reach `otel.otel_logs` (see
+[networking.md](networking.md#log-scrubbing)).
+
 Grafana service-account tokens are written to OpenBao at `<tenant>/grafana`,
 `assay/grafana-alerting`, and `aether/grafana-automation`; SOPS `grafana_sa_token`
 holds the automation Viewer token.

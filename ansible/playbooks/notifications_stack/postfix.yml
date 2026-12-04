@@ -31,7 +31,7 @@
         name: postfix_relay
         image: docker.io/boky/postfix:latest
         pod: postfix.pod
-        pull: always
+        pull: missing
         state: quadlet
         env:
           ALLOWED_SENDER_DOMAINS: "shdr.ch home.shdr.ch"
@@ -53,7 +53,7 @@
         name: postfix_exporter
         image: docker.io/unikum/postfix_exporter:latest
         pod: postfix.pod
-        pull: always
+        pull: missing
         state: quadlet
         command:
           - "--postfix.showq_path=/var/spool/postfix/public/showq"

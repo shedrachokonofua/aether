@@ -253,6 +253,27 @@ graph LR
 
 Caddy handles TLS termination and reverse proxying for all internal services. Runs on the Gateway Stack.
 
+### Log scrubbing
+
+Caddy's access log records every request header and the full URL, and both
+gateways ship those lines to ClickHouse `otel.otel_logs`, which every read-only
+log identity can query. Caddy only hides `Authorization`, `Cookie`,
+`Set-Cookie` and `Proxy-Authorization` by itself. The `(log_scrub)` snippet at
+the top of both Caddyfiles (`home_gateway_stack/caddy/Caddyfile.j2` and
+`public_gateway_stack/caddy/Caddyfile.j2`, kept identical) is imported by every
+logger. It deletes the headers that carry credentials (`X-Vault-Token`,
+GitLab's `Private-Token`, `Runner-Token` and `Job-Token`, `X-ClickHouse-Key`,
+`X-Auth-Token`, `X-Amz-Security-Token` and others) and replaces with
+`REDACTED` the key in a Kestra webhook path and the value of query parameters
+such as `token`, `ApiKey`, `access_token`, `code` and the presigned-URL
+signature, in the URL, the `Referer` and a redirect's `Location`.
+
+A new service that takes a credential in a header or URL parameter not on
+that list needs a line there. To check, send a request with a made-up value
+and look for it in the gateway's own output (`podman logs caddy` on the home
+gateway, `journalctl -u caddy` and `/var/log/caddy/access.log` on the public
+one).
+
 ### Features
 
 - Automatic HTTPS via ACME DNS validation (Cloudflare)

@@ -1,15 +1,67 @@
+# Credentials that clients send in a header or in the URL must not reach the
+# log store, where every read-only log user could collect them. Caddy itself
+# only redacts Authorization, Cookie, Set-Cookie and Proxy-Authorization.
+# Imported by every logger in this file. Keep this snippet identical in
+# ansible/playbooks/home_gateway_stack/caddy/Caddyfile.j2 and
+# ansible/playbooks/public_gateway_stack/caddy/Caddyfile.j2.
+(log_scrub) {
+  format filter {
+    wrap json
+    fields {
+      request>headers>X-Vault-Token delete
+      request>headers>Private-Token delete
+      request>headers>Runner-Token delete
+      request>headers>Job-Token delete
+      request>headers>Deploy-Token delete
+      request>headers>X-Gitlab-Token delete
+      request>headers>X-Clickhouse-Key delete
+      request>headers>X-Auth-Token delete
+      request>headers>X-Api-Key delete
+      request>headers>Api-Key delete
+      request>headers>Apikey delete
+      request>headers>X-Api-Token delete
+      request>headers>X-Access-Token delete
+      request>headers>X-Amz-Security-Token delete
+      request>headers>X-Emby-Token delete
+      request>headers>X-Emby-Authorization delete
+      request>headers>X-Mediabrowser-Token delete
+      request>headers>X-Plex-Token delete
+      request>headers>X-Forwarded-Access-Token delete
+      request>headers>X-Auth-Request-Access-Token delete
+      request>headers>X-Id-Token delete
+      request>headers>X-Csrf-Token delete
+      request>headers>X-Xsrf-Token delete
+      request>headers>Requesttoken delete
+      request>headers>X-Goog-Api-Key delete
+      request>headers>X-Litellm-Api-Key delete
+      request>headers>X-Supervisor-Token delete
+      request>headers>X-Registry-Auth delete
+      request>headers>Sec-Websocket-Protocol delete
+      # A key in the path (Kestra webhook triggers), then secrets in the query.
+      request>uri multi_regexp {
+        regexp "(/executions/webhook/[^/]+/[^/]+/)[^/?]+" "${1}REDACTED"
+        regexp "(?i)([?&](?:api_?key|access_token|refresh_token|id_token|private_token|job_token|token|auth|key|secret|client_secret|password|passwd|sig|signature|code|session_code|user_code|jwt|webidentitytoken|x-amz-signature|x-amz-credential|x-amz-security-token|x-emby-token|x-plex-token)=)[^&]+" "${1}REDACTED"
+      }
+      request>headers>Referer regexp "(?i)([?&](?:api_?key|access_token|refresh_token|id_token|private_token|job_token|token|auth|key|secret|client_secret|password|passwd|sig|signature|code|session_code|user_code|jwt|webidentitytoken|x-amz-signature|x-amz-credential|x-amz-security-token|x-emby-token|x-plex-token)=)[^&]+" "${1}REDACTED"
+      resp_headers>Location regexp "(?i)([?&](?:api_?key|access_token|refresh_token|id_token|private_token|job_token|token|auth|key|secret|client_secret|password|passwd|sig|signature|code|session_code|user_code|jwt|webidentitytoken|x-amz-signature|x-amz-credential|x-amz-security-token|x-emby-token|x-plex-token)=)[^&]+" "${1}REDACTED"
+    }
+  }
+}
+
 # Access logs for CrowdSec (file) and Loki (stderr → journal → journal-gateway).
 # Both destinations are required: CrowdSec acquis reads the file; link has no
 # local filelog shipper, so stderr is how access lines reach Loki.
 (access_logs) {
   log {
     output stderr
+    import log_scrub
   }
   log {
     output file /var/log/caddy/access.log {
       roll_size 100mb
       roll_keep 5
     }
+    import log_scrub
   }
 }
 
@@ -20,6 +72,7 @@
   log {
     output stderr
     level INFO
+    import log_scrub
   }
 
   acme_dns cloudflare {{ tf_outputs.cloudflare_caddy_public_token.value }}

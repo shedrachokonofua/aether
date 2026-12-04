@@ -56,7 +56,7 @@
         name: fleet_mysql
         pod: fleet.pod
         image: docker.io/mysql:8.0
-        pull: always
+        pull: missing
         state: quadlet
         volumes:
           - fleet_mysql_storage.volume:/var/lib/mysql:Z
@@ -74,7 +74,7 @@
         name: fleet_redis
         pod: fleet.pod
         image: docker.io/redis:7-alpine
-        pull: always
+        pull: missing
         state: quadlet
         volumes:
           - fleet_redis_storage.volume:/data:Z
@@ -84,7 +84,7 @@
         name: fleet
         pod: fleet.pod
         image: docker.io/fleetdm/fleet:v4.75.0
-        pull: always
+        pull: missing
         state: quadlet
         # Do not use PodmanArgs=--requires: on boot the fleet unit can start
         # before fleet_mysql/fleet_redis containers exist, and podman then
@@ -157,7 +157,7 @@
           containers.podman.podman_container:
             name: fleet_mysql_recovery
             image: docker.io/mysql:8.0
-            pull: always
+            pull: missing
             state: started
             detach: true
             volumes:

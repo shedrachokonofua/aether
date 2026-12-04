@@ -35,7 +35,7 @@
         image: docker.io/caronc/apprise:latest
         state: quadlet
         pod: apprise.pod
-        pull: always
+        pull: missing
         env:
           APPRISE_STATEFUL_MODE: "simple"
           APPRISE_CONFIG_LOCK: "no"

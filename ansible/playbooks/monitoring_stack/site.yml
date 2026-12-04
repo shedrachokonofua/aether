@@ -468,7 +468,7 @@
         name: pve_exporter
         pod: monitoring-stack.pod
         image: docker.io/prompve/prometheus-pve-exporter:latest
-        pull: always
+        pull: missing
         state: quadlet
         volumes:
           - /home/aether/pve-exporter/pve.yml:/etc/prometheus/pve.yml:Z
@@ -485,7 +485,7 @@
         name: pbs_exporter
         pod: monitoring-stack.pod
         image: ghcr.io/natrontech/pbs-exporter:latest
-        pull: always
+        pull: missing
         state: quadlet
         env:
           PBS_ENDPOINT: "https://{{ vm.backup_stack.ip }}:8007"
@@ -604,7 +604,7 @@
         - clickhouse_health.content | trim == "Ok."
       retries: 30
       delay: 5
-      tags: [clickhouse, clickhouse-grafana-reader, argos, estate-scan]
+      tags: [clickhouse, clickhouse-grafana-reader, argos, estate-scan, clickhouse-access]
 
     # Init scripts are not rerun on existing volumes; reconcile after readiness.
     - name: Copy and label ClickHouse telemetry schema
@@ -736,7 +736,7 @@
           The Grafana ClickHouse credential is unavailable or still encrypted;
           run the tagged play normally so common : Load secrets executes.
       register: clickhouse_grafana_secret_check
-      tags: [clickhouse, clickhouse-grafana-reader, estate-scan]
+      tags: [clickhouse, clickhouse-grafana-reader, estate-scan, clickhouse-access]
 
     # Exact replacement prevents out-of-band grants from accumulating on this
     # IaC-owned agent-facing identity.
@@ -770,7 +770,8 @@
               IDENTIFIED WITH sha256_hash BY '{{ secrets.clickhouse.grafana_readonly_password | hash("sha256") }}'
               HOST LOCAL, IP '10.0.2.2' GRANTEES NONE;
             ALTER USER {{ clickhouse_grafana_user }}
-              IDENTIFIED WITH sha256_hash BY '{{ secrets.clickhouse.grafana_readonly_password | hash("sha256") }}'
+              IDENTIFIED WITH sha256_hash BY '{{ secrets.clickhouse.grafana_readonly_password | hash("sha256") }}'{% if secrets.clickhouse.grafana_readonly_password_previous is defined %}, sha256_hash BY '{{ secrets.clickhouse.grafana_readonly_password_previous | hash("sha256") }}'{% endif %}
+
               HOST LOCAL, IP '10.0.2.2' GRANTEES NONE;
             GRANT {{ clickhouse_grafana_role }} TO {{ clickhouse_grafana_user }};
             ALTER USER {{ clickhouse_grafana_user }} DEFAULT ROLE {{ clickhouse_grafana_role }};
@@ -778,13 +779,13 @@
       when:
         - clickhouse_grafana_secret_check is defined
         - clickhouse_grafana_secret_check is succeeded
-      tags: [clickhouse, clickhouse-grafana-reader, estate-scan]
+      tags: [clickhouse, clickhouse-grafana-reader, estate-scan, clickhouse-access]
 
     - name: Load ClickHouse telemetry tenants
       ansible.builtin.include_vars:
         file: "{{ playbook_dir }}/../../../config/tenants.yml"
         name: clickhouse_otel_tenants
-      tags: [clickhouse, clickhouse-otel]
+      tags: [clickhouse, clickhouse-otel, clickhouse-access]
 
     - name: Check whether ClickHouse default identity exists
       containers.podman.podman_container_exec:
@@ -797,7 +798,7 @@
           - "SELECT count() FROM system.users WHERE name = 'default'"
       register: clickhouse_default_user
       changed_when: false
-      tags: [clickhouse, clickhouse-otel]
+      tags: [clickhouse, clickhouse-otel, clickhouse-access]
 
     - name: Render ClickHouse telemetry access policy
       ansible.builtin.template:
@@ -809,7 +810,7 @@
         setype: container_file_t
       become: true
       no_log: true
-      tags: [clickhouse, clickhouse-otel]
+      tags: [clickhouse, clickhouse-otel, clickhouse-access]
 
     - name: Reconcile ClickHouse telemetry access policy
       containers.podman.podman_container_exec:
@@ -822,7 +823,7 @@
           - --queries-file
           - /docker-entrypoint-initdb.d/otel-access.sql
       no_log: true
-      tags: [clickhouse, clickhouse-otel]
+      tags: [clickhouse, clickhouse-otel, clickhouse-access]
 
 - name: Deploy Fleet
   import_playbook: fleet.yml

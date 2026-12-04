@@ -298,6 +298,27 @@ resource "helm_release" "kestra" {
 
     configurations = {
       application = {
+        # Kestra's own access log prints the request line, and the key of a
+        # webhook trigger is part of that path, so webhook requests are left
+        # out of it (the home gateway still logs them, with the key masked).
+        # This list replaces the image's default, so the defaults are repeated.
+        micronaut = {
+          server = {
+            netty = {
+              access-logger = {
+                exclusions = [
+                  "/ui/.+",
+                  "/health",
+                  "/health/.+",
+                  "/metrics",
+                  "/metrics/.+",
+                  "/prometheus(\\?.*)?",
+                  "/api/v1/[^/]+/executions/webhook/.+",
+                ]
+              }
+            }
+          }
+        }
         kestra = {
           queue      = { type = "postgres" }
           repository = { type = "postgres" }
