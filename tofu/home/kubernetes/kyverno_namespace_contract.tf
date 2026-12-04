@@ -1,9 +1,9 @@
 # =============================================================================
 # Kyverno namespace contract policies
 # =============================================================================
-# Audit-only during namespace adoption. The namespace module is the writer for the
-# aether.shdr.ch/* labels; this policy exposes any out-of-band namespace without
-# blocking sibling repos or controllers during the migration window.
+# Enforced (Deny). The namespace module is the writer for the aether.shdr.ch/*
+# labels; the stamper below fills defaults first, and namespace-contract-unclassified
+# rejects any namespace that is still tier=unclassified after stamping.
 
 resource "kubectl_manifest" "kyverno_namespace_contract_labels" {
   depends_on = [helm_release.kyverno]
@@ -17,12 +17,12 @@ resource "kubectl_manifest" "kyverno_namespace_contract_labels" {
         "policies.kyverno.io/title"       = "Namespace Contract Labels"
         "policies.kyverno.io/category"    = "Namespace Governance"
         "policies.kyverno.io/subject"     = "Namespace"
-        "policies.kyverno.io/description" = "Audit namespaces that do not declare the required aether.shdr.ch/tier, owner, backup, and exposure contract labels."
+        "policies.kyverno.io/description" = "Reject namespaces that do not declare the required aether.shdr.ch/tier, owner, backup, and exposure contract labels."
       }
     }
     spec = {
       failurePolicy     = "Ignore"
-      validationActions = ["Audit"]
+      validationActions = ["Deny"]
       matchConstraints = {
         resourceRules = [{
           apiGroups   = [""]
@@ -132,12 +132,12 @@ resource "kubectl_manifest" "kyverno_namespace_unclassified_report" {
         "policies.kyverno.io/title"       = "Unclassified Namespace Contract"
         "policies.kyverno.io/category"    = "Namespace Governance"
         "policies.kyverno.io/subject"     = "Namespace"
-        "policies.kyverno.io/description" = "Audit namespaces quarantined by the namespace-contract-stamper with tier=unclassified."
+        "policies.kyverno.io/description" = "Reject namespaces quarantined by the namespace-contract-stamper with tier=unclassified: add them to local.namespace_contract_specs first."
       }
     }
     spec = {
       failurePolicy     = "Ignore"
-      validationActions = ["Audit"]
+      validationActions = ["Deny"]
       evaluation = {
         admission = {
           enabled = true

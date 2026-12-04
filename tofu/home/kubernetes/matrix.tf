@@ -23,10 +23,10 @@ locals {
   #   ssh aether@10.0.3.4 'podman exec postgres pg_dumpall --version'
   # before tofu apply. pg_restore from newer dump → older server fails.
   matrix_postgres_image   = "postgres:17-alpine"
-  synapse_image           = "docker.io/matrixdotorg/synapse:latest"
-  element_image           = "docker.io/vectorim/element-web:latest"
-  mautrix_whatsapp_image  = "dock.mau.dev/mautrix/whatsapp:latest"
-  mautrix_gmessages_image = "dock.mau.dev/mautrix/gmessages:latest"
+  synapse_image           = "docker.io/matrixdotorg/synapse:latest@sha256:1909bcc07d4180945464712a7f4d4bb6f644c4c1774d026d77cdadc196b91eb8" # digest of the running pod, pinned 2026-12-04; move tag and digest together
+  element_image           = "docker.io/vectorim/element-web:latest@sha256:b0aa4b5a4fc1afaaff62e2dbd0c92d57e2b20724f3ccb2fef53aae949088c3d2" # digest of the running pod, pinned 2026-12-04; move tag and digest together
+  mautrix_whatsapp_image  = "dock.mau.dev/mautrix/whatsapp:latest" # not digest-pinned: dock.mau.dev deletes the digest when :latest moves (pull failed 2026-12-04)
+  mautrix_gmessages_image = "dock.mau.dev/mautrix/gmessages:latest" # not digest-pinned: dock.mau.dev deletes the digest when :latest moves (pull failed 2026-12-04)
 
   matrix_ns        = module.namespace["matrix"].name
   matrix_labels    = { app = "matrix" }

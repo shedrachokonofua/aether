@@ -2116,12 +2116,12 @@ resource "kubectl_manifest" "kyverno_critical_namespace_image_tags" {
         "policies.kyverno.io/title"       = "Critical Namespace Image Tags"
         "policies.kyverno.io/category"    = "Supply Chain"
         "policies.kyverno.io/subject"     = "Pod"
-        "policies.kyverno.io/description" = "Audit floating image tags in backup-critical namespaces before enforcing rollback-safe image references."
+        "policies.kyverno.io/description" = "Reject floating image tags in backup-critical namespaces so every image is rollback-safe. Exempt: the first-party registry.gitlab.home.shdr.ch/so/ images, which Keel force-polls on :latest by design, and three tenant images in osemu-ehis-farms whose manifests live outside this repo."
       }
     }
     spec = {
       failurePolicy     = "Fail"
-      validationActions = ["Audit"]
+      validationActions = ["Deny"]
       evaluation = {
         admission = {
           enabled = true
@@ -2146,13 +2146,25 @@ resource "kubectl_manifest" "kyverno_critical_namespace_image_tags" {
           scope       = "Namespaced"
         }]
       }
-      variables = [{
-        name       = "images"
-        expression = "object.spec.containers.map(container, container.image) + (has(object.spec.initContainers) ? object.spec.initContainers.map(container, container.image) : []) + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers.map(container, container.image) : [])"
-      }]
+      variables = [
+        {
+          name       = "images"
+          expression = "object.spec.containers.map(container, container.image) + (has(object.spec.initContainers) ? object.spec.initContainers.map(container, container.image) : []) + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers.map(container, container.image) : [])"
+        },
+        {
+          # First-party images: built by GitLab CI and rolled by Keel on every new :latest digest.
+          name       = "firstParty"
+          expression = "\"registry.gitlab.home.shdr.ch/so/\""
+        },
+        {
+          # Tenant namespace whose manifests are not in this repo; only these exact images are exempt.
+          name       = "tenantFloating"
+          expression = "object.metadata.namespace == \"osemu-ehis-farms\" ? [\"busybox:latest\", \"cloudflare/cloudflared:latest\", \"curlimages/curl:latest\"] : []"
+        },
+      ]
       validations = [{
-        expression = "variables.images.all(image, image.contains(\"@sha256:\") || (image.matches(\"^[^:]+(:[0-9]+)?/.*:[^:/@]+$\") && !image.matches(\".*:(latest|main|master|dev|develop|nightly|edge|canary|snapshot)$\")) || (image.matches(\"^[^/:]+:[^:/@]+$\") && !image.matches(\".*:(latest|main|master|dev|develop|nightly|edge|canary|snapshot)$\")))"
-        message    = "Pods in backup-critical namespaces should use a digest or an explicit non-floating tag, not latest/main/dev/nightly-style tags or untagged images."
+        expression = "variables.images.all(image, image.startsWith(variables.firstParty) || image in variables.tenantFloating || image.contains(\"@sha256:\") || (image.matches(\"^[^:]+(:[0-9]+)?/.*:[^:/@]+$\") && !image.matches(\".*:(latest|main|master|dev|develop|nightly|edge|canary|snapshot)$\")) || (image.matches(\"^[^/:]+:[^:/@]+$\") && !image.matches(\".*:(latest|main|master|dev|develop|nightly|edge|canary|snapshot)$\")))"
+        message    = "Pods in backup-critical namespaces must use a digest or an explicit non-floating tag, not latest/main/dev/nightly-style tags or untagged images."
         reason     = "Forbidden"
       }]
     }
