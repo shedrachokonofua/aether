@@ -30,6 +30,11 @@
     '';
   };
 
+  # cloud-init writes the static systemd-networkd config for each interface.
+  # NixOS's default of also running dhcpcd gave every VM a second, leased
+  # address and a second default route beside the declared one.
+  networking.useDHCP = lib.mkDefault false;
+
   # QEMU guest agent for Proxmox integration
   services.qemuGuest.enable = true;
 
