@@ -89,10 +89,29 @@ resource "tailscale_dns_split_nameservers" "arpa_attain_ing" {
   nameservers = [local.vm.router.ip.vyos]
 }
 
+# One client per gateway node. Each can only mint auth keys for its own tag,
+# and the node uses it once, for its first login (TS_AUTH_ONCE in
+# ansible/playbooks/home_gateway_stack/tailscale/site.yml). A replacement is
+# created before the old client is deleted.
 resource "tailscale_oauth_client" "admin_gateway_oauth_client" {
   description = "Admin gateway Tailscale OAuth client"
   scopes      = ["auth_keys"]
   tags        = ["tag:admin-gateway"]
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# The node shared with co-founders.
+resource "tailscale_oauth_client" "home_gateway_oauth_client" {
+  description = "Home gateway shared node Tailscale OAuth client"
+  scopes      = ["auth_keys"]
+  tags        = ["tag:home-gateway"]
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # vigil cloud-audit forwarder — read-only tailnet state (devices, ACL, keys).
@@ -100,4 +119,8 @@ resource "tailscale_oauth_client" "admin_gateway_oauth_client" {
 resource "tailscale_oauth_client" "cloud_audit" {
   description = "cloud-audit vigil read-only OAuth client"
   scopes      = ["devices:core:read", "policy_file:read", "auth_keys:read"]
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }

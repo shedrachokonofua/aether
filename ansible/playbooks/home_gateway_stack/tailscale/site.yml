@@ -1,4 +1,16 @@
 ---
+# Two Tailscale nodes run on this VM: the node shared with co-founders
+# ("tailscale") and the admin-only subnet router ("tailscale-admin").
+#
+# A plain run deploys and restarts both. Tags limit which node's files change:
+#   --tags tailscale-shared   the shared node and the GitLab SSH forward
+#   --tags tailscale-admin    the admin subnet router
+#
+# The admin router is restarted in every case, and always last. The shared
+# tailscaled removes all ts-* netfilter chains when it is restarted, even with
+# --netfilter-mode=off, and only a start of the admin router puts them back.
+# On 2026-12-04 a shared-only restart left the admin router without its
+# forward and MASQUERADE rules until it was restarted by hand.
 - name: Deploy tailscale subnet router (rootful)
   hosts: home-gateway-stack
   gather_facts: true
@@ -6,6 +18,7 @@
     - common
   tasks:
     - name: Ensure ip forwarding is enabled
+      tags: [tailscale-shared, tailscale-admin]
       ansible.builtin.sysctl:
         name: "{{ item }}"
         value: 1
@@ -16,6 +29,7 @@
         - net.ipv6.conf.all.forwarding
 
     - name: Create state directory
+      tags: [tailscale-shared]
       file:
         path: /var/lib/tailscale
         state: directory
@@ -23,6 +37,7 @@
       become: true
 
     - name: Create admin Tailscale state directory
+      tags: [tailscale-admin]
       file:
         path: /var/lib/tailscale-admin
         state: directory
@@ -35,6 +50,7 @@
     # never comes back. A tmpfiles.d drop-in recreates it on every boot, before
     # the quadlet starts.
     - name: Persist admin Tailscale runtime dir across reboots (tmpfiles.d)
+      tags: [tailscale-admin]
       ansible.builtin.copy:
         dest: /etc/tmpfiles.d/tailscale-admin.conf
         content: "d /run/tailscale-admin 0755 root root -\n"
@@ -42,40 +58,25 @@
       become: true
 
     - name: Create admin Tailscale runtime directory now
+      tags: [tailscale-admin]
       ansible.builtin.command: systemd-tmpfiles --create /etc/tmpfiles.d/tailscale-admin.conf
       changed_when: false
       become: true
 
-    - name: Migrate state from old rootless container
-      ansible.builtin.copy:
-        src: /home/aether/tailscale/data/
-        dest: /var/lib/tailscale/
-        remote_src: true
-        mode: preserve
-      become: true
-      ignore_errors: true
-
-    - name: Stop old rootless tailscale pod
-      ansible.builtin.systemd:
-        name: tailscale-pod
-        state: stopped
-        scope: user
-      ignore_errors: true
-
-    - name: Remove old rootless quadlet files
+    # Until February 2026 this node ran rootless and kept its state under
+    # /home/aether/tailscale. That directory still held a copy of the node's
+    # keys, readable by the unprivileged user, and earlier versions of this
+    # playbook copied it over the live state on every run. The old copy has
+    # the default --netfilter-mode, which breaks the admin router (see below).
+    - name: Remove the old rootless Tailscale state directory
+      tags: [tailscale-shared]
       ansible.builtin.file:
-        path: "/home/aether/.config/containers/systemd/{{ item }}"
+        path: /home/aether/tailscale
         state: absent
-      loop:
-        - tailscale.container
-        - tailscale.pod
-
-    - name: Reload user systemd daemon
-      ansible.builtin.systemd:
-        daemon_reload: yes
-        scope: user
+      become: true
 
     - name: Create tailscale pod (rootful)
+      tags: [tailscale-shared]
       containers.podman.podman_pod:
         name: tailscale
         state: quadlet
@@ -89,6 +90,7 @@
       become: true
 
     - name: Create tailscale container (rootful)
+      tags: [tailscale-shared]
       containers.podman.podman_container:
         name: tailscale
         image: docker.io/tailscale/tailscale:latest
@@ -98,7 +100,14 @@
           - NET_ADMIN
           - NET_RAW
         env:
-          TS_AUTHKEY: "{{ secrets.tailscale_oauth_client_secret }}?ephemeral=false"
+          # This node's own client. It can only mint auth keys for
+          # tag:home-gateway (tofu/tailscale.tf).
+          TS_AUTHKEY: "{{ tf_outputs.tailscale_home_gateway_oauth_client_secret.value }}?ephemeral=false"
+          # Log in only when the node has no saved login. Without this the
+          # node asks Tailscale for a new auth key at every start, and cannot
+          # start once its client has been replaced. TS_EXTRA_ARGS are applied
+          # at that first login and kept in the node's saved settings.
+          TS_AUTH_ONCE: "true"
           TS_USERSPACE: "false"
           TS_ROUTES: ""
           TS_ACCEPT_DNS: "false"
@@ -120,6 +129,7 @@
       become: true
 
     - name: Create admin Tailscale pod (rootful)
+      tags: [tailscale-admin]
       containers.podman.podman_pod:
         name: tailscale-admin
         state: quadlet
@@ -128,11 +138,15 @@
         recreate: true
         quadlet_options:
           - |
+            [Unit]
+            After=tailscale-pod.service
+
             [Install]
             WantedBy=multi-user.target
       become: true
 
     - name: Create admin Tailscale container (rootful)
+      tags: [tailscale-admin]
       containers.podman.podman_container:
         name: tailscale-admin
         image: docker.io/tailscale/tailscale:latest
@@ -170,6 +184,7 @@
     # tailscale0; ACL enforcement happens inside tailscaled before packets
     # reach the interface. A timer re-asserts it after every chain rewrite.
     - name: Install ts-input accept unit for shared tailscale0
+      tags: [tailscale-shared, tailscale-admin]
       ansible.builtin.copy:
         dest: /etc/systemd/system/tailscale-shared-accept.service
         mode: "0644"
@@ -184,6 +199,7 @@
       become: true
 
     - name: Install ts-input accept timer
+      tags: [tailscale-shared, tailscale-admin]
       ansible.builtin.copy:
         dest: /etc/systemd/system/tailscale-shared-accept.timer
         mode: "0644"
@@ -201,6 +217,7 @@
       become: true
 
     - name: Create GitLab SSH forward container (rootful)
+      tags: [tailscale-shared]
       containers.podman.podman_container:
         name: gitlab-ssh-forward
         image: docker.io/alpine/socat:latest
@@ -221,26 +238,78 @@
       become: true
 
     - name: Reload systemd daemon
+      tags: [tailscale-shared, tailscale-admin]
       ansible.builtin.systemd:
         daemon_reload: yes
         scope: system
       become: true
 
     - name: Start tailscale quadlet
+      tags: [tailscale-shared]
       ansible.builtin.systemd:
         name: tailscale-pod
         state: restarted
         scope: system
       become: true
 
+    # The shared node must not manage netfilter: the admin router owns the
+    # ts-* chains. The setting lives in the node's saved state (it is applied
+    # at first login only), so check it after every start.
+    - name: Wait for the shared node to be running
+      tags: [tailscale-shared]
+      ansible.builtin.command: podman exec tailscale tailscale status --json
+      register: shared_status
+      until: shared_status.rc == 0 and (shared_status.stdout | from_json).BackendState == "Running"
+      retries: 20
+      delay: 3
+      changed_when: false
+      check_mode: false
+      become: true
+
+    - name: Read the shared node's saved settings
+      tags: [tailscale-shared]
+      ansible.builtin.command: podman exec tailscale tailscale debug prefs
+      register: shared_prefs
+      changed_when: false
+      check_mode: false
+      become: true
+
+    - name: Stop unless the shared node leaves netfilter alone
+      tags: [tailscale-shared]
+      ansible.builtin.assert:
+        that:
+          - (shared_prefs.stdout | from_json).NetfilterMode == 0
+          - "'tag:home-gateway' in (shared_prefs.stdout | from_json).AdvertiseTags"
+        fail_msg: >-
+          The shared node is running with netfilter management on, or without
+          its tag. It will rewrite the ts-* chains and break the admin subnet
+          router. Fix its settings (tailscale up with the flags in
+          TS_EXTRA_ARGS) before anything else.
+
     - name: Start admin Tailscale quadlet
+      tags: [tailscale-shared, tailscale-admin]
       ansible.builtin.systemd:
         name: tailscale-admin-pod
         state: restarted
         scope: system
       become: true
 
+    # The accept rule for tailscale0 (below) can only go in once the admin
+    # router has rebuilt its chains: the accept unit does nothing while
+    # ts-input is missing.
+    - name: Wait for the admin router to rebuild its netfilter chains
+      tags: [tailscale-shared, tailscale-admin]
+      ansible.builtin.shell: iptables -t nat -S ts-postrouting | grep -q MASQUERADE && iptables -C ts-input -i tsadmin0 -j ACCEPT
+      register: admin_chains
+      until: admin_chains.rc == 0
+      retries: 20
+      delay: 3
+      changed_when: false
+      check_mode: false
+      become: true
+
     - name: Start GitLab SSH forward
+      tags: [tailscale-shared]
       ansible.builtin.systemd:
         name: gitlab-ssh-forward
         state: restarted
@@ -248,6 +317,7 @@
       become: true
 
     - name: Enable and start ts-input accept timer
+      tags: [tailscale-shared, tailscale-admin]
       ansible.builtin.systemd:
         name: tailscale-shared-accept.timer
         enabled: true
@@ -256,8 +326,16 @@
       become: true
 
     - name: Assert shared tailscale0 accept now
+      tags: [tailscale-shared, tailscale-admin]
       ansible.builtin.systemd:
         name: tailscale-shared-accept.service
-        state: started
+        state: restarted
         scope: system
+      become: true
+
+    - name: Stop unless both nodes' netfilter rules are in place
+      tags: [tailscale-shared, tailscale-admin]
+      ansible.builtin.shell: iptables -C ts-input -i tailscale0 -j ACCEPT && iptables -t nat -S ts-postrouting | grep -q MASQUERADE
+      changed_when: false
+      check_mode: false
       become: true

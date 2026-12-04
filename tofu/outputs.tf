@@ -102,6 +102,11 @@ output "tailscale_admin_gateway_oauth_client_secret" {
   sensitive = true
 }
 
+output "tailscale_home_gateway_oauth_client_secret" {
+  value     = tailscale_oauth_client.home_gateway_oauth_client.key
+  sensitive = true
+}
+
 output "cloudflare_caddy_home_token" {
   description = "DNS-01 token for Caddy on the home gateway"
   value       = cloudflare_api_token.caddy_home.value

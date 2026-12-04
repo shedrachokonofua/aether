@@ -76,11 +76,53 @@ rewrote the chain. The tailscale playbook installs
 the same rule tailscaled itself would install if it managed `tailscale0`
 (tailnet ACLs are enforced inside tailscaled, before the interface).
 
+**Restart order.** Restarting the shared node removes every `ts-*` chain and
+its hooks, even though it runs with `--netfilter-mode=off`, and the admin
+router only rebuilds them when it starts itself. On 2026-12-04 a restart of
+the shared node alone left the admin router without its forward and
+`MASQUERADE` rules for about 50 seconds, until `tailscale-admin` was restarted;
+the accept rule for `tailscale0` then took another 40 seconds to return. The
+playbook now restarts the admin router last in every case (also under
+`--tags tailscale-shared`), waits for its chains, re-asserts the accept rule,
+and fails if either rule is missing at the end. A run of the corrected
+playbook leaves the rules missing for about five seconds. The admin pod's unit
+is ordered `After=tailscale-pod.service` for boot.
+
+After any restart of either node, or a reboot of the VM, check both rules:
+
+```bash
+iptables -C ts-input -i tailscale0 -j ACCEPT              # shared path
+iptables -t nat -S ts-postrouting | grep MASQUERADE       # admin subnet router
+```
+
+If either is missing: `systemctl restart tailscale-admin-pod`, wait for the
+chains, then `systemctl start tailscale-shared-accept.service`.
+
+The shared node keeps `--netfilter-mode=off` in its saved state
+(`/var/lib/tailscale/tailscaled.state`): the flag is applied at first login
+only, because the node runs with `TS_AUTH_ONCE`. The playbook checks the
+setting after every start. Do not replace that state file with an older copy.
+
 ### OAuth Clients
 
-OAuth clients are provisioned for automated Tailscale authentication:
+| Client | Created by | Scope | Used by |
+| ------ | ---------- | ----- | ------- |
+| `Aether` | Tailscale console (by hand) | `all` | OpenTofu's Tailscale provider (`tailscale_oauth_client_id` / `_secret` in the secrets file) |
+| Admin gateway | `tofu/tailscale.tf` | `auth_keys`, `tag:admin-gateway` | First login of the `tailscale-admin` container |
+| Home gateway shared node | `tofu/tailscale.tf` | `auth_keys`, `tag:home-gateway` | First login of the shared `tailscale` container |
+| cloud-audit | `tofu/tailscale.tf` | read-only: devices, policy file, auth keys | vigil, which reads it from OpenBao |
 
-- **Admin Gateway OAuth Client** - Generates auth keys with `tag:admin-gateway` for the admin-only gateway container
+Both gateway containers run with `TS_AUTH_ONCE=true`: a node uses its client
+only when it has no saved login, so replacing or revoking a client does not
+affect a running or restarting node. Deleting the client a node first logged
+in with does not deauthorize the node (seen 2026-12-04 for both nodes).
+
+To replace a gateway or cloud-audit client: `tofu apply -replace=<address>`
+(the new one is created before the old one is deleted), then run the Tailscale
+playbook so the unit file holds the new secret. To replace the `Aether`
+client: create a new one in the console, put it in the secrets file, re-create
+the three child clients with `-replace`, run the playbook, then delete the old
+client (`DELETE /api/v2/tailnet/-/keys/<id>`).
 
 ## SSO / OIDC (Keycloak)
 
