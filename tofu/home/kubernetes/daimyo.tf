@@ -818,7 +818,7 @@ locals {
       org == "personal" ? local.daimyo_personal_build_fqdns : [],
       org == "personal" ? local.daimyo_personal_polymarket_fqdns : [],
       org == "personal" ? local.daimyo_personal_youtube_fqdns : [],
-      org == "seven30" ? ["meridian.mars.seven30.xyz"] : [],
+      org == "seven30" ? ["meridian.mars.seven30.xyz", "pop.home.shdr.ch", "s3.home.shdr.ch"] : [],
     ))
   }
   daimyo_s3_region = "us-east-1"
@@ -1918,6 +1918,19 @@ resource "kubernetes_manifest" "daimyo_tasks_egress" {
         # last so prior list indices never shift.
         for org in [each.key] : {
           toFQDNs = [{ matchName = "meridian.mars.seven30.xyz" }]
+          toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
+        } if org == "seven30"
+        ], [
+        # Pop preview deploys from seven30 task pods (ivy's `pop` + `pop-s3`
+        # grants: https://pop.home.shdr.ch/v1/projects with an aud=pop task
+        # token trusted in pop.tf, plus presigned blob PUTs to
+        # https://s3.home.shdr.ch/pop/blobs). Appended last so prior list
+        # indices never shift.
+        for org in [each.key] : {
+          toFQDNs = [
+            { matchName = "pop.home.shdr.ch" },
+            { matchName = "s3.home.shdr.ch" },
+          ]
           toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
         } if org == "seven30"
       ])
