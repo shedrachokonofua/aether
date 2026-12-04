@@ -500,8 +500,6 @@ tasks:
     cmds: [ansible-playbook ansible/playbooks/gitlab/site.yml]
   configure:backup:
     cmds: [ansible-playbook ansible/playbooks/backup_stack/site.yml]
-  configure:iot:
-    cmds: [ansible-playbook ansible/playbooks/iot_management_stack/site.yml]
   configure:vm-agents:
     cmds: [ansible-playbook ansible/playbooks/setup_vm_monitoring_agents.yml]
   configure:host-agents:
@@ -896,11 +894,11 @@ tasks:
           BUILD_IP: "{{.BUILD_IP}}"
           REMOTE_BUILD_PATH: /root/aether-build
           FLAKE_TARGET: notifications-stack
-  configure:iot-management-stack-nix:
+  configure:iot-management-stack:
     desc: Build the NixOS IoT management stack on nix-builder, copy the closure, and activate it
     vars:
       TARGET_IP:
-        sh: yq '.iot_management_stack_nix.ip' config/vm.yml
+        sh: yq '.iot_management_stack.ip' config/vm.yml
       BUILD_IP:
         sh: yq '.nix_builder.ip' config/vm.yml
     cmds:

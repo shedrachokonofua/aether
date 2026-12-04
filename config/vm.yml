@@ -122,43 +122,28 @@ backup_stack:
   ports:
     backrest: 9898
 
-iot_management_stack:
-  id: 1009
-  name: "iot-management-stack"
-  node: "niobe"
-  admin: "aether"
-  cores: 4
-  memory: 2048
-  disk_gb: 32
-  ip: "10.0.3.9"
-  gateway: "10.0.3.1"
-  ports:
-    home_assistant: 8123
-    zwavejs: 8091
-    matter_server: 5580
-
-# NixOS replacement for iot_management_stack, drafted beside it (not created
-# yet). It takes over 10.0.3.9 and this entry folds into iot_management_stack
-# at the switch.
-#
 # usb: host USB devices handed to the guest, as Proxmox `host=` values. niobe
 # carries two CP210x sticks with the same id 10c4:ea60, so those two go by
 # port, not by id (checked on niobe 2026-12-04):
-#   "3-2"        Z-Wave stick (CP2102N). Held by VM 1009 until the switch.
-#   "3-1"        SMLIGHT SLZB-07, Thread RCP. Starts the border router.
-#   "8087:0029"  Intel AX200 Bluetooth.
-# Empty while the guest is built; none of the three is needed to boot.
-iot_management_stack_nix:
+#   "3-2"        Z-Wave stick (CP2102N).
+#   "3-1"        SMLIGHT SLZB-07, Thread RCP. Starts the border router. Not passed.
+#   "8087:0029"  Intel AX200 Bluetooth. Not passed.
+iot_management_stack:
   id: 1039
-  name: "iot-management-stack-nix"
+  name: "iot-management-stack"
   node: "niobe"
   admin: "aether"
   cores: 4
   memory: 4096
   disk_gb: 32
-  ip: "10.0.3.10"
+  ip: "10.0.3.9"
   gateway: "10.0.3.1"
-  usb: []
+  usb: ["3-2"]
+  ports:
+    home_assistant: 8123
+    zwavejs: 8091
+    matter_server: 5580
+
 
 bazzite_builder:
   id: 1013

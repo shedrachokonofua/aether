@@ -10,7 +10,7 @@
 # nixos-25.11 packages are older, and neither state directory survives a
 # downgrade.
 #
-# Radios (config/vm.yml `usb`, see tofu/home/iot_management_stack_nix.tf):
+# Radios (config/vm.yml `usb`, see tofu/home/iot_management_stack.tf):
 # - Z-Wave stick (CP2102N, serial 3275...d703) -> /dev/zwave -> zwavejs-ui
 # - SLZB-07 Thread RCP (serial 2e0e...153e)    -> /dev/threadrcp -> otbr
 # - Intel AX200 Bluetooth (8087:0029)          -> hci0 -> bluez -> D-Bus
@@ -136,8 +136,9 @@ in
     ../../../modules/osquery-agent.nix
   ];
 
-  # The host name comes from the cloud-init seed (`iot-management-stack-nix`)
-  # until the switch; pin it here in the commit that takes over the address.
+  # The cloud-init seed still carries the build-time name.
+  networking.hostName = "iot-management-stack";
+  systemd.services.cloud-init-hostname.enable = false;
 
   aether.step-ca-cert = {
     enable = true;
@@ -210,6 +211,11 @@ in
       zwaveServerPort
       18555 # go2rtc WebRTC (Home Assistant)
     ];
+    # Parity with the Fedora guest, which filtered nothing: Home Assistant
+    # integrations open their own listeners (callbacks, bridges, streams) and
+    # the set is not known in advance. Ports below 1024 stay closed apart from
+    # SSH; the zone firewall on the router decides what other VLANs may reach.
+    allowedTCPPortRanges = [ { from = 1024; to = 65535; } ];
     allowedUDPPortRanges = [ { from = 1024; to = 65535; } ];
     trustedInterfaces = [ "wpan0" ];
     checkReversePath = "loose";

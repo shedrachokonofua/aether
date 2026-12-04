@@ -5,7 +5,6 @@
     - game-server
     - gateway-stack
     - gitlab
-    - iot-management-stack
     - home-gateway-stack
     - monitoring-stack
     - router
