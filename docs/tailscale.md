@@ -71,7 +71,7 @@ arriving on the shared node's `tailscale0` — this silently broke every
 cofounder-facing service (dnsmasq, Caddy Tailscale binds, GitLab SSH) on
 2026-08-12 when a `:latest` image pull restarted `tailscale-admin` and
 rewrote the chain. The tailscale playbook installs
-`tailscale-shared-accept.service` + a 1-minute timer that re-asserts
+`tailscale-shared-accept.service` + a 20-second timer that re-asserts
 `iptables -I ts-input 1 -i tailscale0 -j ACCEPT` after every chain rewrite —
 the same rule tailscaled itself would install if it managed `tailscale0`
 (tailnet ACLs are enforced inside tailscaled, before the interface).
@@ -85,8 +85,29 @@ the accept rule for `tailscale0` then took another 40 seconds to return. The
 playbook now restarts the admin router last in every case (also under
 `--tags tailscale-shared`), waits for its chains, re-asserts the accept rule,
 and fails if either rule is missing at the end. A run of the corrected
-playbook leaves the rules missing for about five seconds. The admin pod's unit
-is ordered `After=tailscale-pod.service` for boot.
+playbook leaves the rules missing for about five seconds.
+
+**Boot.** The admin pod's unit is ordered `After=tailscale-pod.service`, but
+that alone does not work: systemd counts the shared pod as started as soon as
+its container is launched, a second or more before its tailscaled removes the
+chains. At the reboot of 2026-12-04 (03:07Z) the admin router built its
+chains first, the shared node then removed them, and both rules stayed missing
+for 2 min 45 s until the admin router was restarted by hand. Two things now
+cover that, both installed by the playbook:
+
+- `/usr/local/sbin/tailscale-wait-shared` runs as `ExecStartPre` of the admin
+  pod. It waits until the shared node reports `Running` (at most 60 seconds,
+  then starts anyway) so the admin router builds its chains after the wipe.
+- `/usr/local/sbin/tailscale-chain-guard` is what the 20-second timer runs.
+  If the admin router is active and its chains are missing, it restarts the
+  admin router (at most once every two minutes), waits for the chains, and
+  then re-asserts the accept rule for `tailscale0`.
+
+Tested on the VM after installing: a restart of the shared node alone removed
+the chains within a second and the guard had them back 30 seconds later; a
+stop of both pods followed by one `systemctl start` of both (the order used at
+boot) kept the chains with no repair needed. Not yet repeated with a real
+reboot.
 
 After any restart of either node, or a reboot of the VM, check both rules:
 
@@ -95,8 +116,10 @@ iptables -C ts-input -i tailscale0 -j ACCEPT              # shared path
 iptables -t nat -S ts-postrouting | grep MASQUERADE       # admin subnet router
 ```
 
-If either is missing: `systemctl restart tailscale-admin-pod`, wait for the
-chains, then `systemctl start tailscale-shared-accept.service`.
+If either is missing for more than a minute the guard is not doing its job
+(`journalctl -u tailscale-shared-accept.service`); by hand:
+`systemctl restart tailscale-admin-pod`, wait for the chains, then
+`systemctl start tailscale-shared-accept.service`.
 
 The shared node keeps `--netfilter-mode=off` in its saved state
 (`/var/lib/tailscale/tailscaled.state`): the flag is applied at first login

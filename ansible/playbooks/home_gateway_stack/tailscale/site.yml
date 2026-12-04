@@ -11,6 +11,16 @@
 # --netfilter-mode=off, and only a start of the admin router puts them back.
 # On 2026-12-04 a shared-only restart left the admin router without its
 # forward and MASQUERADE rules until it was restarted by hand.
+#
+# The same thing happened at the next boot: After=tailscale-pod.service only
+# waits until the shared pod is started, not until its tailscaled has finished
+# starting, so the shared node removed the chains about a second after the
+# admin router had built them, and they stayed missing for 2 min 45 s. Two
+# things now cover that:
+#   - the admin pod waits (ExecStartPre, at most 60 s) until the shared node
+#     reports Running before it starts;
+#   - tailscale-chain-guard runs every 20 s and restarts the admin router if
+#     its chains are gone, whatever removed them.
 - name: Deploy tailscale subnet router (rootful)
   hosts: home-gateway-stack
   gather_facts: true
@@ -73,6 +83,84 @@
       ansible.builtin.file:
         path: /home/aether/tailscale
         state: absent
+      become: true
+
+    - name: Install the wait-for-shared-node script
+      tags: [tailscale-shared, tailscale-admin]
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/tailscale-wait-shared
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Managed by Ansible (home_gateway_stack/tailscale/site.yml).
+          # Run before the admin router starts. The shared tailscaled removes
+          # every ts-* netfilter chain while it starts, so the admin router
+          # must build its chains after that, not before. Never fails: the
+          # admin router has to come up even if the shared node cannot.
+          systemctl is-enabled --quiet tailscale-pod.service 2>/dev/null || exit 0
+          i=0
+          while [ "$i" -lt 30 ]; do
+            if podman exec tailscale tailscale status --json 2>/dev/null | grep -Eq '"BackendState": *"Running"'; then
+              sleep 3
+              exit 0
+            fi
+            sleep 2
+            i=$((i + 1))
+          done
+          echo "shared node not Running after 60 s; starting the admin router anyway"
+          exit 0
+      become: true
+
+    - name: Install the chain guard script
+      tags: [tailscale-shared, tailscale-admin]
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/tailscale-chain-guard
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Managed by Ansible (home_gateway_stack/tailscale/site.yml).
+          # The admin router owns the ts-* netfilter chains. Run every 20 s:
+          #  1. if its chains are gone (the shared tailscaled removes them
+          #     whenever it starts), restart the admin router to rebuild them;
+          #  2. make sure traffic from the shared node's tailscale0 is accepted
+          #     (every rebuild of ts-input drops that rule).
+          set -u
+          chains_ok() {
+            iptables -C ts-input -i tsadmin0 -j ACCEPT 2>/dev/null &&
+              iptables -t nat -S ts-postrouting 2>/dev/null | grep -q MASQUERADE
+          }
+          wait_chains() { # seconds
+            n=0
+            while [ "$n" -lt "$1" ]; do chains_ok && return 0; sleep 3; n=$((n + 3)); done
+            chains_ok
+          }
+          systemctl is-active --quiet tailscale-admin-pod.service || exit 0
+          # A router that is just starting needs a few seconds to build them.
+          if ! wait_chains 15; then
+            stamp=/run/tailscale-chain-guard.last
+            now=$(date +%s)
+            last=$(cat "$stamp" 2>/dev/null || echo 0)
+            if [ $((now - last)) -lt 120 ]; then
+              echo "ts-* chains missing; admin router was restarted $((now - last)) s ago, not restarting again yet"
+              exit 1
+            fi
+            # Restarting while the shared node is still starting would be
+            # wasted: it would remove the new chains too.
+            /usr/local/sbin/tailscale-wait-shared
+            if ! chains_ok; then
+              echo "$now" > "$stamp"
+              echo "ts-* chains missing: restarting the admin router"
+              systemctl restart --no-block tailscale-admin-pod.service
+              sleep 5
+              wait_chains 60 || { echo "ts-* chains still missing after the restart"; exit 1; }
+              echo "ts-* chains rebuilt"
+            fi
+          fi
+          iptables -C ts-input -i tailscale0 -j ACCEPT 2>/dev/null || iptables -I ts-input 1 -i tailscale0 -j ACCEPT
       become: true
 
     - name: Create tailscale pod (rootful)
@@ -141,6 +229,9 @@
             [Unit]
             After=tailscale-pod.service
 
+            [Service]
+            ExecStartPre=/usr/local/sbin/tailscale-wait-shared
+
             [Install]
             WantedBy=multi-user.target
       become: true
@@ -182,7 +273,8 @@
     # when a :latest pull restarted tailscale-admin and rewrote the chain).
     # tailscaled would install exactly this ACCEPT itself if it managed
     # tailscale0; ACL enforcement happens inside tailscaled before packets
-    # reach the interface. A timer re-asserts it after every chain rewrite.
+    # reach the interface. A timer re-asserts it after every chain rewrite,
+    # and the same run rebuilds the chains if they are missing altogether.
     - name: Install ts-input accept unit for shared tailscale0
       tags: [tailscale-shared, tailscale-admin]
       ansible.builtin.copy:
@@ -190,12 +282,12 @@
         mode: "0644"
         content: |
           [Unit]
-          Description=Ensure ts-input accepts traffic from shared tailscale0
-          After=tailscale-admin-pod.service
+          Description=Keep the admin router's ts-* chains and the accept for shared tailscale0
 
           [Service]
           Type=oneshot
-          ExecStart=/bin/sh -c 'iptables -nL ts-input >/dev/null 2>&1 || exit 0; iptables -C ts-input -i tailscale0 -j ACCEPT 2>/dev/null || iptables -I ts-input 1 -i tailscale0 -j ACCEPT'
+          TimeoutStartSec=240
+          ExecStart=/usr/local/sbin/tailscale-chain-guard
       become: true
 
     - name: Install ts-input accept timer
@@ -209,8 +301,8 @@
 
           [Timer]
           OnBootSec=30s
-          OnUnitActiveSec=1min
-          AccuracySec=15s
+          OnUnitActiveSec=20s
+          AccuracySec=5s
 
           [Install]
           WantedBy=timers.target
