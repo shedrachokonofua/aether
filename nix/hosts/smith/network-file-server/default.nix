@@ -61,7 +61,8 @@ in
   };
   services.samba = {
     enable = true;
-    nmbd.enable = false;
+    # NetBIOS name service, as on the Fedora container.
+    nmbd.enable = true;
     winbindd.enable = false;
     settings = {
       global = {
@@ -90,9 +91,16 @@ in
     };
   };
 
+  # Discovery for current Windows and macOS clients (WS-Discovery); the Fedora
+  # container only had NetBIOS.
+  services.samba-wsdd = {
+    enable = true;
+    interface = "eth1";
+  };
+
   # --- Firewall: storage on VLAN 2 only, SSH everywhere (base.nix) -----------
   networking.firewall.interfaces.eth1 = {
-    allowedTCPPorts = [ 111 2049 4000 4001 20048 445 ];
-    allowedUDPPorts = [ 111 2049 4000 4001 20048 ];
+    allowedTCPPorts = [ 111 2049 4000 4001 20048 445 139 5357 ];
+    allowedUDPPorts = [ 111 2049 4000 4001 20048 137 138 3702 ];
   };
 }

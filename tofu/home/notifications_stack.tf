@@ -42,6 +42,8 @@ module "notifications_stack_nix_cloud_config" {
   # certificate for nothing.
   ip_addresses         = ["10.0.2.14", local.vm.notifications_stack.ip]
   node_name            = local.vm.notifications_stack.node
+  # Shared storage, so the VM can start on any node (it is an HA resource).
+  datastore_id = "cephfs"
   provisioner_password = var.secrets["step_ca.provisioner_password"]
 }
 
@@ -55,7 +57,8 @@ resource "proxmox_virtual_environment_vm" "notifications_stack_nix" {
 
   cpu {
     cores = local.vm.notifications_stack.cores
-    type  = "host"
+    # A portable CPU model: HA may start this VM on any node of the group.
+    type = "x86-64-v2-AES"
   }
 
   memory {
@@ -92,6 +95,14 @@ resource "proxmox_virtual_environment_vm" "notifications_stack_nix" {
   }
 
   lifecycle {
-    ignore_changes = [disk[0].file_id, initialization[0].user_data_file_id, node_name]
+    ignore_changes = [disk[0].file_id, node_name]
   }
+}
+
+resource "proxmox_virtual_environment_haresource" "notifications_stack" {
+  resource_id  = "vm:${proxmox_virtual_environment_vm.notifications_stack_nix.vm_id}"
+  state        = "started"
+  group        = proxmox_virtual_environment_hagroup.ceph_workloads.group
+  max_restart  = 3
+  max_relocate = 2
 }
