@@ -114,6 +114,8 @@ let
   # So a socket-activated unit answers the container-credentials URL on
   # loopback: each request runs the helper with the machine certificate, and
   # the SDK asks again before the session expires. Nothing is stored.
+  # Sessions last 15 minutes (the AWS minimum), so a refresh happens about
+  # every 15 minutes and a broken refresh shows within half an hour.
   awsCredsPort = 9911;
   awsCredsServe = pkgs.writeShellScript "openbao-aws-credentials" ''
     set -eu
@@ -128,7 +130,8 @@ let
       '/-----BEGIN CERTIFICATE-----/ { n++ } n == 1 { print > leaf } n > 1 { print > chain }' ${crt}
     if body=$(${pkgs.aws-signing-helper}/bin/aws_signing_helper credential-process \
         --certificate "$d/leaf.crt" --private-key ${key} --intermediates "$d/chain.crt" \
-        --trust-anchor-arn ${aws.trust_anchor_arn} --profile-arn ${aws.profile_arn} --role-arn ${aws.role_arn} 2>/dev/null \
+        --trust-anchor-arn ${aws.trust_anchor_arn} --profile-arn ${aws.profile_arn} --role-arn ${aws.role_arn} \
+        --session-duration 900 2>/dev/null \
         | ${pkgs.jq}/bin/jq -ce '{AccessKeyId, SecretAccessKey, Token: .SessionToken, Expiration}'); then
       printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "''${#body}" "$body"
     else
