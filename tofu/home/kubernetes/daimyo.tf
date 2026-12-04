@@ -447,7 +447,8 @@ locals {
   # Server 7fd91b17 (main pipeline 20228): explicit 2 MiB body limit on
   # POST /v1/sessions/{id}/tool-approvals, with 413 in the OpenAPI spec.
   # aedbaaf0 (main pipeline 20304): mid-turn steering and memory recall.
-  daimyo_server_tag = "sha256:333b0a27f224219db12cb6040502b26613104f188485eaa55b2c2dc89b70017c"
+  # 52405827 (main pipeline 20374): maintain session grants during active turns (>8h).
+  daimyo_server_tag = "sha256:1f83fcea9c78a5af3cb3ce9d8028f10971997d58177e68dd80fecced4a428778"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.

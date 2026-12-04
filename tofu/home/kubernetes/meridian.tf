@@ -184,6 +184,8 @@ locals {
   ]
   # so/orion commit whose chart skills are served.
   meridian_orion_skills_commit = "04a6e2cfbbab0c261d6b42422b52c45c2e81568d"
+  # so/skills commit whose universal software-engineering skills are served.
+  meridian_so_skills_commit = "3f98aac68c0acf87c596c42934ce801803e229fb"
 
   meridian_sources = merge(
     {
@@ -277,6 +279,10 @@ locals {
       }
       orion-skills = {
         skills = "https://gitlab.home.shdr.ch/so/orion.git#${local.meridian_orion_skills_commit}"
+      }
+      so-skills = {
+        skills = "https://gitlab.home.shdr.ch/so/skills.git#${local.meridian_so_skills_commit}"
+        path   = "skills"
       }
     },
     {
