@@ -116,6 +116,32 @@ consumer; each file's header lists the steps. The home gateway's Caddy takes a
 new token without a restart: `ansible-playbook
 ansible/playbooks/home_gateway_stack/caddy/reload.yml`.
 
+## GitLab access tokens
+
+Tokens that workloads use against `gitlab.home.shdr.ch`, and where each value
+lives. All were replaced on 2026-12-04.
+
+| Token (owner)                              | Value lives in                                              | Consumer picks it up                                      |
+| ------------------------------------------ | ----------------------------------------------------------- | --------------------------------------------------------- |
+| `daimyo-broker` (user, admin)              | OpenBao `kv/daimyo/gitlab-admin`                            | Daimyo reads OpenBao itself, no restart                   |
+| `cicada-lander` (user)                     | OpenBao `kv/cicada/gitlab`, copied by `cicada.tf`           | Read once at start: apply, then restart `cicada`          |
+| `sourcegull-reader` ×2 (group tokens)      | OpenBao `kv/sourcegull/gitlab`, `kv/sourcegull/seven30-gitlab`, copied by `sourcegull.tf` | Apply, then restart both `sourcegull` deployments |
+| `topaz-collector` (user)                   | `gitlab.topaz_collector_token`                              | Next run of the CronJob after an apply                    |
+| `orion-feed-read` (user)                   | `gitlab.orion_feed_token`                                   | Apply restarts `orion`                                    |
+| `inquest` (project token)                  | `inquest.gitlab_token`                                      | Apply, then restart `kestra-standalone`                   |
+| `pop-api-registry` (project token)         | `gitlab.pop_functions_registry_user` and `_token`           | Apply writes OpenBao; External Secrets syncs in 15 min    |
+| `aether-toolbox-glab` (your user, 90 days) | `~/.config/glab-cli/config.yml` on the Mac mini             | Also copied into two other projects' local config there   |
+| Runner `k8s-runner`                        | `gitlab.runner_k8s_token`                                   | See [gitlab-k8s-runner.md](gitlab-k8s-runner.md)          |
+
+To replace a token owned by a user, create the new one first
+(`POST /api/v4/users/<id>/personal_access_tokens`, as an administrator), store
+it, wait until the consumer uses it, then revoke the old one. A project or
+group token is rotated in place (`POST /api/v4/personal_access_tokens/<id>/rotate`
+with `expires_at`; without it the new token lasts a week): the old value stops
+at once, so apply and restart the consumer straight away. Rotating in place
+keeps the bot user; creating a second project token makes a new bot user with
+a new name.
+
 ## Recovery
 
 The Age key is the last-resort key for disaster recovery. It opens the offline break-glass copy,

@@ -69,6 +69,24 @@ task se
 #   runner_k8s_token: glrt-...
 ```
 
+## Replacing the runner token
+
+Done on 2026-12-04 without losing a job. The runner image declares
+`STOPSIGNAL SIGQUIT`, which containerd honours, so a manager pod that is being
+replaced finishes its running job first (up to the 3600 s grace period).
+
+1. Create a new instance runner with the same settings through the API
+   (`POST /api/v4/user/runners` with `runner_type=instance_type`,
+   `description=k8s-runner`, `tag_list=["buildah"]`, `run_untagged=true`,
+   `access_level=not_protected`) and put the returned token in
+   `secrets/secrets.yml` as `gitlab.runner_k8s_token`.
+2. `task tofu:apply -- -target=module.home.module.kubernetes.kubernetes_secret_v1.gitlab_runner_auth`.
+   The chart does not restart the managers when that Secret changes, so follow
+   with `kubectl -n gitlab-runner rollout restart deploy/gitlab-runner-k8s`.
+3. When the new runner shows eight managers and the old one has no running
+   job and no pod left, delete the old runner (`DELETE /api/v4/runners/<id>`).
+   Deleting it is what ends the old token.
+
 ## Deploy
 
 Apply the Kubernetes workloads module after the secret is in place:
