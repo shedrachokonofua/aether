@@ -2,8 +2,10 @@
 # Cloudflare — one DNS-01 token per Caddy
 # =============================================================================
 # Each Caddy needs to prove control of a name by writing a TXT record, and
-# nothing more. So each gateway gets its own token that can read the two
-# zones Caddy serves and edit their DNS records. The token tofu itself uses
+# nothing more. So each gateway gets its own token that can read the three
+# zones Caddy serves (shdr.ch, attain.ing, seven30.xyz) and edit their DNS
+# records. A zone missing here is not noticed until a certificate for it comes
+# up for renewal, so add the zone here when a gateway starts serving a new one. The token tofu itself uses
 # for zones, settings and the tunnel stays in the secrets file.
 #
 # They are created with the token_admin provider alias, whose own token can
@@ -28,6 +30,7 @@ locals {
     resources = jsonencode({
       "com.cloudflare.api.account.zone.${cloudflare_zone.shdrch_domain.id}"    = "*"
       "com.cloudflare.api.account.zone.${cloudflare_zone.attaining_domain.id}" = "*"
+      "com.cloudflare.api.account.zone.${cloudflare_zone.seven30_domain.id}"   = "*"
     })
   }]
 }
