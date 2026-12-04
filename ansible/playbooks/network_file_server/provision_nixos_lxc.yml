@@ -1,40 +1,37 @@
 ---
-# Creates the NixOS file server container beside the Fedora one (vm.nfs.id).
-# It never stops or deletes an existing container: if the build id exists the
-# play only makes sure it is running.
+# Creates the NixOS file server container on smith, or brings an existing one
+# to the declared mounts and addresses. It never deletes a container.
 #
-# While it is being built the real dataset is bind-mounted read-only, which is
-# enough to prove NFS serves the same file handles. The switch (stop the Fedora
-# container, remount read-write, move the addresses) is a separate, deliberate
-# step: see docs/storage.md.
+# The data is not in the container: hdd/data is a ZFS dataset on smith,
+# bind-mounted in. Samba accounts are the only state inside
+# (/var/lib/samba/private).
 - name: Provision network file server LXC (NixOS)
   hosts: smith
   gather_facts: false
   vars:
     nfs_vm: "{{ vm.nfs }}"
-    build: "{{ vm.nfs.nixos_build }}"
     nixos_template: "cephfs:vztmpl/nixos-base-lxc.tar.xz"
     data_mount: "/mnt/hdd/data"
   roles:
     - common
   tasks:
     - name: Check if the build container exists
-      ansible.builtin.command: pct status {{ build.id }}
+      ansible.builtin.command: pct status {{ nfs_vm.id }}
       register: lxc_exists
       failed_when: false
       changed_when: false
 
     - name: Create the container
       ansible.builtin.command: >
-        pct create {{ build.id }} {{ nixos_template }}
+        pct create {{ nfs_vm.id }} {{ nixos_template }}
         --hostname {{ nfs_vm.name }}
         --cores {{ nfs_vm.cores }}
         --memory {{ nfs_vm.memory }}
         --rootfs local-lvm:{{ nfs_vm.disk_gb }}
-        --net0 name=eth0,bridge=vmbr0,ip={{ build.ip.gigahub }}/24
-        --net1 name=eth1,bridge=vmbr0,tag=2,gw={{ nfs_vm.gateway.vyos }},ip={{ build.ip.vyos }}/24
+        --net0 name=eth0,bridge=vmbr0,ip={{ nfs_vm.ip.gigahub }}/24
+        --net1 name=eth1,bridge=vmbr0,tag=2,gw={{ nfs_vm.gateway.vyos }},ip={{ nfs_vm.ip.vyos }}/24
         --nameserver {{ nfs_vm.gateway.vyos }}
-        --mp0 {{ data_mount }},mp={{ data_mount }},ro=1
+        --mp0 {{ data_mount }},mp={{ data_mount }}
         --features nesting=1,mount=nfs,keyctl=1
         --cmode shell
         --unprivileged 0
@@ -43,23 +40,44 @@
 
     - name: AppArmor unconfined (the kernel NFS server needs it)
       ansible.builtin.lineinfile:
-        path: "/etc/pve/lxc/{{ build.id }}.conf"
+        path: "/etc/pve/lxc/{{ nfs_vm.id }}.conf"
         line: "lxc.apparmor.profile: unconfined"
         create: false
       register: apparmor_line
 
+    - name: Read the container's config
+      ansible.builtin.command: pct config {{ nfs_vm.id }}
+      register: pct_config
+      changed_when: false
+
+    - name: Declared mounts and addresses
+      ansible.builtin.command: >
+        pct set {{ nfs_vm.id }}
+        --mp0 {{ data_mount }},mp={{ data_mount }}
+        --net0 name=eth0,bridge=vmbr0,ip={{ nfs_vm.ip.gigahub }}/24
+        --net1 name=eth1,bridge=vmbr0,tag=2,gw={{ nfs_vm.gateway.vyos }},ip={{ nfs_vm.ip.vyos }}/24
+      when: >-
+        ('ip=' ~ nfs_vm.ip.vyos ~ '/24') not in pct_config.stdout or
+        ('ip=' ~ nfs_vm.ip.gigahub ~ '/24') not in pct_config.stdout or
+        'ro=1' in pct_config.stdout
+      register: pct_set
+
+    - name: Restart the container to apply them
+      ansible.builtin.command: pct reboot {{ nfs_vm.id }}
+      when: pct_set is changed and lxc_exists.rc == 0
+
     - name: Read container state
-      ansible.builtin.command: pct status {{ build.id }}
+      ansible.builtin.command: pct status {{ nfs_vm.id }}
       register: lxc_state
       changed_when: false
 
     - name: Start the container
-      ansible.builtin.command: pct start {{ build.id }}
+      ansible.builtin.command: pct start {{ nfs_vm.id }}
       when: "'running' not in lxc_state.stdout"
 
     - name: Wait for SSH on the VLAN 2 address
       ansible.builtin.wait_for:
-        host: "{{ build.ip.vyos }}"
+        host: "{{ nfs_vm.ip.vyos }}"
         port: 22
         timeout: 120
       delegate_to: localhost

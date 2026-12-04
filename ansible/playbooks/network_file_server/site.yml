@@ -1,18 +1,7 @@
 ---
 - name: Configure ZFS
   import_playbook: configure_zfs.yml
-
-- name: Provision LXC
-  import_playbook: provision.yml
-
-- name: Configure IP routing
-  import_playbook: configure_ip_routing.yml
-
-- name: Configure NFS
-  import_playbook: configure_nfs.yml
-
-- name: Configure SMB
-  import_playbook: configure_smb.yml
-
+- name: Provision LXC (NixOS)
+  import_playbook: provision_nixos_lxc.yml
 - name: Configure CephFS
   import_playbook: configure_cephfs.yml

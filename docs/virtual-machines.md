@@ -17,7 +17,7 @@ services may have additional passthrough devices, datasets, or mount points.
 | `router` | `vyos-router` | Oracle | VM | 8 | 2 GiB | 128 GB | Ansible router playbooks |
 | `home_gateway_stack` | `home-gateway-stack` | Oracle | VM | 4 | 4 GiB | 128 GB | `tofu/home/gateway_stack.tf` |
 | `monitoring_stack` | `monitoring-stack` | Niobe | VM | 8 | 16 GiB | 256 GB | `tofu/home/monitoring_stack.tf` |
-| `nfs` | `network-file-server` | Smith | LXC | 2 | 1 GiB | 10 GB | Ansible network-file-server playbooks |
+| `nfs` | `network-file-server` | Smith | LXC (NixOS) | 2 | 1 GiB | 10 GB | `nix/hosts/smith/network-file-server`, `ansible/playbooks/network_file_server/provision_nixos_lxc.yml` |
 | `gitlab` | `gitlab` | Trinity | VM | 8 | 8 GiB | 512 GB | `tofu/home/gitlab.tf` |
 | `backup_stack` | `backup-stack` | Smith | LXC | 4 | 8 GiB | 20 GB | `tofu/home/backup_stack.tf` |
 | `iot_management_stack` | `iot-management-stack` | Niobe | VM | 4 | 2 GiB | 32 GB | `tofu/home/iot_management_stack.tf` |

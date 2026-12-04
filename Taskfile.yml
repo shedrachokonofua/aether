@@ -444,8 +444,6 @@ tasks:
       - task: configure:vyos-observations
       - ansible-playbook ansible/playbooks/home_router/configure_otel.yml
       - task: configure:vyos-exporter
-  provision:nfs:
-    cmds: [ansible-playbook ansible/playbooks/network_file_server/site.yml]
   configure:gateway:
     cmds: [ansible-playbook ansible/playbooks/home_gateway_stack/site.yml]
   configure:caddy:
@@ -673,14 +671,14 @@ tasks:
             "cd {{.REMOTE_PATH}} && SSH_CA_PUBKEY=\"$SSH_CA_PUBKEY\" nix --extra-experimental-features 'nix-command flakes' run nixpkgs#nixos-rebuild -- switch --flake .#{{.FLAKE_TARGET}} --impure"
         fi
 
-  provision:network-file-server-nixos:
-    desc: Create the NixOS file server container beside the Fedora one (never deletes)
+  provision:network-file-server:
+    desc: Create the NixOS file server container or reconcile its mounts and addresses (never deletes)
     cmds: [ansible-playbook ansible/playbooks/network_file_server/provision_nixos_lxc.yml]
   configure:network-file-server:
-    desc: Build the NixOS file server on nix-builder and activate it (TARGET_IP defaults to the build address)
+    desc: Build the NixOS file server on nix-builder and activate it
     vars:
       TARGET_IP:
-        sh: echo "${TARGET_IP:-$(yq '.nfs.nixos_build.ip.vyos' config/vm.yml)}"
+        sh: yq '.nfs.ip.vyos' config/vm.yml
       BUILD_IP:
         sh: yq '.nix_builder.ip' config/vm.yml
     cmds:
