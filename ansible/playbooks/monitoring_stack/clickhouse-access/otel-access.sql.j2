@@ -46,6 +46,10 @@ ALTER USER {{ user }} DEFAULT ROLE staff_reader_role;
 GRANT SELECT ON {{ database }}.* TO agent_reader;
 {% endfor %}
 
+-- dictGet is its own privilege; SELECT on the database does not cover it.
+GRANT dictGet ON network.identity TO staff_reader_role;
+GRANT dictGet ON network.identity TO agent_reader;
+
 {% set tables = ['otel_logs', 'otel_traces', 'otel_metrics_gauge', 'otel_metrics_sum', 'otel_metrics_histogram', 'otel_metrics_exponential_histogram', 'otel_metrics_summary', 'hyperdx_sessions'] %}
 {% for table in tables %}
 CREATE ROW POLICY OR REPLACE staff_rows ON otel.{{ table }}

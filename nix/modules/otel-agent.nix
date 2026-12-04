@@ -1,6 +1,6 @@
 # OpenTelemetry Collector Agent Module
 # Reusable module for VM/LXC monitoring - mirrors ansible/roles/vm_monitoring_agent
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, options, ... }:
 
 with lib;
 
@@ -157,7 +157,13 @@ in
   };
 
   config = mkIf cfg.enable {
+    # NixOS 26.11 validates the collector config at build time. A scrape that
+    # reads its token from a file rendered at runtime (vault-agent) cannot
+    # pass there: the file does not exist in the build sandbox. The option
+    # does not exist on 25.11, hence the guard.
     services.opentelemetry-collector = {
+      ${if options.services.opentelemetry-collector ? validateConfigFile then "validateConfigFile" else null} =
+        !(any (sc: sc.bearer_token_file != null) cfg.prometheusScrapeConfigs);
       enable = true;
       package = pkgs.opentelemetry-collector-contrib;
       settings = {

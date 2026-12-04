@@ -728,6 +728,32 @@
           - /docker-entrypoint-initdb.d/23-tailnet-gateway-flows.sql
       tags: [clickhouse, clickhouse-otel, tailnet-gateway-flows]
 
+    # network.identity: one answer to "who is this address". Declared rows are
+    # published from the repo (task publish:address-inventory); observed rows
+    # are read from mac_ip_history, LLDP observations and kube-state-metrics, so
+    # this must follow the telemetry and observation schemas. Own tag so it can
+    # be applied without the rest of the stack.
+    - name: Copy and label address identity schema
+      ansible.builtin.copy:
+        src: ./clickhouse/24-address-identity.sql
+        dest: /home/aether/clickhouse/init/24-address-identity.sql
+        mode: "0644"
+        setype: container_file_t
+      become: true
+      tags: [clickhouse, clickhouse-otel, address-identity]
+
+    - name: Reconcile address identity schema
+      containers.podman.podman_container_exec:
+        name: clickhouse
+        argv:
+          - clickhouse-client
+          - --user
+          - "{{ clickhouse_admin_user }}"
+          - --multiquery
+          - --queries-file
+          - /docker-entrypoint-initdb.d/24-address-identity.sql
+      tags: [clickhouse, clickhouse-otel, address-identity]
+
     # Init scripts run only on an empty ClickHouse volume. Reapply this
     # idempotent DDL after readiness so existing monitoring-stack deployments
     # gain the VyOS observation schema too.
@@ -791,6 +817,8 @@
             GRANT SHOW TABLES ON {{ database }}.* TO {{ clickhouse_grafana_role }};
             GRANT SHOW COLUMNS ON {{ database }}.* TO {{ clickhouse_grafana_role }};
             {% endfor %}
+            -- dictGet is its own privilege; SELECT on the database does not cover it.
+            GRANT dictGet ON network.identity TO {{ clickhouse_grafana_role }};
             CREATE USER IF NOT EXISTS {{ clickhouse_grafana_user }}
               IDENTIFIED WITH sha256_hash BY '{{ secrets.clickhouse.grafana_readonly_password | hash("sha256") }}'
               HOST LOCAL, IP '10.0.2.2' GRANTEES NONE;

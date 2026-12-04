@@ -407,6 +407,10 @@ tasks:
       # Refresh the declared snapshot in ClickHouse so the nightly Kestra
       # comparator (both sides from CH) diffs live against deployed intent.
       - task: publish:router-declared
+      # The router playbook is where subnets, zones and DHCP static mappings
+      # are declared; refresh the address inventory built from it.
+      - task: publish:address-inventory
+        ignore_error: true # needs the address-identity schema (monitoring_stack --tags address-identity) first
   configure:router-config-snapshot:
     desc: Deploy the router config-snapshot producer + hourly task-scheduler
     cmds: [ansible-playbook ansible/playbooks/home_router/configure_config_snapshot.yml]
@@ -414,6 +418,14 @@ tasks:
     desc: Render declared router config and publish it to ClickHouse (drift baseline)
     cmds:
       - CH_ADMIN_PASSWORD=$(sops -d --extract '["clickhouse"]["password"]' secrets/secrets.yml) ./scripts/router-drift.py --publish-declared
+  publish:address-inventory:
+    desc: Publish the declared address inventory to ClickHouse (network.address_declared -> network.identity)
+    cmds:
+      - CH_ADMIN_PASSWORD=$(sops -d --extract '["clickhouse"]["password"]' secrets/secrets.yml) ./scripts/address-inventory.py --publish
+  publish:oui:
+    desc: Load the MAC vendor prefix table (network.oui_vendor) from the nmap copy of the IEEE registry
+    cmds:
+      - CH_ADMIN_PASSWORD=$(sops -d --extract '["clickhouse"]["password"]' secrets/secrets.yml) ./scripts/address-inventory.py --publish-oui
   audit:router-drift:
     desc: Live-vs-IaC drift check over admin SSH (exit 1 on drift)
     cmds:

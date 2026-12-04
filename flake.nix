@@ -3,6 +3,10 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+    # The NixOS release the guests run. Kept apart from `nixpkgs`, which also
+    # feeds the dev shell (tofu, ansible, ...): hosts move release by release,
+    # host by host, without moving the operator tooling with them.
+    nixos.url = "github:NixOS/nixpkgs/nixos-26.11";
     nixpkgsUnstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
     nixos-generators = {
@@ -20,7 +24,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, nixpkgsUnstable, flake-utils, nixos-generators, disko, quadlet-nix, sops-nix }:
+  outputs = { self, nixpkgs, nixos, nixpkgsUnstable, flake-utils, nixos-generators, disko, quadlet-nix, sops-nix }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -59,6 +63,15 @@
             opentelemetry-collector-releases.otelcol-contrib;
       };
 
+      # Hosts on the `nixos` input keep the collector from the `nixpkgs` pin:
+      # otelcol-contrib 0.155.0 in nixos-26.11 (dd3cfca, 2026-12-03) does not
+      # compile (github.com/cockroachdb/swiss) and is not in the binary cache.
+      # Drop this when the release's own collector builds.
+      otelFromPinOverlay = final: prev: {
+        opentelemetry-collector-contrib =
+          (import nixpkgs { inherit system; overlays = [ otelFixOverlay ]; }).opentelemetry-collector-contrib;
+      };
+
       # SSH CA key module - reads from environment variable at build time
       # Build with: SSH_CA_PUBKEY="ecdsa-sha2..." nix build .#vm-base-image --impure
       sshCaModule = { lib, ... }: {
@@ -77,11 +90,11 @@
             sshCaModule
           ];
         };
-        adguard-secondary = nixpkgs.lib.nixosSystem {
+        adguard-secondary = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            { nixpkgs.overlays = [ otelFixOverlay ]; }
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             ./nix/hosts/trinity/adguard-secondary.nix
             sshCaModule
           ];
@@ -95,11 +108,11 @@
             sshCaModule
           ];
         };
-        nix-builder = nixpkgs.lib.nixosSystem {
+        nix-builder = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            { nixpkgs.overlays = [ otelFixOverlay ]; }
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             ./nix/hosts/neo/nix-builder.nix
             sshCaModule
           ];
@@ -133,30 +146,30 @@
             sshCaModule
           ];
         };
-        notifications-stack = nixpkgs.lib.nixosSystem {
+        notifications-stack = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            { nixpkgs.overlays = [ otelFixOverlay ]; }
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             quadlet-nix.nixosModules.quadlet
             ./nix/hosts/niobe/notifications-stack
             sshCaModule
           ];
         };
-        network-file-server = nixpkgs.lib.nixosSystem {
+        network-file-server = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            { nixpkgs.overlays = [ otelFixOverlay ]; }
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             ./nix/hosts/smith/network-file-server
             sshCaModule
           ];
         };
-        iot-management-stack = nixpkgs.lib.nixosSystem {
+        iot-management-stack = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            { nixpkgs.overlays = [ otelFixOverlay ]; }
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             quadlet-nix.nixosModules.quadlet
             ./nix/hosts/niobe/iot-management-stack
             sshCaModule
