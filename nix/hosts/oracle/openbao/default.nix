@@ -23,7 +23,7 @@
 #
 # Boot order: openbao-cert-ensure (certificate valid?) -> step-ca-cert-renew,
 # openbao (ExecStartPre copies the certificate where the openbao user can read
-# it; the KMS seal runs aws_signing_helper through credential_process) ->
+# it; the KMS seal gets its credentials from openbao-aws-credentials) ->
 # vault-agent (cert auth against this very server) -> osqueryd.
 { config, lib, pkgs, modulesPath, facts, ... }:
 
@@ -107,10 +107,35 @@ let
     mv -f "$tmp"/leaf.crt "$tmp"/chain.crt "$tmp"/tls.crt "$tmp"/tls.key ${tlsDir}/
   '';
 
-  awsConfig = pkgs.writeText "openbao-aws-config" ''
-    [default]
-    region = ${aws.region}
-    credential_process = ${pkgs.aws-signing-helper}/bin/aws_signing_helper credential-process --certificate ${tlsDir}/leaf.crt --private-key ${tlsDir}/tls.key --intermediates ${tlsDir}/chain.crt --trust-anchor-arn ${aws.trust_anchor_arn} --profile-arn ${aws.profile_arn} --role-arn ${aws.role_arn}
+  # The KMS seal's credential chain is: environment, shared credentials file,
+  # web identity, then the SDK's "remote" provider (container credentials URL,
+  # else instance metadata at 169.254.169.254). It does not run
+  # `credential_process`, and it does not honour a relocated metadata endpoint:
+  # both failed with "NoCredentialProviders" on the rehearsal guest
+  # (2026-12-04) while the signing helper itself returned credentials.
+  # So a socket-activated unit answers the container-credentials URL on
+  # loopback: each request runs the helper with the machine certificate, and
+  # the SDK asks again before the session expires. Nothing is stored.
+  awsCredsPort = 9911;
+  awsCredsServe = pkgs.writeShellScript "openbao-aws-credentials" ''
+    set -eu
+    # Read the request head; the path is not used (one answer, loopback only).
+    while IFS= read -r line; do
+      line=''${line%$'\r'}
+      [ -z "$line" ] && break
+    done
+    d=$(${pkgs.coreutils}/bin/mktemp -d /run/openbao-aws/req.XXXXXX)
+    trap '${pkgs.coreutils}/bin/rm -rf "$d"' EXIT
+    ${pkgs.gawk}/bin/awk -v leaf="$d/leaf.crt" -v chain="$d/chain.crt" \
+      '/-----BEGIN CERTIFICATE-----/ { n++ } n == 1 { print > leaf } n > 1 { print > chain }' ${crt}
+    if body=$(${pkgs.aws-signing-helper}/bin/aws_signing_helper credential-process \
+        --certificate "$d/leaf.crt" --private-key ${key} --intermediates "$d/chain.crt" \
+        --trust-anchor-arn ${aws.trust_anchor_arn} --profile-arn ${aws.profile_arn} --role-arn ${aws.role_arn} 2>/dev/null \
+        | ${pkgs.jq}/bin/jq -ce '{AccessKeyId, SecretAccessKey, Token: .SessionToken, Expiration}'); then
+      printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "''${#body}" "$body"
+    else
+      printf 'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+    fi
   '';
 in
 {
@@ -210,17 +235,16 @@ in
     };
 
     systemd.services.openbao = {
-      after = [ "network-online.target" "openbao-cert-ensure.service" ];
-      wants = [ "network-online.target" "openbao-cert-ensure.service" ];
+      after = [ "network-online.target" "openbao-cert-ensure.service" "openbao-aws-credentials.socket" ];
+      wants = [ "network-online.target" "openbao-cert-ensure.service" "openbao-aws-credentials.socket" ];
       # Never give up: the unseal depends on step-ca, AWS and DNS, any of which
       # may still be coming up after a power cut.
       startLimitIntervalSec = 0;
       environment = {
-        AWS_CONFIG_FILE = "${awsConfig}";
-        AWS_SHARED_CREDENTIALS_FILE = "/dev/null";
-        AWS_PROFILE = "default";
         AWS_REGION = aws.region;
-        AWS_SDK_LOAD_CONFIG = "1";
+        AWS_SHARED_CREDENTIALS_FILE = "/dev/null";
+        AWS_CONFIG_FILE = "/dev/null";
+        AWS_CONTAINER_CREDENTIALS_FULL_URI = "http://127.0.0.1:${toString awsCredsPort}/credentials";
         AWS_EC2_METADATA_DISABLED = "true";
         HOME = "/var/lib/openbao";
       };
@@ -261,6 +285,30 @@ in
         ExecStart = certEnsure;
         Restart = "on-failure";
         RestartSec = 30;
+      };
+    };
+
+    # Session credentials for the KMS seal, from the machine certificate.
+    systemd.sockets.openbao-aws-credentials = {
+      description = "AWS credentials for the OpenBao KMS seal (loopback)";
+      wantedBy = [ "sockets.target" ];
+      socketConfig = {
+        ListenStream = "127.0.0.1:${toString awsCredsPort}";
+        Accept = true;
+        MaxConnections = 8;
+      };
+    };
+    systemd.services."openbao-aws-credentials@" = {
+      description = "AWS credentials for the OpenBao KMS seal (IAM Roles Anywhere)";
+      serviceConfig = {
+        ExecStart = awsCredsServe;
+        StandardInput = "socket";
+        StandardOutput = "socket";
+        StandardError = "journal";
+        RuntimeDirectory = "openbao-aws";
+        RuntimeDirectoryPreserve = true;
+        RuntimeDirectoryMode = "0700";
+        TimeoutStartSec = 30;
       };
     };
 
