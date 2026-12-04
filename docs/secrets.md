@@ -132,6 +132,7 @@ lives. All were replaced on 2026-12-04.
 | `pop-api-registry` (project token)         | `gitlab.pop_functions_registry_user` and `_token`           | Apply writes OpenBao; External Secrets syncs in 15 min    |
 | `aether-toolbox-glab` (your user, 90 days) | `~/.config/glab-cli/config.yml` on the Mac mini             | Also copied into two other projects' local config there   |
 | Runner `k8s-runner`                        | `gitlab.runner_k8s_token`                                   | See [gitlab-k8s-runner.md](gitlab-k8s-runner.md)          |
+| `k8s-registry-pull` (your user, `read_registry` only, expires 2027-11-30) | `gitlab.registry_pull_user` and `gitlab.registry_pull_token` | Apply the pull secrets; nodes use it at the next pull |
 
 To replace a token owned by a user, create the new one first
 (`POST /api/v4/users/<id>/personal_access_tokens`, as an administrator), store
