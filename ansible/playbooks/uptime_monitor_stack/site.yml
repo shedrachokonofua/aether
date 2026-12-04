@@ -27,6 +27,7 @@
       - site: aws
         host: link
         public_key: "{{ secrets.wireguard.aws_public_key }}"
+        preshared_key: "{{ secrets.wireguard.psk_gcp_aws }}"
         endpoint: "{{ tf_outputs.aws_public_gateway_ip.value }}:51820"
         persistent_keepalive: 25
         allowed_ips:

@@ -16,11 +16,12 @@ PLANTED = """\
 set interfaces pppoe pppoe0 authentication password SUPERSECRET123
 set interfaces pppoe pppoe0 authentication username dave@isp
 set interfaces wireguard wg10 private-key ABCDEF0123PRIVATEKEYMATERIAL=
+set interfaces wireguard wg10 peer aws preshared-key WGPRESHAREDKEYMATERIAL=
 set vpn ipsec site-to-site peer x authentication pre-shared-secret HUNTER2SECRET
 set system login user aether authentication public-keys ci key AAAAKEYBLOB
 set nat source rule 100 translation address masquerade
 """
-SECRETS = ["SUPERSECRET123", "dave@isp", "PRIVATEKEYMATERIAL", "HUNTER2SECRET", "AAAAKEYBLOB"]
+SECRETS = ["SUPERSECRET123", "dave@isp", "PRIVATEKEYMATERIAL", "WGPRESHAREDKEYMATERIAL", "HUNTER2SECRET", "AAAAKEYBLOB"]
 
 
 def run(stdin_text):
@@ -38,7 +39,7 @@ def main():
     assert rec["kind"] == "router_config_snapshot", f"kind={rec['kind']}"
     for s in SECRETS:
         assert s not in rec["config"], f"LEAK: {s!r} in emitted config"
-    assert rec["config"].count("<redacted>") == 5, "expected 5 redactions"
+    assert rec["config"].count("<redacted>") == 6, "expected 6 redactions"
     assert "translation address masquerade" in rec["config"], "non-secret line dropped"
     print("PASS: all planted secrets redacted, no leak")
 

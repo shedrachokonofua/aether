@@ -54,6 +54,7 @@
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} description 'Fabric {{ aether_identity.fabric }}; site {{ site_wireguard_peer.site }}; host {{ site_wireguard_peer.host }}'
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} port 51820
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} public-key {{ secrets.wireguard.aws_public_key }}
+          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} preshared-key {{ secrets.wireguard.psk_vyos_aws }}
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} persistent-keepalive 25
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.1.0.0/16
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.2.0.0/16

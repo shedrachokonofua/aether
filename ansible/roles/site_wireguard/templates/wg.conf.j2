@@ -26,6 +26,9 @@ PreDown = ip rule del priority {{ rule.priority }} {{ rule.match }} lookup main 
 [Peer]
 # Peer = {{ peer.site }}/{{ peer.host }}
 PublicKey = {{ peer.public_key }}
+{% if peer.preshared_key | default('') %}
+PresharedKey = {{ peer.preshared_key }}
+{% endif %}
 AllowedIPs = {{ peer.allowed_ips | join(', ') }}
 {% if peer.endpoint | default('') %}
 Endpoint = {{ peer.endpoint }}

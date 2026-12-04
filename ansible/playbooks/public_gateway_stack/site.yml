@@ -120,6 +120,7 @@
       - site: home
         host: router
         public_key: "{{ secrets.wireguard.vyos_public_key }}"
+        preshared_key: "{{ secrets.wireguard.psk_vyos_aws }}"
         allowed_ips:
           - 10.0.0.0/16
           - 10.254.0.2/32
@@ -129,12 +130,14 @@
       - site: gcp
         host: vigilant
         public_key: "{{ secrets.wireguard.gcp_public_key }}"
+        preshared_key: "{{ secrets.wireguard.psk_gcp_aws }}"
         allowed_ips:
           - 10.2.0.0/16
           - 10.254.0.3/32
       - site: oci
         host: rama
         public_key: "{{ secrets.wireguard.oci_public_key }}"
+        preshared_key: "{{ secrets.wireguard.psk_oci_aws }}"
         allowed_ips:
           - 10.3.0.0/16
           # Rama sources this anycast DNS IP when home VRRP is down; hub crypto-routes it.

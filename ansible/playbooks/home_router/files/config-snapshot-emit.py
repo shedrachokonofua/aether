@@ -22,7 +22,7 @@ RETAIN_DAYS = 3
 # Lines whose tail is a secret; redaction replaces the tail with <redacted>.
 SECRET_RE = re.compile(
     r'^(set .*?(?:authentication (?:password|username)|private-key|'
-    r'pre-shared-secret|public-keys \S+ key)) .+$'
+    r'preshared-key|pre-shared-secret|public-keys \S+ key)) .+$'
 )
 
 

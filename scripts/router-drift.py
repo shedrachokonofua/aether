@@ -127,7 +127,7 @@ def render(line: str, ctx: dict):
 # Live lines whose tails are secrets: never print their values. VyOS emits
 # pppoe credentials, wireguard private keys, etc. in cleartext config dumps.
 SENSITIVE_RE = re.compile(
-    r"^(set .*?(?:authentication (?:password|username)|private-key|pre-shared-secret|public-keys \S+ key)) .+$"
+    r"^(set .*?(?:authentication (?:password|username)|private-key|preshared-key|pre-shared-secret|public-keys \S+ key)) .+$"
 )
 
 
