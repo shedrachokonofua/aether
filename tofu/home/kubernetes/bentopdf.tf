@@ -5,7 +5,7 @@
 # Public URL pdf.shdr.ch remains behind oauth2-proxy on the gateway.
 
 locals {
-  bentopdf_image  = "bentopdf/bentopdf-simple:latest"
+  bentopdf_image  = "bentopdf/bentopdf-simple:latest@sha256:ed728002dede243e99da3b5f66a88ef4aa842962d5fc1313a75ab841cc9af237" # digest of the running pod (status imageID), pinned 2026-12-04; move tag and digest together
   bentopdf_host   = "bentopdf.home.shdr.ch"
   bentopdf_port   = 8080
   bentopdf_ns     = module.namespace["bentopdf"].name
@@ -34,6 +34,9 @@ resource "kubernetes_deployment_v1" "bentopdf" {
       }
 
       spec {
+        # No container here calls the Kubernetes API; do not mount a token.
+        automount_service_account_token = false
+
         enable_service_links = false
 
         container {

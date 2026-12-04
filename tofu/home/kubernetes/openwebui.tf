@@ -8,7 +8,7 @@ locals {
   openwebui_host      = "openwebui.home.shdr.ch"
   # Pinned for reproducible upgrades (was :latest). Bump intentionally.
   openwebui_image        = "ghcr.io/open-webui/open-webui:v0.12.3"
-  open_terminal_image    = "ghcr.io/open-webui/open-terminal:slim"
+  open_terminal_image    = "ghcr.io/open-webui/open-terminal:slim@sha256:37916cb37534317f7730a5c5fa4f059e224d13e635a6e097a7fa8a1eedf121b9" # digest of the running pod (status imageID), pinned 2026-12-04; move tag and digest together
   postgres_image         = "pgvector/pgvector:pg16"
   postgres_service       = "openwebui-postgres"
   postgres_db            = "openwebui"
@@ -292,6 +292,9 @@ resource "kubernetes_deployment_v1" "openwebui" {
       }
 
       spec {
+        # No container here calls the Kubernetes API; do not mount a token.
+        automount_service_account_token = false
+
         security_context {
           run_as_non_root = true
           fs_group        = 1000

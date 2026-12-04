@@ -10,7 +10,7 @@ locals {
   onlyoffice_internal_url = local.onlyoffice_url
   onlyoffice_storage_url  = "http://nextcloud-server.${local.nextcloud_namespace}.svc.cluster.local"
 
-  onlyoffice_image = "onlyoffice/documentserver:latest"
+  onlyoffice_image = "onlyoffice/documentserver:latest@sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3" # digest of the running pod (status imageID), pinned 2026-12-04; move tag and digest together
   onlyoffice_port  = 80
 
   onlyoffice_ai_provider_url = "https://litellm.home.shdr.ch"
@@ -163,6 +163,9 @@ resource "kubernetes_deployment_v1" "onlyoffice" {
       }
 
       spec {
+        # No container here calls the Kubernetes API; do not mount a token.
+        automount_service_account_token = false
+
         container {
           name  = "documentserver"
           image = local.onlyoffice_image

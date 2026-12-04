@@ -63,7 +63,7 @@ locals {
   # 34.0.5 ships PHP 8.5.12: fixes PHP2Shell RCE (CVE-2026-109618, CVE-2026-109619).
   nextcloud_server_image   = "nextcloud:34.0.5-apache@sha256:9dbdc711cef21e1767a6e45a97e318e654d9e2ab2c1f1c570bb9cafc94529a18"
   nextcloud_postgres_image = "postgres:16-alpine"
-  nextcloud_redis_image    = "redis:7-alpine"
+  nextcloud_redis_image    = "redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe" # digest of the running pod (status imageID), pinned 2026-12-04; move tag and digest together
 
   # Must track the version baked into nextcloud_server_image. The install-state
   # Secret writes this into /var/www/html/config/install-state.config.php; if it
@@ -508,6 +508,9 @@ resource "kubernetes_deployment_v1" "nextcloud_redis" {
       }
 
       spec {
+        # No container here calls the Kubernetes API; do not mount a token.
+        automount_service_account_token = false
+
         container {
           name  = "redis"
           image = local.nextcloud_redis_image
@@ -626,6 +629,9 @@ resource "kubernetes_deployment_v1" "nextcloud_server" {
       }
 
       spec {
+        # No container here calls the Kubernetes API; do not mount a token.
+        automount_service_account_token = false
+
         termination_grace_period_seconds = 120
 
         container {
@@ -933,6 +939,9 @@ resource "kubernetes_deployment_v1" "nextcloud_cron" {
       }
 
       spec {
+        # No container here calls the Kubernetes API; do not mount a token.
+        automount_service_account_token = false
+
         # Co-locate with the server pod so we can share the RWO custom-apps
         # PVC. RWO mounts a single node; pod affinity keeps us there.
         affinity {
@@ -1111,6 +1120,9 @@ resource "kubernetes_deployment_v1" "nextcloud_task_worker" {
       }
 
       spec {
+        # No container here calls the Kubernetes API; do not mount a token.
+        automount_service_account_token = false
+
         # Co-locate with the server pod for RWO custom-apps PVC sharing.
         affinity {
           pod_affinity {
@@ -2240,9 +2252,12 @@ resource "kubernetes_deployment_v1" "nextcloud_context_chat_backend" {
       }
 
       spec {
+        # No container here calls the Kubernetes API; do not mount a token.
+        automount_service_account_token = false
+
         container {
           name  = "backend"
-          image = "ghcr.io/nextcloud/context_chat_backend:latest"
+          image = "ghcr.io/nextcloud/context_chat_backend:latest@sha256:0149134488cccbdf526fb83e08fd15618d2944e7c6636dc9c283b8a712d2448c" # digest of the running pod (status imageID), pinned 2026-12-04; move tag and digest together
 
           port {
             container_port = 10034
