@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS zeek.conn_v2
 )
 ENGINE = MergeTree()
 ORDER BY (Timestamp, id_orig_h)
-TTL Timestamp + INTERVAL 14 DAY;
+TTL Timestamp + INTERVAL 90 DAY;
 
 -- Dual-write MV: new rows get now64(3) IngestedAt into the shadow table.
 CREATE MATERIALIZED VIEW IF NOT EXISTS zeek.conn_mv_v2 TO zeek.conn_v2 AS

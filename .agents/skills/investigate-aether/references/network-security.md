@@ -37,9 +37,9 @@ Use schemas from `ansible/playbooks/monitoring_stack/clickhouse/*.sql`; do not g
 
 Raw retention is table-specific:
 
-- 14 days: Zeek connections, Suricata flows
-- 30 days: DNS, HTTP, TLS/SSL, weird/anomaly data
-- 90 days: Zeek SSH/files/notices and Suricata alerts
+- 14 days: Suricata flows
+- 30 days: Suricata DNS, HTTP, TLS and anomaly data
+- 90 days: every Zeek typed table (`conn`, `dns`, `http`, `ssl`, `weird`, `ssh`, `files`, `notice`) and Suricata alerts
 - 90-365 days: selected hourly aggregates
 
 This corrects the oversimplified idea that every ClickHouse record lasts a year. Use hourly aggregates for longer windows when available.

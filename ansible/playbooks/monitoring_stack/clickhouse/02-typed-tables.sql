@@ -1,5 +1,7 @@
 -- Typed Zeek tables with native column types for fast analytics
 -- These tables are populated by MVs from zeek.ingest
+-- Every typed table keeps 90 days. Measured 2026-12-04: about 150 MB/day
+-- across all eight tables, so 90 days is about 13 GB on the default volume.
 -- Connection logs (highest volume, ~70% of Zeek logs)
 CREATE TABLE IF NOT EXISTS zeek.conn (
   Timestamp DateTime64(9),
@@ -21,7 +23,7 @@ CREATE TABLE IF NOT EXISTS zeek.conn (
   IngestedAt DateTime64(3, 'UTC')
 ) ENGINE = MergeTree()
 ORDER BY
-  (Timestamp, id_orig_h) TTL Timestamp + INTERVAL 14 DAY;
+  (Timestamp, id_orig_h) TTL Timestamp + INTERVAL 90 DAY;
 
 -- DNS logs (investigation gold)
 CREATE TABLE IF NOT EXISTS zeek.dns (
@@ -43,7 +45,7 @@ CREATE TABLE IF NOT EXISTS zeek.dns (
   rejected Bool
 ) ENGINE = MergeTree()
 ORDER BY
-  (Timestamp, query) TTL Timestamp + INTERVAL 30 DAY;
+  (Timestamp, query) TTL Timestamp + INTERVAL 90 DAY;
 
 -- HTTP logs
 CREATE TABLE IF NOT EXISTS zeek.http (
@@ -64,7 +66,7 @@ CREATE TABLE IF NOT EXISTS zeek.http (
   resp_mime_types String
 ) ENGINE = MergeTree()
 ORDER BY
-  (Timestamp, host) TTL Timestamp + INTERVAL 30 DAY;
+  (Timestamp, host) TTL Timestamp + INTERVAL 90 DAY;
 
 -- SSL/TLS logs (certificate tracking)
 CREATE TABLE IF NOT EXISTS zeek.ssl (
@@ -84,7 +86,7 @@ CREATE TABLE IF NOT EXISTS zeek.ssl (
   validation_status LowCardinality(String)
 ) ENGINE = MergeTree()
 ORDER BY
-  (Timestamp, server_name) TTL Timestamp + INTERVAL 30 DAY;
+  (Timestamp, server_name) TTL Timestamp + INTERVAL 90 DAY;
 
 -- Weird events (anomalies/attacks)
 CREATE TABLE IF NOT EXISTS zeek.weird (
@@ -100,7 +102,7 @@ CREATE TABLE IF NOT EXISTS zeek.weird (
   source LowCardinality(String)
 ) ENGINE = MergeTree()
 ORDER BY
-  (Timestamp, name) TTL Timestamp + INTERVAL 30 DAY;
+  (Timestamp, name) TTL Timestamp + INTERVAL 90 DAY;
 
 -- SSH logs (authentication tracking)
 CREATE TABLE IF NOT EXISTS zeek.ssh (
@@ -160,3 +162,15 @@ CREATE TABLE IF NOT EXISTS zeek.notice (
 ) ENGINE = MergeTree()
 ORDER BY
   (Timestamp, note) TTL Timestamp + INTERVAL 90 DAY;
+
+-- CREATE ... IF NOT EXISTS never changes an existing table, so reconcile TTLs.
+-- site.yml reruns this file on every `clickhouse` / `zeek-retention` play; an
+-- unchanged TTL is a metadata no-op.
+ALTER TABLE zeek.conn MODIFY TTL Timestamp + INTERVAL 90 DAY;
+ALTER TABLE zeek.dns MODIFY TTL Timestamp + INTERVAL 90 DAY;
+ALTER TABLE zeek.http MODIFY TTL Timestamp + INTERVAL 90 DAY;
+ALTER TABLE zeek.ssl MODIFY TTL Timestamp + INTERVAL 90 DAY;
+ALTER TABLE zeek.weird MODIFY TTL Timestamp + INTERVAL 90 DAY;
+ALTER TABLE zeek.ssh MODIFY TTL Timestamp + INTERVAL 90 DAY;
+ALTER TABLE zeek.files MODIFY TTL Timestamp + INTERVAL 90 DAY;
+ALTER TABLE zeek.notice MODIFY TTL Timestamp + INTERVAL 90 DAY;

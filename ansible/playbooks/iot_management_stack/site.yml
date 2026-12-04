@@ -170,6 +170,24 @@
         mode: "0644"
       notify: restart only homeassistant
 
+    # The session secret lives in a root-only env file, not in the quadlet.
+    # systemd copies a quadlet's whole text and its podman command line into
+    # the generated unit, which any local user can read with `systemctl cat`
+    # or `systemctl show`; an env file only shows up there as a path.
+    # `--tags zwavejs-secret` runs these two tasks alone.
+    - name: Write zwavejs-ui environment file
+      become: true
+      ansible.builtin.copy:
+        dest: "{{ quadlet_dir }}/zwavejs-ui.env"
+        content: |
+          SESSION_SECRET={{ secrets.zwave.session_secret }}
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: restart only zwavejs-ui
+      tags: [zwavejs-secret]
+
     - name: Render zwavejs-ui container quadlet
       become: true
       ansible.builtin.template:
@@ -177,8 +195,9 @@
         dest: "{{ quadlet_dir }}/zwavejs-ui.container"
         owner: root
         group: root
-        mode: "0644"
+        mode: "0600"
       notify: restart only zwavejs-ui
+      tags: [zwavejs-secret]
 
     - name: Render matter-server container quadlet
       become: true

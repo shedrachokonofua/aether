@@ -604,7 +604,7 @@
         - clickhouse_health.content | trim == "Ok."
       retries: 30
       delay: 5
-      tags: [clickhouse, clickhouse-grafana-reader, argos, estate-scan, clickhouse-access]
+      tags: [clickhouse, clickhouse-grafana-reader, argos, estate-scan, clickhouse-access, zeek-retention]
 
     # Init scripts are not rerun on existing volumes; reconcile after readiness.
     - name: Copy and label ClickHouse telemetry schema
@@ -634,6 +634,31 @@
           - --queries-file
           - /docker-entrypoint-initdb.d/20-otel-schema.sql
       tags: [clickhouse, clickhouse-otel]
+
+    # Zeek typed tables: the init script only creates them on an empty volume,
+    # so rerun it here. Its trailing ALTER ... MODIFY TTL statements bring the
+    # live tables to the declared retention. Own tag so it can be applied
+    # without the rest of the stack.
+    - name: Copy and label Zeek typed tables schema
+      ansible.builtin.copy:
+        src: ./clickhouse/02-typed-tables.sql
+        dest: /home/aether/clickhouse/init/02-typed-tables.sql
+        mode: "0644"
+        setype: container_file_t
+      become: true
+      tags: [clickhouse, zeek-retention]
+
+    - name: Reconcile Zeek typed tables schema and retention
+      containers.podman.podman_container_exec:
+        name: clickhouse
+        argv:
+          - clickhouse-client
+          - --user
+          - "{{ clickhouse_admin_user }}"
+          - --multiquery
+          - --queries-file
+          - /docker-entrypoint-initdb.d/02-typed-tables.sql
+      tags: [clickhouse, zeek-retention]
 
     # Host SSH/sudo events and per-host log heartbeat, filled by materialized
     # views on otel.otel_logs (so this must follow the telemetry schema).

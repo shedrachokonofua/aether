@@ -3,7 +3,7 @@ ContainerName=zwavejs-ui
 Image=docker.io/zwavejs/zwave-js-ui:latest
 Pod=iot-management-stack.pod
 
-Environment=SESSION_SECRET={{ secrets.zwave.session_secret }}
+EnvironmentFile={{ quadlet_dir }}/zwavejs-ui.env
 
 Volume=/home/aether/zwavejs:/usr/src/app/store:Z
 Volume={{ zwave_device_by_id }}:/dev/zwave

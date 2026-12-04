@@ -569,6 +569,13 @@ bootstrap watermark. Review the current raw-retention horizon and expected
 catch-up time before enabling; do not reuse the bootstrap watermark after it is
 outside retention.
 
+`clickhouse/02-typed-tables.sql` now declares 90 days for `zeek.conn` and every
+other Zeek typed table, and `site.yml` reruns that file (tag `zeek-retention`)
+so its `ALTER TABLE ... MODIFY TTL` statements reach the live tables. The Argos
+declared contract (`argos_zeek_retention_seconds`, and the `INTERVAL 14 DAY` in
+the retention-headroom alert and Security Triage panel) deliberately stays at 14
+days: it is a floor, and a longer live TTL passes the preflight below.
+
 Before both `argos check` and service startup can report systemd readiness, Argos
 reads the live `zeek.conn` TTL horizon from `system.tables.create_table_query`
 and compares it with the declared `ARGOS_ZEEK_RETENTION_SECONDS`. A measured

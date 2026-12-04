@@ -143,6 +143,15 @@
             sshCaModule
           ];
         };
+        network-file-server = nixpkgs.lib.nixosSystem {
+          inherit system;
+          specialArgs = sharedSpecialArgs;
+          modules = [
+            { nixpkgs.overlays = [ otelFixOverlay ]; }
+            ./nix/hosts/smith/network-file-server
+            sshCaModule
+          ];
+        };
         seaweedfs = nixpkgs.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;

@@ -1,0 +1,65 @@
+---
+# Creates the NixOS file server container beside the Fedora one (vm.nfs.id).
+# It never stops or deletes an existing container: if the build id exists the
+# play only makes sure it is running.
+#
+# While it is being built the real dataset is bind-mounted read-only, which is
+# enough to prove NFS serves the same file handles. The switch (stop the Fedora
+# container, remount read-write, move the addresses) is a separate, deliberate
+# step: see docs/storage.md.
+- name: Provision network file server LXC (NixOS)
+  hosts: smith
+  gather_facts: false
+  vars:
+    nfs_vm: "{{ vm.nfs }}"
+    build: "{{ vm.nfs.nixos_build }}"
+    nixos_template: "cephfs:vztmpl/nixos-base-lxc.tar.xz"
+    data_mount: "/mnt/hdd/data"
+  roles:
+    - common
+  tasks:
+    - name: Check if the build container exists
+      ansible.builtin.command: pct status {{ build.id }}
+      register: lxc_exists
+      failed_when: false
+      changed_when: false
+
+    - name: Create the container
+      ansible.builtin.command: >
+        pct create {{ build.id }} {{ nixos_template }}
+        --hostname {{ nfs_vm.name }}
+        --cores {{ nfs_vm.cores }}
+        --memory {{ nfs_vm.memory }}
+        --rootfs local-lvm:{{ nfs_vm.disk_gb }}
+        --net0 name=eth0,bridge=vmbr0,ip={{ build.ip.gigahub }}/24
+        --net1 name=eth1,bridge=vmbr0,tag=2,gw={{ nfs_vm.gateway.vyos }},ip={{ build.ip.vyos }}/24
+        --nameserver {{ nfs_vm.gateway.vyos }}
+        --mp0 {{ data_mount }},mp={{ data_mount }},ro=1
+        --features nesting=1,mount=nfs,keyctl=1
+        --cmode shell
+        --unprivileged 0
+        --onboot 1
+      when: lxc_exists.rc != 0
+
+    - name: AppArmor unconfined (the kernel NFS server needs it)
+      ansible.builtin.lineinfile:
+        path: "/etc/pve/lxc/{{ build.id }}.conf"
+        line: "lxc.apparmor.profile: unconfined"
+        create: false
+      register: apparmor_line
+
+    - name: Read container state
+      ansible.builtin.command: pct status {{ build.id }}
+      register: lxc_state
+      changed_when: false
+
+    - name: Start the container
+      ansible.builtin.command: pct start {{ build.id }}
+      when: "'running' not in lxc_state.stdout"
+
+    - name: Wait for SSH on the VLAN 2 address
+      ansible.builtin.wait_for:
+        host: "{{ build.ip.vyos }}"
+        port: 22
+        timeout: 120
+      delegate_to: localhost

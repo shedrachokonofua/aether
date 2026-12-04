@@ -97,63 +97,85 @@
         daemon_reload: yes
         scope: user
 
-    - name: Create podman group for socket access
-      become: yes
-      group:
-        name: podman
-        state: present
+    # Rootful podman API socket for the runner's docker executor. Whoever can
+    # write to it is root on this guest, so it is group-only: root:podman 0660.
+    # `--tags podman-socket` runs this block alone (no runner registration, no
+    # pod restart).
+    - name: Configure the system podman socket
+      tags: [podman-socket]
+      block:
+        - name: Create podman group for socket access
+          become: yes
+          group:
+            name: podman
+            state: present
 
-    - name: Add aether user to podman group
-      become: yes
-      user:
-        name: aether
-        groups: podman
-        append: yes
+        - name: Add aether user to podman group
+          become: yes
+          user:
+            name: aether
+            groups: podman
+            append: yes
 
-    - name: Ensure override directory exists
-      become: yes
-      file:
-        path: /etc/systemd/system/podman.socket.d
-        state: directory
-        mode: "0755"
+        - name: Ensure override directory exists
+          become: yes
+          file:
+            path: /etc/systemd/system/podman.socket.d
+            state: directory
+            mode: "0755"
 
-    - name: Configure system podman socket to use podman group
-      become: yes
-      copy:
-        dest: /etc/systemd/system/podman.socket.d/override.conf
-        content: |
-          [Socket]
-          SocketGroup=podman
-          SocketMode=0666
-          DirectoryMode=0755
-        mode: "0644"
+        - name: Configure system podman socket to use podman group
+          become: yes
+          copy:
+            dest: /etc/systemd/system/podman.socket.d/override.conf
+            content: |
+              [Socket]
+              SocketGroup=podman
+              SocketMode=0660
+              DirectoryMode=0755
+            mode: "0644"
+          register: podman_socket_override
 
-    - name: Reload systemd daemon
-      become: yes
-      systemd:
-        daemon_reload: yes
-        scope: system
+        - name: Reload systemd daemon
+          become: yes
+          systemd:
+            daemon_reload: yes
+            scope: system
+          when: podman_socket_override is changed
 
-    - name: Enable and restart system podman socket
-      become: yes
-      systemd:
-        name: podman.socket
-        state: restarted
-        scope: system
-        enabled: true
+        # A socket unit only applies SocketMode when it starts. Restarting it
+        # replaces the socket file, so a running runner container keeps a bind
+        # mount of the old one and must be restarted afterwards.
+        - name: Restart system podman socket to apply the override
+          become: yes
+          systemd:
+            name: podman.socket
+            state: restarted
+            scope: system
+          when: podman_socket_override is changed
 
-    - name: Wait for system podman socket to be created
-      become: yes
-      wait_for:
-        path: /var/run/podman/podman.sock
-        state: present
-        timeout: 30
+        - name: Enable and start system podman socket
+          become: yes
+          systemd:
+            name: podman.socket
+            state: started
+            scope: system
+            enabled: true
 
-    - name: Ensure podman socket directory is accessible
-      become: yes
-      file:
-        path: /var/run/podman
-        mode: "0755"
+        - name: Wait for system podman socket to be created
+          become: yes
+          wait_for:
+            path: /var/run/podman/podman.sock
+            state: present
+            timeout: 30
+
+        # tmpfiles creates /run/podman as 0700 root at boot, before the socket
+        # unit, so DirectoryMode above does not apply to it.
+        - name: Ensure podman socket directory is accessible
+          become: yes
+          file:
+            path: /var/run/podman
+            mode: "0755"
 
     - name: Deploy GitLab Runner
       containers.podman.podman_container:
@@ -162,6 +184,11 @@
         state: quadlet
         pod: gitlab-runner.pod
         user: "0:0"
+        # The runner is rootless: its root is host user aether, and the runtime
+        # drops aether's supplementary groups unless told to keep them. Without
+        # the podman group it cannot open the 0660 socket.
+        group_add:
+          - keep-groups
         privileged: true
         security_opt:
           - label=disable

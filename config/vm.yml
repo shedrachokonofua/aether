@@ -81,6 +81,25 @@ nfs:
   ip:
     gigahub: "192.168.2.232"
     vyos: "10.0.2.4"
+  # Hosts allowed to mount /mnt/hdd/data: the Kubernetes nodes and the Mac mini.
+  nfs_clients:
+    - "10.0.3.16"
+    - "10.0.3.17"
+    - "10.0.3.18"
+    - "10.0.3.22"
+    - "10.0.3.23"
+    - "10.0.3.24"
+    - "10.0.3.25"
+    - "10.0.3.26"
+    - "10.0.4.10"
+    - "10.0.2.12" # nix-builder: used to test mounts
+  # The NixOS container being built beside the Fedora one. It takes over the
+  # id's role and both addresses at the switch.
+  nixos_build:
+    id: 1038
+    ip:
+      gigahub: "192.168.2.239"
+      vyos: "10.0.2.15"
 
 gitlab:
   id: 1006
