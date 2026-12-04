@@ -7,14 +7,17 @@
   vars:
     seaweedfs_vm: "{{ vm.seaweedfs }}"
     seaweedfs_s3_config_remote: "/mnt/hdd/seaweedfs/secrets/s3.json"
+    # A missing file makes the lookup return None, which renders as the
+    # four-character string "None". default('', true) turns that into an empty
+    # string so the "is it there" checks below work.
     seaweedfs_s3_generated_config_path: "{{ playbook_dir }}/../../../tofu/home/secrets/seaweedfs-s3.json"
-    seaweedfs_s3_generated_config: "{{ lookup('ansible.builtin.file', seaweedfs_s3_generated_config_path, errors='ignore') }}"
+    seaweedfs_s3_generated_config: "{{ lookup('ansible.builtin.file', seaweedfs_s3_generated_config_path, errors='ignore') | default('', true) }}"
     # Advanced IAM (OIDC -> STS). Optional: the gateway's ExecStart only adds
     # -iam.config when this file exists, so a host without it keeps serving
     # the legacy static identities exactly as before.
     seaweedfs_iam_config_remote: "/mnt/hdd/seaweedfs/secrets/iam.json"
     seaweedfs_iam_generated_config_path: "{{ playbook_dir }}/../../../tofu/home/secrets/seaweedfs-iam.json"
-    seaweedfs_iam_generated_config: "{{ lookup('ansible.builtin.file', seaweedfs_iam_generated_config_path, errors='ignore') }}"
+    seaweedfs_iam_generated_config: "{{ lookup('ansible.builtin.file', seaweedfs_iam_generated_config_path, errors='ignore') | default('', true) }}"
     seaweedfs_s3_admin_config: |
       {
         "identities": [
