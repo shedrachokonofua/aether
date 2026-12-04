@@ -143,6 +143,42 @@ at once, so apply and restart the consumer straight away. Rotating in place
 keeps the bot user; creating a second project token makes a new bot user with
 a new name.
 
+## WireGuard site keys
+
+The site fabric has four key pairs and three pre-shared keys, all under
+`wireguard` in `secrets/secrets.yml`:
+
+| Key | Used by |
+| --- | --- |
+| `vyos_private_key` / `vyos_public_key` | home router, interface `wg10` |
+| `aws_private_key` / `aws_public_key` | `link`, the hub |
+| `gcp_private_key` / `gcp_public_key` | `vigilant` |
+| `oci_private_key` / `oci_public_key` | `rama` |
+| `psk_vyos_aws`, `psk_gcp_aws`, `psk_oci_aws` | one pre-shared key per tunnel, set on both ends |
+
+All of them were replaced on 2026-12-04; before that the tunnels had no
+pre-shared key.
+
+Replacing them:
+
+1. Write new values with `wg genkey`, `wg pubkey` and `wg genpsk`. Each public
+   key must be derived from the private key stored next to it.
+2. Dry-run the four plays of `task configure:site-fabric` with `--check`. Only
+   the WireGuard configuration may show as changed.
+3. Run the four plays at the same time, not one after the other. Every tunnel
+   is down from the moment the first end changes until its other end has
+   changed, and public traffic reaches the house through the `link` to router
+   tunnel. On 2026-12-04 the four plays took 22 seconds.
+4. Check on each host that the handshake is recent and that a pre-shared key
+   is set, then run `task publish:router-declared` so the drift comparison
+   knows the new declared configuration.
+
+The router's hourly configuration snapshot
+(`ansible/playbooks/home_router/files/config-snapshot-emit.py`) and
+`scripts/router-drift.py` hide the `private-key` and `preshared-key` lines. A
+new kind of secret line in the router configuration needs the same entry in
+both, and in the test next to the script, before it is applied.
+
 ## Recovery
 
 The Age key is the last-resort key for disaster recovery. It opens the offline break-glass copy,
