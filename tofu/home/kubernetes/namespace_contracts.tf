@@ -912,8 +912,7 @@ locals {
         "tv.shdr.ch",
       ],
       extra_labels = {
-        "goldilocks.fairwinds.com/enabled"   = "true"
-        "pod-security.kubernetes.io/enforce" = "privileged"
+        "goldilocks.fairwinds.com/enabled" = "true"
       }
     }
     "media" = {
