@@ -346,7 +346,18 @@ in
 
   # --- Telemetry --------------------------------------------------------------
   users.groups.otel-secrets = { };
-  systemd.services.opentelemetry-collector.serviceConfig.SupplementaryGroups = [ "otel-secrets" ];
+  # The collector refuses to start until vault-agent has rendered the scrape
+  # token. On first boot it lost that race five times and hit the start limit,
+  # after which vault-agent's own restart of it was refused too.
+  systemd.services.opentelemetry-collector = {
+    after = [ "vault-agent.service" ];
+    wants = [ "vault-agent.service" ];
+    unitConfig.StartLimitIntervalSec = 0;
+    serviceConfig = {
+      SupplementaryGroups = [ "otel-secrets" ];
+      RestartSec = lib.mkForce "10";
+    };
+  };
 
   aether.otel-agent.prometheusScrapeConfigs = [
     {
