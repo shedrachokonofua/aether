@@ -106,12 +106,17 @@ module "home" {
   proxmox_password                 = local.home.proxmox.password
   router_password                  = local.home.router_password
   desktop_password                 = local.home.desktop_password
+  keycloak_url                     = var.keycloak_url
   keycloak_admin_username          = local.home.keycloak.admin_username
   keycloak_admin_password          = local.home.keycloak.admin_password
   keycloak_shdrch_email            = local.home.keycloak.shdrch_email
   keycloak_shdrch_initial_password = local.home.keycloak.shdrch_initial_password
   litellm_google_maps_api_key      = local.litellm_google_maps_api_key
   litellm_google_maps_enabled      = local.litellm_google_maps_enabled
+
+  # The home gateway's own DNS-01 token (cloudflare_caddy_tokens.tf) -> Bao
+  # kv/aether/home-gateway-stack for the NixOS guest.
+  home_gateway_cloudflare_dns_token = cloudflare_api_token.caddy_home.value
 
   # cloud-audit (vigil): provider-generated tokens -> Bao kv/aether/cloud-audit
   cloud_audit_tailscale_client_id     = tailscale_oauth_client.cloud_audit.id

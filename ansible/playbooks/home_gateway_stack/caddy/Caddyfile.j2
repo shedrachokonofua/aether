@@ -67,7 +67,7 @@
   # Bind all routes to LAN IP only by default.
   # Studio routes (GitLab etc.) explicitly bind to both LAN + Tailscale
   # so shared co-founders can reach them, while everything else stays LAN-only.
-  default_bind 10.0.2.2
+  default_bind {{ caddy_lan_ip | default(vm.home_gateway_stack.ip) }}
 }
 
 # HTTP access logs → stderr → container journal → OTel → Loki.
@@ -244,7 +244,7 @@ ap.home.shdr.ch {
 
 grafana.home.shdr.ch {
   import access_logs
-  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  bind {{ caddy_lan_ip | default(vm.home_gateway_stack.ip) }} {{ tf_outputs.home_gateway_tailscale_ip.value }}
   # Keep LAN + Tailscale access while the Gateway API route owns Grafana.
   reverse_proxy 10.0.3.19 {
     header_up Host {host}
@@ -257,7 +257,7 @@ grafana.home.shdr.ch {
 # Cicada itself requires a Keycloak sign-in.
 cicada.home.shdr.ch {
   import access_logs
-  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  bind {{ caddy_lan_ip | default(vm.home_gateway_stack.ip) }} {{ tf_outputs.home_gateway_tailscale_ip.value }}
   {% if secrets.turmeric is defined and secrets.turmeric.edge is defined and secrets.turmeric.edge.cicada is defined %}
   @no_turmeric_consent not header_regexp Cookie (^|;\s*)turmeric_consent=
   header @no_turmeric_consent +Set-Cookie "turmeric_consent=analytics,replay,network; Path=/; Max-Age=31536000; SameSite=Lax; Secure"
@@ -365,27 +365,27 @@ kvm.home.shdr.ch {
 # with shared node access can reach them via Tailscale
 gitlab.home.shdr.ch {
   import access_logs
-  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  bind {{ caddy_lan_ip | default(vm.home_gateway_stack.ip) }} {{ tf_outputs.home_gateway_tailscale_ip.value }}
   reverse_proxy {{ vm.gitlab.ip }}
 }
 
 registry.gitlab.home.shdr.ch {
   import access_logs
-  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  bind {{ caddy_lan_ip | default(vm.home_gateway_stack.ip) }} {{ tf_outputs.home_gateway_tailscale_ip.value }}
   reverse_proxy {{ vm.gitlab.ip }}:{{ vm.gitlab.ports.gitlab_registry }}
 }
 
 
 pages.gitlab.home.shdr.ch {
   import access_logs
-  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  bind {{ caddy_lan_ip | default(vm.home_gateway_stack.ip) }} {{ tf_outputs.home_gateway_tailscale_ip.value }}
   reverse_proxy {{ vm.gitlab.ip }}:{{ vm.gitlab.ports.gitlab_pages }}
 }
 
 # vcluster API: LAN + Tailscale for co-founders (OIDC/cert auth on API server)
 k8s.seven30.xyz {
   import access_logs
-  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  bind {{ caddy_lan_ip | default(vm.home_gateway_stack.ip) }} {{ tf_outputs.home_gateway_tailscale_ip.value }}
   reverse_proxy https://10.0.3.21 {
     transport http {
       tls_insecure_skip_verify
@@ -395,7 +395,7 @@ k8s.seven30.xyz {
 
 mars.seven30.xyz, *.mars.seven30.xyz {
   import access_logs
-  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  bind {{ caddy_lan_ip | default(vm.home_gateway_stack.ip) }} {{ tf_outputs.home_gateway_tailscale_ip.value }}
   reverse_proxy 10.0.3.19 {
     header_up Host {http.request.host}
     header_up X-Forwarded-For {http.request.remote}
@@ -406,7 +406,7 @@ mars.seven30.xyz, *.mars.seven30.xyz {
 
 seven30.xyz, *.seven30.xyz {
   import access_logs
-  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  bind {{ caddy_lan_ip | default(vm.home_gateway_stack.ip) }} {{ tf_outputs.home_gateway_tailscale_ip.value }}
   reverse_proxy 10.0.3.19 {
     header_up Host {http.request.host}
     header_up X-Forwarded-For {http.request.remote}
@@ -669,7 +669,7 @@ auth.shdr.ch {
 
 bao.home.shdr.ch {
   import access_logs
-  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  bind {{ caddy_lan_ip | default(vm.home_gateway_stack.ip) }} {{ tf_outputs.home_gateway_tailscale_ip.value }}
   reverse_proxy {{ vm.openbao.ip }}:{{ vm.openbao.ports.https }} {
     transport http {
       tls
@@ -703,7 +703,7 @@ s3.home.shdr.ch {
   # LAN + Tailscale: Seven30 co-founders read studio buckets with `s30 s3`
   # (STS roles from their Keycloak login). On the LAN-only bind the shared
   # tailnet listener answered them 403 before RGW saw the request.
-  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
+  bind {{ caddy_lan_ip | default(vm.home_gateway_stack.ip) }} {{ tf_outputs.home_gateway_tailscale_ip.value }}
   # Handle CORS preflight at the edge — RGW rejects OPTIONS on presigned
   # URLs that contain X-Amz-Security-Token query params (STS temp creds).
   @preflight method OPTIONS

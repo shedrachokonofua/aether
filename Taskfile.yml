@@ -523,9 +523,30 @@ tasks:
     desc: Register SOPS-backed LiteLLM virtual keys by alias
     cmds: ['ansible-playbook ansible/playbooks/register_litellm_virtual_keys.yml {{.CLI_ARGS}}']
   provision:keycloak:
+    desc: "Fedora Keycloak (CT 1023): DESTROYS and recreates the container; never run it against the live guest"
     cmds: [ansible-playbook ansible/playbooks/keycloak/site.yml]
   configure:keycloak:
     cmds: [ansible-playbook ansible/playbooks/keycloak/deploy_keycloak.yml]
+  provision:keycloak-nixos:
+    desc: Create the NixOS Keycloak container beside the Fedora one, or reconcile its address (never deletes)
+    cmds: [ansible-playbook ansible/playbooks/keycloak/provision_nixos_lxc.yml]
+  configure:keycloak-nixos:
+    desc: Build the NixOS Keycloak on nix-builder and activate it (TARGET_IP defaults to the build address)
+    vars:
+      TARGET_IP:
+        sh: echo "${TARGET_IP:-$(yq '.keycloak.nixos_build.ip // .keycloak.ip' config/vm.yml)}"
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          FLAKE_TARGET: keycloak
+  configure:keycloak-nixos-cert:
+    desc: Reissue and install the NixOS Keycloak container's step-ca machine certificate
+    cmds:
+      - ansible-playbook ansible/playbooks/keycloak/reissue_nixos_machine_cert.yml {{.CLI_ARGS}}
   configure:public-gateway:
     cmds: [ansible-playbook ansible/playbooks/public_gateway_stack/site.yml]
   configure:site-fabric:
@@ -680,6 +701,26 @@ tasks:
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.TARGET_IP}} \
             "cd {{.REMOTE_PATH}} && SSH_CA_PUBKEY=\"$SSH_CA_PUBKEY\" nix --extra-experimental-features 'nix-command flakes' run nixpkgs#nixos-rebuild -- switch --flake .#{{.FLAKE_TARGET}} --impure"
         fi
+
+  provision:step-ca-nixos:
+    desc: Create the NixOS step-ca container (build address) or reconcile its address (never deletes)
+    cmds: [ansible-playbook ansible/playbooks/step_ca/provision_nixos_lxc.yml]
+  configure:step-ca-nixos:
+    desc: Build the NixOS step-ca on nix-builder and activate it
+    vars:
+      TARGET_IP:
+        sh: yq '.step_ca_nixos.ip' config/vm.yml
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          FLAKE_TARGET: step-ca
+  seed:step-ca-nixos:
+    desc: "Copy the CA secrets and database from the Fedora step-ca to the NixOS one: task seed:step-ca-nixos -- keys|db|compare"
+    cmds: ['./scripts/step-ca-migrate.sh {{.CLI_ARGS}}']
 
   provision:network-file-server:
     desc: Create the NixOS file server container or reconcile its mounts and addresses (never deletes)
@@ -920,6 +961,49 @@ tasks:
           BUILD_IP: "{{.BUILD_IP}}"
           REMOTE_BUILD_PATH: /root/aether-build
           FLAKE_TARGET: iot-management-stack
+  configure:home-gateway-stack-nix:
+    desc: Build the NixOS home gateway on nix-builder, copy the closure, and activate it
+    vars:
+      TARGET_IP:
+        sh: yq '.home_gateway_stack_nix.ip' config/vm.yml
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          REMOTE_BUILD_PATH: /root/aether-build
+          FLAKE_TARGET: home-gateway-stack
+  configure:home-gateway-stack-nix-cert:
+    desc: Reissue and install the NixOS home gateway's step-ca machine certificate (restores vault-agent secrets)
+    cmds:
+      - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=home_gateway_stack_nix {{.CLI_ARGS}}
+  configure:monitoring-stack-nix:
+    desc: Build the NixOS monitoring stack on nix-builder, copy the closure, and activate it
+    vars:
+      TARGET_IP:
+        sh: yq '.monitoring_stack_nix.ip' config/vm.yml
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          REMOTE_BUILD_PATH: /root/aether-build
+          FLAKE_TARGET: monitoring-stack
+  configure:monitoring-stack-nix-schema:
+    desc: Reconcile ClickHouse schema and access on the NixOS monitoring stack (the playbook's clickhouse tags)
+    vars:
+      TARGET_IP:
+        sh: yq '.monitoring_stack_nix.ip' config/vm.yml
+    cmds:
+      - ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.TARGET_IP}} "systemctl start clickhouse-reconcile.service && journalctl -u clickhouse-reconcile.service -n 40 --no-pager"
+  configure:monitoring-stack-nix-cert:
+    desc: Reissue and install the NixOS monitoring stack's step-ca machine certificate (restores vault-agent secrets)
+    cmds:
+      - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=monitoring_stack_nix {{.CLI_ARGS}}
   deploy:ids-stack:
     desc: Full deploy - provision VM + configure NixOS
     cmds:
@@ -937,6 +1021,40 @@ tasks:
     cmds: [ansible-playbook ansible/playbooks/openbao/provision_aws_kms.yml]
   configure:openbao:
     cmds: [ansible-playbook ansible/playbooks/openbao/deploy_openbao.yml]
+  provision:openbao-nixos:
+    desc: Create the NixOS OpenBao container (1043) or reconcile its address; seeds the machine identity. Needs the old OpenBao serving. -e openbao_phase=final moves it to the live address.
+    cmds:
+      - ansible-playbook ansible/playbooks/openbao/provision_nixos_lxc.yml {{.CLI_ARGS}}
+  migrate:openbao-raft-data:
+    desc: Copy the Raft directory into the NixOS OpenBao container (both stopped). -e source_ctid=<id> -e rehearsal=true for a rehearsal copy.
+    cmds:
+      - ansible-playbook ansible/playbooks/openbao/migrate_raft_data.yml {{.CLI_ARGS}}
+  configure:openbao-nixos:
+    desc: Build the NixOS OpenBao on nix-builder and activate it (never restarts the server; restart it by hand when the unit changed)
+    vars:
+      TARGET_IP:
+        sh: yq '.openbao_next.ip' config/vm.yml
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          FLAKE_TARGET: openbao
+  configure:openbao-nixos-rehearsal:
+    desc: Same as configure:openbao-nixos but the rehearsal build (build address advertised, live cluster port blocked)
+    vars:
+      TARGET_IP:
+        sh: yq '.openbao_next.ip' config/vm.yml
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          FLAKE_TARGET: openbao-rehearsal
   configure:ssh-ca:
     cmds: [ansible-playbook ansible/playbooks/configure_ssh_ca_trust.yml]
   configure:ssh-keys:

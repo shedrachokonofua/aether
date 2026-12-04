@@ -43,6 +43,26 @@ home_gateway_stack:
     rotating_proxy: 1080
     rotating_proxy_metrics: 8404
     oauth2_proxy: 4180
+  # The shared Tailscale node's address (aether-home-gateway). It belongs to
+  # the node's saved state in /var/lib/tailscale and stays the same as long as
+  # that state is moved, never regenerated. tofu/tailscale.tf checks it against
+  # the tailnet; the NixOS guest binds Caddy, dnsmasq and the GitLab SSH
+  # forward to it.
+  tailscale_ip: "100.76.131.97"
+
+# NixOS replacement for home_gateway_stack, built beside it on a spare address
+# (tofu/home/home_gateway_stack_nix.tf, nix/hosts/trinity/home-gateway-stack).
+# At the switch it takes over 10.0.2.2.
+home_gateway_stack_nix:
+  id: 1040
+  name: "home-gateway-stack-nix"
+  node: "trinity"
+  admin: "aether"
+  cores: 4
+  memory: 4096
+  disk_gb: 48
+  ip: "10.0.2.16"
+  gateway: "10.0.2.1"
 
 monitoring_stack:
   id: 1003
@@ -66,6 +86,30 @@ monitoring_stack:
     clickhouse: 8123
     fleet: 8084
     blackbox: 9115
+
+# NixOS replacement for monitoring_stack, drafted beside it (not created yet).
+# Built at 10.0.2.19 with an empty ClickHouse. At the switch VM 1003 is
+# stopped, its 2 TiB data disk is reassigned to this VM (qm disk move
+# --target-vmid: an LV rename, no copy), this guest takes over 10.0.2.3 and
+# VM 1003's MAC, and this entry folds into monitoring_stack.
+#
+# memory: 4 GiB while it runs beside VM 1003 (niobe had 5 GiB available on
+# 2026-12-04); 16 GiB at the switch, when VM 1003's 17 GiB is released.
+# Measured on VM 1003 over 14 days: used p50 5.3 GiB, p99 8.2 GiB, max
+# 9.6 GiB; the rest is page cache over the ClickHouse data.
+monitoring_stack_nix:
+  id: 1044
+  name: "monitoring-stack-nix"
+  node: "niobe"
+  admin: "aether"
+  cores: 8
+  memory: 4096
+  disk_gb: 64
+  ip: "10.0.2.19"
+  gateway: "10.0.2.1"
+  # VM 1003's net0 MAC, taken over at the switch so ARP caches and the
+  # network.mac_ip_history record of 10.0.2.3 stay continuous.
+  legacy_mac: "BC:24:11:A8:D2:01"
 
 nfs:
   id: 1038
@@ -204,9 +248,16 @@ keycloak:
   disk_gb: 32
   ip: "10.0.2.8"
   gateway: "10.0.2.1"
+  vlan: 2
   ports:
     http: 8080
     https: 8443
+    management: 9000 # health and metrics
+  # The NixOS container being built beside the Fedora one (CT 1023). It
+  # takes over the id's role and the address at the switch.
+  nixos_build:
+    id: 1041
+    ip: "10.0.2.17"
 
 step_ca:
   id: 1025
@@ -217,6 +268,23 @@ step_ca:
   memory: 512
   disk_gb: 16
   ip: "192.168.2.235"
+  gateway: "192.168.2.1"
+  ports:
+    https: 443
+
+# NixOS replacement for the Fedora step-ca above. The build address is
+# temporary: at cutover this block replaces `step_ca:` (id 1042) and its ip
+# becomes 192.168.2.235, because clients pin that address and ca.shdr.ch
+# resolves to it. See docs/nixos.md and the cutover runbook in the task.
+step_ca_nixos:
+  id: 1042
+  name: "step-ca"
+  node: "oracle"
+  admin: "root"
+  cores: 2
+  memory: 1024
+  disk_gb: 16
+  ip: "192.168.2.240"
   gateway: "192.168.2.1"
   ports:
     https: 443
@@ -234,6 +302,27 @@ openbao:
   ports:
     https: 8200
     cluster: 8201
+
+# NixOS replacement for the Fedora LXC above, built beside it. While both exist
+# it answers on `ip` (the build address); at the cutover it takes over
+# `final_ip` (the address above).
+openbao_next:
+  id: 1043
+  name: "openbao"
+  node: "oracle"
+  admin: "root"
+  cores: 2
+  memory: 2048
+  disk_gb: 32
+  ip: "10.0.2.18"
+  final_ip: "10.0.2.9"
+  gateway: "10.0.2.1"
+  legacy_id: 1026
+  ports:
+    https: 8200
+    cluster: 8201
+  # The KMS seal identifiers (no credentials) are in config/openbao-aws.json,
+  # which the public snapshot leaves out: it names the AWS account.
 
 adguard:
   id: 1027

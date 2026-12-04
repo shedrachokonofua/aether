@@ -22,7 +22,7 @@ let
   
   # Parse authorized_keys file, filtering comments and empty lines
   parseAuthorizedKeys = content:
-    builtins.filter (line: line != "" && !(builtins.match "^#.*" line != null))
+    builtins.filter (line: builtins.isString line && line != "" && builtins.match "#.*" line == null)
       (builtins.split "\n" content);
 
   # Parse VM config once for reuse

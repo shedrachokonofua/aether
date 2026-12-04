@@ -72,6 +72,12 @@
           (import nixpkgs { inherit system; overlays = [ otelFixOverlay ]; }).opentelemetry-collector-contrib;
       };
 
+      # The OpenBao server runs exactly the release it runs today (2.4.4),
+      # which only the `nixpkgs` (25.11) pin packages; see the openbao host.
+      openbaoFromPinOverlay = final: prev: {
+        openbao = nixpkgs.legacyPackages.${system}.openbao;
+      };
+
       # SSH CA key module - reads from environment variable at build time
       # Build with: SSH_CA_PUBKEY="ecdsa-sha2..." nix build .#vm-base-image --impure
       sshCaModule = { lib, ... }: {
@@ -165,6 +171,17 @@
             sshCaModule
           ];
         };
+        # nixos-26.11 packages step-ca 0.30.2 and step-cli 0.31.0, exactly what
+        # the Fedora guest runs; the host asserts both versions.
+        step-ca = nixos.lib.nixosSystem {
+          inherit system;
+          specialArgs = sharedSpecialArgs;
+          modules = [
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
+            ./nix/hosts/oracle/step-ca
+            sshCaModule
+          ];
+        };
         iot-management-stack = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
@@ -172,6 +189,80 @@
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             quadlet-nix.nixosModules.quadlet
             ./nix/hosts/niobe/iot-management-stack
+            sshCaModule
+          ];
+        };
+        # OpenBao on oracle, on the 26.11 module. nixos-26.11 packages 2.7.3
+        # (unstable 2.5.5); the Fedora guest runs 2.4.4, which is what the
+        # `nixpkgs` (25.11) pin packages, so the server takes exactly that
+        # build and the host asserts the version. `openbao-rehearsal` is the
+        # same configuration advertising the build address and cut off from
+        # the live node's cluster port, for proving a copy of the Raft data.
+        openbao = nixos.lib.nixosSystem {
+          inherit system;
+          specialArgs = sharedSpecialArgs;
+          modules = [
+            { nixpkgs.overlays = [ otelFromPinOverlay openbaoFromPinOverlay ]; }
+            ./nix/hosts/oracle/openbao
+            sshCaModule
+          ];
+        };
+        openbao-rehearsal = nixos.lib.nixosSystem {
+          inherit system;
+          specialArgs = sharedSpecialArgs;
+          modules = [
+            { nixpkgs.overlays = [ otelFromPinOverlay openbaoFromPinOverlay ]; }
+            ./nix/hosts/oracle/openbao
+            { aether.openbao.rehearsal = true; }
+            sshCaModule
+          ];
+        };
+        keycloak = nixos.lib.nixosSystem {
+          inherit system;
+          specialArgs = sharedSpecialArgs;
+          modules = [
+            {
+              nixpkgs.overlays = [
+                otelFromPinOverlay
+                # The Fedora guest runs Keycloak 26.6.4 and its database has
+                # been migrated to that schema. nixos-26.11 ships 26.8.2 (an
+                # upgrade, not part of this move) and nixos-25.11 26.4.7 (a
+                # downgrade); the nixpkgsUnstable pin has exactly 26.6.4 (same
+                # upstream zip). The host asserts the version, so a flake
+                # update that moves the pin fails the build instead.
+                (final: prev: {
+                  keycloak = nixpkgsUnstable.legacyPackages.${system}.keycloak;
+                })
+              ];
+            }
+            ./nix/hosts/oracle/keycloak
+            sshCaModule
+          ];
+        };
+        # dnsmasq: the Fedora guest runs 2.91 (container 4km3/dnsmasq, checked
+        # 2026-12-04); nixos-26.11 has 2.93, the `nixpkgs` (25.11) pin 2.91.
+        home-gateway-stack = nixos.lib.nixosSystem {
+          inherit system;
+          specialArgs = sharedSpecialArgs;
+          modules = [
+            {
+              nixpkgs.overlays = [
+                otelFromPinOverlay
+                (final: prev: { dnsmasq = nixpkgs.legacyPackages.${system}.dnsmasq; })
+              ];
+            }
+            quadlet-nix.nixosModules.quadlet
+            ./nix/hosts/trinity/home-gateway-stack
+            sshCaModule
+          ];
+        };
+        monitoring-stack = nixos.lib.nixosSystem {
+          inherit system;
+          specialArgs = sharedSpecialArgs;
+          modules = [
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
+            quadlet-nix.nixosModules.quadlet
+            ./nix/hosts/niobe/monitoring-stack
             sshCaModule
           ];
         };

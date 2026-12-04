@@ -6,6 +6,25 @@ with lib;
 
 let
   cfg = config.aether.otel-agent;
+
+  # A scrape that reads its token from a file rendered at runtime (vault-agent)
+  # cannot be validated at build time: the file does not exist there.
+  hasRuntimeTokenFile = any (sc: sc.bearer_token_file != null) cfg.prometheusScrapeConfigs;
+
+  featureGateArgs = concatMapStringsSep " " (g: "--feature-gates=+${g}") cfg.featureGates;
+
+  # With feature gates, the collector is started (and validated) here rather
+  # than by the module: the module's build-time validation (26.11) cannot be
+  # given feature gates, and a receiver that needs one fails it.
+  gatedConfig =
+    let
+      generated = (pkgs.formats.yaml { }).generate "config.yaml" config.services.opentelemetry-collector.settings;
+    in
+    if hasRuntimeTokenFile then generated
+    else pkgs.runCommandLocal "config.yaml" { } ''
+      cp ${generated} $out
+      ${getExe config.services.opentelemetry-collector.package} validate --config=file:$out ${featureGateArgs}
+    '';
 in
 {
   options.aether.otel-agent = {
@@ -25,6 +44,7 @@ in
           scrape_interval = mkOption { type = types.str; default = "15s"; };
           targets = mkOption { type = types.listOf types.str; };
           metrics_path = mkOption { type = types.nullOr types.str; default = null; };
+          scrape_timeout = mkOption { type = types.nullOr types.str; default = null; };
           # A file holding a bearer token, readable by the collector.
           bearer_token_file = mkOption { type = types.nullOr types.str; default = null; };
         };
@@ -66,6 +86,47 @@ in
         default = [];
         example = [ "sshd" "nginx" ];
         description = "Specific systemd units to monitor (empty = all)";
+      };
+      matches = mkOption {
+        type = types.listOf (types.attrsOf types.str);
+        default = [];
+        example = [ { _SYSTEMD_UNIT = "caddy.service"; } { SYSLOG_IDENTIFIER = "kernel"; } ];
+        description = ''
+          Raw journald matches (ORed), added after the ones built from
+          `units`. Lets a host select entries by any journal field, such as
+          SYSLOG_IDENTIFIER=kernel.
+        '';
+      };
+      flattenEntries = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Ship each entry the way the Fedora agent (ansible role
+          vm_monitoring_agent) does: the unit, priority, syslog identifier and
+          container name become the log attributes journald.unit.name,
+          journald.priority.number, syslog.identifier and container.name, and
+          MESSAGE becomes the body. ClickHouse views that read
+          LogAttributes['syslog.identifier'] or a plain-text Body need this.
+        '';
+      };
+    };
+
+    podmanStats = {
+      endpoint = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "unix:///run/podman/podman.sock";
+        description = ''
+          Podman API socket to collect container CPU and memory from (null =
+          off). The rootful socket (/run/podman/podman.sock) is group
+          `podman`; unless runAsRoot is set, the collector joins that group,
+          which, as with docker, is equivalent to root on the host.
+        '';
+      };
+      collectionInterval = mkOption {
+        type = types.str;
+        default = "15s";
+        description = "Collection interval for container stats";
       };
     };
 
@@ -154,16 +215,71 @@ in
       default = "/var/lib/opentelemetry-collector";
       description = "Path for OTEL collector persistent storage (cursor positions, etc.)";
     };
+
+    # The options below default to off and leave the generated configuration
+    # of hosts that do not set them unchanged.
+
+    runAsRoot = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Run the collector as root instead of a dynamic user (to read or delete files of other services).";
+    };
+
+    featureGates = mkOption {
+      type = types.listOf types.str;
+      default = [];
+      example = [ "filelog.allowFileDeletion" ];
+      description = "Collector feature gates to enable (--feature-gates=+name).";
+    };
+
+    selfTelemetryOtlp = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Push the collector's own metrics to otlpEndpoint instead of serving
+        them on localhost:8888 (needed where another collector owns 8888).
+      '';
+    };
+
+    # jsonFilelogs covers JSON files that join the main logs pipeline. This
+    # is for a file source that needs receiver settings jsonFilelogs does not
+    # expose (delete_after_read, retry_on_failure, its own cursor directory)
+    # and a pipeline of its own.
+    extraLogPipelines = mkOption {
+      type = types.attrsOf (types.submodule {
+        options = {
+          receiver = mkOption {
+            type = types.attrsOf types.anything;
+            description = "filelog receiver settings (without `storage`, which is set from `storage` below).";
+          };
+          storage = mkOption {
+            type = types.attrsOf types.anything;
+            description = "file_storage extension settings holding this receiver's cursor.";
+          };
+          resourceAttributes = mkOption {
+            type = types.attrsOf types.str;
+            default = {};
+            description = "Resource attributes inserted on this pipeline's logs (e.g. log.source for central routing).";
+          };
+        };
+      });
+      default = {};
+      description = ''
+        Named filelog pipelines with their own cursor storage and resource
+        attributes, exported like the main logs pipeline.
+      '';
+    };
   };
 
   config = mkIf cfg.enable {
     # NixOS 26.11 validates the collector config at build time. A scrape that
     # reads its token from a file rendered at runtime (vault-agent) cannot
-    # pass there: the file does not exist in the build sandbox. The option
+    # pass there: the file does not exist in the build sandbox. With feature
+    # gates the validation happens in gatedConfig above instead. The option
     # does not exist on 25.11, hence the guard.
     services.opentelemetry-collector = {
       ${if options.services.opentelemetry-collector ? validateConfigFile then "validateConfigFile" else null} =
-        !(any (sc: sc.bearer_token_file != null) cfg.prometheusScrapeConfigs);
+        !hasRuntimeTokenFile && cfg.featureGates == [];
       enable = true;
       package = pkgs.opentelemetry-collector-contrib;
       settings = {
@@ -188,6 +304,8 @@ in
                   static_configs = [{ targets = sc.targets; }];
                 } // optionalAttrs (sc.metrics_path != null) {
                   metrics_path = sc.metrics_path;
+                } // optionalAttrs (sc.scrape_timeout != null) {
+                  scrape_timeout = sc.scrape_timeout;
                 } // optionalAttrs (sc.bearer_token_file != null) {
                   authorization = {
                     type = "Bearer";
@@ -223,9 +341,41 @@ in
             journald = {
               directory = "/var/log/journal";
               storage = "file_storage/journald_checkpoint";
-            } // (optionalAttrs (cfg.journald.units != []) {
-              matches = map (unit: { _SYSTEMD_UNIT = unit; }) cfg.journald.units;
+            } // (optionalAttrs (cfg.journald.units != [] || cfg.journald.matches != []) {
+              matches = (map (unit: { _SYSTEMD_UNIT = unit; }) cfg.journald.units) ++ cfg.journald.matches;
+            }) // (optionalAttrs cfg.journald.flattenEntries {
+              # Same operators as ansible/roles/vm_monitoring_agent.
+              convert_message_bytes = true;
+              operators =
+                (map (f: {
+                  type = "copy";
+                  from = "body.${f.from}";
+                  to = ''attributes["${f.to}"]'';
+                  "if" = "body.${f.from} != nil";
+                }) [
+                  { from = "_SYSTEMD_UNIT"; to = "journald.unit.name"; }
+                  { from = "PRIORITY"; to = "journald.priority.number"; }
+                  { from = "SYSLOG_IDENTIFIER"; to = "syslog.identifier"; }
+                  { from = "CONTAINER_NAME"; to = "container.name"; }
+                ])
+                ++ [{
+                  type = "move";
+                  id = "set-body";
+                  from = "body.MESSAGE";
+                  to = "body";
+                  "if" = "body.MESSAGE != nil";
+                }];
             });
+          })
+
+          # Podman container stats
+          (mkIf (cfg.podmanStats.endpoint != null) {
+            podman_stats = {
+              endpoint = cfg.podmanStats.endpoint;
+              collection_interval = cfg.podmanStats.collectionInterval;
+              initial_delay = "1s";
+              timeout = "5s";
+            };
           })
 
           # Filelog receiver
@@ -235,6 +385,10 @@ in
               include = cfg.filelog.patterns;
             };
           })
+
+          # Named filelog pipelines with their own cursor storage
+          (mapAttrs' (name: p: nameValuePair "filelog/${name}"
+            (p.receiver // { storage = "file_storage/${name}_cursor"; })) cfg.extraLogPipelines)
 
           # JSON filelog receivers (generic, configurable per-VM)
           (mapAttrs' (name: jfCfg: nameValuePair "filelog/${name}" ({
@@ -278,6 +432,7 @@ in
             directory = cfg.storagePath;
             create_directory = true;
           }) cfg.jsonFilelogs)
+          (mapAttrs' (name: p: nameValuePair "file_storage/${name}_cursor" p.storage) cfg.extraLogPipelines)
         ];
 
         processors = {
@@ -291,7 +446,9 @@ in
             logs = {
               log_record = [
                 ''IsMap(body) and body["SYSLOG_IDENTIFIER"] == "otelcol-contrib"''
-              ];
+              ] ++ optional cfg.journald.flattenEntries
+                # The same entries once flattened.
+                ''attributes["syslog.identifier"] == "otelcol-contrib"'';
             };
           };
           # Use resourcedetection to auto-detect hostname from OS
@@ -326,7 +483,9 @@ in
               { key = "os.type"; value = "NixOS"; action = "insert"; }
             ];
           };
-        };
+        } // mapAttrs' (name: p: nameValuePair "resource/${name}" {
+          attributes = mapAttrsToList (key: value: { inherit key value; action = "insert"; }) p.resourceAttributes;
+        }) (filterAttrs (_: p: p.resourceAttributes != {}) cfg.extraLogPipelines);
 
         exporters = {
           otlphttp = {
@@ -336,21 +495,32 @@ in
 
         service = {
           # Only log warnings/errors - info level logs file discovery spam
-          telemetry.logs = {
-            level = "WARN";
-            encoding = "json";
+          telemetry = {
+            logs = {
+              level = "WARN";
+              encoding = "json";
+            };
+          } // optionalAttrs cfg.selfTelemetryOtlp {
+            metrics.readers = [{
+              periodic.exporter.otlp = {
+                protocol = "http/protobuf";
+                endpoint = cfg.otlpEndpoint;
+              };
+            }];
           };
 
           extensions =
             (optional cfg.journald.enable "file_storage/journald_checkpoint") ++
             (optional cfg.filelog.enable "file_storage/filelog_checkpoint") ++
-            (map (name: "file_storage/${name}_checkpoint") (attrNames cfg.jsonFilelogs));
+            (map (name: "file_storage/${name}_checkpoint") (attrNames cfg.jsonFilelogs)) ++
+            (map (name: "file_storage/${name}_cursor") (attrNames cfg.extraLogPipelines));
           pipelines = {
             metrics = {
               receivers =
                 (optional cfg.otlpReceiver.enable "otlp") ++
                 (optional (cfg.prometheusScrapeConfigs != []) "prometheus") ++
-                (optional cfg.hostMetrics.enable "hostmetrics");
+                (optional cfg.hostMetrics.enable "hostmetrics") ++
+                (optional (cfg.podmanStats.endpoint != null) "podman_stats");
               processors = [ "batch" "resourcedetection" "transform" "resource" ];
               exporters = [ "otlphttp" ];
             };
@@ -368,7 +538,12 @@ in
               processors = [ "batch" "resourcedetection" "transform" "resource" ];
               exporters = [ "otlphttp" ];
             };
-          };
+          } // mapAttrs' (name: p: nameValuePair "logs/${name}" {
+            receivers = [ "filelog/${name}" ];
+            processors = [ "batch" "resourcedetection" "transform" "resource" ]
+              ++ optional (p.resourceAttributes != {}) "resource/${name}";
+            exporters = [ "otlphttp" ];
+          }) cfg.extraLogPipelines;
         };
       };
     };
@@ -376,5 +551,22 @@ in
     # Wait for cloud-init-hostname to complete so hostname is set correctly (VMs only)
     systemd.services.opentelemetry-collector.after =
       optional config.services.cloud-init.enable "cloud-init-hostname.service";
+
+    systemd.services.opentelemetry-collector.serviceConfig = mkMerge [
+      # The module's own command line plus the feature gates, on the same
+      # settings rendered the way the module renders them (gatedConfig).
+      (mkIf (cfg.featureGates != []) {
+        ExecStart = mkForce "${getExe config.services.opentelemetry-collector.package} --config=file:${gatedConfig} ${featureGateArgs}";
+      })
+      (mkIf cfg.runAsRoot {
+        DynamicUser = mkForce false;
+        User = "root";
+        Group = "root";
+      })
+      # The rootful podman socket is group podman (0660).
+      (mkIf (cfg.podmanStats.endpoint != null && !cfg.runAsRoot) {
+        SupplementaryGroups = [ "podman" ];
+      })
+    ];
   };
 }

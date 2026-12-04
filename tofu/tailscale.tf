@@ -9,6 +9,15 @@ data "tailscale_device" "admin_gateway" {
   wait_for = "30s"
 }
 
+# The NixOS home gateway reads the shared node's address from config/vm.yml
+# (Nix cannot read tf outputs); it must stay the address the tailnet has.
+check "home_gateway_tailscale_ip" {
+  assert {
+    condition     = contains(data.tailscale_device.home_gateway.addresses, local.vm.home_gateway_stack.tailscale_ip)
+    error_message = "config/vm.yml home_gateway_stack.tailscale_ip is not an address of aether-home-gateway."
+  }
+}
+
 locals {
   tailscale_admin_sources = [
     "group:admin",

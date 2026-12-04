@@ -1,0 +1,169 @@
+# Monitoring stack on NixOS, drafted beside the Fedora guest (VM 1003).
+# Not applied yet.
+#
+# Config: nix/hosts/niobe/monitoring-stack. Deploy: task configure:monitoring-stack-nix.
+# The machine certificate is seeded through cloud-init and used by vault-agent
+# to read kv/aether/monitoring-stack, kv/aether/monitoring-stack-fleet,
+# kv/aether/monitoring-stack-probes and kv/aether/argos.
+#
+# Built with the root disk only and an empty ClickHouse. VM 1003's data disk
+# (local-fast, 2 TiB, ~640 GB of ClickHouse) is NOT declared here yet: it is
+# moved at the switch with `qm disk move 1003 virtio1 --target-vmid 1044
+# --target-disk virtio1` (an LVM rename; Proxmox refuses it while VM 1003
+# runs) and only then recorded below. See the runbook in the migration notes.
+#
+# Placement: everything this guest needs to boot is on niobe-local storage
+# (root and cloud-init on local-lvm, seed snippet on `local`, data on
+# local-fast), as for VM 1003. The telemetry store must come up while Ceph is
+# degraded, because it is what shows the degradation. Not an HA resource: its
+# data disk cannot leave niobe.
+
+resource "vault_kv_secret_v2" "monitoring_stack" {
+  mount = vault_mount.kv.path
+  name  = "aether/monitoring-stack"
+
+  # The same SOPS entries ansible/playbooks/monitoring_stack reads. A
+  # *_previous entry exists only during a password rotation (see
+  # clickhouse-access/otel-access.sql.j2); empty means "none".
+  data_json = jsonencode(merge(
+    {
+      clickhouse_password                       = var.secrets["clickhouse.password"]
+      clickhouse_grafana_readonly_password      = var.secrets["clickhouse.grafana_readonly_password"]
+      clickhouse_grafana_readonly_password_prev = lookup(var.secrets, "clickhouse.grafana_readonly_password_previous", "")
+      clickhouse_hyperdx_password               = var.secrets["clickhouse.hyperdx_password"]
+      clickhouse_hyperdx_password_prev          = lookup(var.secrets, "clickhouse.hyperdx_password_previous", "")
+      clickhouse_agent_reader_password          = var.secrets["clickhouse.agent_reader_password"]
+      clickhouse_agent_reader_password_prev     = lookup(var.secrets, "clickhouse.agent_reader_password_previous", "")
+      estate_scan_clickhouse_password           = var.secrets["estate_scan.clickhouse_password"]
+      proxmox_user                              = var.secrets["proxmox.cluster_username"]
+      proxmox_token_name                        = var.secrets["proxmox.monitoring_token_id"]
+      proxmox_token_value                       = var.secrets["proxmox.monitoring_secret"]
+      pbs_user                                  = var.secrets["pbs.monitoring_user"]
+      pbs_token_name                            = var.secrets["pbs.monitoring_token_id"]
+      pbs_token_value                           = var.secrets["pbs.monitoring_secret"]
+      qss_username                              = var.secrets["qss.rack_switch.admin_user"]
+      qss_password                              = var.secrets["qss.rack_switch.admin_password"]
+      gigahub_username                          = var.secrets["gigahub.admin_username"]
+      gigahub_password                          = var.secrets["gigahub.admin_password"]
+    },
+    {
+      for tenant in yamldecode(file("${path.module}/../../config/tenants.yml")).tenants :
+      "clickhouse_tenant_password_${tenant.name}" => var.secrets["clickhouse.tenant_passwords.${tenant.name}"]
+    },
+  ))
+}
+
+# Fleet on its own path so dropping Fleet removes one resource and one import.
+resource "vault_kv_secret_v2" "monitoring_stack_fleet" {
+  mount = vault_mount.kv.path
+  name  = "aether/monitoring-stack-fleet"
+
+  data_json = jsonencode({
+    mysql_root_password = var.secrets["fleet.mysql_root_password"]
+    mysql_password      = var.secrets["fleet.mysql_password"]
+    server_private_key  = var.secrets["fleet.server_private_key"]
+    admin_email         = var.secrets["fleet.admin_email"]
+    admin_name          = lookup(var.secrets, "fleet.admin_name", "Admin")
+    admin_password      = var.secrets["fleet.admin_password"]
+    enroll_secret       = var.secrets["fleet.enroll_secret"]
+  })
+}
+
+# The blackbox HTTP probe list. The playbook renders it from the
+# synthetic_probe_targets output at deploy time; here vault-agent renders it
+# into a Prometheus file_sd file, so a change reaches the collector within a
+# minute without a redeploy. Not a secret; it rides the same path because the
+# Nix build cannot read tofu outputs. Kept apart from the secrets above so a
+# targeted plan of those does not pull in module.kubernetes.
+resource "vault_kv_secret_v2" "monitoring_stack_probes" {
+  mount = vault_mount.kv.path
+  name  = "aether/monitoring-stack-probes"
+
+  data_json = jsonencode({
+    http_targets = jsonencode([
+      for target in distinct(concat(module.kubernetes.synthetic_probe_targets, local.synthetic_probe_off_k8s_targets)) : {
+        targets = [target.url]
+        labels = {
+          probe_namespace   = target.namespace
+          probe_exposure    = target.exposure
+          probe_criticality = target.criticality
+          probe_hostname    = target.hostname
+        }
+      }
+    ])
+  })
+}
+
+module "monitoring_stack_nix_cloud_config" {
+  source = "./modules/nixos_cloud_config"
+
+  name = local.vm.monitoring_stack_nix.name
+  # Both addresses: the build address and the one it takes over at the switch.
+  ip_addresses = [local.vm.monitoring_stack_nix.ip, local.vm.monitoring_stack.ip]
+  node_name    = local.vm.monitoring_stack_nix.node
+  # niobe-local, like VM 1003's snippet: no Ceph dependency at boot.
+  datastore_id         = "local"
+  provisioner_password = var.secrets["step_ca.provisioner_password"]
+}
+
+resource "proxmox_virtual_environment_vm" "monitoring_stack_nix" {
+  vm_id       = local.vm.monitoring_stack_nix.id
+  name        = local.vm.monitoring_stack_nix.name
+  node_name   = local.vm.monitoring_stack_nix.node
+  description = "Monitoring Stack (NixOS) - ClickHouse, central OTel Collector, exporters, Fleet"
+
+  stop_on_destroy = true
+  # Proxmox itself refuses to remove this VM or its disks while set. With
+  # prevent_destroy below, two independent locks stand between a plan and the
+  # telemetry disk once it is attached.
+  protection = true
+
+  cpu {
+    cores = local.vm.monitoring_stack_nix.cores
+    # Not an HA resource (its data disk is niobe-local), so no portable model needed.
+    type = "host"
+  }
+
+  memory {
+    dedicated = local.vm.monitoring_stack_nix.memory
+  }
+
+  network_device {
+    bridge  = "vmbr0"
+    vlan_id = 2
+  }
+
+  disk {
+    datastore_id = "local-lvm"
+    file_id      = local.nixos_vm_image
+    size         = local.vm.monitoring_stack_nix.disk_gb
+    interface    = "virtio0"
+    iothread     = true
+    discard      = "on"
+  }
+
+  initialization {
+    datastore_id = "local-lvm"
+
+    ip_config {
+      ipv4 {
+        address = "${local.vm.monitoring_stack_nix.ip}/24"
+        gateway = local.vm.monitoring_stack_nix.gateway
+      }
+    }
+
+    dns {
+      servers = [local.vm.monitoring_stack_nix.gateway]
+    }
+
+    user_data_file_id = module.monitoring_stack_nix_cloud_config.file_id
+  }
+
+  lifecycle {
+    # Replacing this VM would destroy every disk it owns, the telemetry disk
+    # included once it is reassigned here. user_data_file_id is ignored
+    # because a change of it plans a replacement.
+    prevent_destroy = true
+    ignore_changes  = [disk[0].file_id, initialization[0].user_data_file_id]
+  }
+}

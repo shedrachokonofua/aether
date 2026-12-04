@@ -2,7 +2,7 @@ provider "keycloak" {
   client_id = "admin-cli"
   username  = var.keycloak_admin_username
   password  = var.keycloak_admin_password
-  url       = "https://auth.shdr.ch"
+  url       = var.keycloak_url
 }
 
 # =============================================================================

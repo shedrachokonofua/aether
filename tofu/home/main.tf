@@ -32,6 +32,14 @@ variable "keycloak_admin_username" {
   default = "admin"
 }
 
+# Where the Keycloak provider talks to. Always https://auth.shdr.ch, except
+# to rehearse the NixOS move: a plan against the build guest through an SSH
+# tunnel (TF_VAR_keycloak_url=http://127.0.0.1:18080) must show no changes.
+variable "keycloak_url" {
+  type    = string
+  default = "https://auth.shdr.ch"
+}
+
 variable "keycloak_shdrch_email" {
   type = string
 }
@@ -66,6 +74,12 @@ variable "cloud_audit_tailscale_client_secret" {
   sensitive   = true
   default     = ""
   description = "Tailscale OAuth client secret for vigil (cloud_audit.tf)"
+}
+
+variable "home_gateway_cloudflare_dns_token" {
+  type        = string
+  sensitive   = true
+  description = "DNS-01 token for the home gateway's Caddy (cloudflare_api_token.caddy_home), for kv/aether/home-gateway-stack"
 }
 
 variable "cloud_audit_cloudflare_api_token" {

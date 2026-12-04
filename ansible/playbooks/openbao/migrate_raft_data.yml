@@ -1,0 +1,118 @@
+---
+# Copies the Raft directory (/var/lib/openbao/raft: vault.db, raft/raft.db,
+# raft/snapshots) from a SOURCE container into the NixOS OpenBao container,
+# with both containers stopped, on oracle. Files keep their numeric owner
+# (uid/gid 996 in both guests).
+#
+# Final cutover:
+#   ansible-playbook ansible/playbooks/openbao/migrate_raft_data.yml
+#     (source = the stopped Fedora container 1026; its data is left untouched)
+#
+# Rehearsal (never starts the source):
+#   pct restore 9026 pbs-backups-vm:backup/ct/1026/<time> --storage local-lvm \
+#       --unprivileged 1 --onboot 0     # on oracle, from a fresh backup
+#   ansible-playbook ansible/playbooks/openbao/migrate_raft_data.yml \
+#       -e source_ctid=9026 -e rehearsal=true
+#   (then pct destroy 9026)
+#   With rehearsal=true raft/peers.json is written so the copy names the build
+#   address as its only member instead of the live node's address.
+#
+# The target container is shut down cleanly first (stopping its OpenBao), its
+# existing Raft directory is moved aside (not deleted) to raft.before-<epoch>,
+# and it is started again afterwards.
+- name: Copy the OpenBao Raft data into the NixOS container
+  hosts: oracle
+  gather_facts: false
+  roles:
+    - common
+  vars:
+    ob: "{{ vm.openbao_next }}"
+    source_ctid: "{{ ob.legacy_id }}"
+    rehearsal: false
+    stamp: "{{ lookup('pipe', 'date +%s') }}"
+  tasks:
+    - name: The source container must be stopped
+      ansible.builtin.command: pct status {{ source_ctid }}
+      register: src_status
+      changed_when: false
+      failed_when: "'stopped' not in src_status.stdout"
+
+    - name: Read the target container's state
+      ansible.builtin.command: pct status {{ ob.id }}
+      register: dst_status
+      changed_when: false
+
+    - name: Stop the target container (the copy needs both file systems mounted on the host)
+      ansible.builtin.command: pct shutdown {{ ob.id }} --timeout 60
+      when: "'running' in dst_status.stdout"
+      changed_when: true
+
+    - name: Mount both containers
+      ansible.builtin.command: pct mount {{ item }}
+      loop:
+        - "{{ source_ctid }}"
+        - "{{ ob.id }}"
+      changed_when: true
+
+    - name: Copy
+      block:
+        - name: The source holds a Raft directory
+          ansible.builtin.stat:
+            path: "/var/lib/lxc/{{ source_ctid }}/rootfs/var/lib/openbao/raft/vault.db"
+          register: src_db
+          failed_when: not src_db.stat.exists
+
+        - name: Move the target's Raft directory aside
+          ansible.builtin.shell: |
+            set -e
+            d=/var/lib/lxc/{{ ob.id }}/rootfs/var/lib/openbao
+            mkdir -p "$d"
+            if [ -e "$d/raft" ]; then mv "$d/raft" "$d/raft.before-{{ stamp }}"; fi
+          changed_when: true
+
+        - name: Copy the Raft directory
+          ansible.builtin.command: >-
+            rsync -aH --numeric-ids
+            /var/lib/lxc/{{ source_ctid }}/rootfs/var/lib/openbao/raft
+            /var/lib/lxc/{{ ob.id }}/rootfs/var/lib/openbao/
+          changed_when: true
+
+        - name: Compare the two database files
+          ansible.builtin.shell: |
+            set -e
+            s=/var/lib/lxc/{{ source_ctid }}/rootfs/var/lib/openbao/raft
+            t=/var/lib/lxc/{{ ob.id }}/rootfs/var/lib/openbao/raft
+            for f in vault.db raft/raft.db; do
+              a=$(sha256sum "$s/$f" | cut -d' ' -f1); b=$(sha256sum "$t/$f" | cut -d' ' -f1)
+              [ "$a" = "$b" ] || { echo "MISMATCH $f"; exit 1; }
+              echo "$f $a"
+            done
+            stat -c '%u:%g %a %n' "$t" "$t/vault.db" "$t/raft" "$t/raft/raft.db"
+          register: compare
+          changed_when: false
+
+        - name: Report the checksums and owners
+          ansible.builtin.debug:
+            var: compare.stdout_lines
+
+        - name: Rewrite the membership for the build address (rehearsal only)
+          ansible.builtin.copy:
+            content: '[{"id":"openbao-1","address":"{{ ob.ip }}:{{ ob.ports.cluster }}","non_voter":false}]'
+            dest: "/var/lib/lxc/{{ ob.id }}/rootfs/var/lib/openbao/raft/raft/peers.json"
+            owner: "100996"
+            group: "100996"
+            mode: "0600"
+          when: rehearsal | bool
+
+      always:
+        - name: Unmount both containers
+          ansible.builtin.command: pct unmount {{ item }}
+          loop:
+            - "{{ source_ctid }}"
+            - "{{ ob.id }}"
+          changed_when: true
+          failed_when: false
+
+    - name: Start the target container again
+      ansible.builtin.command: pct start {{ ob.id }}
+      changed_when: true

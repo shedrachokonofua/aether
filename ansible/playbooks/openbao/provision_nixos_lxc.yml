@@ -1,0 +1,276 @@
+---
+# Creates the NixOS OpenBao container (LXC 1043 on oracle) beside the Fedora
+# one, or brings an existing one to the declared address. It never deletes a
+# container and never touches the Fedora container except in the final phase.
+#
+# Needs OpenBao (SOPS decrypts secrets.yml through it), so every run happens
+# while the old node still serves. Nothing here needs OpenBao on the guest.
+#
+#   build phase (default): the guest answers on vm.openbao_next.ip (10.0.2.18)
+#   final phase (-e openbao_phase=final): the Fedora container must be stopped;
+#     it is set to not start on boot, and the guest moves to final_ip (10.0.2.9)
+#
+# What the guest needs before its first start of OpenBao, seeded here:
+#   /etc/ssl/certs/machine.crt, /etc/ssl/private/machine.key (CN bao.home.shdr.ch,
+#     the listener certificate and the IAM Roles Anywhere credential),
+#   /etc/ssl/certs/step-ca-root.crt,
+#   /var/lib/openbao-bootstrap/provisioner-password (lets the guest mint a new
+#     certificate by itself when the old one has expired).
+# The identity is seeded only when the guest has none, or with
+# -e reseed_identity=true. A certificate that is still valid is renewed by the
+# guest itself (nix/modules/step-ca-cert.nix).
+- name: Provision OpenBao LXC (NixOS)
+  hosts: oracle
+  gather_facts: false
+  roles:
+    - common
+  vars:
+    ob: "{{ vm.openbao_next }}"
+    ob_aws: "{{ lookup('file', aether_root + '/config/openbao-aws.json') | from_json }}"
+    openbao_phase: build
+    reseed_identity: false
+    nixos_template: "cephfs:vztmpl/nixos-base-lxc.tar.xz"
+    nixos_template_path: "/mnt/pve/cephfs/template/cache/nixos-base-lxc.tar.xz"
+    target_ip: "{{ ob.final_ip if openbao_phase == 'final' else ob.ip }}"
+    step_ca_url: "https://{{ vm.step_ca.ip }}:{{ vm.step_ca.ports.https }}"
+    step_ca_provisioner: machine-bootstrap
+    step_ca_provisioner_password: "{{ secrets.step_ca.provisioner_password }}"
+    cert_hostname: "bao.home.shdr.ch"
+    cert_sans:
+      - "bao.home.shdr.ch"
+      - "openbao.home.shdr.ch"
+      - "openbao"
+      - "{{ ob.final_ip }}"
+      - "{{ ob.ip }}"
+      - localhost
+      - 127.0.0.1
+    cert_local_dir: "/tmp/openbao-nixos-cert"
+    cert_stage_prefix: "/tmp/openbao-nixos"
+    pct_systemctl: /run/current-system/sw/bin/systemctl
+
+  tasks:
+    # The Nix configuration embeds these values; secrets/aws/openbao-kms.yml is
+    # what the live server is configured from. They must be the same key.
+    - name: Check the seal values in config/openbao-aws.json against secrets/aws/openbao-kms.yml
+      ansible.builtin.assert:
+        that:
+          - aws_openbao_kms is defined
+          - aws_openbao_kms.kms_key_id == ob_aws.kms_key_id
+          - aws_openbao_kms.region == ob_aws.region
+          - aws_openbao_kms.trust_anchor_arn == ob_aws.trust_anchor_arn
+          - aws_openbao_kms.profile_arn == ob_aws.profile_arn
+          - aws_openbao_kms.role_arn == ob_aws.role_arn
+        fail_msg: >-
+          config/openbao-aws.json differs from secrets/aws/openbao-kms.yml (or the
+          file did not load; secrets/aws must be a real directory, not a
+          symlink). Nothing was changed.
+
+    - name: Check that the NixOS base image exists on cephfs
+      ansible.builtin.stat:
+        path: "{{ nixos_template_path }}"
+      register: base_image
+      delegate_to: smith
+
+    - name: Fail if the base image is missing
+      ansible.builtin.fail:
+        msg: "NixOS base image not found at {{ nixos_template }}; build and upload it first (task nix:upload-lxc-image)."
+      when: not base_image.stat.exists
+
+    - name: Check if the NixOS container exists
+      ansible.builtin.command: pct status {{ ob.id }}
+      register: lxc_exists
+      failed_when: false
+      changed_when: false
+
+    - name: Create the container
+      ansible.builtin.command: >
+        pct create {{ ob.id }} {{ nixos_template }}
+        --hostname {{ ob.name }}
+        --cores {{ ob.cores }}
+        --memory {{ ob.memory }}
+        --swap 512
+        --rootfs local-lvm:{{ ob.disk_gb }}
+        --net0 name=eth0,bridge=vmbr0,tag=2,gw={{ ob.gateway }},ip={{ target_ip }}/24
+        --nameserver {{ ob.gateway }}
+        --features nesting=1
+        --unprivileged 1
+        --onboot 1
+      when: lxc_exists.rc != 0
+      changed_when: true
+
+    - name: Read the container's config
+      ansible.builtin.command: pct config {{ ob.id }}
+      register: pct_config
+      changed_when: false
+
+    # Final phase only: the Fedora container holds 10.0.2.9 until it is stopped
+    # and must not come back on a reboot of oracle.
+    - name: Read the Fedora container's state
+      ansible.builtin.command: pct status {{ ob.legacy_id }}
+      register: legacy_status
+      changed_when: false
+      when: openbao_phase == 'final'
+
+    - name: The Fedora container must be stopped before the guest takes its address
+      ansible.builtin.assert:
+        that: "'stopped' in legacy_status.stdout"
+        fail_msg: "Container {{ ob.legacy_id }} is not stopped; refusing to move {{ ob.name }} to {{ ob.final_ip }}."
+      when: openbao_phase == 'final'
+
+    - name: Keep the Fedora container from starting on boot
+      ansible.builtin.command: pct set {{ ob.legacy_id }} --onboot 0
+      when: openbao_phase == 'final'
+      changed_when: true
+
+    - name: Declared address (the MAC address is kept)
+      ansible.builtin.shell: |
+        set -e
+        mac=$(pct config {{ ob.id }} | sed -n 's/^net0: .*hwaddr=\([0-9A-Fa-f:]*\).*/\1/p')
+        pct set {{ ob.id }} --net0 "name=eth0,bridge=vmbr0,tag=2,gw={{ ob.gateway }},ip={{ target_ip }}/24${mac:+,hwaddr=$mac}"
+      args:
+        executable: /bin/bash
+      when: ('ip=' ~ target_ip ~ '/24') not in pct_config.stdout
+      register: pct_set
+      changed_when: true
+
+    - name: Read container state
+      ansible.builtin.command: pct status {{ ob.id }}
+      register: lxc_state
+      changed_when: false
+
+    - name: Restart the container to apply the address
+      ansible.builtin.command: pct reboot {{ ob.id }}
+      when: pct_set is changed and 'running' in lxc_state.stdout
+
+    - name: Start the container
+      ansible.builtin.command: pct start {{ ob.id }}
+      when: "'running' not in lxc_state.stdout"
+
+    - name: Wait for SSH on the declared address
+      ansible.builtin.wait_for:
+        host: "{{ target_ip }}"
+        port: 22
+        timeout: 180
+      delegate_to: localhost
+
+    # ======================================================================
+    # Machine identity
+    # ======================================================================
+    - name: Does the guest already hold a machine certificate?
+      ansible.builtin.command: >-
+        pct exec {{ ob.id }} -- /run/current-system/sw/bin/test -s /etc/ssl/certs/machine.crt
+      register: has_identity
+      failed_when: false
+      changed_when: false
+
+    - name: Seed the machine identity and the provisioner password
+      when: has_identity.rc != 0 or (reseed_identity | bool)
+      block:
+        - name: Prepare local certificate directory
+          ansible.builtin.file:
+            path: "{{ cert_local_dir }}"
+            state: directory
+            mode: "0700"
+          delegate_to: localhost
+
+        - name: Fetch the step-ca root
+          ansible.builtin.get_url:
+            url: "{{ step_ca_url }}/roots.pem"
+            dest: "{{ cert_local_dir }}/step-ca-root.crt"
+            validate_certs: false
+            mode: "0644"
+            force: true
+          delegate_to: localhost
+
+        - name: Write the provisioner password locally
+          ansible.builtin.copy:
+            content: "{{ step_ca_provisioner_password }}"
+            dest: "{{ cert_local_dir }}/provisioner-password"
+            mode: "0600"
+          delegate_to: localhost
+          no_log: true
+
+        - name: Issue the certificate (CN bao.home.shdr.ch, IAM Roles Anywhere requires it)
+          ansible.builtin.command:
+            argv: >-
+              {{ ['step', 'ca', 'certificate', cert_hostname,
+                  cert_local_dir ~ '/machine.crt', cert_local_dir ~ '/machine.key',
+                  '--ca-url=' ~ step_ca_url, '--root=' ~ cert_local_dir ~ '/step-ca-root.crt']
+                 + (cert_sans | map('regex_replace', '^(.*)$', '--san=\1') | list)
+                 + ['--provisioner=' ~ step_ca_provisioner,
+                    '--provisioner-password-file=' ~ cert_local_dir ~ '/provisioner-password',
+                    '--force'] }}
+          delegate_to: localhost
+          changed_when: true
+          no_log: true
+
+        - name: Stage the files on oracle
+          ansible.builtin.copy:
+            src: "{{ cert_local_dir }}/{{ item }}"
+            dest: "{{ cert_stage_prefix }}-{{ item }}"
+            mode: "0600"
+          loop:
+            - machine.crt
+            - machine.key
+            - step-ca-root.crt
+            - provisioner-password
+          no_log: true
+
+        - name: Create the target directories in the guest
+          ansible.builtin.command: >-
+            pct exec {{ ob.id }} -- /run/current-system/sw/bin/mkdir -p
+            /etc/ssl/certs /etc/ssl/private /var/lib/openbao-bootstrap
+          changed_when: true
+
+        - name: Stop certificate renewal while the identity is replaced
+          ansible.builtin.command: "pct exec {{ ob.id }} -- {{ pct_systemctl }} stop step-ca-cert-renew.service"
+          failed_when: false
+          changed_when: true
+
+        - name: Push the certificate, key, root and provisioner password
+          ansible.builtin.command: >-
+            pct push {{ ob.id }} {{ cert_stage_prefix }}-{{ item.src }} {{ item.dest }}
+            --perms {{ item.perms }} --user 0 --group 0
+          loop:
+            - { src: machine.crt, dest: /etc/ssl/certs/machine.crt, perms: "0644" }
+            - { src: machine.key, dest: /etc/ssl/private/machine.key, perms: "0600" }
+            - { src: step-ca-root.crt, dest: /etc/ssl/certs/step-ca-root.crt, perms: "0644" }
+            - { src: provisioner-password, dest: /var/lib/openbao-bootstrap/provisioner-password, perms: "0600" }
+          loop_control:
+            label: "{{ item.dest }}"
+          changed_when: true
+          no_log: true
+
+        # These units exist only once the Nix configuration is on the guest.
+        - name: Restart the certificate consumers that are present
+          ansible.builtin.command:
+            argv:
+              - pct
+              - exec
+              - "{{ ob.id }}"
+              - --
+              - /run/current-system/sw/bin/bash
+              - -c
+              - |
+                for u in step-ca-cert-renew.service vault-agent.service; do
+                  if {{ pct_systemctl }} cat "$u" >/dev/null 2>&1; then {{ pct_systemctl }} restart "$u"; fi
+                done
+                if {{ pct_systemctl }} is-active --quiet openbao.service; then {{ pct_systemctl }} reload openbao.service; fi
+          changed_when: true
+
+      always:
+        - name: Remove the staged files from oracle
+          ansible.builtin.file:
+            path: "{{ cert_stage_prefix }}-{{ item }}"
+            state: absent
+          loop:
+            - machine.crt
+            - machine.key
+            - step-ca-root.crt
+            - provisioner-password
+
+        - name: Remove the local working directory
+          ansible.builtin.file:
+            path: "{{ cert_local_dir }}"
+            state: absent
+          delegate_to: localhost

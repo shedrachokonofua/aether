@@ -1,0 +1,71 @@
+---
+# Creates the NixOS step-ca container on oracle, or brings an existing one to
+# the declared address. It never deletes a container and never touches the
+# Fedora guest (vm.step_ca).
+#
+# The container is unprivileged, on the GigaHub LAN only (the CA must answer
+# when the router is down). Its state is not created here: the CA keys and
+# password (/etc/step-ca/secrets) and the badger database (/var/lib/step-ca/db)
+# are copied from the Fedora guest by `task seed:step-ca-nixos`.
+- name: Provision step-ca LXC (NixOS)
+  hosts: oracle
+  gather_facts: false
+  vars:
+    ca_vm: "{{ vm.step_ca_nixos }}"
+    nixos_template: "cephfs:vztmpl/nixos-base-lxc.tar.xz"
+  roles:
+    - common
+  tasks:
+    - name: Check if the container exists
+      ansible.builtin.command: pct status {{ ca_vm.id }}
+      register: lxc_exists
+      failed_when: false
+      changed_when: false
+
+    - name: Create the container
+      ansible.builtin.command: >
+        pct create {{ ca_vm.id }} {{ nixos_template }}
+        --hostname {{ ca_vm.name }}
+        --cores {{ ca_vm.cores }}
+        --memory {{ ca_vm.memory }}
+        --swap 512
+        --rootfs local-lvm:{{ ca_vm.disk_gb }}
+        --net0 name=eth0,bridge=vmbr0,gw={{ ca_vm.gateway }},ip={{ ca_vm.ip }}/24
+        --nameserver {{ vm.router.ip.gigahub }}
+        --features nesting=1
+        --cmode shell
+        --unprivileged 1
+        --onboot 1
+      when: lxc_exists.rc != 0
+
+    - name: Read the container's config
+      ansible.builtin.command: pct config {{ ca_vm.id }}
+      register: pct_config
+      changed_when: false
+
+    - name: Declared address
+      ansible.builtin.command: >
+        pct set {{ ca_vm.id }}
+        --net0 name=eth0,bridge=vmbr0,gw={{ ca_vm.gateway }},ip={{ ca_vm.ip }}/24
+      when: ('ip=' ~ ca_vm.ip ~ '/24') not in pct_config.stdout
+      register: pct_set
+
+    - name: Read container state
+      ansible.builtin.command: pct status {{ ca_vm.id }}
+      register: lxc_state
+      changed_when: false
+
+    - name: Restart the container to apply the address
+      ansible.builtin.command: pct reboot {{ ca_vm.id }}
+      when: pct_set is changed and 'running' in lxc_state.stdout
+
+    - name: Start the container
+      ansible.builtin.command: pct start {{ ca_vm.id }}
+      when: "'running' not in lxc_state.stdout"
+
+    - name: Wait for SSH
+      ansible.builtin.wait_for:
+        host: "{{ ca_vm.ip }}"
+        port: 22
+        timeout: 120
+      delegate_to: localhost

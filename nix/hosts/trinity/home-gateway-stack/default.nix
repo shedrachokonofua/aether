@@ -1,0 +1,850 @@
+# Home gateway stack (NixOS): the LAN and tailnet front door.
+#
+# DRAFT, not created yet. Built to replace the Fedora guest of the same name
+# (VM 1002 on oracle, rootful and rootless podman quadlets) and to run beside
+# it on a spare address (config/vm.yml `home_gateway_stack_nix`) until the
+# switch, when it takes over 10.0.2.2.
+#
+# What runs here:
+# - Caddy (container, built locally: Turmeric's module needs a newer Go than
+#   nixpkgs has) with oauth2-proxy (container) for pdf.shdr.ch/helios.shdr.ch.
+#   The Caddyfile is the Ansible template, rendered at build time.
+# - Two Tailscale nodes (containers, the Fedora guest's image): the node shared
+#   with co-founders (`tailscale`, aether-home-gateway, no netfilter) and the
+#   admin subnet router (`tailscale-admin`, aether-admin-gateway, owns ts-*).
+# - dnsmasq (native): split DNS for peer tailnets on the shared node's address.
+# - GitLab SSH forward (native socat) on the shared node's address.
+# - UniFi Network Application + MongoDB + unpoller (containers).
+# - Rotating SOCKS5 proxy: HAProxy + ten WireProxy clients (containers).
+# - Tailnet flow log (nftables, log only) for aether.tailnet_gateway_flows.
+#
+# Every container is pinned to the digest the Fedora guest ran on 2026-12-04.
+# nixos-25.11 has older Tailscale (1.90.9 < 1.94.2), oauth2-proxy (7.13.0 <
+# 7.14.1), UniFi (9.5.21 < 10.1.89) and Caddy (2.10.2 < 2.11.9); unpoller
+# (2.15.4) and HAProxy have modules or packages but stay in the images they
+# run in today (see the notes at each).
+#
+# State (moved from the Fedora guest with the owning services stopped; the
+# units that need it do not start until it is there):
+#   /var/lib/tailscale, /var/lib/tailscale-admin      node identities (28K, 20K)
+#   /home/aether/caddy/data   -> /var/lib/caddy/data  ACME account + 69 certs
+#   /home/aether/unifi-db/data -> /var/lib/unifi-db   MongoDB (437M)
+#   /home/aether/unifi-network-application/data -> /var/lib/unifi (4M + logs)
+#   /home/aether/rotating-proxy/wireproxy-configs -> /var/lib/rotating-proxy
+#
+# Secrets Flow:
+# - SOPS / tofu outputs -> Terraform -> OpenBao kv/aether/home-gateway-stack
+#   -> vault-agent -> /run/secrets/
+# - The WireProxy (ProtonVPN WireGuard) client files are not rendered here;
+#   see /var/lib/rotating-proxy below.
+{ config, lib, pkgs, facts, ... }:
+
+let
+  svc = facts.vm.home_gateway_stack;
+  build = facts.vm.home_gateway_stack_nix;
+  ports = svc.ports;
+
+  # The LAN address Caddy serves on. The build address until the switch; the
+  # commit that makes the switch sets it to svc.ip (10.0.2.2).
+  lanIp = build.ip;
+
+  # The shared Tailscale node's address. It comes with the node's state.
+  tsIp = svc.tailscale_ip;
+
+  secret = field: ''{{ with secret "kv/data/aether/home-gateway-stack" }}{{ .Data.data.${field} }}{{ end }}'';
+
+  podman = "${config.virtualisation.podman.package}/bin/podman";
+  systemctl = "${pkgs.systemd}/bin/systemctl";
+  jq = "${pkgs.jq}/bin/jq";
+
+  # A unit that reads a file vault-agent renders must wait for it: on first
+  # boot vault-agent renders after the unit is started. A miss fails the start
+  # and systemd tries again.
+  waitForFile = path: pkgs.writeShellScript "wait-for-${baseNameOf path}" ''
+    for _ in $(${pkgs.coreutils}/bin/seq 60); do
+      [ -s ${path} ] && exit 0
+      ${pkgs.coreutils}/bin/sleep 2
+    done
+    echo "${path} was not rendered within 120 s" >&2
+    exit 1
+  '';
+
+  containerService = {
+    Restart = "always";
+    RestartSec = "10";
+  };
+  # No start limit: a unit that loses a race at boot must keep trying.
+  noStartLimit = { StartLimitIntervalSec = 0; };
+
+  # --- Caddy ------------------------------------------------------------------
+  caddyfile = pkgs.runCommand "home-gateway-Caddyfile"
+    {
+      nativeBuildInputs = [ (pkgs.python3.withPackages (p: [ p.jinja2 ])) ];
+      # The template's inputs. Values only the running guest may know are
+      # Caddy environment placeholders, filled from /run/secrets/caddy.env.
+      vars = builtins.toJSON {
+        vm = facts.vm;
+        caddy_lan_ip = lanIp;
+        tf_outputs = {
+          home_gateway_tailscale_ip.value = tsIp;
+          cloudflare_caddy_home_token.value = "{$CADDY_CLOUDFLARE_TOKEN}";
+        };
+        secrets.turmeric.edge = {
+          orion = { project = "{$TURMERIC_ORION_PROJECT}"; credential = "{$TURMERIC_ORION_CREDENTIAL}"; };
+          cicada = { project = "{$TURMERIC_CICADA_PROJECT}"; credential = "{$TURMERIC_CICADA_CREDENTIAL}"; };
+        };
+      };
+      passAsFile = [ "vars" ];
+    }
+    ''
+      python3 ${./render-caddyfile.py} \
+        ${../../../../ansible/playbooks/home_gateway_stack/caddy/Caddyfile.j2} \
+        "$varsPath" "$out"
+    '';
+
+  turmericEdgeCaddy = pkgs.fetchgit {
+    url = "https://gitlab.home.shdr.ch/so/turmeric.git";
+    # edge/caddy as built into the Fedora guest's image (identical files).
+    rev = "26a88863b0f398db33d001992a772d7b3ed94cd8";
+    sparseCheckout = [ "edge/caddy" ];
+    hash = "sha256-1nuqIztJraFAMuHR21fpDOqqbX/NLiO24kZMEpSz7/s=";
+  };
+
+  caddyContext = pkgs.runCommand "aether-caddy-context" { } ''
+    mkdir -p $out
+    cp ${./caddy.Dockerfile} $out/Dockerfile
+    cp -r ${turmericEdgeCaddy}/edge/caddy $out/turmeric-edge-caddy
+  '';
+  # A new tag whenever the recipe changes; otherwise the image built once is
+  # reused and a boot needs no network.
+  caddyImage = "localhost/aether-caddy:${builtins.substring 0 12 (builtins.baseNameOf caddyContext)}";
+
+  # --- Tailscale ----------------------------------------------------------------
+  tailscaleImage = "docker.io/tailscale/tailscale@sha256:95e528798bebe75f39b10e74e7051cf51188ee615934f232ba7ad06a3390ffa1"; # 1.94.2
+  sharedCli = "${podman} exec tailscale tailscale --socket=/tmp/tailscaled.sock";
+  adminIptables = "${podman} exec tailscale-admin iptables";
+
+  # The two rules the admin router must have; both disappear whenever the
+  # shared node's tailscaled starts (docs/tailscale.md, "Restart order").
+  adminChainsOk = pkgs.writeShellScript "tailscale-admin-chains-ok" ''
+    ${adminIptables} -C ts-input -i tsadmin0 -j ACCEPT 2>/dev/null &&
+      ${adminIptables} -t nat -S ts-postrouting 2>/dev/null | ${pkgs.gnugrep}/bin/grep -q MASQUERADE
+  '';
+
+  # ExecStartPost of the shared node: the unit is not "started" until its
+  # tailscaled is Running, so the admin router (ordered after it) builds its
+  # chains after the shared node has removed them, not before.
+  sharedReady = pkgs.writeShellScript "tailscale-shared-ready" ''
+    set -u
+    state=unknown
+    for _ in $(${pkgs.coreutils}/bin/seq 30); do
+      state=$(${sharedCli} status --json 2>/dev/null | ${jq} -r '.BackendState // "unknown"')
+      [ "$state" = Running ] && break
+      ${pkgs.coreutils}/bin/sleep 2
+    done
+    if [ "$state" != Running ]; then
+      echo "TSGUARD: shared node is $state after 60 s; the admin router starts anyway"
+      exit 0
+    fi
+    # The shared node must leave netfilter alone and carry its tag. Both live
+    # in its saved settings. If not, stop it here: running, it would rewrite
+    # the admin router's chains.
+    prefs=$(${sharedCli} debug prefs)
+    if [ "$(echo "$prefs" | ${jq} -r .NetfilterMode)" != 0 ] ||
+       ! echo "$prefs" | ${jq} -e '.AdvertiseTags | index("tag:home-gateway")' >/dev/null; then
+      echo "TSGUARD: FATAL: the shared node manages netfilter or lacks tag:home-gateway; stopping it to protect the admin router" >&2
+      exit 1
+    fi
+    ${pkgs.coreutils}/bin/sleep 3
+    # A restart of the shared node alone removed the admin router's chains;
+    # restart the admin router after it (the job waits for this unit).
+    if ${systemctl} is-active --quiet tailscale-admin.service; then
+      echo "TSGUARD: shared node restarted; restarting the admin router to rebuild its chains"
+      ${systemctl} restart --no-block tailscale-admin.service
+    fi
+  '';
+
+  # ExecStartPost of the admin router: started means its chains exist and the
+  # shared node's interface is accepted. Otherwise the start fails (and
+  # systemd restarts it).
+  adminReady = pkgs.writeShellScript "tailscale-admin-ready" ''
+    set -u
+    for _ in $(${pkgs.coreutils}/bin/seq 30); do
+      if ${adminChainsOk}; then
+        ${adminIptables} -C ts-input -i tailscale0 -j ACCEPT 2>/dev/null ||
+          ${adminIptables} -I ts-input 1 -i tailscale0 -j ACCEPT
+        echo "TSGUARD: admin router chains in place, tailscale0 accepted"
+        exit 0
+      fi
+      ${pkgs.coreutils}/bin/sleep 2
+    done
+    echo "TSGUARD: FATAL: admin router has no ts-input accept for tsadmin0 or no MASQUERADE after 60 s" >&2
+    exit 1
+  '';
+
+  # Every 20 s: whatever removed them, bring the rules back and say so.
+  # Exits non-zero (a failed unit, shipped to ClickHouse) whenever it had to
+  # repair something.
+  netfilterGuard = pkgs.writeShellScript "tailscale-netfilter-guard" ''
+    set -u
+    ${systemctl} is-active --quiet tailscale-admin.service || exit 0
+    if ! ${adminChainsOk}; then
+      stamp=/run/tailscale-netfilter-guard.last
+      now=$(${pkgs.coreutils}/bin/date +%s)
+      last=$(${pkgs.coreutils}/bin/cat "$stamp" 2>/dev/null || echo 0)
+      if [ $((now - last)) -lt 120 ]; then
+        echo "TSGUARD: ts-* chains missing; admin router restarted $((now - last)) s ago, not again yet" >&2
+        exit 1
+      fi
+      echo "$now" > "$stamp"
+      echo "TSGUARD: ts-* chains missing: restarting the admin router" >&2
+      ${systemctl} restart tailscale-admin.service
+      exit 1
+    fi
+    if ! ${adminIptables} -C ts-input -i tailscale0 -j ACCEPT 2>/dev/null; then
+      ${adminIptables} -I ts-input 1 -i tailscale0 -j ACCEPT
+      echo "TSGUARD: tailscale0 accept was missing; re-inserted" >&2
+      exit 1
+    fi
+  '';
+
+  tailscaleContainer = { name, stateDir, env, extraVolumes ? [ ], after ? [ ], wants ? [ ], post }: {
+    autoStart = true;
+    containerConfig = {
+      image = tailscaleImage;
+      environments = {
+        # Saved state only: no auth key is given, so a node without state
+        # waits for a manual login instead of joining the tailnet as a new
+        # device (docs/tailscale.md). The settings below are what the Fedora
+        # guest passes; at a start with saved state containerboot applies only
+        # TS_ROUTES, TS_HOSTNAME and TS_ACCEPT_DNS (`tailscale set`).
+        TS_AUTH_ONCE = "true";
+        TS_USERSPACE = "false";
+        TS_ACCEPT_DNS = "false";
+        TS_STATE_DIR = stateDir;
+        # Both nodes write the same iptables backend, the one the guard reads.
+        TS_DEBUG_FIREWALL_MODE = "iptables";
+      } // env;
+      volumes = [ "${stateDir}:${stateDir}" ] ++ extraVolumes;
+      devices = [ "/dev/net/tun:/dev/net/tun" ];
+      addCapabilities = [ "NET_ADMIN" "NET_RAW" ];
+      podmanArgs = [ "--network=host" ];
+    };
+    serviceConfig = containerService // {
+      ExecStartPost = [ "${post}" ];
+      TimeoutStartSec = "180";
+    };
+    unitConfig = noStartLimit // {
+      Description = "Tailscale node ${name}";
+      After = [ "network-online.target" "tailnet-flow-log.service" ] ++ after;
+      Wants = [ "network-online.target" ] ++ wants;
+      # Moved from the Fedora guest, never regenerated.
+      ConditionPathExists = "${stateDir}/tailscaled.state";
+    };
+  };
+
+  # --- Rotating proxy -----------------------------------------------------------
+  protonvpnServers = [
+    { name = "ca_toronto_1"; port = 1081; }
+    { name = "ca_toronto_2"; port = 1082; }
+    { name = "ca_toronto_3"; port = 1083; }
+    { name = "us_seattle_1"; port = 1084; }
+    { name = "us_chicago_1"; port = 1085; }
+    { name = "us_ny_1"; port = 1086; }
+    { name = "us_ny_2"; port = 1087; }
+    { name = "ca_vancouver_1"; port = 1088; }
+    { name = "ca_montreal_1"; port = 1089; }
+    { name = "ca_montreal_2"; port = 1090; }
+  ];
+
+  # ansible/playbooks/home_gateway_stack/rotating-proxy/haproxy.cfg.j2
+  haproxyCfg = pkgs.writeText "haproxy.cfg" ''
+    # HAProxy config for rotating SOCKS5 proxy
+    # TCP load balancer across wireproxy backends
+
+    global
+        log stdout format raw local0 info
+        maxconn 4096
+
+    defaults
+        mode tcp
+        log global
+        option tcplog
+        option dontlognull
+        retries 3
+        option redispatch
+        timeout connect 5s
+        timeout client 30s
+        timeout server 30s
+
+    # Stats and Prometheus metrics endpoint
+    frontend stats
+        bind *:8404
+        mode http
+        http-request use-service prometheus-exporter if { path /metrics }
+        stats enable
+        stats uri /stats
+        stats refresh 10s
+
+    # SOCKS5 proxy frontend
+    frontend socks5_frontend
+        bind *:1080
+        default_backend wireproxy_backends
+
+    # Wireproxy backend pool
+    backend wireproxy_backends
+        balance random
+        option tcp-check
+    ${lib.concatMapStrings (s: "    server ${s.name} 127.0.0.1:${toString s.port} check inter 10s fall 2 rise 2\n") protonvpnServers}'';
+
+  wireproxyContainers = lib.listToAttrs (map (s: lib.nameValuePair "wireproxy-${s.name}" {
+    autoStart = true;
+    containerConfig = {
+      image = "ghcr.io/whyvl/wireproxy@sha256:5fafcdef36dbdc5f42c66bb4ea78022a5d42a7edbd1f2076bf1242af93e7e327"; # 9dad356
+      pod = config.virtualisation.quadlet.pods.rotating-proxy.ref;
+      addCapabilities = [ "NET_ADMIN" ];
+      volumes = [ "/var/lib/rotating-proxy/${s.name}.conf:/etc/wireproxy/config:ro" ];
+      exec = "-c /etc/wireproxy/config";
+    };
+    serviceConfig = containerService;
+    unitConfig = noStartLimit // {
+      Description = "WireProxy ${s.name} (SOCKS5 on ${toString s.port})";
+      # Written outside this config (WireGuard keys); see the header.
+      ConditionPathExists = "/var/lib/rotating-proxy/${s.name}.conf";
+    };
+  }) protonvpnServers);
+
+  # --- Telemetry ------------------------------------------------------------------
+  containerUnits = [
+    "caddy" "oauth2-proxy" "tailscale" "tailscale-admin"
+    "unifi-db" "unifi-network-application" "unpoller" "haproxy"
+  ] ++ map (s: "wireproxy-${s.name}") protonvpnServers;
+in
+{
+  imports = [
+    ../../../modules/vm-hardware.nix
+    ../../../modules/vm-common.nix
+    ../../../modules/base.nix
+    ../../../modules/step-ca-cert.nix
+    ../../../modules/openbao-agent.nix
+    ../../../modules/osquery-agent.nix
+    # Ten WireProxy clients, one per ProtonVPN server (below, in the let).
+    { virtualisation.quadlet.containers = wireproxyContainers; }
+  ];
+
+  # The host name comes from the cloud-init seed (`home-gateway-stack-nix`)
+  # until the switch; pin it here in the commit that takes over the address.
+  # ServiceName in ClickHouse is this name (alert home-gateway-logs-stale).
+
+  aether.step-ca-cert = {
+    enable = true;
+    onRenew = [ "vault-agent.service" ];
+  };
+  aether.osquery-agent.enable = true;
+
+  time.timeZone = "America/Toronto";
+
+  # Keep the SSH host keys when cloud-init sees a new instance id (the switch
+  # changes the address, and with it the id). The Fedora guest's keys are
+  # moved here at the switch so clients keep trusting 10.0.2.2.
+  services.cloud-init.settings.ssh_deletekeys = false;
+
+  aether.openbao-agent = {
+    enable = true;
+    templates."caddy.env" = {
+      contents = ''
+        CADDY_CLOUDFLARE_TOKEN=${secret "cloudflare_dns_token"}
+        TURMERIC_ORION_PROJECT=${secret "turmeric_orion_project"}
+        TURMERIC_ORION_CREDENTIAL=${secret "turmeric_orion_credential"}
+        TURMERIC_CICADA_PROJECT=${secret "turmeric_cicada_project"}
+        TURMERIC_CICADA_CREDENTIAL=${secret "turmeric_cicada_credential"}
+      '';
+      perms = "0400";
+      restartServices = [ "caddy.service" ];
+    };
+    templates."oauth2-proxy.env" = {
+      contents = ''
+        OAUTH2_PROXY_CLIENT_SECRET=${secret "oauth2_proxy_client_secret"}
+        OAUTH2_PROXY_COOKIE_SECRET=${secret "oauth2_proxy_cookie_secret"}
+      '';
+      perms = "0400";
+      restartServices = [ "oauth2-proxy.service" ];
+    };
+    templates."unpoller.env" = {
+      contents = ''
+        UP_UNIFI_DEFAULT_USER=${secret "unifi_telemetry_user"}
+        UP_UNIFI_DEFAULT_PASS=${secret "unifi_telemetry_password"}
+      '';
+      perms = "0400";
+      restartServices = [ "unpoller.service" ];
+    };
+  };
+
+  # --- Network ------------------------------------------------------------------
+  boot.kernel.sysctl = {
+    # Subnet routing for the admin node.
+    "net.ipv4.conf.all.forwarding" = true;
+    "net.ipv6.conf.all.forwarding" = true;
+    # Caddy, dnsmasq and the GitLab forward bind the shared node's address,
+    # which tailscale0 only holds once that node is up (the 2026-10-03 power
+    # outage: every bind failed and Caddy served nothing, LAN included).
+    "net.ipv4.ip_nonlocal_bind" = true;
+  };
+
+  networking.firewall = {
+    # Tailscale filters by ACL before a packet reaches its interface, and the
+    # admin router's ts-input chain does the rest (the Fedora guest had no
+    # packet filter at all).
+    trustedInterfaces = [ "tailscale0" "tsadmin0" ];
+    # Strict reverse-path checks drop subnet-routed tailnet traffic; the
+    # Fedora guest ran with rp_filter 0 (all) / 2 (eth0).
+    checkReversePath = "loose";
+    # The tailnet flow log already writes a kernel line per new tailnet
+    # connection; refused LAN probes would add their own to the same stream.
+    logRefusedConnections = false;
+    allowedTCPPorts = [
+      ports.caddy
+      ports.caddy_https
+      ports.caddy_public
+      ports.caddy_iot
+      ports.rotating_proxy
+      # UniFi: admin UI, device inform, guest portal (https, http), speed test
+      ports.unifi_admin
+      8080
+      8843
+      8880
+      6789
+    ];
+    allowedUDPPorts = [
+      ports.caddy_https # HTTP/3
+      ports.caddy_iot # HTTP/3
+      41641 # shared node (fixed here; it was random on Fedora)
+      41642 # admin router
+      # UniFi: STUN, device discovery, SSDP, remote syslog
+      3478
+      10001
+      1900
+      5514
+    ];
+  };
+
+  # The address moves at the switch; tell the router and the LAN at once
+  # instead of waiting for their ARP entries to age out.
+  systemd.services.gratuitous-arp = {
+    description = "Announce the LAN address";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "-${pkgs.iputils}/bin/arping -U -c 3 -I eth0 ${lanIp}";
+    };
+  };
+
+  # --- Tailnet flow log -----------------------------------------------------------
+  # ansible/playbooks/home_gateway_stack/tailnet-flow-log. One log-only rule in
+  # its own nftables table: a kernel line per new connection from the tailnet,
+  # parsed into aether.tailnet_gateway_flows. The admin router rewrites the
+  # source (SNAT), so this is the only place the 100.x address is seen.
+  # tailscaled never touches this table.
+  systemd.services.tailnet-flow-log = {
+    description = "Log new connections arriving from the tailnet";
+    after = [ "network-pre.target" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${pkgs.nftables}/bin/nft -f ${pkgs.writeText "tsflow.nft" ''
+        table inet tsflow
+        delete table inet tsflow
+        table inet tsflow {
+          chain prerouting {
+            type filter hook prerouting priority mangle; policy accept;
+            iifname { "tsadmin0", "tailscale0" } ct state new log prefix "TSFLOW " level info
+          }
+        }
+      ''}";
+      ExecStop = "${pkgs.nftables}/bin/nft delete table inet tsflow";
+    };
+  };
+
+  # --- State ------------------------------------------------------------------------
+  systemd.tmpfiles.rules = [
+    "d /var/lib/tailscale 0700 root root -"
+    "d /var/lib/tailscale-admin 0700 root root -"
+    "d /run/tailscale-admin 0755 root root -"
+    "d /var/lib/caddy 0700 root root -"
+    "d /var/lib/caddy/data 0700 root root -"
+    "d /var/lib/caddy/config 0700 root root -"
+    # The linuxserver image runs UniFi as PUID/PGID 1000.
+    "d /var/lib/unifi 0755 1000 1000 -"
+    # The mongo image runs mongod as uid/gid 999.
+    "d /var/lib/unifi-db 0700 999 999 -"
+    # WireProxy client files (one per ProtonVPN server), moved from
+    # /home/aether/rotating-proxy/wireproxy-configs on the Fedora guest.
+    "d /var/lib/rotating-proxy 0700 root root -"
+  ];
+
+  virtualisation.podman.enable = true;
+
+  # --- Tailscale ---------------------------------------------------------------------
+  # Boot order, correct by construction (docs/tailscale.md, "Restart order"):
+  #  1. tailscale.service (shared node) is started only once its tailscaled is
+  #     Running and has dropped the ts-* chains it removes at every start;
+  #  2. tailscale-admin.service starts after that, and is started only once its
+  #     ts-* chains exist and tailscale0 is accepted;
+  #  3. a restart of the shared node alone restarts the admin router after it;
+  #  4. tailscale-netfilter-guard checks both rules every 20 s and fails
+  #     loudly (TSGUARD lines, a failed unit) whenever it has to repair them.
+  virtualisation.quadlet.containers.tailscale = tailscaleContainer {
+    name = "aether-home-gateway (shared)";
+    stateDir = "/var/lib/tailscale";
+    env = {
+      TS_ROUTES = "";
+      TS_HOSTNAME = "aether-home-gateway";
+      # Applied only at a first login; the saved settings already hold them.
+      TS_EXTRA_ARGS = "--advertise-tags=tag:home-gateway --netfilter-mode=off";
+      # A fixed port the firewall can open (random on the Fedora guest).
+      TS_TAILSCALED_EXTRA_ARGS = "--port=41641";
+    };
+    post = sharedReady;
+  };
+
+  virtualisation.quadlet.containers.tailscale-admin = tailscaleContainer {
+    name = "aether-admin-gateway (subnet router)";
+    stateDir = "/var/lib/tailscale-admin";
+    env = {
+      TS_ROUTES = "10.0.0.0/8,192.168.0.0/16";
+      TS_HOSTNAME = "aether-admin-gateway";
+      TS_EXTRA_ARGS = "--advertise-tags=tag:admin-gateway";
+      TS_TAILSCALED_EXTRA_ARGS = "--tun=tsadmin0 --port=41642";
+      TS_SOCKET = "/var/run/tailscale-admin/tailscaled.sock";
+    };
+    # Wants, not Requires: the admin router must come up even if the shared
+    # node cannot.
+    after = [ "tailscale.service" ];
+    wants = [ "tailscale.service" ];
+    extraVolumes = [ "/run/tailscale-admin:/var/run/tailscale-admin" ];
+    post = adminReady;
+  };
+
+  systemd.services.tailscale-netfilter-guard = {
+    description = "Keep the admin router's ts-* chains and the accept for tailscale0";
+    serviceConfig = {
+      Type = "oneshot";
+      TimeoutStartSec = "240";
+      ExecStart = "${netfilterGuard}";
+    };
+  };
+  systemd.timers.tailscale-netfilter-guard = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "30s";
+      OnUnitActiveSec = "20s";
+      AccuracySec = "5s";
+    };
+  };
+
+  # --- Split DNS for peer tailnets (dnsmasq) --------------------------------------------
+  # ansible/playbooks/home_gateway_stack/dnsmasq/dnsmasq.conf.j2. Authoritative
+  # only on the shared node's address; NXDOMAIN for everything else.
+  # 2.91, as the Fedora guest's container (flake.nix takes it from the 25.11
+  # pin; 26.11 has 2.93).
+  assertions = [{
+    assertion = config.services.dnsmasq.package.version == "2.91";
+    message = "dnsmasq is ${config.services.dnsmasq.package.version}, the Fedora guest runs 2.91";
+  }];
+  services.dnsmasq = {
+    enable = true;
+    # The guest itself keeps resolving through the router.
+    resolveLocalQueries = false;
+    settings = {
+      listen-address = tsIp;
+      bind-dynamic = true;
+      port = 53;
+      no-resolv = true;
+      no-hosts = true;
+      address = [
+        "/home.shdr.ch/${tsIp}"
+        "/k8s.seven30.xyz/${tsIp}"
+        "/mars.seven30.xyz/${tsIp}"
+      ];
+      log-queries = true;
+      log-facility = "-";
+    };
+  };
+  systemd.services.dnsmasq = {
+    after = [ "tailscale.service" ];
+    wants = [ "tailscale.service" ];
+  };
+
+  # --- GitLab SSH for the shared node ---------------------------------------------------
+  systemd.services.gitlab-ssh-forward = {
+    description = "GitLab SSH on the shared Tailscale address";
+    after = [ "network-online.target" "tailscale.service" ];
+    wants = [ "network-online.target" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      ExecStart = "${pkgs.socat}/bin/socat TCP-LISTEN:2222,bind=${tsIp},fork,reuseaddr TCP:${facts.vm.gitlab.ip}:2222";
+      DynamicUser = true;
+      Restart = "on-failure";
+      RestartSec = "5s";
+    };
+  };
+
+  # --- Caddy -------------------------------------------------------------------------------
+  # A copy, not a store link: /etc/caddy is mounted into the container. The
+  # container unit does not change with the Caddyfile, so a Caddyfile change
+  # is applied by caddy-reload (open connections kept; Caddy keeps the old
+  # config if the new one does not load), as caddy/reload.yml did.
+  environment.etc."caddy/Caddyfile" = {
+    source = caddyfile;
+    mode = "0444";
+  };
+
+  systemd.services.caddy-image = {
+    description = "Build the Caddy image when its recipe changes";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    path = [ config.virtualisation.podman.package ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      TimeoutStartSec = "30min";
+      Restart = "on-failure";
+      RestartSec = "30";
+    };
+    unitConfig = noStartLimit;
+    script = ''
+      podman image exists ${caddyImage} || podman build --pull=missing -t ${caddyImage} ${caddyContext}
+    '';
+  };
+
+  virtualisation.quadlet.containers.caddy = {
+    autoStart = true;
+    containerConfig = {
+      image = caddyImage;
+      pull = "never";
+      environmentFiles = [ "/run/secrets/caddy.env" ];
+      volumes = [
+        "/etc/caddy:/etc/caddy:ro"
+        "/var/lib/caddy/data:/data"
+        "/var/lib/caddy/config:/config"
+      ];
+      addCapabilities = [ "NET_ADMIN" ];
+      podmanArgs = [ "--network=host" ];
+    };
+    serviceConfig = containerService // {
+      ExecStartPre = [ "${waitForFile "/run/secrets/caddy.env"}" ];
+    };
+    unitConfig = noStartLimit // {
+      Description = "Caddy (home gateway)";
+      After = [ "caddy-image.service" "vault-agent.service" "network-online.target" ];
+      Requires = [ "caddy-image.service" ];
+      Wants = [ "vault-agent.service" "network-online.target" ];
+    };
+  };
+
+  systemd.services.caddy-reload = {
+    description = "Apply a Caddyfile change without restarting Caddy";
+    after = [ "caddy.service" ];
+    requisite = [ "caddy.service" ];
+    wantedBy = [ "multi-user.target" ];
+    restartTriggers = [ caddyfile ];
+    path = [ config.virtualisation.podman.package pkgs.curl ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      for _ in $(seq 30); do
+        curl -fsS -o /dev/null http://127.0.0.1:2019/config/ && break
+        sleep 2
+      done
+      podman exec caddy caddy reload --adapter caddyfile --config /etc/caddy/Caddyfile
+    '';
+  };
+
+  # --- oauth2-proxy (pdf.shdr.ch, helios.shdr.ch) ----------------------------------------------
+  virtualisation.quadlet.containers.oauth2-proxy = {
+    autoStart = true;
+    containerConfig = {
+      image = "quay.io/oauth2-proxy/oauth2-proxy@sha256:530f239b73a6b79bd7774971c844aec544d9c1bcd4e95ce6614a33649d8f3f0c"; # v7.14.1
+      environmentFiles = [ "/run/secrets/oauth2-proxy.env" ];
+      environments = {
+        # Loopback only: Caddy is the one client.
+        OAUTH2_PROXY_HTTP_ADDRESS = "127.0.0.1:${toString ports.oauth2_proxy}";
+        OAUTH2_PROXY_PROVIDER = "keycloak-oidc";
+        OAUTH2_PROXY_OIDC_ISSUER_URL = "${facts.infra.keycloak_url}/realms/${facts.infra.keycloak_realm}";
+        OAUTH2_PROXY_CLIENT_ID = "oauth2-proxy";
+        OAUTH2_PROXY_COOKIE_SECURE = "true";
+        OAUTH2_PROXY_COOKIE_DOMAINS = ".shdr.ch";
+        OAUTH2_PROXY_WHITELIST_DOMAINS = ".shdr.ch";
+        OAUTH2_PROXY_EMAIL_DOMAINS = "*";
+        OAUTH2_PROXY_REVERSE_PROXY = "true";
+        OAUTH2_PROXY_SET_XAUTHREQUEST = "true";
+        OAUTH2_PROXY_PASS_ACCESS_TOKEN = "true";
+        OAUTH2_PROXY_SKIP_PROVIDER_BUTTON = "true";
+      };
+      podmanArgs = [ "--network=host" ];
+    };
+    serviceConfig = containerService // {
+      ExecStartPre = [ "${waitForFile "/run/secrets/oauth2-proxy.env"}" ];
+    };
+    unitConfig = noStartLimit // {
+      Description = "oauth2-proxy for Caddy forward_auth";
+      After = [ "vault-agent.service" "caddy.service" ];
+      Wants = [ "vault-agent.service" ];
+    };
+  };
+
+  # --- UniFi Network Application -----------------------------------------------------------
+  # Host network: the controller must see the gateway's own address, the one
+  # its adopted AP informs to (http://10.0.2.2:8080/inform, no override). The
+  # rootless pod on Fedora saw it through pasta; a bridge would hide it.
+  virtualisation.quadlet.containers.unifi-db = {
+    autoStart = true;
+    containerConfig = {
+      image = "docker.io/library/mongo@sha256:f6164e498dbaee3966031c1ced1bfa0fd1c4961151b38a770fa6994f4b0dcae7"; # 8.0.5
+      # Loopback only (the pod kept 27017 private; the host network does not).
+      exec = "--bind_ip 127.0.0.1";
+      environments = {
+        MONGO_INITDB_ROOT_USERNAME = "unifi";
+        MONGO_INITDB_ROOT_PASSWORD = "unifi";
+        MONGO_USER = "unifi";
+        MONGO_PASS = "unifi";
+        MONGO_DBNAME = "unifi";
+        MONGO_AUTHSOURCE = "admin";
+      };
+      volumes = [
+        "/var/lib/unifi-db:/data/db"
+        # Runs only against an empty data directory.
+        "${../../../../ansible/playbooks/home_gateway_stack/unifi/init-mongo.sh}:/docker-entrypoint-initdb.d/init-mongo.sh:ro"
+      ];
+      podmanArgs = [ "--network=host" ];
+    };
+    serviceConfig = containerService;
+    unitConfig = noStartLimit // {
+      Description = "MongoDB for UniFi";
+      # Moved from the Fedora guest; never started empty by accident.
+      ConditionPathExists = "/var/lib/unifi-db/WiredTiger";
+    };
+  };
+
+  virtualisation.quadlet.containers.unifi-network-application = {
+    autoStart = true;
+    containerConfig = {
+      image = "lscr.io/linuxserver/unifi-network-application@sha256:26670e20c554256d55ee67847fb7e71f177bdb706646886b2ca5276ee9ae3961"; # 10.1.89
+      environments = {
+        PUID = "1000";
+        PGID = "1000";
+        TZ = "Etc/UTC";
+        MONGO_USER = "unifi";
+        MONGO_PASS = "unifi";
+        MONGO_HOST = "localhost";
+        MONGO_PORT = "27017";
+        MONGO_DBNAME = "unifi";
+        MONGO_AUTHSOURCE = "admin";
+        MONGO_TLS = "false";
+        MEM_LIMIT = "1024";
+        MEM_STARTUP = "1024";
+      };
+      volumes = [ "/var/lib/unifi:/config" ];
+      podmanArgs = [ "--network=host" ];
+    };
+    serviceConfig = containerService;
+    unitConfig = noStartLimit // {
+      Description = "UniFi Network Application";
+      After = [ "unifi-db.service" ];
+      Requires = [ "unifi-db.service" ];
+      ConditionPathExists = "/var/lib/unifi/data/system.properties";
+    };
+  };
+
+  # unpoller 2.15.4: the same version as nixpkgs' exporter, kept in its image
+  # because the module puts the controller user in the store and its Loki
+  # settings would need rework; this keeps the Fedora guest's env as is.
+  virtualisation.quadlet.containers.unpoller = {
+    autoStart = true;
+    containerConfig = {
+      image = "ghcr.io/unpoller/unpoller@sha256:788a890f2dc5aef3e99ce430917221c43b4e084464d38bc6537a8c7294ef8770"; # 2.15.4
+      environmentFiles = [ "/run/secrets/unpoller.env" ];
+      environments = {
+        UP_INFLUXDB_DISABLE = "true";
+        UP_PROMETHEUS_HTTP_LISTEN = "127.0.0.1:9130";
+        UP_PROMETHEUS_REPORT_ERRORS = "false";
+        UP_UNIFI_DEFAULT_URL = "https://localhost:${toString ports.unifi_admin}";
+        UP_UNIFI_DEFAULT_SAVE_DPI = "true";
+        UP_POLLER_DEBUG = "false";
+        UP_POLLER_QUIET = "false";
+        # UniFi events into ClickHouse through the collector's Loki receiver.
+        UP_LOKI_URL = "http://${facts.vm.monitoring_stack.ip}:${toString facts.vm.monitoring_stack.ports.loki_push}";
+        UP_LOKI_INTERVAL = "2m";
+        UP_LOKI_TIMEOUT = "10s";
+        UP_LOKI_VERIFY_SSL = "false";
+      };
+      podmanArgs = [ "--network=host" ];
+    };
+    serviceConfig = containerService // {
+      ExecStartPre = [ "${waitForFile "/run/secrets/unpoller.env"}" ];
+    };
+    unitConfig = noStartLimit // {
+      Description = "unpoller (UniFi metrics and events)";
+      After = [ "unifi-network-application.service" "vault-agent.service" ];
+      Wants = [ "vault-agent.service" ];
+      ConditionPathExists = "/var/lib/unifi/data/system.properties";
+    };
+  };
+
+  # --- Rotating SOCKS5 proxy ---------------------------------------------------------------
+  # One pod, like the Fedora guest: SOCKS5 on 1080 for the LAN and the
+  # cluster (tofu/home/talos_cluster.tf), HAProxy stats/metrics on loopback.
+  # HAProxy 3.1 stays in its image: nixpkgs' 3.2 is newer but would change the
+  # build the Prometheus exporter comes from.
+  virtualisation.quadlet.pods.rotating-proxy = {
+    podConfig.publishPorts = [
+      "${toString ports.rotating_proxy}:1080"
+      "127.0.0.1:${toString ports.rotating_proxy_metrics}:8404"
+    ];
+  };
+
+  virtualisation.quadlet.containers.haproxy = {
+    autoStart = true;
+    containerConfig = {
+      image = "docker.io/library/haproxy@sha256:9eb6bcbb47c08364929ccb7e7f124e97bd2bdfe46f55f6728da678f708a0c8da"; # 3.1.10
+      pod = config.virtualisation.quadlet.pods.rotating-proxy.ref;
+      volumes = [ "${haproxyCfg}:/usr/local/etc/haproxy/haproxy.cfg:ro" ];
+    };
+    serviceConfig = containerService;
+    unitConfig = noStartLimit // { Description = "HAProxy for the rotating SOCKS5 proxy"; };
+  };
+
+  # --- Telemetry ---------------------------------------------------------------------
+  # What the Fedora agent shipped (ansible/inventory/hosts.yml): every
+  # container's log, the Tailscale units, the kernel's TSFLOW lines, with the
+  # same attributes; sshd and sudo stay out while the host-log rollout is on
+  # hold.
+  aether.otel-agent = {
+    journald = {
+      flattenEntries = true;
+      units = map (u: "${u}.service") containerUnits ++ [
+        "tailscale-netfilter-guard.service"
+        "caddy-image.service"
+        "caddy-reload.service"
+        "vault-agent.service"
+        "systemd-journald.service"
+        "systemd-logind.service"
+        "systemd-networkd.service"
+        "opentelemetry-collector.service"
+      ];
+      matches = [ { SYSLOG_IDENTIFIER = "kernel"; } ];
+    };
+    podmanStats.endpoint = "unix:///run/podman/podman.sock";
+    prometheusScrapeConfigs = [
+      { job_name = "caddy"; targets = [ "localhost:2019" ]; }
+      { job_name = "unifi"; scrape_interval = "30s"; targets = [ "localhost:9130" ]; }
+      { job_name = "rotating-proxy"; targets = [ "localhost:${toString ports.rotating_proxy_metrics}" ]; }
+    ];
+  };
+}

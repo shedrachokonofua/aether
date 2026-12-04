@@ -1,0 +1,189 @@
+---
+# Creates the NixOS Keycloak container on oracle, or brings an existing one to
+# the declared address. It never deletes a container (unlike site.yml /
+# provision_lxc.yml, which destroy and recreate CT 1023 and must not be run
+# against the live Fedora guest).
+#
+# While the container is being built beside the Fedora one it uses
+# keycloak.nixos_build (CT 1041, 10.0.2.17); once config/vm.yml drops that
+# block at the switch, the same playbook reconciles it to keycloak.id/ip.
+#
+# On first creation it mints a step-ca machine certificate and pushes it in,
+# so vault-agent can read kv/aether/keycloak (as for bastion). Reissue an
+# expired one with: task configure:keycloak-nixos-cert
+#
+# State inside: /var/lib/postgresql (all realms), /var/lib/keycloak-secrets,
+# /var/backup/postgresql (daily dump), /var/log/keycloak. The container's disk
+# is backed up by the PBS job (vzdump all, 02:00).
+- name: Provision Keycloak LXC (NixOS)
+  hosts: oracle
+  gather_facts: false
+  roles:
+    - common
+  vars:
+    kc: "{{ vm.keycloak }}"
+    kc_id: "{{ kc.nixos_build.id | default(kc.id) }}"
+    kc_ip: "{{ kc.nixos_build.ip | default(kc.ip) }}"
+    nixos_template: "cephfs:vztmpl/nixos-base-lxc.tar.xz"
+    step_ca_url: "https://{{ vm.step_ca.ip }}:{{ vm.step_ca.ports.https }}"
+    step_ca_provisioner: machine-bootstrap
+    step_ca_provisioner_password: "{{ secrets.step_ca.provisioner_password }}"
+    cert_hostname: "{{ kc.name }}.home.shdr.ch"
+    cert_local_dir: /tmp/keycloak-nixos-cert
+    cert_stage_prefix: /tmp/keycloak-nixos
+  tasks:
+    - name: Refuse to touch the Fedora container
+      ansible.builtin.assert:
+        that: (kc_id | int) != 1023
+        fail_msg: CT 1023 is the Fedora Keycloak; this playbook only manages the NixOS one.
+
+    - name: Check if the container exists
+      ansible.builtin.command: pct status {{ kc_id }}
+      register: lxc_exists
+      failed_when: false
+      changed_when: false
+      check_mode: false
+
+    - name: Create the container
+      ansible.builtin.command: >
+        pct create {{ kc_id }} {{ nixos_template }}
+        --hostname {{ kc.name }}
+        --cores {{ kc.cores }}
+        --memory {{ kc.memory }}
+        --swap 512
+        --rootfs local-lvm:{{ kc.disk_gb }}
+        --net0 name=eth0,bridge=vmbr0,tag={{ kc.vlan }},gw={{ kc.gateway }},ip={{ kc_ip }}/24
+        --nameserver {{ kc.gateway }}
+        --features nesting=1
+        --unprivileged 1
+        --onboot 1
+      when: lxc_exists.rc != 0
+
+    - name: Stop here in check mode when the container does not exist yet
+      ansible.builtin.meta: end_play
+      when: ansible_check_mode and lxc_exists.rc != 0
+
+    - name: Read the container's config
+      ansible.builtin.command: pct config {{ kc_id }}
+      register: pct_config
+      changed_when: false
+      check_mode: false
+
+    - name: Declared address
+      ansible.builtin.command: >
+        pct set {{ kc_id }}
+        --net0 name=eth0,bridge=vmbr0,tag={{ kc.vlan }},gw={{ kc.gateway }},ip={{ kc_ip }}/24
+      when: ('ip=' ~ kc_ip ~ '/24') not in pct_config.stdout
+      register: pct_set
+
+    - name: Restart the container to apply it
+      ansible.builtin.command: pct reboot {{ kc_id }}
+      when: pct_set is changed and lxc_exists.rc == 0
+
+    - name: Read container state
+      ansible.builtin.command: pct status {{ kc_id }}
+      register: lxc_state
+      changed_when: false
+      check_mode: false
+
+    - name: Start the container
+      ansible.builtin.command: pct start {{ kc_id }}
+      when: "'running' not in lxc_state.stdout"
+
+    - name: Wait for SSH
+      when: not ansible_check_mode
+      ansible.builtin.wait_for:
+        host: "{{ kc_ip }}"
+        port: 22
+        timeout: 120
+      delegate_to: localhost
+
+    - name: Check for a machine certificate
+      ansible.builtin.command: pct exec {{ kc_id }} -- /run/current-system/sw/bin/test -s /etc/ssl/certs/machine.crt
+      register: cert_present
+      failed_when: false
+      changed_when: false
+      check_mode: false
+
+    - name: Bootstrap the machine certificate
+      when: cert_present.rc != 0
+      block:
+        - name: Prepare local certificate directory
+          ansible.builtin.file:
+            path: "{{ cert_local_dir }}"
+            state: directory
+            mode: "0700"
+          delegate_to: localhost
+
+        - name: Fetch the step-ca root
+          ansible.builtin.get_url:
+            url: "{{ step_ca_url }}/roots.pem"
+            dest: "{{ cert_local_dir }}/step-ca-root.crt"
+            validate_certs: false
+            mode: "0644"
+            force: true
+          delegate_to: localhost
+
+        - name: Write the provisioner password locally
+          ansible.builtin.copy:
+            content: "{{ step_ca_provisioner_password }}"
+            dest: "{{ cert_local_dir }}/provisioner-password.txt"
+            mode: "0600"
+          delegate_to: localhost
+          no_log: true
+
+        - name: Issue the machine certificate
+          ansible.builtin.command:
+            argv:
+              - step
+              - ca
+              - certificate
+              - "{{ cert_hostname }}"
+              - "{{ cert_local_dir }}/machine.crt"
+              - "{{ cert_local_dir }}/machine.key"
+              - "--ca-url={{ step_ca_url }}"
+              - "--root={{ cert_local_dir }}/step-ca-root.crt"
+              - "--san={{ cert_hostname }}"
+              - "--san={{ kc_ip }}"
+              - "--san={{ kc.name }}"
+              - --san=localhost
+              - --san=127.0.0.1
+              - "--provisioner={{ step_ca_provisioner }}"
+              - "--provisioner-password-file={{ cert_local_dir }}/provisioner-password.txt"
+              - --force
+          delegate_to: localhost
+          changed_when: true
+
+        - name: Stage the certificate on oracle
+          ansible.builtin.copy:
+            src: "{{ cert_local_dir }}/{{ item }}"
+            dest: "{{ cert_stage_prefix }}-{{ item }}"
+            mode: "0600"
+          loop: [machine.crt, machine.key, step-ca-root.crt]
+
+        - name: Ensure /etc/ssl directories exist inside the container
+          ansible.builtin.command: pct exec {{ kc_id }} -- /run/current-system/sw/bin/mkdir -p /etc/ssl/certs /etc/ssl/private
+          changed_when: true
+
+        - name: Push the certificate, key and root into the container
+          ansible.builtin.command: >-
+            pct push {{ kc_id }} {{ cert_stage_prefix }}-{{ item.src }} {{ item.dest }}
+            --perms {{ item.perms }} --user 0 --group 0
+          loop:
+            - { src: machine.crt, dest: /etc/ssl/certs/machine.crt, perms: "0644" }
+            - { src: machine.key, dest: /etc/ssl/private/machine.key, perms: "0600" }
+            - { src: step-ca-root.crt, dest: /etc/ssl/certs/step-ca-root.crt, perms: "0644" }
+          changed_when: true
+          no_log: true
+      always:
+        - name: Remove staged certificate files from oracle
+          ansible.builtin.file:
+            path: "{{ cert_stage_prefix }}-{{ item }}"
+            state: absent
+          loop: [machine.crt, machine.key, step-ca-root.crt]
+
+        - name: Remove the local certificate directory
+          ansible.builtin.file:
+            path: "{{ cert_local_dir }}"
+            state: absent
+          delegate_to: localhost

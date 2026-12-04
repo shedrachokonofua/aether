@@ -72,6 +72,12 @@ locals {
   }
 }
 
+variable "keycloak_url" {
+  type        = string
+  description = "Keycloak base URL for the keycloak provider; overridden only to rehearse a migration"
+  default     = "https://auth.shdr.ch"
+}
+
 variable "aws_region" {
   type        = string
   description = "AWS region to deploy to"
