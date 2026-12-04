@@ -310,7 +310,7 @@ resource "kubectl_manifest" "turmeric_cnpg_cluster" {
         limits   = { cpu = "1000m", memory = "1Gi" }
       }
       storage = {
-        size         = "10Gi"
+        size         = "12Gi"
         storageClass = local.cnpg_storage_class
       }
       plugins = local.cnpg_plugin_specs["turmeric"]
