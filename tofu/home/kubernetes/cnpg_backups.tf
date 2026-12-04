@@ -107,6 +107,12 @@ locals {
       cluster   = local.turmeric_cnpg
       retention = "7d"
       schedule  = "0 18 2 * * *"
+      # The first turmeric-cnpg (2026-12-01) was destroyed and created again on
+      # 2026-12-02 under the same name. Its WAL is still under the default
+      # folder, and barman refuses to archive a new database into a folder
+      # that is not empty ("Expected empty archive"). So this one archives
+      # under its own server name. A restore must name it too.
+      server_name = "turmeric-cnpg-20261202"
     }
     x-bridge = {
       namespace = local.x_bridge_ns
@@ -139,9 +145,12 @@ locals {
     for name, target in local.cnpg_backup_targets : name => [{
       name          = local.cnpg_barman_plugin_name
       isWALArchiver = true
-      parameters = {
-        barmanObjectName = local.cnpg_barman_object_store_names[name]
-      }
+      # server_name is optional per target; without it barman uses the
+      # cluster name as the folder under destinationPath.
+      parameters = merge(
+        { barmanObjectName = local.cnpg_barman_object_store_names[name] },
+        try(target.server_name, null) == null ? {} : { serverName = target.server_name },
+      )
     }]
   }
 
