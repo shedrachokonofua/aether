@@ -570,12 +570,8 @@ tasks:
   configure:oci-dns:
     desc: Deploy the OCI offsite AdGuard DNS resolver and its routed WireGuard spoke
     cmds: [ansible-playbook ansible/playbooks/oci_dns_stack/site.yml]
-  provision:step-ca:
-    cmds: [ansible-playbook ansible/playbooks/step_ca/site.yml]
   provision:step-ca-trust:
     cmds: [ansible-playbook ansible/playbooks/step_ca/provision_aws_trust.yml]
-  configure:step-ca:
-    cmds: [ansible-playbook ansible/playbooks/step_ca/deploy_step_ca.yml]
   backup:step-ca:
     desc: Back up step-ca CA key material to SOPS-encrypted secrets/step-ca-backup.yml
     cmds:
@@ -702,14 +698,14 @@ tasks:
             "cd {{.REMOTE_PATH}} && SSH_CA_PUBKEY=\"$SSH_CA_PUBKEY\" nix --extra-experimental-features 'nix-command flakes' run nixpkgs#nixos-rebuild -- switch --flake .#{{.FLAKE_TARGET}} --impure"
         fi
 
-  provision:step-ca-nixos:
+  provision:step-ca:
     desc: Create the NixOS step-ca container (build address) or reconcile its address (never deletes)
     cmds: [ansible-playbook ansible/playbooks/step_ca/provision_nixos_lxc.yml]
-  configure:step-ca-nixos:
+  configure:step-ca:
     desc: Build the NixOS step-ca on nix-builder and activate it
     vars:
       TARGET_IP:
-        sh: yq '.step_ca_nixos.ip' config/vm.yml
+        sh: yq '.step_ca.ip' config/vm.yml
       BUILD_IP:
         sh: yq '.nix_builder.ip' config/vm.yml
     cmds:
@@ -718,9 +714,6 @@ tasks:
           TARGET_IP: "{{.TARGET_IP}}"
           BUILD_IP: "{{.BUILD_IP}}"
           FLAKE_TARGET: step-ca
-  seed:step-ca-nixos:
-    desc: "Copy the CA secrets and database from the Fedora step-ca to the NixOS one: task seed:step-ca-nixos -- keys|db|compare"
-    cmds: ['./scripts/step-ca-migrate.sh {{.CLI_ARGS}}']
 
   provision:network-file-server:
     desc: Create the NixOS file server container or reconcile its mounts and addresses (never deletes)

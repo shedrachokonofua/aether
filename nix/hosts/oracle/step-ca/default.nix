@@ -41,7 +41,7 @@
 { config, lib, pkgs, modulesPath, facts, ... }:
 
 let
-  vm = facts.vm.step_ca_nixos or facts.vm.step_ca;
+  vm = facts.vm.step_ca;
   home = "/etc/step-ca";
   secrets = "${home}/secrets";
   creds = "/run/credentials/step-ca.service";

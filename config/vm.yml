@@ -260,12 +260,12 @@ keycloak:
     ip: "10.0.2.17"
 
 step_ca:
-  id: 1025
+  id: 1042
   name: "step-ca"
   node: "oracle"
   admin: "root"
   cores: 2
-  memory: 512
+  memory: 1024
   disk_gb: 16
   ip: "192.168.2.235"
   gateway: "192.168.2.1"
@@ -276,18 +276,7 @@ step_ca:
 # temporary: at cutover this block replaces `step_ca:` (id 1042) and its ip
 # becomes 192.168.2.235, because clients pin that address and ca.shdr.ch
 # resolves to it. See docs/nixos.md and the cutover runbook in the task.
-step_ca_nixos:
-  id: 1042
-  name: "step-ca"
-  node: "oracle"
-  admin: "root"
-  cores: 2
-  memory: 1024
-  disk_gb: 16
-  ip: "192.168.2.240"
-  gateway: "192.168.2.1"
-  ports:
-    https: 443
+
 
 openbao:
   id: 1026

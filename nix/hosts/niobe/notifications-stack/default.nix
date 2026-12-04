@@ -31,6 +31,9 @@ in
   # The cloud-init seed still carries the build-time name.
   networking.hostName = "notifications-stack";
   systemd.services.cloud-init-hostname.enable = false;
+  # Without this, cloud-init itself puts the seed's name back at every boot
+  # (seen after the 26.11 reboot: telemetry reported the host as "...-nix").
+  services.cloud-init.settings.preserve_hostname = true;
 
   aether.step-ca-cert = {
     enable = true;

@@ -24,7 +24,7 @@ services may have additional passthrough devices, datasets, or mount points.
 | `notifications_stack` | `notifications-stack` | Niobe | VM (NixOS) | 2 | 2 GiB | 32 GB | `tofu/home/notifications_stack.tf` |
 | `seaweedfs` | `seaweedfs` | Smith | LXC | 4 | 4 GiB | 32 GB | Ansible SeaweedFS provisioning |
 | `keycloak` | `keycloak` | Oracle | LXC | 2 | 2 GiB | 32 GB | Ansible Keycloak provisioning |
-| `step_ca` | `step-ca` | Oracle | LXC | 2 | 512 MiB | 16 GB | Ansible step-ca provisioning |
+| `step_ca` | `step-ca` | Oracle | LXC (NixOS) | 2 | 1 GiB | 16 GB | `nix/hosts/oracle/step-ca`, `ansible/playbooks/step_ca/provision_nixos_lxc.yml` |
 | `openbao` | `openbao` | Oracle | LXC | 2 | 1 GiB | 32 GB | Ansible OpenBao provisioning |
 | `adguard` | `adguard` | Oracle | LXC | 1 | 2 GiB | 20 GB | Ansible provision, NixOS configure |
 | `adguard_secondary` | `adguard-secondary` | Trinity | LXC | 1 | 2 GiB | 20 GB | Ansible provision, NixOS configure |
