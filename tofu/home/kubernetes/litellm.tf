@@ -30,8 +30,8 @@ locals {
   })
   litellm_database_url  = "postgres://${var.secrets["litellm.database_user"]}:${var.secrets["litellm.database_password"]}@${local.litellm_db_host}/litellm?sslmode=disable"
   litellm_registry_host = "registry.gitlab.home.shdr.ch"
-  litellm_registry_user = var.secrets["gitlab.root_email"]
-  litellm_registry_pass = var.secrets["gitlab.root_password"]
+  litellm_registry_user = var.secrets["gitlab.registry_pull_user"]
+  litellm_registry_pass = var.secrets["gitlab.registry_pull_token"]
 }
 
 resource "kubernetes_secret_v1" "litellm_env" {

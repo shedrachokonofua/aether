@@ -12,8 +12,8 @@ locals {
   muse_ns            = module.namespace["muse"].name
   muse_labels        = { app = "muse-bridge" }
   muse_registry_host = "registry.gitlab.home.shdr.ch"
-  muse_registry_user = var.secrets["gitlab.root_email"]
-  muse_registry_pass = var.secrets["gitlab.root_password"]
+  muse_registry_user = var.secrets["gitlab.registry_pull_user"]
+  muse_registry_pass = var.secrets["gitlab.registry_pull_token"]
 }
 
 resource "random_password" "muse_bridge_api_key" {

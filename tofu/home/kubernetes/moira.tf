@@ -23,8 +23,8 @@ locals {
   moira_poller_metrics_port = 9091
   moira_sidecar_port        = 9090
   moira_registry_host       = "registry.gitlab.home.shdr.ch"
-  moira_registry_user       = var.secrets["gitlab.root_email"]
-  moira_registry_pass       = var.secrets["gitlab.root_password"]
+  moira_registry_user       = var.secrets["gitlab.registry_pull_user"]
+  moira_registry_pass       = var.secrets["gitlab.registry_pull_token"]
 
   # models.yaml: projection of the LiteLLM model_list per the Moira contract
   # ({name, upstream, credential, info}). The projection keeps only model

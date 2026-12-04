@@ -12,8 +12,8 @@ locals {
   grok_ns            = module.namespace["grok"].name
   grok_labels        = { app = "grok-bridge" }
   grok_registry_host = "registry.gitlab.home.shdr.ch"
-  grok_registry_user = var.secrets["gitlab.root_email"]
-  grok_registry_pass = var.secrets["gitlab.root_password"]
+  grok_registry_user = var.secrets["gitlab.registry_pull_user"]
+  grok_registry_pass = var.secrets["gitlab.registry_pull_token"]
 }
 
 resource "random_password" "grok_bridge_api_key" {

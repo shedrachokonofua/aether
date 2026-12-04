@@ -293,9 +293,9 @@ resource "kubernetes_secret_v1" "assay_gitlab_registry" {
     ".dockerconfigjson" = jsonencode({
       auths = {
         (local.assay_registry_host) = {
-          username = var.secrets["gitlab.root_email"]
-          password = var.secrets["gitlab.root_password"]
-          auth     = base64encode("${var.secrets["gitlab.root_email"]}:${var.secrets["gitlab.root_password"]}")
+          username = var.secrets["gitlab.registry_pull_user"]
+          password = var.secrets["gitlab.registry_pull_token"]
+          auth     = base64encode("${var.secrets["gitlab.registry_pull_user"]}:${var.secrets["gitlab.registry_pull_token"]}")
         }
       }
     })
@@ -397,8 +397,8 @@ resource "helm_release" "assay" {
   chart               = "assay"
   namespace           = local.assay_namespace
   version             = local.assay_chart_version
-  repository_username = var.secrets["gitlab.root_email"]
-  repository_password = var.secrets["gitlab.root_password"]
+  repository_username = var.secrets["gitlab.registry_pull_user"]
+  repository_password = var.secrets["gitlab.registry_pull_token"]
   wait                = true
   wait_for_jobs       = true
   atomic              = true

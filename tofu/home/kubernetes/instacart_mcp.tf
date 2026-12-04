@@ -26,9 +26,9 @@ resource "kubernetes_secret_v1" "instacart_mcp_gitlab_registry" {
     ".dockerconfigjson" = jsonencode({
       auths = {
         (local.instacart_mcp_registry_host) = {
-          username = var.secrets["gitlab.root_email"]
-          password = var.secrets["gitlab.root_password"]
-          auth     = base64encode("${var.secrets["gitlab.root_email"]}:${var.secrets["gitlab.root_password"]}")
+          username = var.secrets["gitlab.registry_pull_user"]
+          password = var.secrets["gitlab.registry_pull_token"]
+          auth     = base64encode("${var.secrets["gitlab.registry_pull_user"]}:${var.secrets["gitlab.registry_pull_token"]}")
         }
       }
     })

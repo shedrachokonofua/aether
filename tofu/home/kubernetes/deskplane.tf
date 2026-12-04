@@ -68,8 +68,8 @@ locals {
   deskplane_chrome_cdp_tag        = "c0796ff2"
   deskplane_android_tag           = "0112576e"
   deskplane_registry_host         = "registry.gitlab.home.shdr.ch"
-  deskplane_registry_user         = var.secrets["gitlab.root_email"]
-  deskplane_registry_pass         = var.secrets["gitlab.root_password"]
+  deskplane_registry_user         = var.secrets["gitlab.registry_pull_user"]
+  deskplane_registry_pass         = var.secrets["gitlab.registry_pull_token"]
   deskplane_registry_image        = "${local.deskplane_registry_host}/so/deskplane"
   # Session pods: any amd64 node. Pinning the default profile to talos-smith
   # left web-engine browser sessions Pending once smith's memory was fully

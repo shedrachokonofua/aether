@@ -29,6 +29,8 @@
 (def ceph-rgw-role "arn:aws:iam:::role/admin")
 (def aws-region-default "us-east-1")
 (def aws-session-duration 43200)
+;; --aws-renew binds this to what is left of the Keycloak session.
+(def ^:dynamic *aws-duration* aws-session-duration)
 
 (def script-dir
   (-> (or *file* (System/getProperty "babashka.file") ".")
@@ -381,7 +383,7 @@
                            "--role-arn" role-arn
                            "--role-session-name" (str "aether-toolbox-" (now-seconds))
                            "--web-identity-token" id-token
-                           "--duration-seconds" (str aws-session-duration)
+                           "--duration-seconds" (str *aws-duration*)
                            "--region" @aws-region])]
         (if (not (:ok? res))
           (do
@@ -587,6 +589,7 @@
     "  --ssh     Only get SSH certificate"
     "  --no-ssh  Skip SSH certificate (even if agent available)"
     "  --oci-renew  Silently re-mint the OCI UPST from the cached Keycloak refresh token (no browser)"
+    "  --aws-renew  Silently re-mint the AWS session from the cached Keycloak refresh token (no browser)"
     "  --status  Check current auth status"
     ""
     "S3 Usage (after login):"
@@ -890,6 +893,7 @@
         "--no-ssh" (recur (rest xs) (assoc state :do-ssh false))
         "--status" (assoc state :status? true)
         "--oci-renew" (assoc state :oci-renew? true)
+        "--aws-renew" (assoc state :aws-renew? true)
         "--help" (assoc state :help? true)
         "-h" (assoc state :help? true)
         (throw (ex-info (str "Unknown option: " (first xs)) {:code 1}))))))
@@ -939,6 +943,33 @@
   (let [log (make-logger)
         id-token (refresh-keycloak-id-token! log)
         res (when id-token (exchange-for-oci! id-token true log))]
+    (print-log-buffer! (:buf log))
+    (System/exit (if (:ok? res) 0 1))))
+
+(defn keycloak-session-seconds-left
+  "Seconds until the cached Keycloak refresh token (so the browser login behind
+   it) ends, or nil if it cannot be read."
+  []
+  (when-let [rt (slurp-optional (str @cache-dir "/google/keycloak-refresh-token"))]
+    (when-let [exp (:exp (jwt-payload-json (str/trim rt)))]
+      (- (long exp) (now-seconds)))))
+
+(defn run-aws-renew!
+  "Non-interactive AWS renewal: cached Keycloak refresh token -> fresh id_token
+   -> AssumeRoleWithWebIdentity -> aws-env and ~/.aws/credentials. The AWS
+   session is capped at what is left of the Keycloak session, so it never
+   outlives the last browser login. Exit 0 on success."
+  []
+  (let [log (make-logger)
+        id-token (refresh-keycloak-id-token! log)
+        left (keycloak-session-seconds-left)
+        res (cond
+              (nil? id-token) nil
+              (or (nil? left) (< left 900))
+              (do ((:error log) "Less than 15 minutes left of the Keycloak session - run `task login`.")
+                  nil)
+              :else (binding [*aws-duration* (min aws-session-duration left)]
+                      (exchange-for-aws! id-token log)))]
     (print-log-buffer! (:buf log))
     (System/exit (if (:ok? res) 0 1))))
 
@@ -1057,6 +1088,7 @@
       (cond
         (:help? state) (do (println (help-text)) (System/exit 0))
         (:oci-renew? state) (run-oci-renew!)
+        (:aws-renew? state) (run-aws-renew!)
         :else (run-login! state)))
     (catch clojure.lang.ExceptionInfo e
       (binding [*out* *err*]

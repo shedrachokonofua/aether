@@ -16,8 +16,8 @@ locals {
   antigravity_ns            = module.namespace["antigravity"].name
   antigravity_labels        = { app = "antigravity-bridge" }
   antigravity_registry_host = "registry.gitlab.home.shdr.ch"
-  antigravity_registry_user = var.secrets["gitlab.root_email"]
-  antigravity_registry_pass = var.secrets["gitlab.root_password"]
+  antigravity_registry_user = var.secrets["gitlab.registry_pull_user"]
+  antigravity_registry_pass = var.secrets["gitlab.registry_pull_token"]
 }
 
 resource "random_password" "antigravity_api_key" {

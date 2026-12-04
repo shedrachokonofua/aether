@@ -162,8 +162,8 @@ resource "kubernetes_secret_v1" "pop_gitlab_registry" {
 
 locals {
   wasmcloud_registry_host     = "registry.gitlab.home.shdr.ch"
-  wasmcloud_registry_user     = var.secrets["gitlab.root_email"]
-  wasmcloud_registry_password = var.secrets["gitlab.root_password"]
+  wasmcloud_registry_user     = var.secrets["gitlab.registry_pull_user"]
+  wasmcloud_registry_password = var.secrets["gitlab.registry_pull_token"]
 }
 
 resource "kubernetes_secret_v1" "wasmcloud_gitlab_registry" {

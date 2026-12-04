@@ -21,8 +21,8 @@ locals {
   orion_ns               = module.namespace["orion"].name
   orion_labels           = { app = "orion" }
   orion_registry_host    = "registry.gitlab.home.shdr.ch"
-  orion_registry_user    = var.secrets["gitlab.root_email"]
-  orion_registry_pass    = var.secrets["gitlab.root_password"]
+  orion_registry_user    = var.secrets["gitlab.registry_pull_user"]
+  orion_registry_pass    = var.secrets["gitlab.registry_pull_token"]
   orion_cnpg             = "orion-cnpg"
   orion_database         = "orion"
   orion_database_user    = "orion"

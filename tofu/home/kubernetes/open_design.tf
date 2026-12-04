@@ -24,8 +24,8 @@ locals {
   od_api_token = var.secrets["open_design.api_token"]
 
   od_registry_host = "registry.gitlab.home.shdr.ch"
-  od_registry_user = var.secrets["gitlab.root_email"]
-  od_registry_pass = var.secrets["gitlab.root_password"]
+  od_registry_user = var.secrets["gitlab.registry_pull_user"]
+  od_registry_pass = var.secrets["gitlab.registry_pull_token"]
 }
 
 # ---------------------------------------------------------------------------
