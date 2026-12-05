@@ -114,6 +114,22 @@ disables learning whenever a tap joins the bridge. Sanity check: `sudo
 tcpdump -i ens19 -nn 'vlan and tcp port 443'` on the IDS VM must show
 inter-VLAN unicast, not just ARP/broadcast.
 
+**Second capture path, rack switch mirror (`vmbr_span`, 2026-12-05):** the
+VyOS mirror never sees the MGMT network's traffic to and from the GigaHub,
+so the rack switch (QNAP QSW-M3216R-8S8T) copies port 1, the GigaHub
+uplink, in both directions to SFP+ port 16
+(`ansible/playbooks/rack_switch/configure_mirror.yml`). Port 16 is cabled to
+oracle's spare X710 port `enp2s0f1np1`, which shares the isolated bridge
+`vmbr_span` only with the IDS VM's `ens20`
+(`ansible/playbooks/rack_switch/create_span_bridge.yml`; learning off on the
+physical port, ageing_time 0, for the same reason as above). A second Zeek
+container, `zeek-span`, reads `ens20` with the capture filter
+`not (pppoed or pppoes)`, since the router's PPPoE session crosses port 1 and
+VyOS already mirrors that traffic decapsulated. Its logs carry
+`zeek.sensor = ids-stack-span` and land in the same `zeek` tables;
+`zeek.conn.sensor` tells the two sensors apart
+(`clickhouse/30-zeek-sensor.sql`). Suricata reads only `ens19`.
+
 **What it detects:**
 
 - Port scans and reconnaissance
