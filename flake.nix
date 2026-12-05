@@ -177,8 +177,8 @@
             sshCaModule
           ];
         };
-        # nixos-26.11 packages step-ca 0.30.2 and step-cli 0.31.0, exactly what
-        # the Fedora guest runs; the host asserts both versions.
+        # nixos-26.11 packages step-ca 0.30.2 and step-cli 0.31.0; the host
+        # asserts both versions.
         step-ca = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;

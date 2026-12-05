@@ -245,12 +245,6 @@ step_ca:
   ports:
     https: 443
 
-# NixOS replacement for the Fedora step-ca above. The build address is
-# temporary: at cutover this block replaces `step_ca:` (id 1042) and its ip
-# becomes 192.168.2.235, because clients pin that address and ca.shdr.ch
-# resolves to it. See docs/nixos.md and the cutover runbook in the task.
-
-
 # NixOS LXC since 2026-12-04. The KMS seal identifiers (no credentials) are in
 # config/openbao-aws.json, which the public snapshot leaves out: it names the
 # AWS account.

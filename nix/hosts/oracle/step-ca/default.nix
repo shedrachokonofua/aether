@@ -91,12 +91,12 @@ in
   users.users.root.openssh.authorizedKeys.keys = facts.ssh_authorized_keys;
 
   # --- step-ca --------------------------------------------------------------
-  # nixos-26.11 packages 0.30.2 and step-cli 0.31.0, the versions the Fedora
-  # guest runs (2026-12-04). Never older, and no upgrade as part of the move:
-  # a release update that changes either fails the build here.
+  # nixos-26.11 packages step-ca 0.30.2 and step-cli 0.31.0, the latest
+  # upstream releases (checked 2026-12-05). A channel update that changes
+  # either fails the build here, so a CA upgrade is always a deliberate step.
   assertions = [
-    { assertion = pkgs.step-ca.version == "0.30.2"; message = "step-ca is ${pkgs.step-ca.version}, the Fedora guest runs 0.30.2"; }
-    { assertion = pkgs.step-cli.version == "0.31.0"; message = "step-cli is ${pkgs.step-cli.version}, the Fedora guest runs 0.31.0"; }
+    { assertion = pkgs.step-ca.version == "0.30.2"; message = "step-ca is ${pkgs.step-ca.version}, expected 0.30.2"; }
+    { assertion = pkgs.step-cli.version == "0.31.0"; message = "step-cli is ${pkgs.step-cli.version}, expected 0.31.0"; }
   ];
   services.step-ca = {
     enable = true;
