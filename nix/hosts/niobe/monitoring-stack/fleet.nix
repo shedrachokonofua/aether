@@ -5,11 +5,12 @@
 #
 # Images, tag@digest:
 #   fleetdm/fleet v4.96.0  (VM 1003: v4.75.0; single-arch manifest, as published)
-#   mysql 8.0.46           index digest of the image VM 1003 ran. 8.0 is past
-#                          end of life (Oracle, 2026-04-21) but Fleet still
-#                          requires >= 8.0.44 and tests it; 8.4 LTS needs the
-#                          --default-authentication-plugin flag below removed
-#                          first (gone in 8.4) and cannot be rolled back in place.
+#   mysql 8.4.13           8.4 LTS, since 2026-12-05 (from 8.0.46, past end of
+#                          life). The newest MySQL Fleet supports: Fleet tests
+#                          8.0.44, 8.4.8 and 9.5.0 and calls 9.6+ incompatible.
+#                          Accounts use caching_sha2_password (8.4 disables
+#                          mysql_native_password). No in-place rollback to 8.0:
+#                          restore /var/lib/telemetry/backups/fleet-mysql-pre-8.4-*.sql.
 #   redis 7.4.12           index digest of the 2026-11-24 rebuild of 7.4.12
 # Fleet's migrations (`fleet prepare db`) have no down path: a rollback is a
 # restore of a MySQL dump taken before the upgrade.
@@ -112,9 +113,11 @@ let
       . /run/secrets/fleet-admin.env
       api="http://127.0.0.1:${toString port}"
 
-      # Reconcile the MySQL credentials from the declared secrets.
+      # Reconcile the MySQL credentials from the declared secrets. Same
+      # passwords, always with caching_sha2_password: MySQL 8.4 disables
+      # mysql_native_password, which every account used until 2026-12-05.
       podman exec -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" fleet_mysql mysql -h 127.0.0.1 -u root --protocol=tcp -e \
-        "CREATE DATABASE IF NOT EXISTS fleet; CREATE USER IF NOT EXISTS 'fleet'@'%' IDENTIFIED BY '$MYSQL_PASSWORD'; ALTER USER 'fleet'@'%' IDENTIFIED BY '$MYSQL_PASSWORD'; GRANT ALL PRIVILEGES ON fleet.* TO 'fleet'@'%'; FLUSH PRIVILEGES;"
+        "CREATE DATABASE IF NOT EXISTS fleet; CREATE USER IF NOT EXISTS 'fleet'@'%' IDENTIFIED WITH caching_sha2_password BY '$MYSQL_PASSWORD'; ALTER USER 'fleet'@'%' IDENTIFIED WITH caching_sha2_password BY '$MYSQL_PASSWORD'; ALTER USER 'root'@'%' IDENTIFIED WITH caching_sha2_password BY '$MYSQL_ROOT_PASSWORD'; ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY '$MYSQL_ROOT_PASSWORD'; GRANT ALL PRIVILEGES ON fleet.* TO 'fleet'@'%'; FLUSH PRIVILEGES;"
 
       for _ in $(seq 60); do
         curl -fsS "$api/healthz" >/dev/null && break
@@ -195,11 +198,11 @@ in
   virtualisation.quadlet.containers.fleet-mysql = {
     autoStart = true;
     containerConfig = {
-      image = "docker.io/library/mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b";
+      image = "docker.io/library/mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5";
       name = "fleet_mysql";
       environmentFiles = [ "/run/secrets/fleet-mysql.env" ];
       volumes = [ "/var/lib/fleet/mysql:/var/lib/mysql" ];
-      exec = "--default-authentication-plugin=mysql_native_password --sql-mode= --bind-address=127.0.0.1 --mysqlx-bind-address=127.0.0.1";
+      exec = "--sql-mode= --bind-address=127.0.0.1 --mysqlx-bind-address=127.0.0.1";
       podmanArgs = [ "--network=host" ];
     };
     serviceConfig = service // { ExecStartPre = [ "${waitFor [ "/run/secrets/fleet-mysql.env" ]}" ]; };
