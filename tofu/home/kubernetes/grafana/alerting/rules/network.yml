@@ -641,6 +641,58 @@ groups:
           summary: 'Elevated SERVFAIL rate from the VyOS DNS forwarder ({{ $values.B.Value | printf "%.0f" }} in 15m)'
           description: 'Upstream resolver trouble — check the Technitium nodes ns1/ns2 (.236/.237) and their DoH upstreams.'
 
+      # Slow DNS seen by every client: the blackbox probes time how long name
+      # resolution takes. Normally no probe needs more than 1 s; during the
+      # 2026-12-05 03:45-05:44Z stalls (VM 1045 answering ARP for the DNS VIP
+      # 192.168.2.238) about 160 probes per 5 minutes hit the 5 s resolver
+      # timeout, while probe_success stayed up because the retry to the next
+      # resolver worked.
+      - uid: network-dns-resolve-slow
+        title: DNS Resolution Slow
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT countIf(Value > 1) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'probe_http_duration_seconds' AND Attributes['phase'] = 'resolve' AND ServiceName = 'blackbox-http-apps' AND TimeUnix > now() - INTERVAL 5 MINUTE
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [10]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: critical
+          channel: page
+        annotations:
+          summary: 'DNS lookups slow: {{ $values.B.Value | printf "%.0f" }} probe resolutions over 1 s in 5m'
+          description: 'Name resolution is timing out on at least one resolver (normal is 0). Check the Technitium VIP 192.168.2.238 (is the right host answering ARP for it? keepalived on ns1/ns2), each resolver directly (dig @192.168.2.236 / .237), and the router failover route for 10.53.0.1.'
+
       - uid: network-dhcp-pool-high
         title: DHCP Pool Near Exhaustion
         condition: C
