@@ -97,19 +97,19 @@ resource "vault_kv_secret_v2" "monitoring_stack_probes" {
 module "monitoring_stack_nix_cloud_config" {
   source = "./modules/nixos_cloud_config"
 
-  name = local.vm.monitoring_stack_nix.name
-  # Both addresses: the build address and the one it takes over at the switch.
-  ip_addresses = [local.vm.monitoring_stack_nix.ip, local.vm.monitoring_stack.ip]
-  node_name    = local.vm.monitoring_stack_nix.node
+  # Build-time name and addresses: the seed is read once.
+  name         = "monitoring-stack-nix"
+  ip_addresses = ["10.0.2.19", local.vm.monitoring_stack.ip]
+  node_name    = local.vm.monitoring_stack.node
   # niobe-local, like VM 1003's snippet: no Ceph dependency at boot.
   datastore_id         = "local"
   provisioner_password = var.secrets["step_ca.provisioner_password"]
 }
 
 resource "proxmox_virtual_environment_vm" "monitoring_stack_nix" {
-  vm_id       = local.vm.monitoring_stack_nix.id
-  name        = local.vm.monitoring_stack_nix.name
-  node_name   = local.vm.monitoring_stack_nix.node
+  vm_id       = local.vm.monitoring_stack.id
+  name        = local.vm.monitoring_stack.name
+  node_name   = local.vm.monitoring_stack.node
   description = "Monitoring Stack (NixOS) - ClickHouse, central OTel Collector, exporters, Fleet"
 
   stop_on_destroy = true
@@ -119,27 +119,42 @@ resource "proxmox_virtual_environment_vm" "monitoring_stack_nix" {
   protection = true
 
   cpu {
-    cores = local.vm.monitoring_stack_nix.cores
+    cores = local.vm.monitoring_stack.cores
     # Not an HA resource (its data disk is niobe-local), so no portable model needed.
     type = "host"
   }
 
   memory {
-    dedicated = local.vm.monitoring_stack_nix.memory
+    dedicated = local.vm.monitoring_stack.memory
   }
 
   network_device {
-    bridge  = "vmbr0"
-    vlan_id = 2
+    bridge      = "vmbr0"
+    vlan_id     = 2
+    mac_address = local.vm.monitoring_stack.mac
   }
 
   disk {
     datastore_id = "local-lvm"
     file_id      = local.nixos_vm_image
-    size         = local.vm.monitoring_stack_nix.disk_gb
+    size         = local.vm.monitoring_stack.disk_gb
     interface    = "virtio0"
     iothread     = true
     discard      = "on"
+  }
+
+  # The telemetry disk, moved from VM 1003 with `qm disk move` (an LVM
+  # rename) at the switch on 2026-12-05. bpg 0.71 plans this block as a new
+  # disk instead of reading the attached one, so `disk` is in ignore_changes
+  # below: tofu records the layout and never touches either disk.
+  disk {
+    datastore_id      = "local-fast"
+    path_in_datastore = "vm-1044-disk-0"
+    interface         = "virtio1"
+    size              = local.vm.monitoring_stack.telemetry_archive_disk_gb
+    file_format       = "raw"
+    iothread          = true
+    discard           = "on"
   }
 
   initialization {
@@ -147,13 +162,13 @@ resource "proxmox_virtual_environment_vm" "monitoring_stack_nix" {
 
     ip_config {
       ipv4 {
-        address = "${local.vm.monitoring_stack_nix.ip}/24"
-        gateway = local.vm.monitoring_stack_nix.gateway
+        address = "${local.vm.monitoring_stack.ip}/24"
+        gateway = local.vm.monitoring_stack.gateway
       }
     }
 
     dns {
-      servers = [local.vm.monitoring_stack_nix.gateway]
+      servers = [local.vm.monitoring_stack.gateway]
     }
 
     user_data_file_id = module.monitoring_stack_nix_cloud_config.file_id
@@ -164,6 +179,6 @@ resource "proxmox_virtual_environment_vm" "monitoring_stack_nix" {
     # included once it is reassigned here. user_data_file_id is ignored
     # because a change of it plans a replacement.
     prevent_destroy = true
-    ignore_changes  = [disk[0].file_id, initialization[0].user_data_file_id]
+    ignore_changes  = [disk, initialization[0].user_data_file_id]
   }
 }

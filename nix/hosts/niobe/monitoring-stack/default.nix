@@ -59,7 +59,7 @@ in
 
   options.aether.monitoring-stack.rehearsal = lib.mkOption {
     type = lib.types.bool;
-    default = true;
+    default = false;
     description = ''
       Build state: no data disk, empty ClickHouse, and the services that act
       on shared devices or state are not started. False after the switch.
@@ -67,10 +67,11 @@ in
   };
 
   config = {
-    # The host name comes from the cloud-init seed (`monitoring-stack-nix`)
-    # until the switch; the switch commit pins `monitoring-stack` here (the
-    # Grafana rules match ServiceName = 'monitoring-stack') and disables
-    # cloud-init-hostname, as on notifications-stack.
+    # The cloud-init seed carries the build-time name; the Grafana rules match
+    # ServiceName = 'monitoring-stack'.
+    networking.hostName = "monitoring-stack";
+    systemd.services.cloud-init-hostname.enable = false;
+    services.cloud-init.settings.preserve_hostname = true;
 
     aether.step-ca-cert = {
       enable = true;

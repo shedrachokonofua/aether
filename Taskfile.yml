@@ -962,11 +962,11 @@ tasks:
     desc: Reissue and install the NixOS home gateway's step-ca machine certificate (restores vault-agent secrets)
     cmds:
       - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=home_gateway_stack {{.CLI_ARGS}}
-  configure:monitoring-stack-nix:
+  configure:monitoring-stack:
     desc: Build the NixOS monitoring stack on nix-builder, copy the closure, and activate it
     vars:
       TARGET_IP:
-        sh: yq '.monitoring_stack_nix.ip' config/vm.yml
+        sh: echo "${TARGET_IP:-$(yq '.monitoring_stack.ip' config/vm.yml)}"
       BUILD_IP:
         sh: yq '.nix_builder.ip' config/vm.yml
     cmds:
@@ -976,17 +976,17 @@ tasks:
           BUILD_IP: "{{.BUILD_IP}}"
           REMOTE_BUILD_PATH: /root/aether-build
           FLAKE_TARGET: monitoring-stack
-  configure:monitoring-stack-nix-schema:
+  configure:monitoring-stack-schema:
     desc: Reconcile ClickHouse schema and access on the NixOS monitoring stack (the playbook's clickhouse tags)
     vars:
       TARGET_IP:
-        sh: yq '.monitoring_stack_nix.ip' config/vm.yml
+        sh: echo "${TARGET_IP:-$(yq '.monitoring_stack.ip' config/vm.yml)}"
     cmds:
       - ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.TARGET_IP}} "systemctl start clickhouse-reconcile.service && journalctl -u clickhouse-reconcile.service -n 40 --no-pager"
-  configure:monitoring-stack-nix-cert:
+  configure:monitoring-stack-cert:
     desc: Reissue and install the NixOS monitoring stack's step-ca machine certificate (restores vault-agent secrets)
     cmds:
-      - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=monitoring_stack_nix {{.CLI_ARGS}}
+      - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=monitoring_stack {{.CLI_ARGS}}
   deploy:ids-stack:
     desc: Full deploy - provision VM + configure NixOS
     cmds:

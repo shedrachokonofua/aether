@@ -52,17 +52,20 @@ home_gateway_stack:
 
 
 monitoring_stack:
-  id: 1003
+  id: 1044
   name: "monitoring-stack"
   node: "niobe"
   admin: "aether"
   cores: 8
   memory: 16384
-  disk_gb: 256
+  disk_gb: 64
   # 2 TiB: ClickHouse holds 120d logs + 30d metrics (~17 GB/day) + traces.
   telemetry_archive_disk_gb: 2048
   ip: "10.0.2.3"
   gateway: "10.0.2.1"
+  # VM 1003's net0 MAC, kept by VM 1044 so ARP caches and the
+  # network.mac_ip_history record of 10.0.2.3 stay continuous.
+  mac: "BC:24:11:A8:D2:01"
   ports:
     otel_grpc: 4317
     otel_http: 4318
@@ -84,19 +87,7 @@ monitoring_stack:
 # 2026-12-04); 16 GiB at the switch, when VM 1003's 17 GiB is released.
 # Measured on VM 1003 over 14 days: used p50 5.3 GiB, p99 8.2 GiB, max
 # 9.6 GiB; the rest is page cache over the ClickHouse data.
-monitoring_stack_nix:
-  id: 1044
-  name: "monitoring-stack-nix"
-  node: "niobe"
-  admin: "aether"
-  cores: 8
-  memory: 3072 # rehearsal only (niobe had ~4.4 GB free beside VM 1003); 16 GiB at the switch
-  disk_gb: 64
-  ip: "10.0.2.19"
-  gateway: "10.0.2.1"
-  # VM 1003's net0 MAC, taken over at the switch so ARP caches and the
-  # network.mac_ip_history record of 10.0.2.3 stay continuous.
-  legacy_mac: "BC:24:11:A8:D2:01"
+
 
 nfs:
   id: 1038
