@@ -5,10 +5,13 @@
 # (VM 1009, rootful podman quadlets in two host-network pods) and to run
 # beside it on a spare address until the switch.
 #
-# All four stay containers, pinned to the digests the Fedora guest had on
-# 2026-12-04. Home Assistant there is 2026.4.4 and Z-Wave JS UI 11.16.1; the
-# nixos-25.11 packages are older, and neither state directory survives a
-# downgrade.
+# All four stay containers, pinned as tag@index digest. Brought current on
+# 2026-12-05 from the Fedora guest's versions (Home Assistant 2026.4.4, Z-Wave
+# JS UI 11.16.1, python-matter-server 8.1.0): Home Assistant 2026.11.3, Z-Wave
+# JS UI 11.27.1, python-matter-server 8.1.2. Home Assistant 2026.11 needs
+# zwave-js-server schema 51 (Z-Wave JS UI >= 11.24.2): Z-Wave JS UI must be
+# running 11.27.1 before Home Assistant moves. Neither state directory
+# survives a downgrade (HA's device registry storage went to major 3).
 #
 # Radios (config/vm.yml `usb`, see tofu/home/iot_management_stack.tf):
 # - Z-Wave stick (CP2102N, serial 3275...d703) -> /dev/zwave -> zwavejs-ui
@@ -238,8 +241,7 @@ in
   virtualisation.quadlet.containers.homeassistant = {
     autoStart = true;
     containerConfig = {
-      # 2026.4.4
-      image = "ghcr.io/home-assistant/home-assistant@sha256:c1e5f0147f4cb51ccb05bb30b62a1269cc1bd48a6274792d3b38a77ab274dfd2";
+      image = "ghcr.io/home-assistant/home-assistant:2026.11.3@sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847";
       volumes = [
         "/var/lib/homeassistant:/config"
         # Declarative, as under the playbook; everything else in /config is state.
@@ -265,8 +267,8 @@ in
   virtualisation.quadlet.containers.zwavejs-ui = {
     autoStart = false; # started by udev when the stick appears
     containerConfig = {
-      # 11.16.1 (zwave-js 15.23.4)
-      image = "docker.io/zwavejs/zwave-js-ui@sha256:7e9310af641165c85826465908b3219f88943dbf662d462beed7d4d05112b542";
+      # zwave-js 15.32.4, zwave-js-server 3.12.0 (schema up to 52)
+      image = "docker.io/zwavejs/zwave-js-ui:11.27.1@sha256:c4c3e29af722a16cfd36fae01df83083fffa47e41c17236fa55ea257d6d3f3ec";
       volumes = [
         "/var/lib/zwavejs:/usr/src/app/store"
         "/dev/zwave:/dev/zwave"
@@ -293,8 +295,10 @@ in
   virtualisation.quadlet.containers.matter-server = {
     autoStart = true;
     containerConfig = {
-      # python-matter-server 8.1.0
-      image = "ghcr.io/home-assistant-libs/python-matter-server@sha256:170aa093ce91c76cde4cc390918307590f0f5558fcec93f913af3cb019e6562a";
+      # python-matter-server 8.1.2, the last release (the project moved to
+      # matter-js/ and is archived; its successor is matterjs-server, a
+      # separate migration). Schema 11, which Home Assistant's client accepts.
+      image = "ghcr.io/matter-js/python-matter-server:8.1.2@sha256:6827e352011e2d8c2bde771e446fcf72acc49150ef66bad978816bac1762aad3";
       exec = "--storage-path /data --paa-root-cert-dir /data/credentials --port ${toString ports.matter_server}";
       volumes = [
         "/var/lib/matter-server:/data"
