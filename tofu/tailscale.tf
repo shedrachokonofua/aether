@@ -158,12 +158,11 @@ resource "tailscale_oauth_client" "cloud_audit" {
 # Exit-node destination logging is not here: Tailscale only offers it in the
 # admin console (Logs -> Network flow logs -> Logging actions), it needs log
 # streaming configured first and a sales contract (docs/tailscale.md).
-# 2026-12-05: the API answered "networkFlowLoggingOn: feature not available"
-# after the owner's plan upgrade, so this is off until Tailscale shows network
-# flow logs as available on the tailnet (Logs -> Network flow logs in the admin
-# console). Flip the local, plan, apply.
+# 2026-12-05: the API first answered "networkFlowLoggingOn: feature not
+# available"; the owner then enabled network flow logs in the admin console
+# (Logs -> Network flow logs), after which tofu manages the setting.
 locals {
-  tailscale_network_flow_logging = false
+  tailscale_network_flow_logging = true
 }
 
 resource "tailscale_tailnet_settings" "this" {
