@@ -23,6 +23,7 @@ locals {
   # don't get black-holed when only the VPN tunnel is allowed out.
   cluster_pod_cidr     = "10.244.0.0/16"
   cluster_service_cidr = "10.96.0.0/12"
+  cluster_dns_ip       = "10.96.0.10" # kube-dns Service
 }
 
 # =============================================================================
@@ -181,10 +182,23 @@ resource "kubernetes_deployment_v1" "qbittorrent" {
           image = local.gluetun_image
 
           # 2026-09-14: remove stale WireGuard rules before startup; a postStart hook races the entrypoint.
+          # 2026-12-05: also put the cluster resolver back into /etc/resolv.conf.
+          # Gluetun points that file at its own resolver (127.0.0.1) and, at each
+          # container start, reads it to learn which resolver gets cluster names.
+          # The file belongs to the pod, not the container, so after a container
+          # restart it lists only 127.0.0.1 and Gluetun sends cluster names to the
+          # VPN resolver (about 2 s each). With ndots:5 and three search domains
+          # that uses up the whole 6 s startup check, so the VPN restarted every
+          # 14 s and never became healthy until the pod was replaced.
           command = [
             "/bin/sh",
             "-c",
-            "ip rule del table 51820 2>/dev/null; ip -6 rule del table 51820 2>/dev/null; exec /gluetun-entrypoint",
+            join("; ", [
+              "ip rule del table 51820 2>/dev/null",
+              "ip -6 rule del table 51820 2>/dev/null",
+              "if grep -q '^nameserver 127[.]0[.]0[.]1$' /etc/resolv.conf; then c=$(sed 's/^nameserver 127[.]0[.]0[.]1$/nameserver ${local.cluster_dns_ip}/' /etc/resolv.conf) && echo \"$c\" > /etc/resolv.conf; fi",
+              "exec /gluetun-entrypoint",
+            ]),
           ]
 
           security_context {
@@ -231,11 +245,6 @@ resource "kubernetes_deployment_v1" "qbittorrent" {
           env {
             name  = "FIREWALL_OUTBOUND_SUBNETS"
             value = "${local.cluster_pod_cidr},${local.cluster_service_cidr}"
-          }
-
-          env {
-            name  = "DNS_KEEP_NAMESERVER"
-            value = "on"
           }
 
           volume_mount {
