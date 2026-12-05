@@ -124,6 +124,18 @@ resource "helm_release" "otel_collector_daemonset" {
       kubernetesAttributes = { enabled = true }
     }
 
+    # Hubble flow export written by the Cilium agent (cilium.tf). Read-only:
+    # the collector only tails the file.
+    extraVolumes = [{
+      name     = "hubble-flows"
+      hostPath = { path = "/var/run/cilium/hubble", type = "DirectoryOrCreate" }
+    }]
+    extraVolumeMounts = [{
+      name      = "hubble-flows"
+      mountPath = "/hubble"
+      readOnly  = true
+    }]
+
     clusterRole = {
       create = true
       rules = [
@@ -174,6 +186,15 @@ resource "helm_release" "otel_collector_daemonset" {
             ]
           }
         }
+        # Cilium Hubble flows (one JSON line each). The line is shipped as is;
+        # ClickHouse parses and aggregates it (clickhouse/29-k8s-flows.sql).
+        # start_at end: a restarted collector skips what was written while it
+        # was down rather than replaying a rotated file.
+        "filelog/hubble" = {
+          include           = ["/hubble/k8s-flows.log"]
+          start_at          = "end"
+          include_file_path = false
+        }
         # Explicit kubelet receiver config so container/node CPU usage metrics are always collected.
         kubeletstats = {
           collection_interval  = "20s"
@@ -183,14 +204,18 @@ resource "helm_release" "otel_collector_daemonset" {
           metric_groups        = ["node", "pod", "container"]
         }
       }
-      processors = local.otel_processors
-      exporters  = local.otel_exporters
+      # The central collector routes on log.source (nix/hosts/niobe/monitoring-stack/collector.nix).
+      processors = merge(local.otel_processors, {
+        "resource/k8s_flows" = { attributes = [{ key = "log.source", value = "k8s_flows", action = "upsert" }] }
+      })
+      exporters = local.otel_exporters
       service = {
         telemetry = { logs = { level = "warn" } }
         pipelines = {
-          logs    = { receivers = ["filelog", "otlp"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
-          metrics = { receivers = ["hostmetrics", "kubeletstats", "otlp", "prometheus"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
-          traces  = { receivers = ["otlp"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
+          logs             = { receivers = ["filelog", "otlp"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
+          "logs/k8s_flows" = { receivers = ["filelog/hubble"], processors = ["memory_limiter", "resource/k8s_flows", "batch"], exporters = ["otlphttp"] }
+          metrics          = { receivers = ["hostmetrics", "kubeletstats", "otlp", "prometheus"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
+          traces           = { receivers = ["otlp"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
         }
       }
     }

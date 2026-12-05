@@ -78,6 +78,54 @@ resource "helm_release" "cilium" {
         ]
         serviceMonitor = { enabled = false }
       }
+
+      # Flow export for "who talks to what" (aether.k8s_flows in ClickHouse).
+      # Dynamic exporter: once it is on, a change to the filters below is
+      # hot-reloaded from the cilium-flowlog-config ConfigMap without
+      # restarting an agent. It writes one JSON line per event to
+      # /var/run/cilium/hubble/k8s-flows.log on each node (tmpfs; at most
+      # 3 x 10 MB); the node OTel collector tails the file (otel_collector.tf)
+      # and the monitoring stack aggregates per minute
+      # (ansible/playbooks/monitoring_stack/clickhouse/29-k8s-flows.sql).
+      # Recording only: nothing here allows or denies traffic.
+      #
+      # Kept: new TCP connections (SYN, not a reply), non-reply UDP flow
+      # events and every drop. Dropped: kubelet probes (host identity 1),
+      # Cilium health probes (9) and the ztunnel probe SNAT address.
+      # Hubble's trace events repeat at every observation point; the ClickHouse
+      # view keeps one per connection, so the duplicates are filtered there.
+      # Hubble marks a pod-to-pod connection inside an ambient namespace as
+      # port 15008 (HBONE); the real port comes from the ztunnel access logs.
+      export = {
+        dynamic = {
+          enabled = true
+          config = {
+            content = [{
+              name     = "k8s-flows"
+              filePath = "/var/run/cilium/hubble/k8s-flows.log"
+              fieldMask = [
+                "time", "verdict", "drop_reason_desc", "event_type", "is_reply", "trace_observation_point",
+                "IP.source", "IP.destination", "l4",
+                "source.identity", "source.namespace", "source.pod_name", "source.workloads",
+                "destination.identity", "destination.namespace", "destination.pod_name", "destination.workloads",
+                "destination_names",
+              ]
+              includeFilters = [
+                { event_type = [{ type = 4 }], reply = [false], tcp_flags = [{ SYN = true }] },
+                { event_type = [{ type = 4 }], reply = [false], protocol = ["udp"] },
+                { verdict = ["DROPPED"] },
+              ]
+              excludeFilters = [
+                { source_identity = [1, 9] },
+                { source_ip = ["169.254.7.127"] },
+              ]
+              fileMaxSizeMb  = 10
+              fileMaxBackups = 2
+              fileCompress   = false
+            }]
+          }
+        }
+      }
     }
 
     # Gateway API support

@@ -1,0 +1,966 @@
+{
+  "id": null,
+  "uid": "k8s-flows",
+  "title": "Pod Connections",
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "refresh": "",
+  "tags": [
+    "kubernetes",
+    "network",
+    "aether"
+  ],
+  "description": "Who talks to which Kubernetes namespace, from Cilium Hubble and ztunnel. Source: aether.k8s_flows (clickhouse/24-k8s-flows.sql).",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "links": [],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT ns FROM (SELECT DISTINCT DstNamespace AS ns FROM aether.k8s_flows WHERE Minute > now() - INTERVAL 30 DAY UNION DISTINCT SELECT DISTINCT SrcNamespace AS ns FROM aether.k8s_flows WHERE Minute > now() - INTERVAL 30 DAY) WHERE ns != '' ORDER BY ns",
+        "query": {
+          "query": "SELECT ns FROM (SELECT DISTINCT DstNamespace AS ns FROM aether.k8s_flows WHERE Minute > now() - INTERVAL 30 DAY UNION DISTINCT SELECT DISTINCT SrcNamespace AS ns FROM aether.k8s_flows WHERE Minute > now() - INTERVAL 30 DAY) WHERE ns != '' ORDER BY ns",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {
+          "text": "jellyfin",
+          "value": "jellyfin"
+        },
+        "description": "Namespace to inspect (peers seen in the last 30 days)"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "row",
+      "title": "Summary for ${namespace}",
+      "id": 1,
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Inbound connections",
+      "description": "New TCP connections and UDP flow events delivered to a pod in the namespace (including from the gateway, nodes and outside the cluster).",
+      "id": 2,
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT sum(Flows) FROM aether.k8s_flows WHERE DstNamespace = '${namespace}' AND Verdict != 'DROPPED' AND $__timeFilter(Minute)",
+          "refId": "A",
+          "format": 1,
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Inbound peers",
+      "description": "Distinct sources: pod workloads, plus one per node, gateway or outside address.",
+      "id": 3,
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT uniqExact(if(SrcKind = 'pod', SrcNamespace, if(SrcIP != '', concat(SrcKind, ' ', SrcIP), SrcKind)), if(SrcKind = 'pod', SrcWorkload, '')) FROM aether.k8s_flows WHERE DstNamespace = '${namespace}' AND Verdict != 'DROPPED' AND $__timeFilter(Minute)",
+          "refId": "A",
+          "format": 1,
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Outbound connections",
+      "description": "Connections opened by pods of the namespace.",
+      "id": 4,
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT sum(Flows) FROM aether.k8s_flows WHERE SrcNamespace = '${namespace}' AND Verdict != 'DROPPED' AND $__timeFilter(Minute)",
+          "refId": "A",
+          "format": 1,
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Outbound destinations",
+      "description": "Distinct in-cluster workloads and outside addresses the namespace connected to.",
+      "id": 5,
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT uniqExact(if(DstKind = 'pod', DstNamespace, if(DstIP != '', concat(DstKind, ' ', DstIP), DstKind)), if(DstKind = 'pod', DstWorkload, '')) FROM aether.k8s_flows WHERE SrcNamespace = '${namespace}' AND Verdict != 'DROPPED' AND $__timeFilter(Minute)",
+          "refId": "A",
+          "format": 1,
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "title": "External destinations",
+      "description": "Distinct addresses outside the pod network (world, nodes, API server) the namespace connected to.",
+      "id": 6,
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT uniqExact(DstIP) FROM aether.k8s_flows WHERE SrcNamespace = '${namespace}' AND Verdict != 'DROPPED' AND DstKind != 'pod' AND $__timeFilter(Minute)",
+          "refId": "A",
+          "format": 1,
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Dropped events",
+      "description": "Packets Cilium dropped to or from the namespace. Nonzero means a policy, or a fault, is already blocking traffic.",
+      "id": 7,
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT sum(Flows) FROM aether.k8s_flows WHERE (SrcNamespace = '${namespace}' OR DstNamespace = '${namespace}') AND Verdict = 'DROPPED' AND $__timeFilter(Minute)",
+          "refId": "A",
+          "format": 1,
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "title": "Inbound: who talks to ${namespace}",
+      "id": 8,
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Inbound connections over time, by peer",
+      "description": "Stacked by the source namespace (or node, gateway, outside) per interval.",
+      "id": 9,
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT toStartOfInterval(Minute, INTERVAL greatest($__interval_s, 60) SECOND) AS time, if(SrcKind = 'pod', SrcNamespace, if(SrcIP != '', concat(SrcKind, ' ', SrcIP), SrcKind)) AS peer, sum(Flows) AS connections FROM aether.k8s_flows WHERE DstNamespace = '${namespace}' AND Verdict != 'DROPPED' AND $__timeFilter(Minute) GROUP BY time, peer ORDER BY time",
+          "refId": "A",
+          "format": 0,
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "stacking": {
+              "mode": "normal"
+            },
+            "fillOpacity": 70,
+            "lineWidth": 0
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "table",
+      "title": "Inbound peers and ports",
+      "description": "One row per source, destination workload and port. The gateway shows as kind 'ingress'; kubelet probes are not recorded. Bytes are known only for ambient-mesh connections (source ztunnel).",
+      "id": 10,
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT if(SrcKind = 'pod', SrcNamespace, if(SrcIP != '', concat(SrcKind, ' ', SrcIP), SrcKind)) AS from_namespace, if(SrcKind = 'pod', SrcWorkload, '') AS from_workload, DstWorkload AS to_workload, DPort AS port, Proto AS proto, sum(Flows) AS connections, sum(BytesSent) AS bytes_in, sum(BytesRecv) AS bytes_out, max(Minute) AS last_seen, any(Source) AS source FROM aether.k8s_flows WHERE DstNamespace = '${namespace}' AND Verdict != 'DROPPED' AND $__timeFilter(Minute) GROUP BY from_namespace, from_workload, to_workload, port, proto ORDER BY connections DESC LIMIT 500",
+          "refId": "A",
+          "format": 1,
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "connections",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bytes_in"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bytes_out"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "connections"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "port"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "row",
+      "title": "Outbound: who ${namespace} talks to",
+      "id": 11,
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 23
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Outbound connections over time, by destination",
+      "description": "Stacked by the destination namespace (or kind and address for outside peers).",
+      "id": 12,
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT toStartOfInterval(Minute, INTERVAL greatest($__interval_s, 60) SECOND) AS time, if(DstKind = 'pod', DstNamespace, if(DstIP != '', concat(DstKind, ' ', DstIP), DstKind)) AS peer, sum(Flows) AS connections FROM aether.k8s_flows WHERE SrcNamespace = '${namespace}' AND Verdict != 'DROPPED' AND $__timeFilter(Minute) GROUP BY time, peer ORDER BY time",
+          "refId": "A",
+          "format": 0,
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "stacking": {
+              "mode": "normal"
+            },
+            "fillOpacity": 70,
+            "lineWidth": 0
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "table",
+      "title": "Outbound peers in the cluster",
+      "description": "Workloads the namespace connects to, with port.",
+      "id": 13,
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT DstNamespace AS to_namespace, DstWorkload AS to_workload, SrcWorkload AS from_workload, DPort AS port, Proto AS proto, sum(Flows) AS connections, sum(BytesSent) AS bytes_out, sum(BytesRecv) AS bytes_in, max(Minute) AS last_seen FROM aether.k8s_flows WHERE SrcNamespace = '${namespace}' AND Verdict != 'DROPPED' AND DstKind = 'pod' AND $__timeFilter(Minute) GROUP BY to_namespace, to_workload, from_workload, port, proto ORDER BY connections DESC LIMIT 500",
+          "refId": "A",
+          "format": 1,
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "connections",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bytes_in"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bytes_out"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "connections"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "port"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "table",
+      "title": "External destinations",
+      "description": "Addresses outside the pod network. kind: world (internet and the LAN), remote-node / host (cluster nodes), kube-apiserver. The name column is filled only when Hubble resolved one.",
+      "id": 14,
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 41
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT DstKind AS kind, DstIP AS address, DstName AS name, DPort AS port, Proto AS proto, SrcWorkload AS from_workload, sum(Flows) AS connections, max(Minute) AS last_seen FROM aether.k8s_flows WHERE SrcNamespace = '${namespace}' AND Verdict != 'DROPPED' AND DstKind != 'pod' AND $__timeFilter(Minute) GROUP BY kind, address, name, port, proto, from_workload ORDER BY connections DESC LIMIT 500",
+          "refId": "A",
+          "format": 1,
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "connections",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "connections"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "port"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "row",
+      "title": "Dropped flows",
+      "id": 15,
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 50
+      }
+    },
+    {
+      "type": "table",
+      "title": "Dropped in or out of ${namespace}",
+      "description": "Everything Cilium dropped, with the reason. POLICY_DENIED means a network policy blocked it.",
+      "id": 16,
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 51
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT if(SrcKind = 'pod', concat(SrcNamespace, '/', SrcWorkload), concat(SrcKind, ' ', SrcIP)) AS from_peer, if(DstKind = 'pod', concat(DstNamespace, '/', DstWorkload), concat(DstKind, ' ', DstIP)) AS to_peer, DPort AS port, Proto AS proto, DropReason AS reason, sum(Flows) AS connections, max(Minute) AS last_seen FROM aether.k8s_flows WHERE (SrcNamespace = '${namespace}' OR DstNamespace = '${namespace}') AND Verdict = 'DROPPED' AND $__timeFilter(Minute) GROUP BY from_peer, to_peer, port, proto, reason ORDER BY connections DESC LIMIT 500",
+          "refId": "A",
+          "format": 1,
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "connections",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "connections"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "port"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
