@@ -139,4 +139,9 @@
       - "sudo systemctl is-active {{ vyos_exporter_service_name }}"
   register: vyos_exporter_service_status
   changed_when: false
-  failed_when: vyos_exporter_service_status.stdout | join('') | trim != 'active'
+  # Matches a line that is exactly "active": the unit needs a few seconds
+  # ("activating"), and newer VyOS shells put a control code in front of the
+  # output.
+  until: vyos_exporter_service_status is succeeded and (vyos_exporter_service_status.stdout | join('\n')) is search('(?m)^active\s*$')
+  retries: 12
+  delay: 5

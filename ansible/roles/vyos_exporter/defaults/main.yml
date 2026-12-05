@@ -21,11 +21,17 @@ vyos_exporter_user: vyos-exporter
 vyos_exporter_group: vyos-exporter
 vyos_exporter_local_download_dir: "{{ playbook_dir }}/.cache/vyos-exporter"
 
-# PPPoE is WAN and Suricata monitors trunk eth1. VyOS launches native
-# Suricata from its own configuration; it does not provide a
-# `vyos-suricata.service` systemd unit. Keep the service collector's expected
-# list empty so a permanent service_up=0 cannot mask the capture metrics.
+# PPPoE is WAN.
+#
+# Suricata: VyOS dropped its built-in Suricata service with the scutum line
+# (Stream 2026.11), so nothing on the router is left for this collector to
+# read. It stays off unless Suricata runs on the router again.
+#
+# Services: there is no unit worth expecting today (`vyos-suricata.service`
+# never existed). An empty list switches the collector off in the template,
+# because the exporter rejects an enabled collector without services.
 vyos_exporter_wan_interfaces: [pppoe0]
+vyos_exporter_suricata_enabled: false
 vyos_exporter_suricata_interface: eth1
 vyos_exporter_expected_services: []
 vyos_exporter_optional_services: []

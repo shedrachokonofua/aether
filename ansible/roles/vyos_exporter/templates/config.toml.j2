@@ -25,10 +25,14 @@ emergency_max_age = "30d"
 wan_interfaces = [{% for interface in vyos_exporter_wan_interfaces %}"{{ interface }}"{% if not loop.last %}, {% endif %}{% endfor %}]
 
 [collectors.services]
+# The exporter refuses an empty list while this collector is enabled, so it is
+# switched off when no unit is expected.
+enabled = {{ 'true' if (vyos_exporter_expected_services | length > 0) else 'false' }}
 services = [{% for service in vyos_exporter_expected_services %}"{{ service }}"{% if not loop.last %}, {% endif %}{% endfor %}]
 optional_services = [{% for service in vyos_exporter_optional_services %}"{{ service }}"{% if not loop.last %}, {% endif %}{% endfor %}]
 
 [collectors.suricata]
+enabled = {{ 'true' if (vyos_exporter_suricata_enabled | bool) else 'false' }}
 interface = "{{ vyos_exporter_suricata_interface }}"
 
 [collectors.system]
