@@ -401,6 +401,10 @@ tasks:
   provision:router:
     cmds:
       - ansible-playbook ansible/playbooks/home_router/site.yml
+  upgrade:router:
+    desc: "Update VyOS in place, with a VM snapshot and an automatic rollback timer. Phases, in order: --tags preflight | install | reboot | verify"
+    cmds:
+      - ansible-playbook ansible/playbooks/home_router/upgrade_router.yml {{.CLI_ARGS}}
   configure:router:
     cmds:
       - ansible-playbook ansible/playbooks/home_router/configure_router.yml

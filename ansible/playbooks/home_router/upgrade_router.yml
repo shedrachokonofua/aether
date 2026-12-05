@@ -1,0 +1,606 @@
+---
+# In-place VyOS image update for the home router.
+#
+# `task provision:router` rebuilds the router VM from scratch (it deletes the
+# VM first). This playbook updates the running router instead: VyOS's own
+# installer puts the new image beside the old one, and the router boots it.
+# The old image stays installed.
+#
+# Safety net
+#   - A Proxmox snapshot of the router VM is taken before anything is installed.
+#   - Before the reboot a timer is armed on the hypervisor. It rolls the VM
+#     back to that snapshot unless the `verify` phase cancels it. So a router
+#     that does not come back, or that cuts off the machine running this
+#     playbook, is restored without anyone having to reach it.
+#   - The timer is cancelled only after every hard check has passed.
+#
+# Phases (run them in this order, reading the output of each):
+#   task upgrade:router -- --tags preflight        read-only checks, saves the "before" state
+#   task upgrade:router -- --tags install          snapshot, install, prepare the new image
+#   task upgrade:router -- --tags reboot           arm the timer, reboot in one minute
+#   task upgrade:router -- --tags verify           wait, check, cancel the timer
+# By hand only:
+#   task upgrade:router -- --tags rollback         roll back to the snapshot now
+#   task upgrade:router -- --tags cleanup          delete the snapshot (after some days)
+#
+# Run it from a machine behind the router: reaching the hypervisor through the
+# new router is part of the proof that it works.
+#
+# What an image change drops (state outside /config), and who puts it back:
+#   - /etc/systemd/system/ssh@.service.d/99-ssh-ca-trust.conf: copied into the
+#     new image here, before first boot. Without it certificate logins fail.
+#   - vyos-exporter unit and binaries:   configure_vyos_exporter.yml
+#   - Suricata tuning in /run:           configure_suricata.yml (lost on every reboot)
+
+- name: "Router update: hypervisor preflight"
+  hosts: oracle
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tags: [preflight, install]
+  vars: &router_upgrade_vars
+    vyos_image_version: "2026.11"
+    vyos_image_url: "https://community-downloads.vyos.dev/stream/{{ vyos_image_version }}/vyos-{{ vyos_image_version }}-generic-amd64.iso"
+    router_vmid: "{{ vm.router.id }}"
+    snapshot_name: "pre_vyos_{{ vyos_image_version | regex_replace('[^A-Za-z0-9]', '_') }}"
+    deadman_unit: "router-upgrade-deadman"
+    deadman_minutes: 15
+    install_unit: "vyos-image-add"
+    install_log: "/var/log/vyos-image-add.log"
+    persistence: "/usr/lib/live/mount/persistence"
+    check_mount: "/mnt/vyos-new-image-check"
+    state_dir: "{{ lookup('env', 'HOME') }}/.aether-toolbox/router-upgrade"
+    ansible_command_timeout: 120
+    # One list for the "before" and the "after" state, so both are read the
+    # same way. Linux-level commands where the VyOS output format may change
+    # between versions.
+    state_commands:
+      - "grep -o 'vyos-union=/boot/[^ ]*' /proc/cmdline"
+      - "ip -4 -br addr show"
+      - "sudo nft list ruleset | wc -l"
+      - "sudo nft list ruleset | grep -c masquerade"
+      - "show dhcp server leases | count"
+      - "show configuration commands | count"
+      - "cat /tmp/vyos-config-status"
+      - "df --output=avail -B1M / | tail -n 1"
+      - "grep MemAvailable /proc/meminfo"
+      - "ip route show default"
+  tasks:
+    - name: Read the state of the router VM
+      ansible.builtin.shell: |
+        echo "status=$(qm status {{ router_vmid }} | awk '{print $2}')"
+        echo "snapshot_exists=$(qm listsnapshot {{ router_vmid }} | grep -c -w '{{ snapshot_name }}')"
+        echo "timer=$(systemctl is-active {{ deadman_unit }}.timer)"
+        echo "pool_used_percent=$(lvs --noheadings -o data_percent pve/data | tr -d ' ' | cut -d. -f1)"
+      register: hv_state
+      changed_when: false
+
+    - name: Show it
+      ansible.builtin.debug:
+        var: hv_state.stdout_lines
+
+    - name: Stop unless the VM is running, no timer is armed and the pool has room
+      ansible.builtin.assert:
+        that:
+          - "'status=running' in hv_state.stdout_lines"
+          - "'timer=active' not in hv_state.stdout_lines"
+          - (hv_state.stdout | regex_search('pool_used_percent=\d+') | regex_search('\d+') | int) < 85
+
+- name: "Router update: router preflight and the 'before' state"
+  hosts: router
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [preflight, install]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Read the state of the router
+      vyos.vyos.vyos_command:
+        commands: "{{ state_commands }}"
+      register: st
+
+    - name: Read the installed images
+      vyos.vyos.vyos_command:
+        commands:
+          - "ls {{ persistence }}/boot/"
+      register: boot_ls
+
+    - name: Put the state into one record
+      ansible.builtin.set_fact:
+        router_state:
+          image: "{{ st.stdout[0] | regex_replace('^.*/boot/', '') | trim }}"
+          ifaces: >-
+            {{ st.stdout[1].splitlines()
+               | map('regex_replace', '\s+', ' ') | map('trim')
+               | reject('match', '^(lo|veth|pod|ppp)')
+               | select('match', '^\S+ \S+ \d')
+               | sort | list }}
+          pppoe_has_address: "{{ st.stdout[1] is search('(?m)^pppoe0\\s+\\S+\\s+\\d+\\.\\d+\\.\\d+\\.\\d+') }}"
+          nft_lines: "{{ st.stdout[2] | regex_search('\\d+') | int }}"
+          masquerade_rules: "{{ st.stdout[3] | regex_search('\\d+') | int }}"
+          dhcp_lease_lines: "{{ st.stdout[4] | regex_search('\\d+') | int }}"
+          config_lines: "{{ st.stdout[5] | regex_search('\\d+') | int }}"
+          config_status: "{{ st.stdout[6] | trim }}"
+          disk_free_mb: "{{ st.stdout[7] | regex_search('\\d+') | int }}"
+          mem_available_mb: "{{ ((st.stdout[8] | regex_search('\\d+') | int) / 1024) | int }}"
+          default_route: "{{ st.stdout[9] | trim }}"
+        installed_images: "{{ boot_ls.stdout[0].split() | difference(['efi', 'grub']) }}"
+
+    - name: Show it
+      ansible.builtin.debug:
+        msg:
+          - "{{ router_state }}"
+          - "installed images: {{ installed_images }}"
+
+    - name: Stop unless the router is healthy and has room
+      ansible.builtin.assert:
+        that:
+          - router_state.config_status == '0'
+          - router_state.pppoe_has_address | bool
+          - "'pppoe0' in router_state.default_route"
+          - router_state.ifaces | length >= 2
+          - (router_state.disk_free_mb | int) >= 3072
+          - (router_state.mem_available_mb | int) >= 150
+
+    - name: Keep the 'before' state on this machine (only while the old image runs)
+      delegate_to: localhost
+      become: false
+      block:
+        - name: Create the state folder
+          ansible.builtin.file:
+            path: "{{ state_dir }}"
+            state: directory
+            mode: "0700"
+        - name: Write the 'before' state
+          ansible.builtin.copy:
+            content: "{{ router_state | to_nice_json }}\n"
+            dest: "{{ state_dir }}/before.json"
+            mode: "0600"
+      when: installed_images | length == 1
+
+- name: "Router update: save the config"
+  hosts: router
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [install]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Save the running config and flush it to disk
+      vyos.vyos.vyos_config:
+        save: true
+    - name: Sync
+      vyos.vyos.vyos_command:
+        commands:
+          - "sudo sync"
+
+- name: "Router update: snapshot the router VM"
+  hosts: oracle
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tags: [install]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Take the snapshot (skipped if it exists)
+      ansible.builtin.shell: |
+        if qm listsnapshot {{ router_vmid }} | grep -q -w '{{ snapshot_name }}'; then
+          echo exists
+        else
+          qm snapshot {{ router_vmid }} {{ snapshot_name }} --description "before the VyOS {{ vyos_image_version }} image update" && echo created
+        fi
+      register: snap
+      changed_when: "'created' in snap.stdout"
+
+    - name: Stop unless the snapshot is there
+      ansible.builtin.command: qm listsnapshot {{ router_vmid }}
+      register: snap_list
+      changed_when: false
+      failed_when: snapshot_name not in snap_list.stdout
+
+- name: "Router update: install the new image beside the old one"
+  hosts: router
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [install]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Install the image unless one is already installed beside the running one
+      when: (installed_images | difference([router_state.image])) | length == 0
+      block:
+        - name: Start the installer as a memory-capped unit
+          # The router has little free memory and no swap. The cap keeps the
+          # installer's file cache from pushing the router's own processes out.
+          # `$$?` because systemd-run expands `$` itself; a single `$?` is
+          # written to the log as a bare `$`.
+          # stdin is /dev/null, so a failed signature check cannot be waved
+          # through: the installer's "continue anyway?" question gets no answer
+          # and the install stops.
+          vyos.vyos.vyos_command:
+            commands:
+              - "sudo sh -c ': > {{ install_log }}'"
+              - >-
+                sudo systemd-run --unit={{ install_unit }} --collect
+                -p MemoryHigh=200M -p MemoryMax=400M -p MemorySwapMax=0
+                /bin/sh -c '/usr/libexec/vyos/op_mode/image_installer.py --action add --no-prompt
+                --image-path {{ vyos_image_url }} > {{ install_log }} 2>&1;
+                echo "exit=$$?" >> {{ install_log }}'
+          register: install_start
+
+        - name: Wait for the installer to finish
+          vyos.vyos.vyos_command:
+            commands:
+              - "sudo grep -c '^exit=' {{ install_log }}"
+              - "grep MemAvailable /proc/meminfo"
+          register: install_poll
+          until: (install_poll.stdout[0] | regex_search('\d+') | int) >= 1
+          retries: 160
+          delay: 15
+
+        - name: Read the result
+          vyos.vyos.vyos_command:
+            commands:
+              - "sudo grep '^exit=' {{ install_log }}"
+              - "sudo grep -c 'Signature is valid' {{ install_log }}"
+              - "sudo grep -c -i -E 'not valid|Error' {{ install_log }}"
+          register: install_result
+
+        - name: Stop unless the installer succeeded and the signature was valid
+          ansible.builtin.assert:
+            that:
+              - (install_result.stdout[0] | trim) == 'exit=0'
+              - (install_result.stdout[1] | regex_search('\d+') | int) >= 1
+              - (install_result.stdout[2] | regex_search('\d+') | int) == 0
+            fail_msg: "The install did not finish cleanly. Read {{ install_log }} on the router."
+
+    - name: Read the installed images again
+      vyos.vyos.vyos_command:
+        commands:
+          - "ls {{ persistence }}/boot/"
+          - "show system image"
+      register: images_after
+
+    - name: Work out the name of the new image
+      ansible.builtin.set_fact:
+        new_images: "{{ images_after.stdout[0].split() | difference(['efi', 'grub', router_state.image]) }}"
+
+    - name: Stop unless exactly the expected image was added and is the default boot
+      ansible.builtin.assert:
+        that:
+          - new_images | length == 1
+          - new_images[0] is search(vyos_image_version | regex_escape)
+          - images_after.stdout[1].splitlines() | select('search', '^' ~ (new_images[0] | regex_escape) ~ '\s+Yes') | list | length == 1
+
+    - name: Give the new image the SSH certificate trust drop-in before its first boot
+      vyos.vyos.vyos_command:
+        commands:
+          - "sudo install -d -m 0755 {{ persistence }}/boot/{{ new_images[0] }}/rw/etc/systemd/system/ssh@.service.d"
+          - "sudo cp -p /etc/systemd/system/ssh@.service.d/99-ssh-ca-trust.conf {{ persistence }}/boot/{{ new_images[0] }}/rw/etc/systemd/system/ssh@.service.d/99-ssh-ca-trust.conf"
+          - "sudo grep -c 'ExecStartPre=/config/scripts/patch-sshd-config.sh' {{ persistence }}/boot/{{ new_images[0] }}/rw/etc/systemd/system/ssh@.service.d/99-ssh-ca-trust.conf"
+          - "sudo ls {{ persistence }}/boot/{{ new_images[0] }}/rw/opt/vyatta/etc/config/"
+      register: preseed
+
+    - name: Look inside the new image (read-only) for what this playbook relies on
+      vyos.vyos.vyos_command:
+        commands:
+          - "sudo mkdir -p {{ check_mount }}"
+          - "sudo mount -o loop,ro {{ persistence }}/boot/{{ new_images[0] }}/{{ new_images[0] }}.squashfs {{ check_mount }}"
+          - "ls {{ check_mount }}/usr/lib/systemd/system/ | grep -c -x 'ssh@.service'"
+          - "grep -c '/run/sshd/sshd_config' {{ check_mount }}/usr/libexec/vyos/conf_mode/service_ssh.py"
+          - "grep -r -l 'vyos-config-status' {{ check_mount }}/usr/libexec/vyos/init {{ check_mount }}/usr/lib/python3/dist-packages/vyos/defaults.py | wc -l"
+          - "grep -o -E '.version.: *.[^,]*' {{ check_mount }}/usr/share/vyos/version.json"
+          - "sudo umount {{ check_mount }}"
+          - "sudo rmdir {{ check_mount }}"
+      register: inspect
+
+    - name: Show what was found
+      ansible.builtin.debug:
+        msg:
+          - "new image: {{ new_images[0] }}"
+          - "drop-in in the new image: {{ preseed.stdout[2] | trim }} (expect 1)"
+          - "config copied into the new image: {{ preseed.stdout[3] | trim }}"
+          - "ssh@.service in the new image: {{ inspect.stdout[2] | trim }} (expect 1)"
+          - "sshd config path /run/sshd/sshd_config in the new image: {{ inspect.stdout[3] | trim }} (expect 1 or more)"
+          - "boot status file used by the new image: {{ inspect.stdout[4] | trim }} (expect 1 or more)"
+          - "version of the new image: {{ inspect.stdout[5] | trim }}"
+
+    - name: Stop unless the new image has what the reboot and the checks rely on
+      ansible.builtin.assert:
+        that:
+          - (preseed.stdout[2] | regex_search('\d+') | int) == 1
+          - "'config.boot' in preseed.stdout[3]"
+          - "'ssh-ca' in preseed.stdout[3]"
+          - (inspect.stdout[2] | regex_search('\d+') | int) == 1
+          - (inspect.stdout[3] | regex_search('\d+') | int) >= 1
+          - (inspect.stdout[4] | regex_search('\d+') | int) >= 1
+
+- name: "Router update: arm the rollback timer"
+  hosts: oracle
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tags: [reboot]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Stop unless the snapshot and the 'before' state exist
+      ansible.builtin.command: qm listsnapshot {{ router_vmid }}
+      register: snap_list
+      changed_when: false
+      failed_when: snapshot_name not in snap_list.stdout
+
+    - name: Read the 'before' state
+      ansible.builtin.set_fact:
+        before: "{{ lookup('file', state_dir ~ '/before.json') | from_json }}"
+
+    - name: Arm the timer
+      # Armed before the reboot is scheduled: if the next play fails, the worst
+      # case is a rollback of a healthy router, not a new image without a net.
+      ansible.builtin.command: >-
+        systemd-run --unit={{ deadman_unit }} --on-active={{ deadman_minutes }}min
+        --timer-property=AccuracySec=1s
+        --description="Roll the router VM back to {{ snapshot_name }} unless cancelled"
+        /bin/sh -c 'qm stop {{ router_vmid }} --timeout 90; qm rollback {{ router_vmid }} {{ snapshot_name }} && qm start {{ router_vmid }}'
+
+    - name: Stop unless the timer is armed
+      ansible.builtin.shell: |
+        systemctl is-active {{ deadman_unit }}.timer
+        systemctl show {{ deadman_unit }}.timer -p NextElapseUSecMonotonic -p ActiveState
+        date -u +"armed at %H:%M:%SZ, fires {{ deadman_minutes }} minutes later"
+      register: timer_state
+      changed_when: false
+
+    - name: Show it
+      ansible.builtin.debug:
+        var: timer_state.stdout_lines
+
+- name: "Router update: reboot into the new image"
+  hosts: router
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [reboot]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Schedule the reboot one minute from now
+      vyos.vyos.vyos_command:
+        commands:
+          - "reboot in 1"
+          - "show reboot"
+      register: reboot_cmd
+
+    - name: Show it
+      ansible.builtin.debug:
+        var: reboot_cmd.stdout
+
+- name: "Router update: wait for the router to go down and come back"
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [verify]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Wait for the router to stop answering
+      ansible.builtin.wait_for:
+        host: "{{ hostvars['router'].ansible_host }}"
+        port: 22
+        state: stopped
+        delay: 20
+        connect_timeout: 3
+        timeout: 300
+      when: not (skip_wait_down | default(false) | bool)
+
+    - name: Wait for SSH on the router
+      ansible.builtin.wait_for:
+        host: "{{ hostvars['router'].ansible_host }}"
+        port: 22
+        state: started
+        delay: 15
+        connect_timeout: 3
+        timeout: 540
+
+- name: "Router update: check the router"
+  hosts: router
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [verify]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Drop any connection left from before the reboot
+      ansible.builtin.meta: reset_connection
+
+    - name: Read the 'before' state
+      ansible.builtin.set_fact:
+        before: "{{ lookup('file', state_dir ~ '/before.json') | from_json }}"
+
+    - name: Wait until the boot configuration has been loaded
+      vyos.vyos.vyos_command:
+        commands:
+          - "cat /tmp/vyos-config-status"
+      register: cfg_status
+      until: cfg_status is succeeded and (cfg_status.stdout[0] | default('') | trim) in ['0', '1']
+      retries: 36
+      delay: 10
+
+    - name: Wait until the router itself reaches the internet
+      vyos.vyos.vyos_command:
+        commands:
+          - "ping 1.1.1.1 count 3"
+      register: ping_out
+      until: ping_out is succeeded and ping_out.stdout[0] is search(' 0% packet loss')
+      retries: 18
+      delay: 10
+
+    - name: Read the state of the router
+      vyos.vyos.vyos_command:
+        commands: "{{ state_commands }}"
+      register: st
+
+    - name: Put the state into one record
+      ansible.builtin.set_fact:
+        after:
+          image: "{{ st.stdout[0] | regex_replace('^.*/boot/', '') | trim }}"
+          ifaces: >-
+            {{ st.stdout[1].splitlines()
+               | map('regex_replace', '\s+', ' ') | map('trim')
+               | reject('match', '^(lo|veth|pod|ppp)')
+               | select('match', '^\S+ \S+ \d')
+               | sort | list }}
+          pppoe_has_address: "{{ st.stdout[1] is search('(?m)^pppoe0\\s+\\S+\\s+\\d+\\.\\d+\\.\\d+\\.\\d+') }}"
+          nft_lines: "{{ st.stdout[2] | regex_search('\\d+') | int }}"
+          masquerade_rules: "{{ st.stdout[3] | regex_search('\\d+') | int }}"
+          dhcp_lease_lines: "{{ st.stdout[4] | regex_search('\\d+') | int }}"
+          config_lines: "{{ st.stdout[5] | regex_search('\\d+') | int }}"
+          config_status: "{{ st.stdout[6] | trim }}"
+          default_route: "{{ st.stdout[9] | trim }}"
+
+    - name: Show before and after
+      ansible.builtin.debug:
+        msg:
+          - "image:            {{ before.image }} -> {{ after.image }}"
+          - "boot config load: {{ after.config_status }} (0 = loaded without errors)"
+          - "interfaces same:  {{ before.ifaces == after.ifaces }}"
+          - "only before:      {{ before.ifaces | difference(after.ifaces) }}"
+          - "only after:       {{ after.ifaces | difference(before.ifaces) }}"
+          - "pppoe address:    {{ after.pppoe_has_address }}"
+          - "default route:    {{ after.default_route }}"
+          - "nft lines:        {{ before.nft_lines }} -> {{ after.nft_lines }}"
+          - "masquerade rules: {{ before.masquerade_rules }} -> {{ after.masquerade_rules }}"
+          - "dhcp lease lines: {{ before.dhcp_lease_lines }} -> {{ after.dhcp_lease_lines }}"
+          - "config lines:     {{ before.config_lines }} -> {{ after.config_lines }}"
+
+    - name: Stop (and leave the rollback timer armed) unless every hard check passes
+      ansible.builtin.assert:
+        that:
+          - after.image != before.image
+          - after.image is search(vyos_image_version | regex_escape)
+          - after.config_status == '0'
+          - before.ifaces == after.ifaces
+          - after.pppoe_has_address | bool
+          - "'pppoe0' in after.default_route"
+          # A new version may write the same rules in fewer lines. These two
+          # only catch a firewall or NAT that did not load at all; the checks
+          # from this machine prove that forwarding and NAT really work.
+          - (after.nft_lines | int) >= ((before.nft_lines | int) * 0.6)
+          - (after.masquerade_rules | int) >= 1
+          - (after.dhcp_lease_lines | int) >= 1
+        fail_msg: "A hard check failed. The rollback timer on the hypervisor is still armed."
+
+    - name: Record that the router passed
+      ansible.builtin.set_fact:
+        router_verify_ok: true
+
+- name: "Router update: check from this machine, through the router"
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [verify]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Internet through the router (name lookup and HTTPS)
+      ansible.builtin.command: curl -sS -m 10 -o /dev/null -w '%{http_code}' https://www.gstatic.com/generate_204
+      register: inet
+      changed_when: false
+      until: inet.stdout == '204'
+      retries: 12
+      delay: 10
+
+    - name: A service on another VLAN through the router
+      ansible.builtin.command: curl -sS -m 10 -o /dev/null -w '%{http_code}' https://bao.home.shdr.ch/v1/sys/health
+      register: vlan
+      changed_when: false
+      until: vlan.stdout in ['200', '429', '472', '473']
+      retries: 12
+      delay: 10
+
+- name: "Router update: cancel the rollback timer"
+  hosts: oracle
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tags: [verify]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Stop unless the router passed its checks in this run
+      ansible.builtin.assert:
+        that:
+          - hostvars['router'].router_verify_ok | default(false) | bool
+        fail_msg: "The router did not pass its checks in this run. The timer stays armed."
+
+    - name: Wait for the hypervisor, reached through the new router
+      ansible.builtin.wait_for_connection:
+        timeout: 180
+
+    - name: Cancel the timer
+      ansible.builtin.shell: |
+        systemctl stop {{ deadman_unit }}.timer
+        echo "timer=$(systemctl is-active {{ deadman_unit }}.timer)"
+        echo "service=$(systemctl is-active {{ deadman_unit }}.service)"
+        echo "vm=$(qm status {{ router_vmid }} | awk '{print $2}')"
+        date -u +"cancelled at %H:%M:%SZ"
+      register: disarm
+      changed_when: true
+
+    - name: Show it
+      ansible.builtin.debug:
+        var: disarm.stdout_lines
+
+    - name: Stop unless the timer is gone and the rollback did not start
+      ansible.builtin.assert:
+        that:
+          - "'timer=active' not in disarm.stdout_lines"
+          - "'service=active' not in disarm.stdout_lines"
+          - "'service=activating' not in disarm.stdout_lines"
+          - "'vm=running' in disarm.stdout_lines"
+
+- name: "Router update: services that do not gate the timer"
+  hosts: router
+  gather_facts: false
+  tags: [verify]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Read them
+      vyos.vyos.vyos_command:
+        commands:
+          - "show version"
+          - "show system image"
+          - "systemctl is-active suricata kea-dhcp4-server pdns-recursor vyos-exporter podman.socket telegraf ssh@default"
+          - "show container"
+          - "sudo wg show wg10 latest-handshakes"
+          - "date +%s"
+          - "systemctl --failed --no-legend --plain"
+      register: soft
+      ignore_errors: true
+
+    - name: Show them
+      ansible.builtin.debug:
+        msg: "{{ soft.stdout | default(soft.msg | default('no output')) }}"
+
+- name: "Router update: roll back now (by hand only)"
+  hosts: oracle
+  gather_facts: false
+  become: true
+  tags: [never, rollback]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Roll the router VM back to the snapshot and start it
+      ansible.builtin.shell: |
+        systemctl stop {{ deadman_unit }}.timer 2>/dev/null
+        qm stop {{ router_vmid }} --timeout 90
+        qm rollback {{ router_vmid }} {{ snapshot_name }} && qm start {{ router_vmid }}
+        qm status {{ router_vmid }}
+      register: rollback
+      changed_when: true
+
+    - name: Show it
+      ansible.builtin.debug:
+        var: rollback.stdout_lines
+
+- name: "Router update: delete the snapshot (by hand only, after some days)"
+  hosts: oracle
+  gather_facts: false
+  become: true
+  tags: [never, cleanup]
+  vars: *router_upgrade_vars
+  tasks:
+    - name: Delete the snapshot
+      ansible.builtin.command: qm delsnapshot {{ router_vmid }} {{ snapshot_name }}
+      changed_when: true
