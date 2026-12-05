@@ -188,6 +188,14 @@ let
         send_batch_size = 10000;
         send_batch_max_size = 20000;
       };
+      # Hubble flow lines (Kubernetes pod connections): large batches mean
+      # fewer partial rows for the aggregating view (about 100 lines/s
+      # cluster-wide, measured 2026-12-04).
+      "batch/k8s_flows" = {
+        timeout = "10s";
+        send_batch_size = 10000;
+        send_batch_max_size = 20000;
+      };
       "transform/metrics".metric_statements = [ {
         context = "datapoint";
         statements = [
@@ -235,6 +243,10 @@ let
         { source = "vyos_observations"; pipeline = "logs/clickhouse/vyos_observations"; }
         { source = "qss_observations"; pipeline = "logs/clickhouse/qss_observations"; }
         { source = "gigahub_observations"; pipeline = "logs/clickhouse/gigahub_observations"; }
+        # Cilium Hubble flows from the Kubernetes node collectors
+        # (tofu/home/kubernetes/otel_collector.tf), aggregated per minute by
+        # clickhouse/29-k8s-flows.sql into aether.k8s_flows.
+        { source = "k8s_flows"; pipeline = "logs/clickhouse/k8s_flows"; }
         # Router config-drift channel, landing in network.ingest (17-* MV).
         { source = "router_drift"; pipeline = "logs/clickhouse/vyos_observations"; }
       ];
@@ -266,6 +278,14 @@ let
         timeout = "30s";
         sending_queue = { enabled = true; num_consumers = 1; queue_size = 5000; };
         retry_on_failure = retry "600s";
+      };
+      # Null-engine ingest; wait_for_async_insert (chExporter) acks only after
+      # the aggregating view has run.
+      "clickhouse/k8s_flows" = chExporter "aether" {
+        logs_table_name = "k8s_flow_ingest";
+        timeout = "30s";
+        sending_queue = { enabled = true; num_consumers = 1; queue_size = 5000; };
+        retry_on_failure = retry "300s";
       };
       "clickhouse/network_observations" = chExporter "network" {
         logs_table_name = "ingest";
@@ -308,6 +328,11 @@ let
           receivers = [ "routing/logs" ];
           processors = [ "batch/vyos_observations" ];
           exporters = [ "clickhouse/network_observations" ];
+        };
+        "logs/clickhouse/k8s_flows" = {
+          receivers = [ "routing/logs" ];
+          processors = [ "batch/k8s_flows" ];
+          exporters = [ "clickhouse/k8s_flows" ];
         };
         "logs/default" = { receivers = [ "routing/logs" ]; exporters = [ "clickhouse/otel" ]; };
         "logs/loki_push" = {
