@@ -102,6 +102,7 @@ locals {
   # read it from the deskplane-device-<name> Secret when installing.
   deskplane_devices = {
     "mac-mini" = "Mac mini"
+    "macbook"  = "MacBook Pro"
   }
 }
 
