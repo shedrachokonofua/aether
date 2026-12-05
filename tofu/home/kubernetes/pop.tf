@@ -28,11 +28,11 @@ locals {
     } }))}&orgId=1",
   "PROJECT", "{project}"), "DEPLOY", "{deploy}")
   # Immutable digests emitted by the pop CI images job (image-digests.env).
-  # pop-api and pop-origin: so/pop main 77fa5c3 (barnacle feedback on by
-  # default for SSO surfaces; barnacle fetched at build time). The precondition
+  # pop-api and pop-origin: so/pop main 065a49c (barnacle 0.3.2: marks follow
+  # sticky elements, launcher is an edge tab; pop-api image unchanged). The precondition
   # on helm_release.pop keeps refusing to apply if either tag is ever reset to null.
   pop_api_image_tag    = "sha256:b52a46867ae51e53637ed8221c6d58c5dd3c02fd567865a6b0c552a1b3b67cba"
-  pop_origin_image_tag = "sha256:339a51e4dd5661f8ec5f1f1925f71a6edca6c7ded37e55f3514c62920a2c1ba7"
+  pop_origin_image_tag = "sha256:45e0446b8005d5fa947d8dbea7b139ebc115eca43ace626bc7977b341f653685"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
