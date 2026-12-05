@@ -337,6 +337,10 @@ in
       hostname-strict = false;
       hostname-backchannel-dynamic = false;
       proxy-headers = "xforwarded";
+      # Honour X-Forwarded-* only from Caddy on the home gateway (the only
+      # address the firewall below admits). A request that reaches the
+      # port from anywhere else cannot choose the client IP in the logs.
+      proxy-trusted-addresses = homeGateway;
       http-enabled = true;
       http-host = "0.0.0.0";
       http-port = ports.http;
@@ -351,7 +355,12 @@ in
       log = "console,file";
       log-file = "${logDir}/keycloak.log";
       log-level = "INFO";
-      spi-events-listener-jboss-logging-error-level = "warn";
+      # Realm events (tofu/home/keycloak_events.tf) reach keycloak.log and
+      # the journal through the jboss-logging listener, category
+      # org.keycloak.events. Successes are DEBUG by default, below the INFO
+      # root level, so a LOGIN would never be written; raise them to INFO.
+      spi-events-listener--jboss-logging--success-level = "info";
+      spi-events-listener--jboss-logging--error-level = "warn";
     };
   };
 

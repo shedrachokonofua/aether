@@ -917,8 +917,15 @@ api.siren.home.shdr.ch {
     @admin_paths path /admin/* /realms/master/*
     respond @admin_paths "Not Found" 404
 
-    # Allow public OIDC endpoints
-    reverse_proxy {{ vm.keycloak.ip }}:{{ vm.keycloak.ports.http }}
+    # Allow public OIDC endpoints. The public edge (link) sets X-Forwarded-For
+    # to the real client (Cloudflare's peer, trusted_proxies_strict); without
+    # this Caddy replaces it with link's WireGuard address, and Keycloak logs
+    # every sign-in from 10.1.0.10.
+    reverse_proxy {{ vm.keycloak.ip }}:{{ vm.keycloak.ports.http }} {
+      header_up X-Real-IP {http.request.header.X-Real-IP}
+      header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+      header_up X-Forwarded-Proto https
+    }
   }
 
   handle @ai {
