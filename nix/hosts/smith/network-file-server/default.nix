@@ -33,7 +33,7 @@ in
 
   networking.hostName = lib.mkOverride 10 vm.name;
   networking.nameservers = [ vm.gateway.vyos ];
-  services.resolved.fallbackDns = [ ];
+  services.resolved.settings.Resolve.FallbackDNS = [ ];
 
   # --- NFS ------------------------------------------------------------------
   services.nfs.server = {

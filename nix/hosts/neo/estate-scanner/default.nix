@@ -567,7 +567,7 @@ in
 
   # Never fall back to public DNS — 1.1.1.1 returns Cloudflare tunnel IPs for
   # *.home.shdr.ch (172.64.80.1) and Nuclei hangs in CLOSE-WAIT on those edges.
-  services.resolved.fallbackDns = [
+  services.resolved.settings.Resolve.FallbackDNS = [
     vm.gateway
     facts.vm.adguard.ip
     facts.vm.adguard_secondary.ip

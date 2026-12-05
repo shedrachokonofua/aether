@@ -105,6 +105,10 @@ in
       dockerSocket.enable = false;
       defaultNetwork.settings.dns_enabled = true;
     };
+    # Podman on nixos-26.11 sets net.ipv4.ping_group_range in every container
+    # by default; an unprivileged LXC may not write it, so crun refuses to
+    # create the container. termix does not need unprivileged ping.
+    containers.containersConf.settings.containers.default_sysctls = lib.mkForce [ ];
     oci-containers = {
       backend = "podman";
       containers.termix = {
@@ -142,8 +146,6 @@ in
     enable = true;
     provider = "oidc";
     clientID = "bastion";
-    clientSecret = null;  # comes from EnvironmentFile
-    cookie.secret = null; # comes from EnvironmentFile
     email.domains = [ "*" ];
     oidcIssuerUrl = keycloakIssuer;
     redirectURL = "https://${publicHost}/oauth2/callback";
@@ -151,6 +153,9 @@ in
     upstream = [ "http://127.0.0.1:${toString termixPort}/" ];
     setXauthrequest = true;
     reverseProxy = true;
+    # Honour X-Forwarded-* only from the home gateway's Caddy, the one proxy
+    # in front of this listener (oauth2-proxy otherwise trusts any source).
+    trustedProxyIP = [ "${facts.vm.home_gateway_stack.ip}/32" ];
     extraConfig = {
       cookie-secure = "true";
       cookie-domain = publicHost;

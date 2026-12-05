@@ -62,7 +62,7 @@ in
   # Cloudflare. Forcing the internal resolver fixes discovery; the internal
   # CA is already trusted, so nothing else was needed.
   networking.nameservers = [ vm.gateway ];
-  services.resolved.fallbackDns = [ ];
+  services.resolved.settings.Resolve.FallbackDNS = [ ];
 
   users.groups.seaweed = { };
   users.users.seaweed = {

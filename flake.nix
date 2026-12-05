@@ -81,11 +81,11 @@
       # System-agnostic outputs (NixOS configurations)
       # Build with: SSH_CA_PUBKEY="$(ssh root@step-ca cat /etc/step-ca/certs/ssh_user_ca_key.pub)" nixos-rebuild ... --impure
       nixosConfigurations = {
-        adguard = nixpkgs.lib.nixosSystem {
+        adguard = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            { nixpkgs.overlays = [ otelFixOverlay ]; }
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             ./nix/hosts/oracle/adguard.nix
             sshCaModule
           ];
@@ -99,11 +99,11 @@
             sshCaModule
           ];
         };
-        bastion = nixpkgs.lib.nixosSystem {
+        bastion = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            { nixpkgs.overlays = [ otelFixOverlay ]; }
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             ./nix/hosts/oracle/bastion.nix
             sshCaModule
           ];
@@ -127,21 +127,13 @@
             sshCaModule
           ];
         };
-        estate-scanner = nixpkgs.lib.nixosSystem {
+        estate-scanner = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            {
-              nixpkgs.overlays = [
-                otelFixOverlay
-                # nixos-25.11 still ships Nuclei 3.5.1, which deadlocks on large
-                # template catalogs (httputil.ResponseChain semaphore leak; fixed
-                # in 3.6.2+). Pull 3.11.0 from unstable for the scanner guest only.
-                (final: prev: {
-                  nuclei = nixpkgsUnstable.legacyPackages.${system}.nuclei;
-                })
-              ];
-            }
+            # nixos-26.11 ships Nuclei 3.11.1 (the unstable override for the
+            # 3.5.1 deadlock is no longer needed).
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             ./nix/hosts/neo/estate-scanner
             sshCaModule
           ];
@@ -239,24 +231,13 @@
             sshCaModule
           ];
         };
-        seaweedfs = nixpkgs.lib.nixosSystem {
+        seaweedfs = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            {
-              nixpkgs.overlays = [
-                otelFixOverlay
-                # nixos-25.11 ships SeaweedFS 3.97, which has no STS endpoint:
-                # AssumeRoleWithWebIdentity landed in 4.05 (commit ae9a943).
-                # Without it every namespace must hold a static S3 key, when
-                # the cluster already publishes an OIDC issuer that could mint
-                # short-lived credentials instead. Pull 4.38 from unstable for
-                # the object store only.
-                (final: prev: {
-                  seaweedfs = nixpkgsUnstable.legacyPackages.${system}.seaweedfs;
-                })
-              ];
-            }
+            # nixos-26.11 ships SeaweedFS 4.55, which has the STS endpoint
+            # (AssumeRoleWithWebIdentity, 4.05+) the unstable override was for.
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             ./nix/hosts/smith/seaweedfs
             sshCaModule
           ];
