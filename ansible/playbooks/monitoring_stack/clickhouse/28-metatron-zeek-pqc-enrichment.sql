@@ -58,27 +58,8 @@ ALTER TABLE suricata.tls
 
 -- Atomically update existing MVs so newly added columns populate immediately
 -- from zeek.ingest and suricata.ingest without dropping in-flight rows.
-ALTER TABLE zeek.conn_mv MODIFY QUERY
-SELECT
-    Timestamp,
-    LogAttributes['uid'] AS uid,
-    toIPv4OrDefault(LogAttributes['id.orig_h']) AS id_orig_h,
-    toUInt16OrZero(LogAttributes['id.orig_p']) AS id_orig_p,
-    toIPv4OrDefault(LogAttributes['id.resp_h']) AS id_resp_h,
-    toUInt16OrZero(LogAttributes['id.resp_p']) AS id_resp_p,
-    LogAttributes['proto'] AS proto,
-    LogAttributes['service'] AS service,
-    toFloat64OrZero(LogAttributes['duration']) AS duration,
-    toUInt64OrZero(LogAttributes['orig_bytes']) AS orig_bytes,
-    toUInt64OrZero(LogAttributes['resp_bytes']) AS resp_bytes,
-    LogAttributes['conn_state'] AS conn_state,
-    LogAttributes['history'] AS history,
-    toUInt64OrZero(LogAttributes['orig_pkts']) AS orig_pkts,
-    toUInt64OrZero(LogAttributes['resp_pkts']) AS resp_pkts,
-    now64(3) AS IngestedAt,
-    LogAttributes['community_id'] AS community_id
-FROM zeek.ingest
-WHERE LogAttributes['log.file.name'] LIKE '%conn.log';
+-- zeek.conn_mv's query now lives in 30-zeek-sensor.sql (adds the sensor
+-- column; keeps community_id). Change it there, not here.
 
 ALTER TABLE zeek.ssl_mv MODIFY QUERY
 SELECT

@@ -1,6 +1,12 @@
 # Zeek Network Security Monitor (Metatron 10-package NDR + PQC wire telemetry)
-# Captures traffic from ens19 (mirror bridge) in promiscuous mode.
-# Logs stored in /var/lib/zeek/logs as JSON for OTEL ingestion.
+# Two sensors from the same image and site policy, each in promiscuous mode:
+#   zeek       ens19, VyOS mirror (vmbr_mirror)      logs /var/lib/zeek/logs
+#              sensor "ids-stack-ens19"
+#   zeek-span  ens20, rack switch mirror of port 1,  logs /var/lib/zeek-span/logs
+#              the GigaHub uplink (vmbr_span, see     sensor "ids-stack-span"
+#              ansible/playbooks/rack_switch/)
+# Logs are JSON for OTEL ingestion; both land in the zeek database, told apart
+# by zeek.conn.sensor (clickhouse/30-zeek-sensor.sql).
 #
 # Estate scanner (docs/exploration/estate-scanning.md):
 # Do NOT blanket-exclude the scanner source IP (config/vm.yml estate_scanner.ip,
@@ -33,6 +39,20 @@ in
     };
   };
 
+  # The span sensor sees the MGMT network's traffic to and from the GigaHub.
+  # The router's PPPoE session crosses the same port and the VyOS mirror
+  # already shows that traffic decapsulated, so the capture filter drops PPPoE
+  # (discovery and session) here instead of counting those flows twice.
+  aether.otel-agent.jsonFilelogs.zeek-span = {
+    include = [ "/var/lib/zeek-span/logs/*.log" "/var/lib/zeek-span/logs/**/*.log" ];
+    exclude = [ "/var/lib/zeek-span/logs/stats.log" ];
+    timestampField = "ts";
+    resourceAttributes = {
+      "log.source" = "zeek";
+      "zeek.sensor" = "ids-stack-span";
+    };
+  };
+
   # Declarative Metatron Zeek site policy (10 packages + PQ TLS/SSH/X509/DHCP/ARP)
   environment.etc."zeek/site/metatron.zeek" = {
     source = ./metatron.zeek;
@@ -44,6 +64,9 @@ in
     "d /var/lib/zeek 0755 root root -"
     "d /var/lib/zeek/logs 0755 root root -"
     "d /var/lib/zeek/spool 0755 root root -"
+    "d /var/lib/zeek-span 0755 root root -"
+    "d /var/lib/zeek-span/logs 0755 root root -"
+    "d /var/lib/zeek-span/spool 0755 root root -"
   ];
 
   # Build the 10-package Metatron Zeek container image whenever Dockerfile changes
@@ -118,15 +141,63 @@ in
     };
   };
 
+  # Span sensor (see the header): ens20 on vmbr_span.
+  systemd.services.zeek-span-interface-setup = {
+    description = "Configure ens20 for Zeek packet capture (rack switch mirror)";
+    after = [ "network-online.target" "sys-subsystem-net-devices-ens20.device" ];
+    wants = [ "network-online.target" ];
+    requires = [ "sys-subsystem-net-devices-ens20.device" ];
+    wantedBy = [ "multi-user.target" ];
+    before = [ "zeek-span.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${pkgs.iproute2}/bin/ip link set ens20 up promisc on";
+      ExecStop = "${pkgs.iproute2}/bin/ip link set ens20 promisc off";
+    };
+  };
+
+  virtualisation.quadlet.containers.zeek-span = {
+    autoStart = true;
+    containerConfig = {
+      image = zeekImage;
+      pull = "never";
+      volumes = [
+        "/var/lib/zeek-span/logs:/logs:Z"
+        "/var/lib/zeek-span/spool:/var/spool/zeek:Z"
+        "/etc/zeek/site/metatron.zeek:/usr/local/zeek/share/zeek/site/metatron.zeek:ro,Z"
+      ];
+      # Same flags as zeek above, plus the PPPoE capture filter.
+      exec = ''zeek -C -i ens20 -f "not (pppoed or pppoes)" local metatron.zeek LogAscii::use_json=T Log::default_rotation_interval=1day Pcap::snaplen=65535'';
+      podmanArgs = [
+        "--network=host"
+        "--cap-add=NET_ADMIN"
+        "--cap-add=NET_RAW"
+        "--workdir=/logs"
+        "--env=ZEEK_INTERFACE=ens20"
+      ];
+    };
+    serviceConfig = {
+      Restart = "always";
+      RestartSec = "10";
+    };
+    unitConfig = {
+      Description = "Zeek span sensor (rack switch mirror of the GigaHub uplink)";
+      After = [ "zeek-image.service" "zeek-span-interface-setup.service" ];
+      Requires = [ "zeek-image.service" "zeek-span-interface-setup.service" ];
+    };
+  };
+
   # Restart Zeek automatically when metatron.zeek changes
   systemd.services.zeek.restartTriggers = [ ./metatron.zeek ];
+  systemd.services.zeek-span.restartTriggers = [ ./metatron.zeek ];
 
   # Cleanup old Zeek logs (OTEL ingests them quickly, 24h retention is plenty)
   systemd.services.zeek-log-cleanup = {
     description = "Clean up old Zeek log files";
     serviceConfig = {
       Type = "oneshot";
-      ExecStart = "${pkgs.findutils}/bin/find /var/lib/zeek/logs -name '*.log' -mtime +1 -delete";
+      ExecStart = "${pkgs.findutils}/bin/find /var/lib/zeek/logs /var/lib/zeek-span/logs -name '*.log' -mtime +1 -delete";
     };
   };
   systemd.timers.zeek-log-cleanup = {

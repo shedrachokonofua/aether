@@ -4,6 +4,8 @@
 # Network Configuration:
 #   - eth0: Management interface on Infrastructure VLAN (10.0.2.7)
 #   - eth1: Span port for mirrored traffic from VyOS router (promiscuous mode)
+#   - eth2 (ens20): rack switch mirror of port 1, the GigaHub uplink, via
+#     vmbr_span (ansible/playbooks/rack_switch/)
 #
 # VyOS mirror config (applied separately):
 #   set interfaces ethernet eth1 mirror ingress eth2
@@ -24,6 +26,10 @@ module "ids_stack_cloud_config" {
 }
 
 resource "proxmox_virtual_environment_vm" "ids_stack" {
+  # The bpg provider reboots the VM after a hardware change, and the plan does
+  # not say so: adding the span NIC (2026-12-05) rebooted ids-stack although
+  # QEMU hot-plugs NICs. Treat any change to this block as an IDS outage.
+
   vm_id       = local.vm.ids_stack.id
   name        = local.vm.ids_stack.name
   node_name   = local.vm.ids_stack.node
@@ -51,6 +57,14 @@ resource "proxmox_virtual_environment_vm" "ids_stack" {
   # Created by: ansible-playbook ansible/playbooks/home_router/create_mirror_bridge.yml
   network_device {
     bridge   = "vmbr_mirror"
+    firewall = false
+  }
+
+  # eth2: Span port for the rack switch mirror of port 1 (GigaHub uplink)
+  # Isolated bridge on oracle's spare X710 port - only IDS Stack is connected
+  # Created by: ansible-playbook ansible/playbooks/rack_switch/create_span_bridge.yml
+  network_device {
+    bridge   = "vmbr_span"
     firewall = false
   }
 

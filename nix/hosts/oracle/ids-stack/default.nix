@@ -1,7 +1,8 @@
 # IDS Stack VM configuration
 #
 # Zeek and Suricata both read the traffic the VyOS router mirrors to ens19
-# (mirror bridge). Zeek runs as a container (zeek.nix, logs in
+# (mirror bridge). A second Zeek sensor reads ens20, the rack switch's mirror
+# of the GigaHub uplink (zeek.nix). Zeek runs as a container (zeek.nix, logs in
 # /var/lib/zeek/logs); Suricata runs as a NixOS service (suricata.nix, EVE in
 # /var/log/suricata).
 #
@@ -58,6 +59,16 @@
   };
   systemd.network.networks."40-ens19" = {
     matchConfig.Name = "ens19";
+    linkConfig.RequiredForOnline = "no";
+    networkConfig.LinkLocalAddressing = "no";
+  };
+
+  # ens20: rack switch mirror (vmbr_span), capture only, like ens19
+  networking.interfaces.ens20 = {
+    useDHCP = false;
+  };
+  systemd.network.networks."40-ens20" = {
+    matchConfig.Name = "ens20";
     linkConfig.RequiredForOnline = "no";
     networkConfig.LinkLocalAddressing = "no";
   };
