@@ -9,12 +9,14 @@ locals {
   remux_ns     = module.namespace["remux"].name
   remux_labels = { app = "remux" }
 
-  # Remux fetches addon data from aiometadata through the home gateway's
-  # Caddy (aiometadata.home.shdr.ch). That name resolves through the cluster
+  # Remux reaches two of its addons (aiometadata, aiostreams) through the home
+  # gateway's Caddy; these are all the shdr.ch, cluster and private addresses
+  # in its data on 2026-12-05. Those names resolve through the cluster
   # resolver, and the gateway's address must be reachable past Gluetun's
-  # firewall; everything else leaves through the VPN.
+  # firewall; everything else leaves through the VPN. A new internal addon
+  # host must be added here.
   home_gateway_cidr       = "10.0.2.2/32" # home gateway (Caddy), as in the network policies
-  remux_local_hostnames   = ["aiometadata.home.shdr.ch"]
+  remux_local_hostnames   = ["aiometadata.home.shdr.ch", "aiostreams.home.shdr.ch"]
   remux_vpn_countries     = "Canada,United States"
   remux_vpn_wireguard_mtu = 1380 # same as the gateway's tunnels: the PPPoE uplink takes 1492
 }
