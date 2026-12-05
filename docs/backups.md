@@ -207,6 +207,15 @@ Current deployment:
   `seaweedfs-s3.service`).
   Applying the k8s secret/ObjectStore alone is not enough — Seaweed will not know the
   new access key until that playbook runs.
+- Each `<namespace>-backup` identity reaches only
+  `aether-db-dumps/{postgres,mongo,cnpg}/<namespace>/*` (since 2026-12-05):
+  it cannot list the bucket root, another namespace's folder or other
+  buckets (ListBuckets returns an empty list). `Read:aether-db-dump?` exists
+  only so HeadBucket passes, which barman-cloud and the dump jobs call before
+  every command; in SeaweedFS's matcher it matches the bucket-level target
+  and no object key. A bare `List` or an exact `Read:/Write:aether-db-dumps`
+  would reopen the whole bucket (weed/s3api/auth_credentials.go, CanDo).
+  mnemo additionally reads `cnpg/infra/mnemo-cnpg/*` for its recovery store.
 - Assay has a separate generated `assay-artifacts` identity restricted to the
   `assay-artifacts/assay/td` application-artifact surface. It does not reuse the
   Seaweed admin identity or the per-namespace database-backup identity.
@@ -329,7 +338,9 @@ Retention and pruning (since 2026-11-15):
 - CNPG retention is 7 days for every cluster in `cnpg_backup_targets`. The
   Barman Cloud plugin applies the policy every five minutes, not only after a
   backup
-- CronJob `litellm/db-backup-prune` (`db_backups.tf`) runs daily at 05:30.
+- CronJob `litellm/db-backup-prune` (`db_backups.tf`) runs daily at 05:30
+  under its own `db-backup-pruner` identity (Secret `db-backup-pruner-s3`:
+  list and delete under `cnpg/`, `postgres/`, `mongo/`, no object reads).
   Under `cnpg/`, `postgres/` and `mongo/` it deletes every noncurrent version
   and delete marker, and deletes timestamped dumps older than 7 days while
   keeping the newest dump in each directory. It never deletes a current

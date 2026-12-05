@@ -148,11 +148,30 @@ locals {
   # Daily prune of the dump bucket (db_backup_prune_cronjob below). The bucket
   # has S3 versioning enabled, so a delete (barman retention, or the dump
   # expiry here) only adds a delete marker; the prune removes the versions.
-  # It runs in the litellm namespace with that namespace's db-backup-s3
-  # identity: every "<namespace>-backup" identity holds Read/Write/List on the
-  # whole bucket, and LiteLLM's backups are most of what the bucket stores.
+  # It runs in the litellm namespace under its own "db-backup-pruner"
+  # identity (Secret db-backup-pruner-s3), which may list and delete under
+  # the prefixes below and nothing else: no object reads, no other bucket.
   db_backup_prune_namespace = "litellm"
+  db_backup_prune_prefixes  = ["cnpg", "postgres", "mongo"]
   db_backup_retention_days  = 7
+
+  # Each "<namespace>-backup" identity reaches only
+  # aether-db-dumps/{postgres,mongo,cnpg}/<namespace>/*. SeaweedFS legacy
+  # actions (weed/s3api/auth_credentials.go, Identity.CanDo, 4.55):
+  #   - a bare "List" matches every listing and ListBuckets entry, and an
+  #     exact "Read:<bucket>" / "Write:<bucket>" matches every key in the
+  #     bucket, so neither may be granted here;
+  #   - a listing promotes ?prefix= into the object path before the check,
+  #     so "List:<bucket>/cnpg/<ns>/*" allows ListObjectsV2/ListObjectVersions
+  #     with a prefix under cnpg/<ns>/ and denies a listing with no prefix;
+  #   - HeadBucket is ACTION_READ with an empty object, checked as
+  #     "Read:<bucket>". barman-cloud calls HeadBucket before every command
+  #     and the dump jobs call it before uploading. A pattern action is
+  #     matched against "Read:<bucket>/<key>" for object reads, so
+  #     "Read:aether-db-dump?" (one wildcard character standing for the final
+  #     "s") matches the bucket-level target and no object key.
+  db_backup_bucket_level_read = "Read:${substr(local.db_backup_bucket, 0, length(local.db_backup_bucket) - 1)}?"
+  db_backup_engine_prefixes   = ["postgres", "mongo", "cnpg"]
 }
 
 resource "random_password" "db_backup_s3_access_key" {
@@ -165,6 +184,16 @@ resource "random_password" "db_backup_s3_access_key" {
 resource "random_password" "db_backup_s3_secret_key" {
   for_each = local.db_backup_namespaces
 
+  length  = 40
+  special = false
+}
+
+resource "random_password" "db_backup_pruner_s3_access_key" {
+  length  = 20
+  special = false
+}
+
+resource "random_password" "db_backup_pruner_s3_secret_key" {
   length  = 40
   special = false
 }
@@ -232,27 +261,40 @@ resource "local_sensitive_file" "seaweedfs_s3_config" {
             accessKey = random_password.db_backup_s3_access_key[namespace].result
             secretKey = random_password.db_backup_s3_secret_key[namespace].result
           }]
-          actions = concat([
-            "List",
-            "Read:${local.db_backup_bucket}",
-            "Write:${local.db_backup_bucket}",
-            "Tagging:${local.db_backup_bucket}",
-            "Read:${local.db_backup_bucket}/postgres/${namespace}/*",
-            "Write:${local.db_backup_bucket}/postgres/${namespace}/*",
-            "List:${local.db_backup_bucket}/postgres/${namespace}/*",
-            "Tagging:${local.db_backup_bucket}/postgres/${namespace}/*",
-            "Read:${local.db_backup_bucket}/mongo/${namespace}/*",
-            "Write:${local.db_backup_bucket}/mongo/${namespace}/*",
-            "List:${local.db_backup_bucket}/mongo/${namespace}/*",
-            "Tagging:${local.db_backup_bucket}/mongo/${namespace}/*",
-            "Read:${local.db_backup_bucket}/cnpg/${namespace}/*",
-            "Write:${local.db_backup_bucket}/cnpg/${namespace}/*",
-            "List:${local.db_backup_bucket}/cnpg/${namespace}/*",
-            "Tagging:${local.db_backup_bucket}/cnpg/${namespace}/*",
-            ], namespace == "mnemo" ? [
-            "Read:${local.db_backup_bucket}/cnpg/infra/${local.mnemo_cnpg}/*",
-            "List:${local.db_backup_bucket}/cnpg/infra/${local.mnemo_cnpg}/*",
-          ] : [])
+          # Scoping rules: see db_backup_bucket_level_read in locals.
+          actions = concat(
+            [local.db_backup_bucket_level_read],
+            flatten([
+              for engine in local.db_backup_engine_prefixes : [
+                for verb in ["Read", "Write", "List", "Tagging"] :
+                "${verb}:${local.db_backup_bucket}/${engine}/${namespace}/*"
+              ]
+            ]),
+            # mnemo restores from the archive its cluster wrote under the old
+            # infra namespace (mnemo_recovery_object_store in cnpg_backups.tf).
+            namespace == "mnemo" ? [
+              "Read:${local.db_backup_bucket}/cnpg/infra/${local.mnemo_cnpg}/*",
+              "List:${local.db_backup_bucket}/cnpg/infra/${local.mnemo_cnpg}/*",
+            ] : [],
+          )
+        }
+      ],
+      [
+        {
+          # db_backup_prune_cronjob: list-objects-v2 with a prefix per top
+          # level, list-object-versions per namespace folder, and
+          # delete-objects with version ids (authorized per key as Write).
+          name = "db-backup-pruner"
+          credentials = [{
+            accessKey = random_password.db_backup_pruner_s3_access_key.result
+            secretKey = random_password.db_backup_pruner_s3_secret_key.result
+          }]
+          actions = flatten([
+            for prefix in local.db_backup_prune_prefixes : [
+              "List:${local.db_backup_bucket}/${prefix}/*",
+              "Write:${local.db_backup_bucket}/${prefix}/*",
+            ]
+          ])
         }
       ],
       [
@@ -634,6 +676,27 @@ resource "kubernetes_secret_v1" "db_backup_s3" {
   data = {
     AWS_ACCESS_KEY_ID                = random_password.db_backup_s3_access_key[each.key].result
     AWS_SECRET_ACCESS_KEY            = random_password.db_backup_s3_secret_key[each.key].result
+    AWS_DEFAULT_REGION               = "us-east-1"
+    AWS_EC2_METADATA_DISABLED        = "true"
+    AWS_REQUEST_CHECKSUM_CALCULATION = "WHEN_REQUIRED"
+    AWS_RESPONSE_CHECKSUM_VALIDATION = "WHEN_REQUIRED"
+  }
+
+  type = "Opaque"
+}
+
+resource "kubernetes_secret_v1" "db_backup_pruner_s3" {
+  metadata {
+    name      = "db-backup-pruner-s3"
+    namespace = local.db_backup_prune_namespace
+    labels = {
+      "aether.shdr.ch/component" = "db-backup"
+    }
+  }
+
+  data = {
+    AWS_ACCESS_KEY_ID                = random_password.db_backup_pruner_s3_access_key.result
+    AWS_SECRET_ACCESS_KEY            = random_password.db_backup_pruner_s3_secret_key.result
     AWS_DEFAULT_REGION               = "us-east-1"
     AWS_EC2_METADATA_DISABLED        = "true"
     AWS_REQUEST_CHECKSUM_CALCULATION = "WHEN_REQUIRED"
@@ -1039,6 +1102,10 @@ resource "kubernetes_manifest" "db_backup_mongo_cronjob" {
 # Dumps are aged by the UTC timestamp in the file name, and the newest dump
 # in each directory is kept even when it is older than the retention.
 resource "kubernetes_manifest" "db_backup_prune_cronjob" {
+  depends_on = [
+    kubernetes_secret_v1.db_backup_pruner_s3,
+  ]
+
   manifest = {
     apiVersion = "batch/v1"
     kind       = "CronJob"
@@ -1154,7 +1221,7 @@ resource "kubernetes_manifest" "db_backup_prune_cronjob" {
                   envFrom = [
                     {
                       secretRef = {
-                        name = "db-backup-s3"
+                        name = kubernetes_secret_v1.db_backup_pruner_s3.metadata[0].name
                       }
                     }
                   ]
@@ -1169,7 +1236,7 @@ resource "kubernetes_manifest" "db_backup_prune_cronjob" {
                     },
                     {
                       name  = "PRUNE_PREFIXES"
-                      value = "cnpg/ postgres/ mongo/"
+                      value = join(" ", [for prefix in local.db_backup_prune_prefixes : "${prefix}/"])
                     },
                     {
                       name  = "KEEP_DAYS"
