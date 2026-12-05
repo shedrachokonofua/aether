@@ -1,9 +1,9 @@
 # Exporters the central collector scrapes on localhost: blackbox (TLS and HTTP
-# probes), Proxmox VE and Proxmox Backup Server. The images VM 1003 runs, by
-# digest; on VM 1003 all three were floating `latest` tags.
-#   blackbox-exporter 0.28.0      image ID 2bb660d6acaa (nixos-25.11: 0.27.0)
-#   prometheus-pve-exporter 3.12.0 image ID 2a9f969eee5f (nixos-25.11: 3.5.5)
-#   pbs-exporter v0.11.0          image ID 2236fc1e06ba (not packaged)
+# probes), Proxmox VE and Proxmox Backup Server, pinned as tag@index digest
+# (on VM 1003 all three were floating `latest` tags):
+#   blackbox-exporter v0.29.1      (VM 1003: 0.28.0)
+#   prometheus-pve-exporter 3.12.0 (latest release; same image as VM 1003)
+#   pbs-exporter v0.11.0           (latest release; same image as VM 1003)
 # Listening on the host network as in the pod (9115, 9221, 10019); not opened
 # in the firewall, see default.nix.
 { config, lib, pkgs, facts, ... }:
@@ -58,7 +58,7 @@ in
   virtualisation.quadlet.containers.blackbox-exporter = {
     autoStart = true;
     containerConfig = {
-      image = "quay.io/prometheus/blackbox-exporter@sha256:43027b43fb785b7c5adc53bd3b5dbc1a258270a2e8aff24f477b45c4e38dac68";
+      image = "quay.io/prometheus/blackbox-exporter:v0.29.1@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13";
       name = "blackbox-exporter";
       exec = "--config.file=/etc/blackbox_exporter/config.yml";
       volumes = [
@@ -76,7 +76,7 @@ in
   virtualisation.quadlet.containers.pve-exporter = {
     autoStart = true;
     containerConfig = {
-      image = "docker.io/prompve/prometheus-pve-exporter@sha256:3541b1f79fdf73200f73ce4863658ae7094a417e6827bd6ea90425c89d61ac12";
+      image = "docker.io/prompve/prometheus-pve-exporter:3.12.0@sha256:e49466559449074596e762dd09c9a76c9be9b6a1ffacf7bc8ceb827169cb180e";
       name = "pve_exporter";
       environmentFiles = [ "/run/secrets/pve-exporter.env" ];
       podmanArgs = [ "--network=host" ];
@@ -93,7 +93,7 @@ in
   virtualisation.quadlet.containers.pbs-exporter = {
     autoStart = true;
     containerConfig = {
-      image = "ghcr.io/natrontech/pbs-exporter@sha256:0ff553085cf06426e2c2ec964b626e9e2802b9c145a89f97be5bd4cde5473369";
+      image = "ghcr.io/natrontech/pbs-exporter:v0.11.0@sha256:e4b2b42174322993500ea7dcaf3d5c733a085a9d5656d7ec2cc9db0e76c75b89";
       name = "pbs_exporter";
       environmentFiles = [ "/run/secrets/pbs-exporter.env" ];
       podmanArgs = [ "--network=host" ];

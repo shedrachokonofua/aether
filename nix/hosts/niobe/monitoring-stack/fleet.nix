@@ -3,10 +3,16 @@
 # the import in default.nix (and kv/aether/monitoring-stack-fleet in tofu) to
 # drop it.
 #
-# The images VM 1003 runs, by digest:
-#   fleetdm/fleet v4.75.0   image ID 7cebf9688f93 (nixpkgs has 4.76.1: an upgrade)
-#   mysql 8.0.46            image ID 6cd09145362d (nixos-25.11: 8.0.44)
-#   redis 7.4.12            image ID bb8953020f65 (nixos-25.11: 8.2)
+# Images, tag@digest:
+#   fleetdm/fleet v4.96.0  (VM 1003: v4.75.0; single-arch manifest, as published)
+#   mysql 8.0.46           index digest of the image VM 1003 ran. 8.0 is past
+#                          end of life (Oracle, 2026-04-21) but Fleet still
+#                          requires >= 8.0.44 and tests it; 8.4 LTS needs the
+#                          --default-authentication-plugin flag below removed
+#                          first (gone in 8.4) and cannot be rolled back in place.
+#   redis 7.4.12           index digest of the 2026-11-24 rebuild of 7.4.12
+# Fleet's migrations (`fleet prepare db`) have no down path: a rollback is a
+# restore of a MySQL dump taken before the upgrade.
 # On VM 1003 they share a pod (Fleet on 8084 -> 8080, MySQL and Redis on the
 # pod's localhost). Here they use the host network: Fleet listens on 8084
 # directly, MySQL and Redis only on 127.0.0.1.
@@ -24,7 +30,7 @@
 let
   vm = facts.vm;
   port = vm.monitoring_stack.ports.fleet;
-  fleetImage = "docker.io/fleetdm/fleet@sha256:c4753af1a616e592b75bdd814cbaa5cfb1783ff267caf7213ceac15f58f5c556";
+  fleetImage = "docker.io/fleetdm/fleet:v4.96.0@sha256:43462c4d02d7fb147c876eef17d2a0fabb5eb9801e14a13fa0bbf2d4d28042d2";
   kv = field: ''{{ with secret "kv/data/aether/monitoring-stack-fleet" }}{{ .Data.data.${field} }}{{ end }}'';
 
   service = { Restart = "on-failure"; RestartSec = "5"; };
@@ -189,7 +195,7 @@ in
   virtualisation.quadlet.containers.fleet-mysql = {
     autoStart = true;
     containerConfig = {
-      image = "docker.io/library/mysql@sha256:62fb722c78b24245ddff1796a0fcee4a49cc5b87e0aaaf20c92d1da9e0a2497b";
+      image = "docker.io/library/mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b";
       name = "fleet_mysql";
       environmentFiles = [ "/run/secrets/fleet-mysql.env" ];
       volumes = [ "/var/lib/fleet/mysql:/var/lib/mysql" ];
@@ -208,7 +214,7 @@ in
   virtualisation.quadlet.containers.fleet-redis = {
     autoStart = true;
     containerConfig = {
-      image = "docker.io/library/redis@sha256:e4ee3e03ce8f75471f40937a7c6b2b0e500390b6812fcdf5cb32c01295ded446";
+      image = "docker.io/library/redis:7.4.12@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738";
       name = "fleet_redis";
       volumes = [ "/var/lib/fleet/redis:/data" ];
       exec = "redis-server --bind 127.0.0.1 --protected-mode yes";

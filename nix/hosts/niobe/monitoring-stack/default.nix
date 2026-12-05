@@ -7,11 +7,11 @@
 # (VM 1003, rootless podman pods `monitoring-stack` and `fleet`) and to run
 # beside it at 10.0.2.19 until the switch, when it takes over 10.0.2.3.
 #
-# Versions: every container is pinned to the digest VM 1003 ran on
-# 2026-12-04. Native packages would be older (blackbox 0.27 < 0.28, pve
-# exporter 3.5.5 < 3.12.0, MySQL 8.0.44 < 8.0.46, collector 0.135/0.155 <
-# 0.156) or a different build of the same version (ClickHouse 26.6.1.1193 is
-# in nixos-unstable, built from source, and would move on every flake update).
+# Versions: every container is pinned as tag@digest (the multi-arch index
+# digest where the project publishes one), brought current on 2026-12-05:
+# ClickHouse 26.8 LTS, collector 0.166.0, blackbox 0.29.1, Fleet 4.96.0 (see
+# each file). Native packages would be older or built from source and move
+# on every flake update.
 # The host binaries (journal forwarder, QSS and GigaHub exporters) are the same
 # pinned release files, checked against the same SHA-256.
 #

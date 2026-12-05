@@ -1,7 +1,9 @@
 # ClickHouse: the single telemetry store.
 #
-# The official image VM 1003 runs, by digest (server 26.6.1.1193, image ID
-# 00e291e37c07). Same entrypoint, same users_xml admin identity (`aether`,
+# The official image, 26.8 LTS (server 26.8.55.16, tag@index digest; VM 1003
+# ran 26.6.1.1193). While a rollback to 26.6 must stay possible, config.d
+# aether-telemetry-storage.xml keeps new parts in a format 26.6 reads
+# (packed_skip_index_max_bytes, auto_statistics_types). Same entrypoint, same users_xml admin identity (`aether`,
 # created by the entrypoint from CLICKHOUSE_USER/CLICKHOUSE_PASSWORD), same
 # config.d and users.d files (read from the playbook directory, so both hosts
 # use one copy until the Fedora guest is gone), same container paths. Host
@@ -25,7 +27,7 @@ let
   playbook = ../../../../ansible/playbooks/monitoring_stack;
   sql = name: "${playbook}/clickhouse/${name}";
 
-  image = "docker.io/clickhouse/clickhouse-server@sha256:36e5e28dfdf5bb8b4f5c4f1078d41c5ba7bfe190b36c7b91075ef738a8983cd9";
+  image = "docker.io/clickhouse/clickhouse-server:26.8.55.16@sha256:b183a9a48a572846da889d789c63645de57a3ee78b3bc2df72c723a42e2d3227";
 
   dataRoot = "/var/lib/telemetry";
   defaultDisk = "${dataRoot}/clickhouse-default"; # -> /var/lib/clickhouse (disk `default`)

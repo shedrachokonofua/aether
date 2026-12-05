@@ -15,6 +15,16 @@
             </telemetry>
         </policies>
     </storage_configuration>
+    <!-- Rollback guard for the 26.6 -> 26.8 upgrade (2026-12): keep new parts
+         readable by 26.6. 26.8 packs skip indexes into skp_idx.packed by
+         default, which 26.6 cannot read (UNKNOWN_FORMAT_VERSION), and 26.7+
+         writes uniq_v2 statistics, a type 26.6 does not know. Values are
+         26.6's own defaults. Remove once 26.6 is no longer a rollback target;
+         parts written meanwhile stay valid on 26.8. -->
+    <merge_tree>
+        <packed_skip_index_max_bytes>0</packed_skip_index_max_bytes>
+        <auto_statistics_types>basic, uniq</auto_statistics_types>
+    </merge_tree>
     <!-- Raise after Prometheus and Loki are decommissioned. -->
     <max_server_memory_usage>6442450944</max_server_memory_usage>
     <access_control_improvements>

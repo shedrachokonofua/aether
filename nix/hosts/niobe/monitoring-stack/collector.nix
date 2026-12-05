@@ -2,8 +2,9 @@
 # Kubernetes collectors, the router, the journal forwarder and Talos kernel
 # logs, and the scraper of every Prometheus target outside Kubernetes.
 #
-# The image VM 1003 runs, by digest (contrib 0.156.0, image ID d870722d18d5);
-# nixos-25.11 has 0.135, nixos-unstable 0.155. The configuration is
+# contrib 0.166.0 (tag@index digest; VM 1003 ran 0.156.0). The exporter's
+# insert column lists are unchanged since 0.156 and create_schema stays off,
+# so the repo's otel.* tables need nothing. The configuration is
 # ansible/playbooks/monitoring_stack/otel_config.yml.j2 written in Nix: same
 # receivers, processors, connectors, exporters and pipelines. Two differences,
 # neither visible to a sender:
@@ -17,7 +18,7 @@
 let
   vm = facts.vm;
   ports = vm.monitoring_stack.ports;
-  image = "docker.io/otel/opentelemetry-collector-contrib@sha256:84036a61f0ee4a7aaa62f357a822ec2738b81a986d70fe12ff23fefce34ae8d1";
+  image = "docker.io/otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f";
   probeDir = "/run/secrets/monitoring-probes";
 
   talosNodes = lib.filterAttrs (key: _: lib.hasPrefix "talos_" key) vm;
