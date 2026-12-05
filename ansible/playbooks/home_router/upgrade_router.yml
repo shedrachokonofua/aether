@@ -29,8 +29,18 @@
 # What an image change drops (state outside /config), and who puts it back:
 #   - /etc/systemd/system/ssh@.service.d/99-ssh-ca-trust.conf: copied into the
 #     new image here, before first boot. Without it certificate logins fail.
-#   - vyos-exporter unit and binaries:   configure_vyos_exporter.yml
-#   - Suricata tuning in /run:           configure_suricata.yml (lost on every reboot)
+#   - vyos-exporter unit and binaries:   configure_vyos_exporter.yml. Run it
+#     after every image change: VyOS's installer copies /config with the
+#     directories owned by root, and the exporter cannot write its state then.
+#
+# Notes from the 2026.11 update (2026-12-05, from 2025.08.02-0020-rolling):
+#   - VyOS dropped `service suricata` with the scutum line; the config
+#     migration removed the block. Suricata runs on the IDS VM now
+#     (nix/hosts/oracle/ids-stack/suricata.nix).
+#   - The DHCP server unit is isc-kea-dhcp4-server (was kea-dhcp4-server).
+#   - Command output starts with a bracketed-paste control sequence;
+#     ansible/plugins/terminal/vyos.py strips it. The checks below compare
+#     output exactly and need that plugin.
 
 - name: "Router update: hypervisor preflight"
   hosts: oracle
@@ -562,7 +572,7 @@
         commands:
           - "show version"
           - "show system image"
-          - "systemctl is-active suricata kea-dhcp4-server pdns-recursor vyos-exporter podman.socket telegraf ssh@default"
+          - "systemctl is-active isc-kea-dhcp4-server pdns-recursor vyos-exporter podman.socket telegraf ssh@default"
           - "show container"
           - "sudo wg show wg10 latest-handshakes"
           - "date +%s"

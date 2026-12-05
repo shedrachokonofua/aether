@@ -49,7 +49,10 @@
 
     - name: Download vyos iso
       get_url:
-        url: "https://github.com/vyos/vyos-nightly-build/releases/download/2026.07.28-0034-rolling/vyos-2026.07.28-0034-rolling-generic-amd64.iso"
+        # The image the router runs (updated in place on 2026-12-05, see
+        # upgrade_router.yml). The earlier nightly URL no longer exists.
+        # The release's minisign signature is at the same URL plus ".minisig".
+        url: "https://community-downloads.vyos.dev/stream/2026.11/vyos-2026.11-generic-amd64.iso"
         dest: "/home/aether/packer-vyos/iso/vyos.iso"
         mode: "0644"
         owner: "aether"
