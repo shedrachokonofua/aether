@@ -170,7 +170,7 @@ office-switch.home.shdr.ch {
 # follows whichever home node is healthy (keepalived, docs/networking.md).
 dns.home.shdr.ch {
   import access_logs
-  reverse_proxy 192.168.2.238:5380
+  reverse_proxy {{ vm.adguard_secondary.vip }}:5380
 }
 
 # OCI offsite Technitium DNS admin UI, reached over the WireGuard fabric (10.3.0.10).
