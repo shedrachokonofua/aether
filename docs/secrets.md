@@ -185,7 +185,7 @@ The Age key is the last-resort key for disaster recovery. It opens the offline b
 not the files in git:
 
 ```
-Age Key → decrypts → offline break-glass copy → Recovery Keys → unseals → OpenBao → unlocks → Everything
+Age Key → decrypts → offline break-glass copy → Everything (OpenBao itself unseals only through AWS KMS; its recovery keys authorise rekey and generate-root, not unseal)
 ```
 
 `task secrets:breakglass` writes that copy: each SOPS file decrypted in a pipe and re-encrypted to
@@ -200,7 +200,7 @@ secrets change. Never commit or upload it.
 | OpenBao up, authenticated       | Normal workflow (`task login`)       |
 | OpenBao up, need recovery root  | Approved `bao operator generate-root` workflow with recovery keys |
 | OpenBao sealed, AWS available   | Auto-unseal on restart               |
-| OpenBao sealed, AWS unavailable | Manual unseal with recovery keys     |
+| OpenBao sealed, AWS unavailable | Stays sealed until AWS KMS answers again. Recovery keys cannot unseal an `awskms` seal (they only authorise rekey and generate-root); read secrets from SOPS (KMS) or the offline age copy meanwhile |
 | OpenBao down, AWS available     | SOPS falls back to KMS               |
 | Home site gone, AWS available   | `git clone` the S3 bundle ([Backups](backups.md)), SOPS decrypts with KMS |
 | Everything down                 | `age -d -i <age key> <file>.age` on the offline break-glass copy |

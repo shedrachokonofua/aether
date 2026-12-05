@@ -58,9 +58,9 @@ locals {
     [cloudflare]
     account_id = "${var.cloud_audit.cloudflare_account_id}"
 
-    # cloudflare.audit token: dashboard-minted Audit-Logs-Read, lives in Bao
-    # (kv/data/aether/cloud-audit:cloudflare_api_token); tofu gate in
-    # tofu/cloudflare_cloud_audit.tf stays off.
+    # cloudflare.audit token: Audit-Logs-Read, created by tofu
+    # (tofu/cloudflare_cloud_audit.tf) and synced to Bao
+    # (kv/data/aether/cloud-audit:cloudflare_api_token) by openbao_cloud_audit.tf.
 
     [collectors."aws.cloudtrail"]
     enabled = true

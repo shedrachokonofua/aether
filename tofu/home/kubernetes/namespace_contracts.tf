@@ -1629,6 +1629,11 @@ locals {
     "kestra.home.shdr.ch"      = "/ui/"
     "searxng.home.shdr.ch"     = "/healthz"
     "nix-cache.home.shdr.ch"   = "/healthz"
+    # API services whose GET / is a 404 (probes failed for weeks on /).
+    "daimyo.home.shdr.ch"   = "/healthz"
+    "meridian.home.shdr.ch" = "/healthz"
+    "pop.home.shdr.ch"      = "/healthz"
+    "x-bridge.home.shdr.ch" = "/healthz"
   }
 
   # These endpoints are not meaningful to check with the current GET-based
