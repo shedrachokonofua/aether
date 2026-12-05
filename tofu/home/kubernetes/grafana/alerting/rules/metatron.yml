@@ -24,9 +24,8 @@ groups:
               maxDataPoints: 43200
               rawSql: |
                 SELECT count() AS value
-                FROM metatron.crypto_posture
-                WHERE observed_at >= now() - INTERVAL 1 HOUR
-                  AND regressed_from_pqc = 1
+                FROM metatron.v_pqc_regressions
+                WHERE regressed_at >= now() - INTERVAL 1 HOUR
                 HAVING count() > 0
               queryType: sql
               editorType: sql
@@ -57,7 +56,7 @@ groups:
           pillar: pqc
         annotations:
           summary: "Post-quantum cryptography regression detected"
-          description: "One or more previously PQ-protected services regressed back to classical cryptography in metatron.crypto_posture."
+          description: "One or more previously PQ-protected services regressed back to classical cryptography in metatron.v_pqc_regressions."
 
       - uid: metatron-hndl-critical-exposure
         title: Metatron Queue 1 HNDL Critical Exposure
@@ -77,12 +76,10 @@ groups:
               maxDataPoints: 43200
               rawSql: |
                 SELECT count() AS value
-                FROM metatron.crypto_posture
-                WHERE observed_at >= now() - INTERVAL 24 HOUR
-                  AND crypto_role IN ('kex', 'key_wrap', 'at_rest')
-                  AND nist_quantum_security_level = 0
+                FROM metatron.v_pqc_hndl_queue
+                WHERE last_observed_at >= now() - INTERVAL 24 HOUR
                   AND confidentiality_years >= 25
-                  AND exposure_surface IN ('wan', 'offsite', 'public')
+                  AND exposure_surface IN ('wan_public', 'wan_tunnel', 'offsite_backup')
                 HAVING count() > 0
               queryType: sql
               editorType: sql
@@ -133,11 +130,26 @@ groups:
               maxDataPoints: 43200
               rawSql: |
                 SELECT count() AS value
-                FROM estate_updates.vulnerabilities FINAL
-                WHERE state = 'open'
-                  AND in_kev = 1
-                  AND vex_status != 'not_affected'
-                  AND dateDiff('hour', first_seen_at, now()) > 72
+                FROM (
+                  SELECT
+                    subject_name,
+                    vuln_id,
+                    argMax(cisa_kev, observed_at) AS cisa_kev,
+                    argMax(vulncheck_kev, observed_at) AS vulncheck_kev,
+                    argMax(openvex_status, observed_at) AS openvex_status,
+                    argMax(resolved_at, observed_at) AS resolved_at,
+                    argMax(bod_26_04_deadline, observed_at) AS bod_26_04_deadline,
+                    min(first_seen_at) AS first_seen_at
+                  FROM estate_updates.vulnerabilities
+                  GROUP BY subject_name, vuln_id
+                )
+                WHERE resolved_at IS NULL
+                  AND (cisa_kev = 1 OR vulncheck_kev = 1)
+                  AND openvex_status NOT IN ('not_affected', 'fixed')
+                  AND (
+                    (bod_26_04_deadline IS NOT NULL AND bod_26_04_deadline < now64(3))
+                    OR dateDiff('hour', first_seen_at, now()) > 72
+                  )
                 HAVING count() > 0
               queryType: sql
               editorType: sql
@@ -188,9 +200,9 @@ groups:
               maxDataPoints: 43200
               rawSql: |
                 SELECT count() AS value
-                FROM metatron.purple_team_runs
-                WHERE detonated_at >= now() - INTERVAL 24 HOUR
-                  AND l3_prevention_applicable = 1
+                FROM metatron.purple_scorecard
+                WHERE executed_at >= now() - INTERVAL 24 HOUR
+                  AND l3_enforcer != ''
                   AND l3_prevention_pass = 0
                 HAVING count() > 0
               queryType: sql
@@ -243,19 +255,19 @@ groups:
               rawSql: |
                 WITH ranked AS (
                   SELECT
-                    simulation_id,
+                    scenario_name,
                     l1_telemetry_pass,
                     l2_detection_pass,
-                    row_number() OVER (PARTITION BY simulation_id ORDER BY detonated_at DESC) AS rn
-                  FROM metatron.purple_team_runs
-                  WHERE detonated_at >= now() - INTERVAL 14 DAY
+                    row_number() OVER (PARTITION BY scenario_name ORDER BY executed_at DESC) AS rn
+                  FROM metatron.purple_scorecard
+                  WHERE executed_at >= now() - INTERVAL 14 DAY
                 )
                 SELECT count() AS value
                 FROM (
-                  SELECT simulation_id
+                  SELECT scenario_name
                   FROM ranked
                   WHERE rn <= 2
-                  GROUP BY simulation_id
+                  GROUP BY scenario_name
                   HAVING sum(l1_telemetry_pass) = 2 AND sum(l2_detection_pass) = 0
                 )
                 HAVING count() > 0

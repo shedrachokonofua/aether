@@ -5,7 +5,7 @@
   "tags": ["metatron", "hygiene", "patching", "kev", "openvex", "security"],
   "timezone": "",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "5m",
   "editable": true,
   "fiscalYearStartMonth": 0,
@@ -45,7 +45,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT count() AS value FROM estate_updates.vulnerabilities FINAL WHERE state = 'open' AND in_kev = 1 AND vex_status != 'not_affected' AND dateDiff('hour', first_seen_at, now()) > 72",
+          "rawSql": "SELECT count() AS value FROM (SELECT subject_name, vuln_id, argMax(cisa_kev, observed_at) AS cisa_kev, argMax(vulncheck_kev, observed_at) AS vulncheck_kev, argMax(openvex_status, observed_at) AS openvex_status, argMax(resolved_at, observed_at) AS resolved_at, argMax(bod_26_04_deadline, observed_at) AS bod_26_04_deadline, min(first_seen_at) AS first_seen_at FROM estate_updates.vulnerabilities GROUP BY subject_name, vuln_id) WHERE resolved_at IS NULL AND (cisa_kev = 1 OR vulncheck_kev = 1) AND openvex_status NOT IN ('not_affected', 'fixed') AND ((bod_26_04_deadline IS NOT NULL AND bod_26_04_deadline < now64(3)) OR dateDiff('hour', first_seen_at, now()) > 72)",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -83,7 +83,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT count() AS value FROM estate_updates.vulnerabilities FINAL WHERE state = 'open' AND in_kev = 1 AND vex_status != 'not_affected' AND dateDiff('hour', first_seen_at, now()) <= 72",
+          "rawSql": "SELECT count() AS value FROM (SELECT subject_name, vuln_id, argMax(cisa_kev, observed_at) AS cisa_kev, argMax(vulncheck_kev, observed_at) AS vulncheck_kev, argMax(openvex_status, observed_at) AS openvex_status, argMax(resolved_at, observed_at) AS resolved_at, min(first_seen_at) AS first_seen_at FROM estate_updates.vulnerabilities GROUP BY subject_name, vuln_id) WHERE resolved_at IS NULL AND (cisa_kev = 1 OR vulncheck_kev = 1) AND openvex_status NOT IN ('not_affected', 'fixed') AND dateDiff('hour', first_seen_at, now()) <= 72",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -114,14 +114,14 @@
     {
       "type": "stat",
       "title": "OpenVEX suppression ratio",
-      "description": "Percentage of container CVEs proven unreachable by Kubescape eBPF ApplicationProfiles (trivy --vex).",
+      "description": "Percentage of open vulnerabilities proven unreachable by Kubescape eBPF ApplicationProfiles (trivy --vex).",
       "id": 4,
       "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
       "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT if(sum(total_cves) = 0, 0.0, round(100.0 * sum(not_affected_vex_cves) / sum(total_cves), 1)) AS value FROM (SELECT namespace, argMax(total_cves, measured_at) AS total_cves, argMax(not_affected_vex_cves, measured_at) AS not_affected_vex_cves FROM metatron.openvex_metrics WHERE measured_at >= now() - INTERVAL 24 HOUR GROUP BY namespace)",
+          "rawSql": "SELECT if(count() = 0, 0.0, round(100.0 * countIf(openvex_status = 'not_affected') / count(), 1)) AS value FROM (SELECT subject_name, vuln_id, argMax(openvex_status, observed_at) AS openvex_status, argMax(resolved_at, observed_at) AS resolved_at FROM estate_updates.vulnerabilities GROUP BY subject_name, vuln_id) WHERE resolved_at IS NULL",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -160,7 +160,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT count() AS value FROM estate_updates.status_v WHERE sla_status IN ('BREACH', 'STALE')",
+          "rawSql": "SELECT count() AS value FROM estate_updates.status_current WHERE status IN ('CVE_SLA_BREACH', 'STALE', 'EOL')",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -192,14 +192,14 @@
     {
       "type": "stat",
       "title": "MISSING inventory ghosts",
-      "description": "Guardrail C4: declared config/vm.yml subjects absent from live probe telemetry.",
+      "description": "Guardrail C5: declared config/vm.yml subjects absent from live probe telemetry.",
       "id": 6,
       "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
       "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT count() AS value FROM estate_updates.status_v WHERE sla_status = 'MISSING'",
+          "rawSql": "SELECT count() AS value FROM estate_updates.status_current WHERE status = 'MISSING'",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -229,15 +229,15 @@
     },
     {
       "type": "stat",
-      "title": "VERIFIED_CLOSED fixes (30d)",
-      "description": "Closed-loop Cicada remediations re-verified post-deploy by Metatron Clean-Room Verifier.",
+      "title": "Resolved vulnerabilities (30d)",
+      "description": "Vulnerabilities resolved and verified closed in the past 30 days.",
       "id": 7,
       "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
       "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT count() AS value FROM estate_updates.vulnerabilities FINAL WHERE state = 'VERIFIED_CLOSED' AND closed_at >= now() - INTERVAL 30 DAY",
+          "rawSql": "SELECT count() AS value FROM (SELECT subject_name, vuln_id, argMax(resolved_at, observed_at) AS resolved_at FROM estate_updates.vulnerabilities GROUP BY subject_name, vuln_id) WHERE resolved_at IS NOT NULL AND resolved_at >= now() - INTERVAL 30 DAY",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -279,7 +279,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT subject_name, os_family, running_version, declared_version, upstream_version, pending_security_updates, age_days, sla_status, last_observed_at FROM estate_updates.status_v ORDER BY multiIf(sla_status = 'BREACH', 1, sla_status = 'STALE', 2, sla_status = 'MISSING', 3, sla_status = 'DRIFT', 4, 5) ASC, age_days DESC LIMIT 150",
+          "rawSql": "SELECT subject_name, target_name, platform, kind, running_version, declared_version, upstream_latest_version, pending_security_count, obs_age_hours, status, observed_at FROM estate_updates.status_current ORDER BY multiIf(status = 'CVE_SLA_BREACH', 1, status = 'EOL', 2, status = 'STALE', 3, status = 'MISSING', 4, status = 'DECLARED_NOT_APPLIED', 5, status = 'PENDING_ACTIVATION', 6, 7) ASC, obs_age_hours DESC LIMIT 150",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -291,14 +291,14 @@
     },
     {
       "type": "timeseries",
-      "title": "Pending Security Updates by OS Family",
+      "title": "Pending Security Updates by Platform",
       "id": 12,
       "gridPos": { "h": 9, "w": 10, "x": 14, "y": 6 },
       "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT $__timeInterval(observed_at) AS time, os_family, sum(pending_security_updates) AS pending_updates FROM estate_updates.observations WHERE observed_at >= $__fromTime AND observed_at <= $__toTime GROUP BY time, os_family ORDER BY time",
+          "rawSql": "SELECT $__timeInterval(observed_at) AS time, platform, sum(pending_security_count) AS pending_updates FROM estate_updates.observations WHERE observed_at >= $__fromTime AND observed_at <= $__toTime GROUP BY time, platform ORDER BY time",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -331,7 +331,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT cve_id, subject_name, os_family, package_name, installed_version, fixed_version, in_kev, round(epss_score, 3) AS epss, vex_status, dateDiff('hour', first_seen_at, now()) AS hours_open, 72 - dateDiff('hour', first_seen_at, now()) AS bod2604_remaining_h, cicada_mr_state FROM estate_updates.vulnerabilities FINAL WHERE state = 'open' AND (in_kev = 1 OR epss_score >= 0.4) ORDER BY in_kev DESC, vex_status = 'not_affected' ASC, hours_open DESC LIMIT 100",
+          "rawSql": "SELECT vuln_id, subject_name, target_name, package_name, installed_version, fixed_version, greatest(cisa_kev, vulncheck_kev) AS in_kev, round(epss_v4_score, 3) AS epss_v4, openvex_status, dateDiff('hour', first_seen_at, now()) AS hours_open, 72 - dateDiff('hour', first_seen_at, now()) AS bod2604_remaining_h FROM (SELECT subject_name, vuln_id, argMax(target_name, observed_at) AS target_name, argMax(package_name, observed_at) AS package_name, argMax(installed_version, observed_at) AS installed_version, argMax(fixed_version, observed_at) AS fixed_version, argMax(cisa_kev, observed_at) AS cisa_kev, argMax(vulncheck_kev, observed_at) AS vulncheck_kev, argMax(epss_v4_score, observed_at) AS epss_v4_score, argMax(openvex_status, observed_at) AS openvex_status, argMax(resolved_at, observed_at) AS resolved_at, min(first_seen_at) AS first_seen_at FROM estate_updates.vulnerabilities GROUP BY subject_name, vuln_id) WHERE resolved_at IS NULL AND (cisa_kev = 1 OR vulncheck_kev = 1 OR epss_v4_score >= 0.4) ORDER BY in_kev DESC, openvex_status = 'not_affected' ASC, hours_open DESC LIMIT 100",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -343,14 +343,14 @@
     },
     {
       "type": "table",
-      "title": "Kubescape eBPF OpenVEX Suppression by Namespace",
+      "title": "OpenVEX Reachability Suppression by Target",
       "id": 22,
       "gridPos": { "h": 8, "w": 10, "x": 14, "y": 16 },
       "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT namespace, argMax(total_cves, measured_at) AS total_cves, argMax(reachable_cves, measured_at) AS reachable_cves, argMax(not_affected_vex_cves, measured_at) AS vex_suppressed, if(argMax(total_cves, measured_at) = 0, 0.0, round(100.0 * argMax(not_affected_vex_cves, measured_at) / argMax(total_cves, measured_at), 1)) AS suppression_pct, max(measured_at) AS last_sync FROM metatron.openvex_metrics WHERE measured_at >= now() - INTERVAL 7 DAY GROUP BY namespace ORDER BY reachable_cves DESC, total_cves DESC",
+          "rawSql": "SELECT target_name, count() AS total_cves, countIf(openvex_status NOT IN ('not_affected', 'fixed')) AS reachable_cves, countIf(openvex_status = 'not_affected') AS vex_suppressed, if(count() = 0, 0.0, round(100.0 * countIf(openvex_status = 'not_affected') / count(), 1)) AS suppression_pct, max(last_observed_at) AS last_sync FROM (SELECT subject_name, vuln_id, argMax(target_name, observed_at) AS target_name, argMax(openvex_status, observed_at) AS openvex_status, argMax(resolved_at, observed_at) AS resolved_at, max(observed_at) AS last_observed_at FROM estate_updates.vulnerabilities GROUP BY subject_name, vuln_id) WHERE resolved_at IS NULL GROUP BY target_name ORDER BY reachable_cves DESC, total_cves DESC LIMIT 100",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",

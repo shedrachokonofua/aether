@@ -5,7 +5,7 @@
   "tags": ["metatron", "pqc", "cnsa-2.0", "cbom", "security"],
   "timezone": "",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "5m",
   "editable": true,
   "fiscalYearStartMonth": 0,
@@ -38,14 +38,14 @@
     {
       "type": "stat",
       "title": "PQC regressions (24h)",
-      "description": "Assets that previously achieved nist_quantum_security_level >= 3 and regressed to classical (level 0).",
+      "description": "Assets that previously achieved nist_quantum_level >= 3 and regressed to classical (level 0).",
       "id": 2,
       "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
       "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT count() AS value FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 24 HOUR AND regressed_from_pqc = 1",
+          "rawSql": "SELECT count() AS value FROM metatron.v_pqc_regressions WHERE regressed_at >= now() - INTERVAL 24 HOUR",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -83,7 +83,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT count() AS value FROM (SELECT asset_id, crypto_role, argMax(nist_quantum_security_level, observed_at) AS qlevel, argMax(confidentiality_years, observed_at) AS conf_y, argMax(exposure_surface, observed_at) AS surface FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY GROUP BY asset_id, crypto_role) WHERE crypto_role IN ('kex', 'key_wrap', 'at_rest') AND qlevel = 0 AND conf_y >= 10 AND surface IN ('wan', 'offsite', 'public')",
+          "rawSql": "SELECT count() AS value FROM metatron.v_pqc_hndl_queue WHERE last_observed_at >= now() - INTERVAL 7 DAY AND confidentiality_years >= 10 AND exposure_surface IN ('wan_public', 'wan_tunnel', 'offsite_backup')",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -122,7 +122,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT if(count() = 0, 100.0, round(100.0 * countIf(qlevel >= 3) / count(), 1)) AS value FROM (SELECT asset_id, crypto_role, argMax(nist_quantum_security_level, observed_at) AS qlevel FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY AND crypto_role IN ('kex', 'key_wrap', 'at_rest') GROUP BY asset_id, crypto_role)",
+          "rawSql": "SELECT if(count() = 0, 100.0, round(100.0 * countIf(qlevel >= 3) / count(), 1)) AS value FROM (SELECT asset_key, crypto_role, argMax(nist_quantum_level, observed_at) AS qlevel FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY AND crypto_role IN ('kex', 'key_wrap') GROUP BY asset_key, crypto_role)",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -161,7 +161,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT count() AS value FROM (SELECT asset_id, crypto_role, argMax(nist_quantum_security_level, observed_at) AS qlevel FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY AND crypto_role IN ('signing', 'auth', 'cert') GROUP BY asset_id, crypto_role) WHERE qlevel = 0",
+          "rawSql": "SELECT count() AS value FROM metatron.v_pqc_signing_queue WHERE last_observed_at >= now() - INTERVAL 7 DAY AND nist_quantum_level = 0",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -200,7 +200,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT if(count() = 0, 100.0, round(100.0 * countIf(qlevel >= 3) / count(), 1)) AS value FROM (SELECT asset_id, crypto_role, argMax(nist_quantum_security_level, observed_at) AS qlevel FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY AND crypto_role IN ('signing', 'auth', 'cert') GROUP BY asset_id, crypto_role)",
+          "rawSql": "SELECT if(count() = 0, 100.0, round(100.0 * countIf(qlevel >= 3) / count(), 1)) AS value FROM (SELECT asset_key, crypto_role, argMax(nist_quantum_level, observed_at) AS qlevel FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY AND crypto_role = 'signing' GROUP BY asset_key, crypto_role)",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -285,7 +285,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT asset_id, argMax(detection_layer, observed_at) AS layer, crypto_role, argMax(algorithm, observed_at) AS algorithm, argMax(data_class, observed_at) AS data_class, argMax(confidentiality_years, observed_at) AS conf_years, argMax(exposure_surface, observed_at) AS surface, argMax(nist_quantum_security_level, observed_at) AS pq_level, round(argMax(confidentiality_years, observed_at) * multiIf(argMax(exposure_surface, observed_at) = 'public', 3.0, argMax(exposure_surface, observed_at) IN ('wan', 'offsite'), 2.5, 1.0), 1) AS hndl_risk_score, max(observed_at) AS last_seen FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY AND crypto_role IN ('kex', 'key_wrap', 'at_rest') GROUP BY asset_id, crypto_role HAVING pq_level < 3 ORDER BY hndl_risk_score DESC, conf_years DESC LIMIT 100",
+          "rawSql": "SELECT asset_key, detection_layer AS layer, crypto_role, algorithm, data_class, confidentiality_years AS conf_years, exposure_surface AS surface, nist_quantum_level AS pq_level, effective_hndl_risk_score AS hndl_risk_score, last_observed_at AS last_seen FROM metatron.v_pqc_hndl_queue WHERE last_observed_at >= now() - INTERVAL 7 DAY ORDER BY effective_hndl_risk_score DESC, confidentiality_years DESC LIMIT 100",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -304,7 +304,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT $__timeInterval(observed_at) AS time, if(nist_quantum_security_level >= 3, 'PQ-Protected (L3/L5)', 'Classical HNDL Risk (L0)') AS series, uniqExact(asset_id) AS assets FROM metatron.crypto_posture WHERE observed_at >= $__fromTime AND observed_at <= $__toTime AND crypto_role IN ('kex', 'key_wrap', 'at_rest') GROUP BY time, series ORDER BY time",
+          "rawSql": "SELECT $__timeInterval(observed_at) AS time, if(nist_quantum_level >= 3, 'PQ-Protected (L3/L5)', 'Classical HNDL Risk (L0)') AS series, uniqExact(asset_key) AS assets FROM metatron.crypto_posture WHERE observed_at >= $__fromTime AND observed_at <= $__toTime AND crypto_role IN ('kex', 'key_wrap') GROUP BY time, series ORDER BY time",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -346,7 +346,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT asset_id, argMax(detection_layer, observed_at) AS layer, crypto_role, argMax(algorithm, observed_at) AS algorithm, argMax(nist_quantum_security_level, observed_at) AS pq_level, argMax(target_cnsa_algorithm, observed_at) AS target_algorithm, max(observed_at) AS last_seen FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY AND crypto_role IN ('signing', 'auth', 'cert') GROUP BY asset_id, crypto_role ORDER BY pq_level ASC, asset_id ASC LIMIT 100",
+          "rawSql": "SELECT asset_key, detection_layer AS layer, source_tool, primitive, algorithm, protocol_version, nist_quantum_level AS pq_level, exposure_surface AS surface, priority_tier, last_observed_at AS last_seen FROM metatron.v_pqc_signing_queue WHERE last_observed_at >= now() - INTERVAL 7 DAY ORDER BY priority_tier ASC, nist_quantum_level ASC, asset_key ASC LIMIT 100",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -365,7 +365,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT observed_at AS time, asset_id, detection_layer, crypto_role, previous_algorithm, algorithm AS regressed_algorithm, exposure_surface FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 30 DAY AND regressed_from_pqc = 1 ORDER BY observed_at DESC LIMIT 50",
+          "rawSql": "SELECT regressed_at AS time, asset_key, crypto_role, subject_name, previous_pqc_algorithm, current_algorithm AS regressed_algorithm, best_historical_nist_level, current_nist_level, current_source_tool FROM metatron.v_pqc_regressions WHERE regressed_at >= now() - INTERVAL 30 DAY ORDER BY regressed_at DESC LIMIT 50",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",

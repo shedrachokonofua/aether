@@ -5,7 +5,7 @@
   "tags": ["metatron", "ndr", "iot", "tailscale", "purple-team", "security"],
   "timezone": "",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "1m",
   "editable": true,
   "fiscalYearStartMonth": 0,
@@ -44,7 +44,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT count() AS value FROM metatron.triage_ledger WHERE observed_at >= now() - INTERVAL 24 HOUR AND verdict IN ('malicious', 'suspicious')",
+          "rawSql": "SELECT count() AS value FROM metatron.triage_ledger WHERE created_at >= now() - INTERVAL 24 HOUR AND verdict IN ('malicious', 'suspicious')",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -83,7 +83,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT count() AS value FROM metatron.triage_ledger WHERE observed_at >= now() - INTERVAL 7 DAY AND action_taken = 'iot_auto_quarantine'",
+          "rawSql": "SELECT count() AS value FROM metatron.triage_ledger WHERE created_at >= now() - INTERVAL 7 DAY AND containment_action = 'iot_auto_quarantine'",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -159,7 +159,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT if(count() = 0, 0.0, round(100.0 * countIf(l1_telemetry_pass = 1) / count(), 1)) AS value FROM metatron.purple_team_runs WHERE detonated_at >= now() - INTERVAL 30 DAY",
+          "rawSql": "SELECT if(count() = 0, 0.0, round(100.0 * countIf(l1_telemetry_pass = 1) / count(), 1)) AS value FROM metatron.purple_scorecard WHERE executed_at >= now() - INTERVAL 30 DAY",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -197,7 +197,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT if(count() = 0, 0.0, round(100.0 * countIf(l2_detection_pass = 1) / count(), 1)) AS value FROM metatron.purple_team_runs WHERE detonated_at >= now() - INTERVAL 30 DAY",
+          "rawSql": "SELECT if(count() = 0, 0.0, round(100.0 * countIf(l2_detection_pass = 1) / count(), 1)) AS value FROM metatron.purple_scorecard WHERE executed_at >= now() - INTERVAL 30 DAY",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -235,7 +235,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT if(countIf(l3_prevention_applicable = 1) = 0, 100.0, round(100.0 * countIf(l3_prevention_pass = 1 AND l3_prevention_applicable = 1) / countIf(l3_prevention_applicable = 1), 1)) AS value FROM metatron.purple_team_runs WHERE detonated_at >= now() - INTERVAL 30 DAY",
+          "rawSql": "SELECT if(countIf(l3_enforcer != '') = 0, 100.0, round(100.0 * countIf(l3_prevention_pass = 1 AND l3_enforcer != '') / countIf(l3_enforcer != ''), 1)) AS value FROM metatron.purple_scorecard WHERE executed_at >= now() - INTERVAL 30 DAY",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -281,7 +281,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT observed_at AS time, device_ip, vlan, round(tcell_score, 1) AS tcell_score, arrayStringConcat(signals, ', ') AS signals, model_used, verdict, round(confidence, 2) AS confidence, action_taken, summary_3_sentences FROM metatron.triage_ledger WHERE observed_at >= $__fromTime AND observed_at <= $__toTime ORDER BY observed_at DESC LIMIT 100",
+          "rawSql": "SELECT created_at AS time, device_identity, toString(src_ip) AS src_ip, vlan, round(tcell_score, 1) AS tcell_score, arrayStringConcat(arrayMap(x -> toString(x), signal_types), ', ') AS signals, model_id, verdict, round(confidence, 2) AS confidence, containment_action, summary FROM metatron.triage_ledger WHERE created_at >= $__fromTime AND created_at <= $__toTime ORDER BY created_at DESC LIMIT 100",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -300,7 +300,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT $__timeInterval(observed_at) AS time, verdict AS series, count() AS events FROM metatron.triage_ledger WHERE observed_at >= $__fromTime AND observed_at <= $__toTime GROUP BY time, series ORDER BY time",
+          "rawSql": "SELECT $__timeInterval(created_at) AS time, verdict AS series, count() AS events FROM metatron.triage_ledger WHERE created_at >= $__fromTime AND created_at <= $__toTime GROUP BY time, series ORDER BY time",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -372,14 +372,14 @@
     },
     {
       "type": "table",
-      "title": "Purple-Team L1 / L2 / L3 Scorecard by Simulation (30d)",
+      "title": "Purple-Team L1 / L2 / L3 Scorecard by Scenario (30d)",
       "id": 31,
       "gridPos": { "h": 8, "w": 15, "x": 0, "y": 24 },
       "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT simulation_id, framework, platform, mitre_technique, count() AS runs, round(100.0 * countIf(l1_telemetry_pass = 1) / count(), 1) AS l1_pct, round(100.0 * countIf(l2_detection_pass = 1) / count(), 1) AS l2_pct, round(100.0 * countIf(l3_prevention_pass = 1) / count(), 1) AS l3_pct, round(quantileIf(0.5)(mttd_seconds, l2_detection_pass = 1), 1) AS mttd_p50_s, countIf(l1_telemetry_pass = 1 AND l2_detection_pass = 0) AS silent_gaps, max(detonated_at) AS last_run FROM metatron.purple_team_runs WHERE detonated_at >= now() - INTERVAL 30 DAY GROUP BY simulation_id, framework, platform, mitre_technique ORDER BY silent_gaps DESC, l2_pct ASC, simulation_id ASC",
+          "rawSql": "SELECT scenario_name, framework, target_plane, technique_id, count() AS runs, round(100.0 * countIf(l1_telemetry_pass = 1) / count(), 1) AS l1_pct, round(100.0 * countIf(l2_detection_pass = 1) / count(), 1) AS l2_pct, round(100.0 * countIf(l3_prevention_pass = 1) / count(), 1) AS l3_pct, round(quantileIf(0.5)(l2_mttd_seconds, l2_detection_pass = 1), 1) AS mttd_p50_s, countIf(l1_telemetry_pass = 1 AND l2_detection_pass = 0) AS silent_gaps, max(executed_at) AS last_run FROM metatron.purple_scorecard WHERE executed_at >= now() - INTERVAL 30 DAY GROUP BY scenario_name, framework, target_plane, technique_id ORDER BY silent_gaps DESC, l2_pct ASC, scenario_name ASC",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
@@ -398,7 +398,7 @@
       "targets": [
         {
           "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
-          "rawSql": "SELECT toStartOfDay(detonated_at) AS time, round(100.0 * countIf(l1_telemetry_pass = 1) / count(), 1) AS L1_Telemetry, round(100.0 * countIf(l2_detection_pass = 1) / count(), 1) AS L2_Detection, round(100.0 * countIf(l3_prevention_pass = 1) / count(), 1) AS L3_Prevention FROM metatron.purple_team_runs WHERE detonated_at >= now() - INTERVAL 30 DAY GROUP BY time ORDER BY time",
+          "rawSql": "SELECT toStartOfDay(executed_at) AS time, round(100.0 * countIf(l1_telemetry_pass = 1) / count(), 1) AS L1_Telemetry, round(100.0 * countIf(l2_detection_pass = 1) / count(), 1) AS L2_Detection, round(100.0 * countIf(l3_prevention_pass = 1) / count(), 1) AS L3_Prevention FROM metatron.purple_scorecard WHERE executed_at >= now() - INTERVAL 30 DAY GROUP BY time ORDER BY time",
           "queryType": "sql",
           "editorType": "sql",
           "refId": "A",
