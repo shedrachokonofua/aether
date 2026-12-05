@@ -349,6 +349,9 @@
         ca_path: "{{ playbook_dir }}/files/step-ca-root.crt"
       register: ca_pubkey_response
       delegate_to: localhost
+      # A read-only GET: run it in check mode too, or the next task has no
+      # response to read and --check stops here.
+      check_mode: false
       retries: 3
       delay: 5
 
