@@ -57,9 +57,17 @@ let
     '';
   };
 
-  # Build renewal hook command
-  renewHookCmd = lib.optionalString (cfg.onRenew != []) 
-    (lib.concatMapStringsSep " && " (svc: "${pkgs.systemd}/bin/systemctl restart ${svc}") cfg.onRenew);
+  # Renewal hook: restart each onRenew service in order, stop at the first
+  # failure. A script, because `step ca renew --exec` runs its argument
+  # without a shell: the earlier inline "systemctl restart a && systemctl
+  # restart b" handed "&&" to systemctl as a unit name, so with two or more
+  # services the hook failed at every renewal and nothing restarted. On
+  # 2026-12-05 OpenBao kept serving its old certificate after the 14:46Z
+  # renewal and came within 24 minutes of serving an expired one.
+  renewHook = pkgs.writeShellScript "step-ca-cert-renew-hook" ''
+    set -e
+    ${lib.concatMapStringsSep "\n" (svc: "${pkgs.systemd}/bin/systemctl restart ${lib.escapeShellArg svc}") cfg.onRenew}
+  '';
 
 in {
   options.aether.step-ca-cert = {
@@ -152,7 +160,7 @@ in {
           "--root=${stepPath}/certs/root_ca.crt"
           "--daemon"
           "--expires-in=${cfg.renewBefore}"
-        ] ++ lib.optional (renewHookCmd != "") "--exec \"${renewHookCmd}\""
+        ] ++ lib.optional (cfg.onRenew != []) "--exec ${renewHook}"
           ++ [ certFile keyFile ]);
       };
     };
