@@ -51,6 +51,13 @@ FROM suricata.ingest
 WHERE LogAttributes['event_type'] = 'flow';
 
 -- DNS events MV
+-- Reads EVE dns v2 (Suricata 7.0) and v3 (8.0's default). v3 moves the
+-- question into queries[] and calls the record types request/response
+-- (v2: query/answer; dns_type keeps the engine's word). v3 also logs a
+-- response with the responder as src_ip, v2 with the client. rdata/ttl are
+-- the first answer's, in both versions under answers[] (v1 had them at the
+-- top level). Running deployments get this query from
+-- 25-suricata-dns-v3.sql, which must stay identical to it.
 CREATE MATERIALIZED VIEW IF NOT EXISTS suricata.dns_mv TO suricata.dns AS
 SELECT
     Timestamp,
@@ -62,11 +69,19 @@ SELECT
     LogAttributes['proto'] AS proto,
     JSONExtractString(LogAttributes['dns'], 'type') AS dns_type,
     toUInt16(JSONExtractUInt(LogAttributes['dns'], 'id')) AS dns_id,
-    JSONExtractString(LogAttributes['dns'], 'rrname') AS dns_rrname,
-    JSONExtractString(LogAttributes['dns'], 'rrtype') AS dns_rrtype,
+    if(JSONHas(LogAttributes['dns'], 'queries'),
+       JSONExtractString(LogAttributes['dns'], 'queries', 1, 'rrname'),
+       JSONExtractString(LogAttributes['dns'], 'rrname')) AS dns_rrname,
+    if(JSONHas(LogAttributes['dns'], 'queries'),
+       JSONExtractString(LogAttributes['dns'], 'queries', 1, 'rrtype'),
+       JSONExtractString(LogAttributes['dns'], 'rrtype')) AS dns_rrtype,
     JSONExtractString(LogAttributes['dns'], 'rcode') AS dns_rcode,
-    JSONExtractString(LogAttributes['dns'], 'rdata') AS dns_rdata,
-    JSONExtractUInt(LogAttributes['dns'], 'ttl') AS dns_ttl,
+    if(JSONHas(LogAttributes['dns'], 'answers'),
+       JSONExtractString(LogAttributes['dns'], 'answers', 1, 'rdata'),
+       JSONExtractString(LogAttributes['dns'], 'rdata')) AS dns_rdata,
+    toUInt32(if(JSONHas(LogAttributes['dns'], 'answers'),
+       JSONExtractUInt(LogAttributes['dns'], 'answers', 1, 'ttl'),
+       JSONExtractUInt(LogAttributes['dns'], 'ttl'))) AS dns_ttl,
     LogAttributes['in_iface'] AS in_iface
 FROM suricata.ingest
 WHERE LogAttributes['event_type'] = 'dns';

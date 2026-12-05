@@ -124,13 +124,22 @@
             {
               nixpkgs.overlays = [
                 otelFromPinOverlay
-                # Suricata stays on 7.0.10 (the `nixpkgs` 25.11 pin): 26.11
-                # ships 8.0.7, a major release with EVE, rule-keyword and
-                # default changes that the suricata.nix settings, the
-                # disabled rule groups, the exporter's socket protocol and
-                # the ClickHouse suricata schema must be checked against
-                # first. Remove when that upgrade is done.
-                (final: prev: { suricata = nixpkgs.legacyPackages.${system}.suricata; })
+                # Suricata 8.0.8 (2026-10-29, ~30 security fixes incl. TCP
+                # stream evasions); nixpkgs still packages 8.0.7. Same recipe,
+                # newer release tarball; it carries its Rust crates, so only
+                # the source changes. Tarball signature checked on 2026-12-05
+                # against the OISF release key B36FDAF2...2BA9C98CCDF1E93A,
+                # the key that also signed nixpkgs' 8.0.7. Drop this once
+                # nixpkgs has >= 8.0.8.
+                (final: prev: {
+                  suricata = prev.suricata.overrideAttrs (old: rec {
+                    version = "8.0.8";
+                    src = prev.fetchurl {
+                      url = "https://www.openinfosecfoundation.org/download/suricata-${version}.tar.gz";
+                      hash = "sha256-u1a7rrTagbTJDmEUj5O3ieqSRBIgc4i8nLoKesaiSo8=";
+                    };
+                  });
+                })
               ];
             }
             quadlet-nix.nixosModules.quadlet

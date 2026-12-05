@@ -23,11 +23,12 @@ let
   metricsPort = 9917;
 in
 {
-  # The settings below were tuned for 7.0.10 (stream, flow, libhtp; see the
-  # comments on each). A flake change that moves the engine fails here.
+  # The settings below were checked against 8.0.7 (stream, flow, HTTP parser;
+  # see the comments on each). A flake change that moves the engine fails
+  # here.
   assertions = [{
-    assertion = config.services.suricata.package.version == "7.0.10";
-    message = "Suricata is ${config.services.suricata.package.version}; ids-stack settings are tuned for 7.0.10";
+    assertion = config.services.suricata.package.version == "8.0.8";
+    message = "Suricata is ${config.services.suricata.package.version}; ids-stack settings are checked against 8.0.8";
   }];
 
   services.suricata = {
@@ -43,9 +44,21 @@ in
     # both, here and on the router). A rule for a disabled parser cannot be
     # loaded, and the unit's start-up test (`suricata -T`) treats that as
     # fatal: with the eight Modbus rules left in, the service never started.
+    # Both parsers are still off by default in 8.0.8 and both groups still
+    # fail `-T` there; 8.0's new event groups (ldap, mdns, pgsql, pop3,
+    # snmp, websocket, bittorrent) load, and its suricata-update does not
+    # fetch them anyway.
     disabledRules = [
       "group:dnp3-events.rules"
       "group:modbus-events.rules"
+      # Engine-event rules new in 8.0 that only add noise on this mirror
+      # (measured 2026-12-05 in the first 15 minutes on 8.0.8): HTTP response
+      # and request header repetition (192 and 27 alerts a minute, ordinary
+      # web traffic) and unknown ethertype (52 a minute, frames the mirror
+      # carries that are not IP). Every other 8.0 event rule stays on.
+      "2221036"
+      "2221035"
+      "2200121"
     ];
 
     settings = {
@@ -71,10 +84,12 @@ in
       # The stock suricata.yaml's values for stream, flow and HTTP parsing.
       # The module builds the config from these settings alone, so whatever
       # is left out falls back to the engine's built-in value, and several of
-      # those are not the stock ones (src/stream-tcp.c, src/app-layer-htp.h
-      # in 7.0.10): reassembly depth is unlimited instead of 1mb, HTTP bodies
-      # are inspected up to 4 KB instead of 100 KB, TCP flows time out after
-      # 300 s instead of 600 s.
+      # those are not the stock ones (src/stream-tcp.c, src/stream-tcp.h,
+      # src/app-layer-htp.h, src/flow-private.h; the same in 7.0.10 and
+      # 8.0.7): reassembly depth is unlimited instead of 1 MiB, HTTP bodies
+      # are inspected up to 4 KiB instead of 100 KiB, TCP flows time out
+      # after 300 s instead of 600 s, and TCP urgent data is handled inline
+      # instead of out-of-band.
       # Without the depth, the first 30 minutes here (2026-12-05) reassembled
       # every large download in full: 44,000 segments were refused at the
       # reassembly memory cap, 4% of packets were dropped at capture, and 23
@@ -89,6 +104,13 @@ in
           toserver-chunk-size = 2560;
           toclient-chunk-size = 2560;
           randomize-chunk-size = true;
+          # Stock since 8.0 (commented out in 7.0's file). The built-in
+          # default, inline, leaves the CVE-2024-55629 evasion open; 8.0.8
+          # fixes that default (#8990), 8.0.7 needs it set.
+          urgent = {
+            policy = "oob";
+            oob-limit-policy = "drop";
+          };
         };
       };
       flow = {
@@ -137,6 +159,9 @@ in
       };
       app-layer.protocols.http = {
         enabled = "yes";
+        # 8.0 replaced the libhtp C library with a Rust port built into
+        # Suricata; the configuration keeps the libhtp.* names and keys
+        # (src/app-layer-htp.c in 8.0.7).
         libhtp.default-config = {
           personality = "IDS";
           request-body-limit = "100kb";
@@ -169,7 +194,10 @@ in
             # The event types the typed ClickHouse tables and dashboards
             # consume. Keep flow for the pipeline stall check and
             # alert/anomaly/drop for security evidence. Do not enable netflow:
-            # it duplicates flow records.
+            # it duplicates flow records. dns uses 8.0's default format,
+            # version 3 (queries[] instead of a top-level rrname; responses
+            # logged from the responder's side); the ClickHouse dns view
+            # reads both layouts.
             types = [
               { alert.tagged-packets = true; }
               "anomaly"
