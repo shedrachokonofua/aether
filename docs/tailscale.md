@@ -76,55 +76,47 @@ rewrote the chain. The tailscale playbook installs
 the same rule tailscaled itself would install if it managed `tailscale0`
 (tailnet ACLs are enforced inside tailscaled, before the interface).
 
-**Restart order.** Restarting the shared node removes every `ts-*` chain and
-its hooks, even though it runs with `--netfilter-mode=off`, and the admin
-router only rebuilds them when it starts itself. On 2026-12-04 a restart of
-the shared node alone left the admin router without its forward and
-`MASQUERADE` rules for about 50 seconds, until `tailscale-admin` was restarted;
-the accept rule for `tailscale0` then took another 40 seconds to return. The
-playbook now restarts the admin router last in every case (also under
-`--tags tailscale-shared`), waits for its chains, re-asserts the accept rule,
-and fails if either rule is missing at the end. A run of the corrected
-playbook leaves the rules missing for about five seconds.
+**Restart order and boot (NixOS gateway, since 2026-12-05).** Starting the
+shared node's tailscaled removes every `ts-*` chain and its hooks, even with
+`--netfilter-mode=off`, and only the admin router rebuilds them. On the Fedora
+guest this left both rules missing for 2 min 45 s after the reboot of
+2026-12-04. The NixOS guest (`nix/hosts/trinity/home-gateway-stack`) makes the
+order correct by construction:
 
-**Boot.** The admin pod's unit is ordered `After=tailscale-pod.service`, but
-that alone does not work: systemd counts the shared pod as started as soon as
-its container is launched, a second or more before its tailscaled removes the
-chains. At the reboot of 2026-12-04 (03:07Z) the admin router built its
-chains first, the shared node then removed them, and both rules stayed missing
-for 2 min 45 s until the admin router was restarted by hand. Two things now
-cover that, both installed by the playbook:
+- `tailscale.service` (shared node) only counts as started once its backend is
+  `Running` with netfilter off; `tailscale-admin.service` is ordered after it.
+- `tailscale-admin.service` only counts as started once its accept rule for
+  `tsadmin0` and its masquerade rule exist; it then inserts the accept rule for
+  `tailscale0`. If they are missing after 60 s it fails with a `TSGUARD: FATAL`
+  line and systemd retries (no start limit).
+- A start of the shared node restarts the admin router after it.
+- `tailscale-netfilter-guard.timer` checks every 20 s and repairs, logging a
+  `TSGUARD` line each time.
 
-- `/usr/local/sbin/tailscale-wait-shared` runs as `ExecStartPre` of the admin
-  pod. It waits until the shared node reports `Running` (at most 60 seconds,
-  then starts anyway) so the admin router builds its chains after the wipe.
-- `/usr/local/sbin/tailscale-chain-guard` is what the 20-second timer runs.
-  If the admin router is active and its chains are missing, it restarts the
-  admin router (at most once every two minutes), waits for the chains, and
-  then re-asserts the accept rule for `tailscale0`.
+Tested with a real reboot on 2026-12-05 01:23Z: both rules present at boot,
+one "chains in place" line, no restart of the admin router.
 
-Tested on the VM after installing: a restart of the shared node alone removed
-the chains within a second and the guard had them back 30 seconds later; a
-stop of both pods followed by one `systemctl start` of both (the order used at
-boot) kept the chains with no repair needed. Not yet repeated with a real
-reboot.
-
-After any restart of either node, or a reboot of the VM, check both rules:
+Both containers run Tailscale's **nftables** backend
+(`TS_DEBUG_FIREWALL_MODE=nftables`): the NixOS 26.11 kernel has no legacy
+iptables modules. The rules are nft rules; check them on the gateway with nft
+(it is not on PATH; use the store path):
 
 ```bash
-iptables -C ts-input -i tailscale0 -j ACCEPT              # shared path
-iptables -t nat -S ts-postrouting | grep MASQUERADE       # admin subnet router
+N=$(ls -d /nix/store/*-nftables-*/bin/nft | head -1)
+sudo $N list chain ip filter ts-input        # iifname "tailscale0" ... accept (shared path)
+                                             # iifname "tsadmin0*" ... accept (admin router)
+sudo $N list chain ip nat ts-postrouting     # masquerade (admin subnet router)
+journalctl -b | grep TSGUARD
 ```
 
-If either is missing for more than a minute the guard is not doing its job
-(`journalctl -u tailscale-shared-accept.service`); by hand:
-`systemctl restart tailscale-admin-pod`, wait for the chains, then
-`systemctl start tailscale-shared-accept.service`.
+If a rule is missing for more than a minute the guard is not doing its job
+(`journalctl -u tailscale-netfilter-guard.service`); by hand:
+`systemctl restart tailscale.service` (it restarts the admin router after it).
 
 The shared node keeps `--netfilter-mode=off` in its saved state
 (`/var/lib/tailscale/tailscaled.state`): the flag is applied at first login
-only, because the node runs with `TS_AUTH_ONCE`. The playbook checks the
-setting after every start. Do not replace that state file with an older copy.
+only, because the node runs with `TS_AUTH_ONCE`. The shared node's start
+check fails if it is not off. Do not replace that state file with an older copy.
 
 ### OAuth Clients
 

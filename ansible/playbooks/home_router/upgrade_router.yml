@@ -32,12 +32,20 @@
 #   - vyos-exporter unit and binaries:   configure_vyos_exporter.yml. Run it
 #     after every image change: VyOS's installer copies /config with the
 #     directories owned by root, and the exporter cannot write its state then.
+#   - OTel collector container:          configure_otel.yml. Run it after
+#     every image change and then check that router metrics arrive in
+#     ClickHouse (ServiceName 'router'). A running container proves nothing:
+#     after the 2026.11 update it ran for an hour on the image's default
+#     config, because the config migration had renamed the option that
+#     carries its start options and the new image ignored it.
 #
 # Notes from the 2026.11 update (2026-12-05, from 2025.08.02-0020-rolling):
 #   - VyOS dropped `service suricata` with the scutum line; the config
 #     migration removed the block. Suricata runs on the IDS VM now
 #     (nix/hosts/oracle/ids-stack/suricata.nix).
 #   - The DHCP server unit is isc-kea-dhcp4-server (was kea-dhcp4-server).
+#   - A container's start options go into `command`; `arguments` alone is
+#     ignored (configure_otel.yml).
 #   - Command output starts with a bracketed-paste control sequence;
 #     ansible/plugins/terminal/vyos.py strips it. The checks below compare
 #     output exactly and need that plugin.
