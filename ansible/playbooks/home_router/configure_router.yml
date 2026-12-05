@@ -130,16 +130,17 @@
     - name: Configure DNS anycast failover routing
       vyos.vyos.vyos_config:
         lines:
-          - set protocols failover route 10.53.0.1/32 next-hop 192.168.2.238 metric 10
-          - set protocols failover route 10.53.0.1/32 next-hop 192.168.2.238 check type arp
-          - set protocols failover route 10.53.0.1/32 next-hop 192.168.2.238 check target 192.168.2.238
-          - set protocols failover route 10.53.0.1/32 next-hop 192.168.2.238 interface eth0
+          - set protocols failover route 10.53.0.1/32 next-hop {{ vm.adguard_secondary.vip }} metric 10
+          - set protocols failover route 10.53.0.1/32 next-hop {{ vm.adguard_secondary.vip }} check type arp
+          - set protocols failover route 10.53.0.1/32 next-hop {{ vm.adguard_secondary.vip }} check target {{ vm.adguard_secondary.vip }}
+          - set protocols failover route 10.53.0.1/32 next-hop {{ vm.adguard_secondary.vip }} interface eth0
           - delete protocols failover route 10.53.0.1/32 next-hop 10.3.0.10
         save: true
 
     # Per-VLAN DNS interception: clients keep asking 10.0.x.1 (stable service
     # address forever), and the router steers it to the DNS anycast service IP.
-    # The home failover route prefers the VRRP VIP 192.168.2.238 (keepalived on
+    # The home failover route prefers the VRRP VIP (adguard_secondary.vip in
+    # config/vm.yml, 192.168.2.238 at the time of writing; keepalived on
     # ns1/ns2 with real dig health checks) and falls back to rama over wg10.
     # DNAT preserves each client source address end to end for per-client
     # attribution; PROXY is not needed, and no SNAT rule matches 10.53.0.1.
