@@ -144,8 +144,8 @@ in
   virtualisation.quadlet.containers.apprise = {
     autoStart = true;
     containerConfig = {
-      # v2.3.0, the image the Fedora guest was running on 2026-12-04.
-      image = "docker.io/caronc/apprise@sha256:8a7654c329ce3821848b8052ba915bcf5a3e02dd3ce817c8fa1427fb60bdeae7";
+      # apprise-api 2.2.0 (apprise library 2.3.0), the latest release.
+      image = "docker.io/caronc/apprise:2.2.0@sha256:8a7654c329ce3821848b8052ba915bcf5a3e02dd3ce817c8fa1427fb60bdeae7";
       volumes = [ "/run/secrets/apprise.yml:/config/aether.yml:ro" ];
       environments = {
         APPRISE_STATEFUL_MODE = "simple";
