@@ -214,7 +214,7 @@ resource "kubernetes_config_map_v1" "pop_orgs" {
 }
 
 resource "helm_release" "pop" {
-  depends_on = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubernetes_secret_v1.pop_gitlab_registry, kubectl_manifest.pop_apps_database, kubernetes_secret_v1.pop_apps_uri, kubectl_manifest.pop_apps_jwt_key]
+  depends_on = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubernetes_secret_v1.pop_gitlab_registry, kubectl_manifest.pop_apps_database, kubernetes_secret_v1.pop_apps_uri, kubectl_manifest.pop_apps_jwt_key, kubectl_manifest.pop_turmeric_key, kubectl_manifest.pop_turmeric_token]
   name       = "pop"
   chart      = "${path.module}/../../../../pop/deploy/helm/pop"
   namespace  = local.pop_namespace
@@ -293,6 +293,15 @@ resource "helm_release" "pop" {
       listener      = { secretName = kubernetes_secret_v1.pop_apps_uri["listener"].metadata[0].name, key = "uri" }
       jwt           = { secretName = "pop-apps-jwt", key = "key", mountPath = "/var/run/pop/apps-jwt.key" }
       postgrest     = { image = { repository = "postgrest/postgrest", tag = "v13.0.6" }, replicas = 2 }
+    }
+    # turmeric analytics + replay with pop as its edge (pop_turmeric.tf).
+    turmeric = {
+      enabled = true
+      api     = local.pop_turmeric_api
+      ingest  = local.pop_turmeric_ingest
+      org     = "pop"
+      token   = { secretName = "pop-turmeric-token", key = "token" }
+      key     = { secretName = "pop-turmeric-key", mountPath = "/var/run/pop/turmeric.key" }
     }
   })]
 }
