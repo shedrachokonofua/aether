@@ -693,6 +693,60 @@ groups:
           summary: 'DNS lookups slow: {{ $values.B.Value | printf "%.0f" }} probe resolutions over 1 s in 5m'
           description: 'Name resolution is timing out on at least one resolver (normal is 0). Check the Technitium VIP 192.168.2.238 (is the right host answering ARP for it? keepalived on ns1/ns2), each resolver directly (dig @192.168.2.236 / .237), and the router failover route for 10.53.0.1.'
 
+      # Owner decision 2026-12-05 (zones-m1/m2): MGMT (eth0, the GigaHub LAN
+      # 192.168.2.0/24) stays open as the break-glass path, with no address
+      # allowlist; watch it instead. Fires once per MAC the router has never
+      # seen on eth0 before. Normal is ~0 a week; the 5 new MACs of the week
+      # before were VMs from the NixOS migration, one of them VM 1045 taking
+      # the DNS VIP 192.168.2.238. Blind spot: a device on the GigaHub Wi-Fi
+      # that only talks to the GigaHub never reaches the router's neighbour
+      # table (that needs the GigaHub observations feed).
+      - uid: network-mgmt-new-device
+        title: New Device on MGMT
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT mac_address AS mac, argMin(ip_address, timestamp) AS ip, any(hostname) AS host, toUInt8(1) AS value FROM network.observations WHERE source_type = 'vyos_neighbor' AND interface = 'eth0' AND mac_address != '' AND timestamp > now() - INTERVAL 30 MINUTE AND mac_address NOT IN (SELECT DISTINCT mac_address FROM network.observations WHERE source_type = 'vyos_neighbor' AND interface = 'eth0' AND timestamp BETWEEN now() - INTERVAL 180 DAY AND now() - INTERVAL 30 MINUTE) GROUP BY mac
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: critical
+          domain: security
+        annotations:
+          summary: 'New device on MGMT: {{ $labels.mac }} at {{ $labels.ip }}'
+          description: 'The router saw a MAC on eth0 (GigaHub LAN, MGMT zone) that it has never seen there before. Expected after creating a Proxmox VM or plugging in a device; otherwise find it: network.identity / network.observations for the MAC, the GigaHub DHCP table, and the switch FDB (qss_fdb) for its port.'
+
       - uid: network-dhcp-pool-high
         title: DHCP Pool Near Exhaustion
         condition: C
