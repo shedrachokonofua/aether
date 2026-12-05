@@ -23,6 +23,13 @@ let
   metricsPort = 9917;
 in
 {
+  # The settings below were tuned for 7.0.10 (stream, flow, libhtp; see the
+  # comments on each). A flake change that moves the engine fails here.
+  assertions = [{
+    assertion = config.services.suricata.package.version == "7.0.10";
+    message = "Suricata is ${config.services.suricata.package.version}; ids-stack settings are tuned for 7.0.10";
+  }];
+
   services.suricata = {
     enable = true;
 

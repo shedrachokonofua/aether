@@ -117,11 +117,22 @@
             sshCaModule
           ];
         };
-        ids-stack = nixpkgs.lib.nixosSystem {
+        ids-stack = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            { nixpkgs.overlays = [ otelFixOverlay ]; }
+            {
+              nixpkgs.overlays = [
+                otelFromPinOverlay
+                # Suricata stays on 7.0.10 (the `nixpkgs` 25.11 pin): 26.11
+                # ships 8.0.7, a major release with EVE, rule-keyword and
+                # default changes that the suricata.nix settings, the
+                # disabled rule groups, the exporter's socket protocol and
+                # the ClickHouse suricata schema must be checked against
+                # first. Remove when that upgrade is done.
+                (final: prev: { suricata = nixpkgs.legacyPackages.${system}.suricata; })
+              ];
+            }
             quadlet-nix.nixosModules.quadlet
             ./nix/hosts/oracle/ids-stack
             sshCaModule
