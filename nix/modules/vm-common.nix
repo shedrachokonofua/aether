@@ -9,6 +9,12 @@
   services.cloud-init = {
     enable = true;
     network.enable = true;
+    # Host keys belong to the machine, not to the cloud-init instance. With
+    # cloud-init's defaults a new instance id (seed or VM change) deletes and
+    # regenerates them while sshd may already be up serving the old ones
+    # (monitoring-stack, 2026-12-05). NixOS's sshd creates keys on first boot.
+    settings.ssh_deletekeys = lib.mkDefault false;
+    settings.ssh_genkeytypes = lib.mkDefault [ ];
   };
 
   # Set hostname from cloud-init user-data after cloud-init runs
