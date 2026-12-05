@@ -1,0 +1,142 @@
+---
+# Port mirroring on the rack switch (QNAP QSW-M3216R-8S8T, QSS 4.2.0).
+#
+# Owner decisions vis-n4 / zones-m3 / f5 (mirror MGMT to Zeek, duplicates
+# handled) and q4-d1 on the visibility page, 2026-12-05 ("Mirror the Gigahub
+# port (rack port 1)"): phase 1 copies rack port 1, the GigaHub uplink, in
+# both directions to SFP+ port 16. Port 16 is cabled to oracle's spare 10G
+# port `enp2s0f1np1`, bridged (vmbr_span) to the second capture NIC of
+# ids-stack, where Zeek runs as sensor `ids-stack-span`. A single source port
+# in both directions copies each frame once; the router's PPPoE session
+# frames, which the VyOS mirror already shows, are dropped by the capture
+# filter on ids-stack, not here.
+#
+# Phase 2 (host ports, ingress only, Ceph excluded) is not decided yet.
+#
+# The switch has one port mirror session (key "1"). The API is the one the
+# switch's own web UI uses (no published reference): POST /api/v2/mirror
+# replaces the session; source directions are "1" ingress, "2" egress,
+# "3" both, "4" off; PUT /api/v2/system/save writes the running
+# configuration to flash, as the UI does after its other settings.
+#
+# Usage: ansible-playbook ansible/playbooks/rack_switch/configure_mirror.yml
+#        (--check reads the session and reports what would change)
+
+- name: Rack switch port mirror
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - common
+  vars:
+    qss_url: "https://192.168.2.221/api/v2"
+    mirror_destination_port: "16"
+    # In the API's shape: key = source port, val = direction.
+    mirror_sources:
+      - { key: "1", val: "3" }  # GigaHub uplink, both directions
+  tasks:
+    - name: Log in to the switch
+      ansible.builtin.uri:
+        url: "{{ qss_url }}/users/login"
+        method: POST
+        body_format: json
+        body:
+          username: "{{ secrets.qss.rack_switch.admin_user }}"
+          password: "{{ secrets.qss.rack_switch.admin_password | b64encode }}"
+        validate_certs: false  # self-signed, as the exporter (tls_insecure)
+      register: qss_login
+      no_log: true
+      check_mode: false
+
+    - name: Configure and verify, then log out
+      vars:
+        qss_headers:
+          authorization: "Bearer {{ qss_login.json.result }}"
+        desired_session:
+          DestinationPortList: ["{{ mirror_destination_port }}"]
+          SourcePortList: "{{ mirror_sources }}"
+          Mode: true
+      block:
+        - name: Read the firmware version
+          ansible.builtin.uri:
+            url: "{{ qss_url }}/firmware/info"
+            headers: "{{ qss_headers }}"
+            validate_certs: false
+          register: qss_firmware
+          check_mode: false
+
+        - name: Read the mirror session
+          ansible.builtin.uri:
+            url: "{{ qss_url }}/mirror"
+            headers: "{{ qss_headers }}"
+            validate_certs: false
+          register: qss_mirror_before
+          check_mode: false
+
+        # The switch lists every port; the ones it does not mirror have "4".
+        - name: Compare with the declared session
+          ansible.builtin.set_fact:
+            mirror_current: >-
+              {{ (qss_mirror_before.json.result | default([], true)
+                  | selectattr('key', 'equalto', '1') | map(attribute='val') | list
+                  | first | default({}, true)) }}
+
+        - name: Show the switch state
+          ansible.builtin.debug:
+            msg:
+              firmware: "{{ qss_firmware.json.result.version | default('unknown') }}"
+              current: "{{ mirror_current }}"
+              declared: "{{ desired_session }}"
+
+        - name: Set the mirror session
+          ansible.builtin.uri:
+            url: "{{ qss_url }}/mirror"
+            method: POST
+            headers: "{{ qss_headers }}"
+            body_format: json
+            body:
+              data:
+                - key: "1"
+                  val: "{{ desired_session }}"
+            validate_certs: false
+          register: qss_set
+          changed_when: true
+          when: >-
+            (mirror_current.Mode | default(false)) != true
+            or (mirror_current.DestinationPortList | default([])) != desired_session.DestinationPortList
+            or ((mirror_current.SourcePortList | default([])) | rejectattr('val', 'equalto', '4') | sort(attribute='key'))
+               != (desired_session.SourcePortList | sort(attribute='key'))
+
+        - name: Save the running configuration
+          ansible.builtin.uri:
+            url: "{{ qss_url }}/system/save"
+            method: PUT
+            headers: "{{ qss_headers }}"
+            validate_certs: false
+          when: qss_set is changed
+
+        - name: Read the mirror session back
+          ansible.builtin.uri:
+            url: "{{ qss_url }}/mirror"
+            headers: "{{ qss_headers }}"
+            validate_certs: false
+          register: qss_mirror_after
+          check_mode: false
+          when: qss_set is changed
+
+        - name: Verify the session
+          ansible.builtin.assert:
+            that:
+              - (qss_mirror_after.json.result | selectattr('key', 'equalto', '1') | map(attribute='val') | first).Mode
+              - (qss_mirror_after.json.result | selectattr('key', 'equalto', '1') | map(attribute='val') | first).DestinationPortList == desired_session.DestinationPortList
+            fail_msg: "{{ qss_mirror_after.json.result | to_json }}"
+          when: qss_set is changed and not ansible_check_mode
+
+      always:
+        - name: Log out
+          ansible.builtin.uri:
+            url: "{{ qss_url }}/users/exit"
+            method: POST
+            headers: "{{ qss_headers }}"
+            validate_certs: false
+          check_mode: false
+          failed_when: false
