@@ -153,11 +153,12 @@ in
   };
 
   config = {
-    # Exactly the release the Fedora guest runs: no older, and no upgrade as
-    # part of the move. A flake update that moves the pin fails here.
+    # The release this host runs: 2.7.3 from nixos-26.11 since 2026-12-05
+    # (upgraded from 2.4.4; OpenBao does not support going back without
+    # restoring the data too). A flake update that moves it fails here.
     assertions = [{
-      assertion = config.services.openbao.package.version == "2.4.4";
-      message = "OpenBao is ${config.services.openbao.package.version}, the Fedora guest runs 2.4.4";
+      assertion = config.services.openbao.package.version == "2.7.3";
+      message = "OpenBao is ${config.services.openbao.package.version}; this host is pinned to 2.7.3";
     }];
 
     networking.hostName = lib.mkOverride 10 "openbao";
@@ -181,6 +182,10 @@ in
     # --- OpenBao ---------------------------------------------------------------
     services.openbao = {
       enable = true;
+      # Since 2.7 the AWS KMS seal is an external plugin, no longer built in.
+      # The plugin process inherits the server's environment, so it gets its
+      # credentials from the same container-credentials URL.
+      plugins = [ pkgs.openbaoPlugins.kms-aws ];
       settings = {
         ui = true;
         log_level = "info";

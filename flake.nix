@@ -72,12 +72,6 @@
           (import nixpkgs { inherit system; overlays = [ otelFixOverlay ]; }).opentelemetry-collector-contrib;
       };
 
-      # The OpenBao server runs exactly the release it runs today (2.4.4),
-      # which only the `nixpkgs` (25.11) pin packages; see the openbao host.
-      openbaoFromPinOverlay = final: prev: {
-        openbao = nixpkgs.legacyPackages.${system}.openbao;
-      };
-
       # SSH CA key module - reads from environment variable at build time
       # Build with: SSH_CA_PUBKEY="ecdsa-sha2..." nix build .#vm-base-image --impure
       sshCaModule = { lib, ... }: {
@@ -200,7 +194,7 @@
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            { nixpkgs.overlays = [ otelFromPinOverlay openbaoFromPinOverlay ]; }
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             ./nix/hosts/oracle/openbao
             sshCaModule
           ];
