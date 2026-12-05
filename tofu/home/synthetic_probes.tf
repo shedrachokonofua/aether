@@ -172,6 +172,21 @@ locals {
       exposure    = "internal"
       criticality = "normal"
     }
+    # oauth2-proxy-gated public sites: a healthy gate redirects to the
+    # Keycloak sign-in page (200 after redirects); a failed oauth2-proxy
+    # answers 5xx and trips Probe Failed Public.
+    "pdf.shdr.ch" = {
+      path        = ""
+      namespace   = "home-gateway-stack"
+      exposure    = "public"
+      criticality = "normal"
+    }
+    "helios.shdr.ch" = {
+      path        = ""
+      namespace   = "home-gateway-stack"
+      exposure    = "public"
+      criticality = "normal"
+    }
     "z.ha.home.shdr.ch" = {
       path        = ""
       namespace   = "iot-management-stack"
