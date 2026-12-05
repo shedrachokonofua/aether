@@ -28,6 +28,10 @@ METRICS = [
     ("suricata_alert_queue_overflow_total", "counter", "Alerts lost because a packet's alert queue was full.", ("detect", "alert_queue_overflow")),
     ("suricata_tcp_reassembly_gap_total", "counter", "Gaps in reassembled TCP streams (missed packets).", ("tcp", "reassembly_gap")),
     ("suricata_tcp_packets_on_wrong_thread_total", "counter", "TCP packets seen by a thread that does not own their flow.", ("tcp", "pkt_on_wrong_thread")),
+    ("suricata_tcp_segment_memcap_drops_total", "counter", "TCP segments not stored because the reassembly memory cap was reached.", ("tcp", "segment_memcap_drop")),
+    ("suricata_tcp_stream_depth_reached_total", "counter", "TCP streams that reached the reassembly depth.", ("tcp", "stream_depth_reached")),
+    ("suricata_flow_memcap_total", "counter", "Flows refused because the flow memory cap was reached.", ("flow", "memcap")),
+    ("suricata_flow_emergency_mode_entered_total", "counter", "Times the flow engine entered emergency mode.", ("flow", "emerg_mode_entered")),
     ("suricata_flow_memuse_bytes", "gauge", "Memory held by the flow table.", ("flow", "memuse")),
     ("suricata_tcp_memuse_bytes", "gauge", "Memory held by TCP session tracking.", ("tcp", "memuse")),
 ]

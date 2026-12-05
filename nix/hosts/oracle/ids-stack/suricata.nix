@@ -60,7 +60,90 @@ in
           checksum-checks = false;
         }
       ];
-      stream.checksum-validation = false;
+
+      # The stock suricata.yaml's values for stream, flow and HTTP parsing.
+      # The module builds the config from these settings alone, so whatever
+      # is left out falls back to the engine's built-in value, and several of
+      # those are not the stock ones (src/stream-tcp.c, src/app-layer-htp.h
+      # in 7.0.10): reassembly depth is unlimited instead of 1mb, HTTP bodies
+      # are inspected up to 4 KB instead of 100 KB, TCP flows time out after
+      # 300 s instead of 600 s.
+      # Without the depth, the first 30 minutes here (2026-12-05) reassembled
+      # every large download in full: 44,000 segments were refused at the
+      # reassembly memory cap, 4% of packets were dropped at capture, and 23
+      # flows produced 400,000 stream-event alerts.
+      stream = {
+        memcap = "64mb";
+        # See checksum-checks above.
+        checksum-validation = false;
+        reassembly = {
+          memcap = "256mb";
+          depth = "1mb";
+          toserver-chunk-size = 2560;
+          toclient-chunk-size = 2560;
+          randomize-chunk-size = true;
+        };
+      };
+      flow = {
+        memcap = "128mb";
+        hash-size = 65536;
+        prealloc = 10000;
+        emergency-recovery = 30;
+      };
+      flow-timeouts = {
+        default = {
+          new = 30;
+          established = 300;
+          closed = 0;
+          bypassed = 100;
+          emergency-new = 10;
+          emergency-established = 100;
+          emergency-closed = 0;
+          emergency-bypassed = 50;
+        };
+        tcp = {
+          new = 60;
+          established = 600;
+          closed = 60;
+          bypassed = 100;
+          emergency-new = 5;
+          emergency-established = 100;
+          emergency-closed = 10;
+          emergency-bypassed = 50;
+        };
+        udp = {
+          new = 30;
+          established = 300;
+          bypassed = 100;
+          emergency-new = 10;
+          emergency-established = 100;
+          emergency-bypassed = 50;
+        };
+        icmp = {
+          new = 30;
+          established = 300;
+          bypassed = 100;
+          emergency-new = 10;
+          emergency-established = 100;
+          emergency-bypassed = 50;
+        };
+      };
+      app-layer.protocols.http = {
+        enabled = "yes";
+        libhtp.default-config = {
+          personality = "IDS";
+          request-body-limit = "100kb";
+          response-body-limit = "100kb";
+          request-body-minimal-inspect-size = "32kb";
+          request-body-inspect-window = "4kb";
+          response-body-minimal-inspect-size = "40kb";
+          response-body-inspect-window = "16kb";
+          response-body-decompress-layer-limit = 2;
+          http-body-inline = "auto";
+          double-decode-path = false;
+          double-decode-query = false;
+        };
+      };
 
       # The ClickHouse tls view reads ja3/ja3s.
       app-layer.protocols.tls = {
