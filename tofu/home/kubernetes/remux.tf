@@ -137,12 +137,16 @@ resource "kubernetes_deployment_v1" "remux" {
 
       spec {
         # ---------------------------------------------------------------------
-        # Gluetun: ProtonVPN tunnel and firewall for the pod's network
+        # Gluetun: ProtonVPN tunnel and firewall for the pod's network.
+        # A native sidecar, so remux starts only once the VPN has passed its
+        # startup check: remux loads its addons once at start and skips any
+        # it cannot reach, and until the tunnel is up Gluetun blocks traffic.
         # ---------------------------------------------------------------------
-        container {
-          name    = "gluetun"
-          image   = local.gluetun_image
-          command = local.gluetun_command
+        init_container {
+          name           = "gluetun"
+          restart_policy = "Always"
+          image          = local.gluetun_image
+          command        = local.gluetun_command
 
           security_context {
             capabilities {
