@@ -34,12 +34,15 @@
 #   /home/aether/unifi-db/data -> /var/lib/unifi-db   MongoDB (437M)
 #   /home/aether/unifi-network-application/data -> /var/lib/unifi (4M + logs)
 #   /home/aether/rotating-proxy/wireproxy-configs -> /var/lib/rotating-proxy
+#     (not read any more, see Secrets Flow)
 #
 # Secrets Flow:
 # - SOPS / tofu outputs -> Terraform -> OpenBao kv/aether/home-gateway-stack
 #   -> vault-agent -> /run/secrets/
-# - The WireProxy (ProtonVPN WireGuard) client files are not rendered here;
-#   see /var/lib/rotating-proxy below.
+# - The WireProxy (ProtonVPN WireGuard) client files come the same way since
+#   2026-12-05: /run/secrets/wireproxy-<server>.conf. The hand-placed copies in
+#   /var/lib/rotating-proxy are no longer read; they hold the keys that were
+#   replaced that day.
 { config, lib, pkgs, facts, ... }:
 
 let
@@ -322,20 +325,34 @@ let
   # bytes, and bigger ones are dropped without an ICMP reply (measured from
   # this guest on 2026-12-05). With the default tunnel MTU (1420 + 80 bytes of
   # WireGuard and UDP/IP) the handshakes passed and no data did. Each tunnel
-  # therefore runs from a copy of its config with MTU set below the path
-  # limit. The copy lives on tmpfs; the stored config is not changed.
+  # therefore runs with its MTU set below the path limit.
   wireproxyMtu = 1380;
-  wireproxyConfig = name: pkgs.writeShellScript "wireproxy-config-${name}" ''
-    set -eu
-    ${pkgs.coreutils}/bin/install -d -m 0700 /run/rotating-proxy
-    ${pkgs.gawk}/bin/awk -v mtu=${toString wireproxyMtu} '
-      /^[[:space:]]*MTU[[:space:]]*=/ { next }
-      { print }
-      /^[[:space:]]*\[Interface\]/ && !done { print "MTU = " mtu; done = 1 }
-    ' /var/lib/rotating-proxy/${name}.conf > /run/rotating-proxy/${name}.conf.new
-    ${pkgs.coreutils}/bin/chmod 0600 /run/rotating-proxy/${name}.conf.new
-    ${pkgs.coreutils}/bin/mv -f /run/rotating-proxy/${name}.conf.new /run/rotating-proxy/${name}.conf
-  '';
+
+  # One client file per server, rendered by vault-agent. A new key in SOPS
+  # reaches the tunnel through tofu and a restart of only that tunnel.
+  wireproxyTemplates = lib.listToAttrs (map (s: lib.nameValuePair "wireproxy-${s.name}.conf" {
+    contents = ''
+      # WireProxy config for ${s.name}: WireGuard tunnel to a SOCKS5 proxy.
+      # Rendered by vault-agent from kv/aether/home-gateway-stack.
+
+      [Interface]
+      MTU = ${toString wireproxyMtu}
+      PrivateKey = ${secret "protonvpn_${s.name}_private_key"}
+      Address = ${secret "protonvpn_interface_address"}
+      DNS = ${secret "protonvpn_dns"}
+
+      [Peer]
+      PublicKey = ${secret "protonvpn_${s.name}_public_key"}
+      AllowedIPs = 0.0.0.0/0
+      Endpoint = ${secret "protonvpn_${s.name}_endpoint"}
+      PersistentKeepalive = 25
+
+      [Socks5]
+      BindAddress = 0.0.0.0:${toString s.port}
+    '';
+    perms = "0400";
+    restartServices = [ "wireproxy-${s.name}.service" ];
+  }) protonvpnServers);
 
   wireproxyContainers = lib.listToAttrs (map (s: lib.nameValuePair "wireproxy-${s.name}" {
     autoStart = true;
@@ -344,18 +361,17 @@ let
       pull = "never";
       pod = config.virtualisation.quadlet.pods.rotating-proxy.ref;
       addCapabilities = [ "NET_ADMIN" ];
-      volumes = [ "/run/rotating-proxy/${s.name}.conf:/etc/wireproxy/config:ro" ];
+      volumes = [ "/run/secrets/wireproxy-${s.name}.conf:/etc/wireproxy/config:ro" ];
       exec = "-c /etc/wireproxy/config";
     };
     serviceConfig = containerService // {
-      ExecStartPre = [ "${wireproxyConfig s.name}" ];
+      ExecStartPre = [ "${waitForFile "/run/secrets/wireproxy-${s.name}.conf"}" ];
     };
     unitConfig = noStartLimit // {
       Description = "WireProxy ${s.name} (SOCKS5 on ${toString s.port})";
-      After = [ "wireproxy-image.service" ];
+      After = [ "wireproxy-image.service" "vault-agent.service" ];
       Requires = [ "wireproxy-image.service" ];
-      # Written outside this config (WireGuard keys); see the header.
-      ConditionPathExists = "/var/lib/rotating-proxy/${s.name}.conf";
+      Wants = [ "vault-agent.service" ];
     };
   }) protonvpnServers);
 
@@ -373,8 +389,10 @@ in
     ../../../modules/step-ca-cert.nix
     ../../../modules/openbao-agent.nix
     ../../../modules/osquery-agent.nix
-    # Ten WireProxy clients, one per ProtonVPN server (below, in the let).
+    # Ten WireProxy clients, one per ProtonVPN server (below, in the let),
+    # and the client file vault-agent renders for each.
     { virtualisation.quadlet.containers = wireproxyContainers; }
+    { aether.openbao-agent.templates = wireproxyTemplates; }
   ];
 
   # The host name comes from the cloud-init seed (`home-gateway-stack-nix`)
@@ -531,9 +549,6 @@ in
     "d /var/lib/unifi 0755 1000 1000 -"
     # The mongo image runs mongod as uid/gid 999.
     "d /var/lib/unifi-db 0700 999 999 -"
-    # WireProxy client files (one per ProtonVPN server), moved from
-    # /home/aether/rotating-proxy/wireproxy-configs on the Fedora guest.
-    "d /var/lib/rotating-proxy 0700 root root -"
   ];
 
   virtualisation.podman.enable = true;

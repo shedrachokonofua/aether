@@ -23,18 +23,31 @@ resource "vault_kv_secret_v2" "home_gateway_stack" {
   # The same sources the playbooks read: tf outputs cloudflare_caddy_home_token
   # and keycloak_oauth2_proxy_client_secret, SOPS secrets.turmeric.edge.*,
   # secrets.oauth2_proxy.cookie_secret and secrets.unifi.telemetry_*.
-  # The ProtonVPN (WireGuard) keys are not here; see the NixOS config.
-  data_json = jsonencode({
-    cloudflare_dns_token       = var.home_gateway_cloudflare_dns_token
-    turmeric_orion_project     = var.secrets["turmeric.edge.orion.project"]
-    turmeric_orion_credential  = var.secrets["turmeric.edge.orion.credential"]
-    turmeric_cicada_project    = var.secrets["turmeric.edge.cicada.project"]
-    turmeric_cicada_credential = var.secrets["turmeric.edge.cicada.credential"]
-    oauth2_proxy_client_secret = keycloak_openid_client.oauth2_proxy.client_secret
-    oauth2_proxy_cookie_secret = var.secrets["oauth2_proxy.cookie_secret"]
-    unifi_telemetry_user       = var.secrets["unifi.telemetry_user"]
-    unifi_telemetry_password   = var.secrets["unifi.telemetry_password"]
-  })
+  #
+  # The rotating proxy's ProtonVPN (WireGuard) clients: the tunnel address and
+  # DNS they share, and for every server under SOPS secrets.protonvpn.servers
+  # the fields protonvpn_<server>_{private_key,public_key,endpoint}. vault-agent
+  # on the guest renders one WireProxy file per server from them.
+  data_json = jsonencode(merge(
+    {
+      cloudflare_dns_token        = var.home_gateway_cloudflare_dns_token
+      turmeric_orion_project      = var.secrets["turmeric.edge.orion.project"]
+      turmeric_orion_credential   = var.secrets["turmeric.edge.orion.credential"]
+      turmeric_cicada_project     = var.secrets["turmeric.edge.cicada.project"]
+      turmeric_cicada_credential  = var.secrets["turmeric.edge.cicada.credential"]
+      oauth2_proxy_client_secret  = keycloak_openid_client.oauth2_proxy.client_secret
+      oauth2_proxy_cookie_secret  = var.secrets["oauth2_proxy.cookie_secret"]
+      unifi_telemetry_user        = var.secrets["unifi.telemetry_user"]
+      unifi_telemetry_password    = var.secrets["unifi.telemetry_password"]
+      protonvpn_interface_address = var.secrets["protonvpn.interface_address"]
+      protonvpn_dns               = var.secrets["protonvpn.dns"]
+    },
+    {
+      for k, v in var.secrets :
+      "protonvpn_${replace(trimprefix(k, "protonvpn.servers."), ".", "_")}" => v
+      if startswith(k, "protonvpn.servers.")
+    },
+  ))
 }
 
 module "home_gateway_stack_nix_cloud_config" {
