@@ -1,5 +1,4 @@
-# IoT management stack on NixOS, drafted beside the Fedora guest (VM 1009).
-# Not applied yet.
+# IoT management stack on NixOS (VM 1039), live since 2026-12-04.
 #
 # Config: nix/hosts/niobe/iot-management-stack. Deploy: task configure:iot-management-stack.
 # The machine certificate is seeded through cloud-init and used by vault-agent
@@ -41,6 +40,11 @@ module "iot_management_stack_nix_cloud_config" {
 }
 
 resource "proxmox_virtual_environment_vm" "iot_management_stack_nix" {
+  # The bpg provider (0.71) reboots the VM after a hardware change, and the
+  # plan does not say so: adding the Thread and Bluetooth sticks (2026-12-05)
+  # restarted Home Assistant for about 20 s although QEMU hot-plugs USB.
+  # Treat any change to this block as a Home Assistant restart.
+
   vm_id       = local.vm.iot_management_stack.id
   name        = local.vm.iot_management_stack.name
   node_name   = local.vm.iot_management_stack.node

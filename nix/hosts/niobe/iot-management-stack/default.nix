@@ -335,7 +335,9 @@ in
         OT_RCP_DEVICE = "spinel+hdlc+uart:///dev/zigbee?uart-baudrate=460800";
         OT_INFRA_IF = "eth0";
         OT_THREAD_IF = "wpan0";
-        OT_LOG_LEVEL = "7";
+        # 5 = notice. 7 (debug, copied from the Fedora guest, where the border
+        # router never ran) wrote about 80 lines a minute of spinel frames.
+        OT_LOG_LEVEL = "5";
         WEB_GUI = "1";
         REST_API = "1";
         BACKBONE_ROUTER = "0";
