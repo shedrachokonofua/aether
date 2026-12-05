@@ -1011,6 +1011,12 @@ api.siren.home.shdr.ch {
         header_up X-Forwarded-Host {host}
         header_up X-Forwarded-Uri {uri}
         copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Access-Token
+        # Not signed in: start the Keycloak login, then come back here.
+        # oauth2-proxy >= 7.14.2 answers 401 here (7.14.1 answered 302).
+        @signin status 401
+        handle_response @signin {
+          redir * /oauth2/start?rd={http.request.uri.path}
+        }
       }
       reverse_proxy 10.0.3.19 {
         header_up Host "bentopdf.home.shdr.ch"

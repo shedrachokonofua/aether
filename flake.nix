@@ -204,18 +204,11 @@
             sshCaModule
           ];
         };
-        # dnsmasq: the Fedora guest runs 2.91 (container 4km3/dnsmasq, checked
-        # 2026-12-04); nixos-26.11 has 2.93, the `nixpkgs` (25.11) pin 2.91.
         home-gateway-stack = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            {
-              nixpkgs.overlays = [
-                otelFromPinOverlay
-                (final: prev: { dnsmasq = nixpkgs.legacyPackages.${system}.dnsmasq; })
-              ];
-            }
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             quadlet-nix.nixosModules.quadlet
             ./nix/hosts/trinity/home-gateway-stack
             sshCaModule

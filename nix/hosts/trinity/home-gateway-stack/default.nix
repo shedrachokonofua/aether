@@ -18,11 +18,14 @@
 # - Rotating SOCKS5 proxy: HAProxy + ten WireProxy clients (containers).
 # - Tailnet flow log (nftables, log only) for aether.tailnet_gateway_flows.
 #
-# Every container is pinned to the digest the Fedora guest ran on 2026-12-04.
-# nixos-25.11 has older Tailscale (1.90.9 < 1.94.2), oauth2-proxy (7.13.0 <
-# 7.14.1), UniFi (9.5.21 < 10.1.89) and Caddy (2.10.2 < 2.11.9); unpoller
-# (2.15.4) and HAProxy have modules or packages but stay in the images they
-# run in today (see the notes at each).
+# Every container is pinned as tag@digest (the multi-arch index digest),
+# brought current on 2026-12-05 from the versions the Fedora guest ran:
+# Tailscale 1.104.7, oauth2-proxy 7.15.6, UniFi 10.6.109 (the last
+# self-hosted line; 11.0 moves to PostgreSQL and UniFi OS Server) on MongoDB
+# 8.0.38 (UniFi 10.6 requires MongoDB < 8.1), unpoller 5.12.0, HAProxy 3.2
+# LTS. Caddy is built locally from digest-pinned base images (see
+# caddy.Dockerfile); unpoller and HAProxy have modules or packages but stay
+# in their images (see the notes at each).
 #
 # State (moved from the Fedora guest with the owning services stopped; the
 # units that need it do not start until it is there):
@@ -119,7 +122,7 @@ let
   caddyImage = "localhost/aether-caddy:${builtins.substring 0 12 (builtins.baseNameOf caddyContext)}";
 
   # --- Tailscale ----------------------------------------------------------------
-  tailscaleImage = "docker.io/tailscale/tailscale@sha256:95e528798bebe75f39b10e74e7051cf51188ee615934f232ba7ad06a3390ffa1"; # 1.94.2
+  tailscaleImage = "docker.io/tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4";
   sharedCli = "${podman} exec tailscale tailscale --socket=/tmp/tailscaled.sock";
   # NixOS 26.11's kernel (6.18) has no legacy iptables modules, so both
   # nodes run tailscale's nftables backend (in the host network namespace)
@@ -596,12 +599,8 @@ in
   # --- Split DNS for peer tailnets (dnsmasq) --------------------------------------------
   # ansible/playbooks/home_gateway_stack/dnsmasq/dnsmasq.conf.j2. Authoritative
   # only on the shared node's address; NXDOMAIN for everything else.
-  # 2.91, as the Fedora guest's container (flake.nix takes it from the 25.11
-  # pin; 26.11 has 2.93).
-  assertions = [{
-    assertion = config.services.dnsmasq.package.version == "2.91";
-    message = "dnsmasq is ${config.services.dnsmasq.package.version}, the Fedora guest runs 2.91";
-  }];
+  # nixos-26.11's dnsmasq (2.93: fixes CVE-2026-2291; the 2.92 address/server
+  # precedence change does not matter with no-resolv and address= only).
   services.dnsmasq = {
     enable = true;
     # The guest itself keeps resolving through the router.
@@ -733,7 +732,7 @@ in
   virtualisation.quadlet.containers.oauth2-proxy = {
     autoStart = true;
     containerConfig = {
-      image = "quay.io/oauth2-proxy/oauth2-proxy@sha256:530f239b73a6b79bd7774971c844aec544d9c1bcd4e95ce6614a33649d8f3f0c"; # v7.14.1
+      image = "quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048";
       environmentFiles = [ "/run/secrets/oauth2-proxy.env" ];
       environments = {
         # Loopback only: Caddy is the one client.
@@ -769,7 +768,7 @@ in
   virtualisation.quadlet.containers.unifi-db = {
     autoStart = true;
     containerConfig = {
-      image = "docker.io/library/mongo@sha256:f6164e498dbaee3966031c1ced1bfa0fd1c4961151b38a770fa6994f4b0dcae7"; # 8.0.5
+      image = "docker.io/library/mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4";
       # Loopback only (the pod kept 27017 private; the host network does not).
       exec = "--bind_ip 127.0.0.1";
       environments = {
@@ -798,7 +797,7 @@ in
   virtualisation.quadlet.containers.unifi-network-application = {
     autoStart = true;
     containerConfig = {
-      image = "lscr.io/linuxserver/unifi-network-application@sha256:26670e20c554256d55ee67847fb7e71f177bdb706646886b2ca5276ee9ae3961"; # 10.1.89
+      image = "lscr.io/linuxserver/unifi-network-application:10.6.109-ls157@sha256:f513921ea25fc33a2a56f28a8d2111aeeba3dac1ab5e4eb72827b8d81351c988";
       environments = {
         PUID = "1000";
         PGID = "1000";
@@ -825,13 +824,13 @@ in
     };
   };
 
-  # unpoller 2.15.4: the same version as nixpkgs' exporter, kept in its image
+  # unpoller, kept in its image (not the nixpkgs exporter module)
   # because the module puts the controller user in the store and its Loki
   # settings would need rework; this keeps the Fedora guest's env as is.
   virtualisation.quadlet.containers.unpoller = {
     autoStart = true;
     containerConfig = {
-      image = "ghcr.io/unpoller/unpoller@sha256:788a890f2dc5aef3e99ce430917221c43b4e084464d38bc6537a8c7294ef8770"; # 2.15.4
+      image = "ghcr.io/unpoller/unpoller:v5.12.0@sha256:ff716175e63256e8af7782919e6f7ca0dbf2872080f91825c09149ec12e5bce2";
       environmentFiles = [ "/run/secrets/unpoller.env" ];
       environments = {
         UP_INFLUXDB_DISABLE = "true";
@@ -863,8 +862,9 @@ in
   # --- Rotating SOCKS5 proxy ---------------------------------------------------------------
   # One pod, like the Fedora guest: SOCKS5 on 1080 for the LAN and the
   # cluster (tofu/home/talos_cluster.tf), HAProxy stats/metrics on loopback.
-  # HAProxy 3.1 stays in its image: nixpkgs' 3.2 is newer but would change the
-  # build the Prometheus exporter comes from.
+  # HAProxy 3.2 LTS in the official image (built with USE_PROMEX=1, the
+  # Prometheus exporter below), not nixpkgs' build. 3.1 reached end of life in
+  # 2026-Q1.
   virtualisation.quadlet.pods.rotating-proxy = {
     podConfig.publishPorts = [
       "${toString ports.rotating_proxy}:1080"
@@ -875,7 +875,7 @@ in
   virtualisation.quadlet.containers.haproxy = {
     autoStart = true;
     containerConfig = {
-      image = "docker.io/library/haproxy@sha256:9eb6bcbb47c08364929ccb7e7f124e97bd2bdfe46f55f6728da678f708a0c8da"; # 3.1.10
+      image = "docker.io/library/haproxy:3.2.28@sha256:1333a4043a1ede2a5573958dc4cd640248c14f67d046b4db25b7d089ab0dc30f";
       pod = config.virtualisation.quadlet.pods.rotating-proxy.ref;
       volumes = [ "${haproxyCfg}:/usr/local/etc/haproxy/haproxy.cfg:ro" ];
     };

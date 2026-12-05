@@ -15,8 +15,8 @@ OpenTelemetry-native observability: ClickHouse on `monitoring-stack` (`10.0.2.3`
 
 | Component | Purpose |
 | --- | --- |
-| OTel Collector | Contrib 0.156.0; OTLP ingestion and Prometheus-format scraping with `metric_start_time`; exports all three signals to ClickHouse |
-| ClickHouse | 26.6; unified `otel` telemetry database plus existing network/IDS SQL analytics |
+| OTel Collector | Contrib 0.166.0; OTLP ingestion and Prometheus-format scraping with `metric_start_time`; exports all three signals to ClickHouse |
+| ClickHouse | 26.8 LTS; unified `otel` telemetry database plus existing network/IDS SQL analytics |
 | Grafana | Kubernetes-hosted dashboards and SQL alert evaluation, using only datasource UID `clickhouse` |
 | HyperDX | Admin-only ClickStack exploration UI over ClickHouse, with local accounts |
 
