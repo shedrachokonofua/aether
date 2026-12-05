@@ -747,6 +747,161 @@ groups:
           summary: 'New device on MGMT: {{ $labels.mac }} at {{ $labels.ip }}'
           description: 'The router saw a MAC on eth0 (GigaHub LAN, MGMT zone) that it has never seen there before. Expected after creating a Proxmox VM or plugging in a device; otherwise find it: network.identity / network.observations for the MAC, the GigaHub DHCP table, and the switch FDB (qss_fdb) for its port.'
 
+      # ProtonVPN passed no data from 2026-12-01 17:39Z to 2026-12-05 because the
+      # WireGuard configurations expired, and nothing said so for four days.
+      # Gluetun's health check dials through the tunnel, so a dead tunnel keeps
+      # the sidecar unready. Covers every `gluetun` container (qbittorrent's
+      # sidecar, remux's native sidecar). Trivy's scan pods reuse the scanned
+      # container's name, so trivy-system is excluded. Backtest over 30 days:
+      # fires about 30 min into the outage, no other firing.
+      - uid: vpn-sidecar-down
+        title: VPN Sidecar Down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, round(1 - avg(Value), 2) AS value FROM otel.otel_metrics_gauge WHERE MetricName IN ('kube_pod_container_status_ready', 'kube_pod_init_container_status_ready') AND Attributes['container'] = 'gluetun' AND Attributes['namespace'] != 'trivy-system' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY namespace, pod
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0.5]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'VPN down for {{ $labels.namespace }}/{{ $labels.pod }}'
+          description: 'The gluetun sidecar has been unready for most of 15 min, so the app has no internet (the Gluetun firewall blocks it until the tunnel is up). Read the gluetun container logs. If the handshake fails, check the WireGuard configuration in the Proton account (expired or revoked; the aether-2026-12-* set expires 2027-12-05) against the key in secrets/secrets.yml.'
+
+      # The gateway's rotating SOCKS proxy (HAProxy in front of ten WireProxy
+      # tunnels) kept all ten backends "up" through the 2026-12-01 outage:
+      # WireProxy accepts the TCP connection even when its tunnel is dead. What
+      # changed was the data: about 230 sessions and 5 MB back per 6 h normally,
+      # 5 to 10 sessions and 0 bytes during the outage. Fires when clients tried
+      # (3+ sessions in 6 h) and got under 10 KB back. Backtest over 30 days:
+      # firing from 12-01 23Z until the fix, nowhere else.
+      - uid: rotating-proxy-no-traffic
+        title: Rotating Proxy Passes No Data
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 21600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT toFloat64(sumIf(inc, m = 'haproxy_backend_sessions_total') >= 3 AND sumIf(inc, m = 'haproxy_backend_bytes_out_total') < 10000) AS value FROM (SELECT MetricName AS m, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS inc FROM otel.otel_metrics_sum WHERE ServiceName = 'rotating-proxy' AND MetricName IN ('haproxy_backend_sessions_total', 'haproxy_backend_bytes_out_total') AND Attributes['proxy'] = 'wireproxy_backends' AND TimeUnix > now() - INTERVAL 6 HOUR GROUP BY m, Attributes, StartTimeUnix)
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Rotating proxy passes no data'
+          description: 'Clients opened sessions through the rotating SOCKS proxy on the home gateway in the last 6 h but got under 10 KB back: the WireProxy tunnels are up locally but pass nothing. Check the tunnels on the gateway (journalctl -u wireproxy-*), then the WireGuard configurations in the Proton account (expired or revoked; the aether-2026-12-* set expires 2027-12-05).'
+
+      # Proton WireGuard configurations expire one year after creation or
+      # extension. The current set (aether-2026-12-*, twelve configurations:
+      # ten for the gateway proxy, one each for qbittorrent and remux) was
+      # created 2026-12-05 and expires 2027-12-05. When you extend or replace
+      # them, move the date below.
+      - uid: vpn-config-expiry
+        title: Proton VPN Configurations Expire Soon
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT toFloat64(dateDiff('day', today(), toDate('2027-12-05'))) AS value
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [31]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          channel: digest
+        annotations:
+          summary: 'Proton VPN configurations expire in {{ $values.B.Value | printf "%.0f" }} days'
+          description: 'The twelve WireGuard configurations aether-2026-12-* in the Proton account expire on 2027-12-05. When they expire, the gateway rotating proxy, qbittorrent and remux lose their VPN. Extend them in the Proton account (the keys stay the same), then move the date in the vpn-config-expiry rule (tofu/home/kubernetes/grafana/alerting/rules/network.yml).'
+
       - uid: network-dhcp-pool-high
         title: DHCP Pool Near Exhaustion
         condition: C
