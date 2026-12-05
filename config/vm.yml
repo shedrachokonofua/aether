@@ -90,7 +90,7 @@ monitoring_stack_nix:
   node: "niobe"
   admin: "aether"
   cores: 8
-  memory: 4096
+  memory: 3072 # rehearsal only (niobe had ~4.4 GB free beside VM 1003); 16 GiB at the switch
   disk_gb: 64
   ip: "10.0.2.19"
   gateway: "10.0.2.1"
