@@ -14,13 +14,10 @@
 #   - Ephemeral `tag:metatron-guest` Tailscale guest-isolation & PQ probe.
 
 locals {
-  # Safety gate: kubescape-operator 1.29.0 (node-agent v0.2.357) attaches a
-  # blocking kernel FAN_OPEN_EXEC_PERM watch on /usr/bin/runc via Inspektor
-  # Gadget `runcfanotify`. If node-agent stalls at its memory ceiling or during
-  # teardown, every execve("/usr/bin/runc") on the node deadlocks in D-state
-  # (`fanotify_handle_event`) — observed on talos-neo 2026-12-05. Keep disabled
-  # until upstream removes blocking FAN_OPEN_EXEC_PERM hooks on Talos.
-  metatron_enable_kubescape = false
+  # Kubescape eBPF reachability & OpenVEX (kubescape-operator 1.42.0 /
+  # node-agent v0.3.310) with isolated sbomScanner sidecar, 80% GOMEMLIMIT,
+  # generous CPU/RAM headroom, and minimal open/exec tracers only.
+  metatron_enable_kubescape = true
 
   # Stage-2 opt-in gate: assumed-breach CronJobs require the `metatron-kali`
   # image and the Tailscale guest probe requires OpenBao `tailscale-guest-probe`.
@@ -30,9 +27,9 @@ locals {
   metatron_kubescape_ns   = module.namespace["kubescape"].name
   metatron_otlp_logs_url  = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318/v1/logs"
   metatron_probe_image    = "registry.gitlab.home.shdr.ch/so/metatron/metatron-kali:latest"
-  metatron_kubectl_image  = "alpine/k8s:1.32.4"
+  metatron_kubectl_image  = "alpine/k8s:1.36.7"
   metatron_tailscale_img  = "ghcr.io/tailscale/tailscale:v1.106.4"
-  metatron_interactsh_img = "projectdiscovery/interactsh-server:v1.2.4"
+  metatron_interactsh_img = "projectdiscovery/interactsh-server:v1.4.1"
   metatron_probe_labels = {
     "app.kubernetes.io/part-of"    = "metatron"
     "app.kubernetes.io/managed-by" = "opentofu"
@@ -440,64 +437,125 @@ resource "helm_release" "kubescape" {
   repository = "https://kubescape.github.io/helm-charts/"
   chart      = "kubescape-operator"
   namespace  = local.metatron_kubescape_ns
-  version    = "1.29.0"
+  version    = "1.42.0"
   wait       = true
   timeout    = 600
 
   values = [yamlencode({
     clusterName = var.cluster_name
+    # Exclude system and high-churn ephemeral CI runner namespaces so
+    # node-agent focuses on persistent estate workloads.
+    excludeNamespaces = "kubescape,kube-system,kube-public,kube-node-lease,kubeconfig,gmp-system,gmp-public,gitlab-runner"
     # Offline / sovereign mode: keep all eBPF ApplicationProfiles & OpenVEX
-    # CRDs strictly inside aether-k8s.
+    # CRDs strictly inside aether-k8s (no external Armo SaaS submission).
     capabilities = {
-      configurationScan    = "disable"
-      continuousScan       = "enable"
-      nodeScan             = "disable"
-      vulnerabilityScan    = "enable"
-      relevancy            = "enable"
-      runtimeObservability = "enable"
-      vexGeneration        = "enable"
-      networkPolicyService = "disable"
-      runtimeDetection     = "disable"
-      admissionController  = "disable"
+      operator               = "enable"
+      configurationScan      = "disable"
+      continuousScan         = "disable"
+      nodeScan               = "disable"
+      nodeSbomGeneration     = "enable"
+      scanEmbeddedSBOMs      = "disable"
+      vulnerabilityScan      = "enable"
+      relevancy              = "enable"
+      vexGeneration          = "enable"
+      runtimeObservability   = "enable"
+      networkPolicyService   = "disable"
+      networkEventsStreaming = "disable"
+      runtimeDetection       = "disable"
+      malwareDetection       = "disable"
+      nodeProfileService     = "disable"
+      admissionController    = "disable"
+      httpDetection          = "disable"
+      seccompProfileService  = "disable"
+      sandboxSeccomp         = "disable"
+      manageWorkloads        = "disable"
+      syncSBOM               = "disable"
+      agentRuntimePosture    = "disable"
+      riskAcceptance         = "disable"
+      remediation            = "disable"
+      autoUpgrading          = "disable"
+      kubescapeOffline       = "enable"
+      prometheusExporter     = "disable"
     }
     configurations = {
-      submit = false
       priorityClass = {
         enabled = false
       }
     }
+    persistence = {
+      storageClass = kubernetes_storage_class_v1.ceph_rbd.metadata[0].name
+      accessMode   = "ReadWriteOnce"
+      size = {
+        backingStorage = "10Gi"
+        kubevuln       = "5Gi"
+      }
+    }
     nodeAgent = {
+      # Keep Go GC well below cgroup memory ceiling so node-agent never
+      # stalls its container hook event loop on high-density nodes.
+      gomemlimitPercentage = 0.8
       config = {
         maxLearningPeriod = "24h"
         updatePeriod      = "10m"
+        hostSensor = {
+          enabled = false
+        }
+        # Only enable tracers required for runtime binary/file reachability.
+        tracers = {
+          capSys   = "disable"
+          dns      = "disable"
+          exec     = "enable"
+          exit     = "enable"
+          fork     = "enable"
+          hardlink = "disable"
+          http     = "disable"
+          iouring  = "disable"
+          network  = "disable"
+          open     = "enable"
+          ptrace   = "disable"
+          randomx  = "disable"
+          seccomp  = "disable"
+          ssh      = "disable"
+          symlink  = "disable"
+          kmod     = "disable"
+          unshare  = "disable"
+          bpf      = "disable"
+          top      = "disable"
+        }
       }
       resources = {
-        requests = { cpu = "50m", memory = "256Mi" }
-        limits   = { cpu = "500m", memory = "1Gi" }
+        requests = { cpu = "100m", memory = "128Mi" }
+        limits   = { cpu = "2", memory = "2Gi" }
+      }
+      # Isolate Syft SBOM scanning into its own sidecar container so SBOM
+      # memory spikes cannot OOM or stall node-agent.
+      sbomScanner = {
+        enabled = true
+        resources = {
+          requests = { cpu = "50m", memory = "64Mi" }
+          limits   = { cpu = "1", memory = "4Gi" }
+        }
       }
     }
     kubevuln = {
+      gomemlimitPercentage = 0.8
       resources = {
         requests = { cpu = "50m", memory = "256Mi" }
         limits   = { cpu = "1", memory = "2Gi" }
       }
     }
     storage = {
-      persistence = {
-        enabled      = true
-        storageClass = kubernetes_storage_class_v1.ceph_rbd.metadata[0].name
-        size         = "10Gi"
-      }
+      gomemlimitPercentage = 0.8
       resources = {
-        requests = { cpu = "50m", memory = "128Mi" }
-        limits   = { cpu = "500m", memory = "1Gi" }
+        requests = { cpu = "100m", memory = "400Mi" }
+        limits   = { cpu = "1500m", memory = "1500Mi" }
       }
     }
   })]
 }
 
 resource "kubernetes_service_account_v1" "metatron_openvex_sync" {
-  count      = local.metatron_enable_kubescape ? 1 : 0
+  count      = local.metatron_enable_kubescape && local.metatron_enable_daimyo_pentest ? 1 : 0
   depends_on = [module.namespace["metatron-probes"]]
 
   metadata {
@@ -508,7 +566,7 @@ resource "kubernetes_service_account_v1" "metatron_openvex_sync" {
 }
 
 resource "kubernetes_cluster_role_v1" "metatron_openvex_read" {
-  count = local.metatron_enable_kubescape ? 1 : 0
+  count = local.metatron_enable_kubescape && local.metatron_enable_daimyo_pentest ? 1 : 0
   metadata {
     name   = "metatron-openvex-read"
     labels = local.metatron_probe_labels
@@ -528,7 +586,7 @@ resource "kubernetes_cluster_role_v1" "metatron_openvex_read" {
 }
 
 resource "kubernetes_cluster_role_binding_v1" "metatron_openvex_read" {
-  count = local.metatron_enable_kubescape ? 1 : 0
+  count = local.metatron_enable_kubescape && local.metatron_enable_daimyo_pentest ? 1 : 0
   metadata {
     name   = "metatron-openvex-read"
     labels = local.metatron_probe_labels

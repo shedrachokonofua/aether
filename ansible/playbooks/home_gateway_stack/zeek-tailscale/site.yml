@@ -15,7 +15,7 @@
   roles:
     - common
   vars:
-    zeek_tailscale_image: "localhost/aether-zeek-tailscale:7.2-metatron"
+    zeek_tailscale_image: "localhost/aether-zeek-tailscale:9.0.2-metatron"
   tasks:
     - name: Create Zeek tailscale0 directories
       ansible.builtin.file:

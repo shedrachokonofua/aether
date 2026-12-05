@@ -24,7 +24,7 @@
 # Stage 1: Go static security utilities (nuclei, ffuf, kdigger, cdk, peirates,
 #          cloudfox, chisel, cbomkit-theia)
 # -----------------------------------------------------------------------------
-FROM golang:1.24-bookworm AS go-tools
+FROM golang:1.27.4-bookworm AS go-tools
 
 ARG TARGETARCH=amd64
 ENV CGO_ENABLED=0 \
@@ -34,19 +34,19 @@ ENV CGO_ENABLED=0 \
 
 RUN mkdir -p /out/bin
 
-RUN go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.4.2 \
- && go install -v github.com/ffuf/ffuf/v2@v2.1.0 \
+RUN go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.11.1 \
+ && go install -v github.com/ffuf/ffuf/v2@v2.3.0 \
  && go install -v github.com/quarkslab/kdigger@v1.5.1 \
- && go install -v github.com/cdk-team/CDK/cmd/cdk@v1.5.5 \
- && go install -v github.com/inguardians/peirates@v1.1.25 \
- && go install -v github.com/BishopFox/cloudfox@v1.16.0 \
- && go install -v github.com/jpillora/chisel@v1.10.1 \
- && go install -v github.com/PQCA/cbomkit-theia@v0.2.0
+ && go install -v github.com/cdk-team/CDK/cmd/cdk@v1.5.6 \
+ && go install -v github.com/inguardians/peirates@v1.1.35 \
+ && go install -v github.com/BishopFox/cloudfox@v2.0.5 \
+ && go install -v github.com/jpillora/chisel@v1.12.0 \
+ && go install -v github.com/PQCA/cbomkit-theia@v1.1.2
 
 # -----------------------------------------------------------------------------
 # Stage 2: Rust static security utilities (legba)
 # -----------------------------------------------------------------------------
-FROM rust:1.86-bookworm AS rust-tools
+FROM rust:1.100.1-bookworm AS rust-tools
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -56,7 +56,7 @@ RUN apt-get update \
       libclang-dev \
       cmake \
  && rm -rf /var/lib/apt/lists/* \
- && cargo install --locked --root /out legba --version 0.10.0
+ && cargo install --locked --root /out legba --version 1.3.0
 
 # -----------------------------------------------------------------------------
 # Stage 3: Final hardened non-root Kali runtime for Kata microVM

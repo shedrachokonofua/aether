@@ -25,7 +25,7 @@
     personal_wg_table: 250
     personal_wg_subnet: "10.250.0.0/24"
     rosenpass_listen_addr: "10.1.0.10:9999"
-    rosenpass_version: "0.2.2"
+    rosenpass_version: "0.2.3"
   tasks:
     - name: Skip PERSONAL_WG / Rosenpass until SOPS keys are populated
       ansible.builtin.debug:

@@ -7,7 +7,7 @@
 set -euo pipefail
 
 MIN_CADDY_VERSION="2.11.2"
-CADDY_VERSION="${CADDY_VERSION:-v2.11.2}"
+CADDY_VERSION="${CADDY_VERSION:-v2.11.9}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 if [[ "$CADDY_VERSION" != "latest" ]]; then
