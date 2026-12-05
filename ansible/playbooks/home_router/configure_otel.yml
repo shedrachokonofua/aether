@@ -124,11 +124,16 @@
           # Restart policy
           - set container name otel-collector restart on-failure
 
-          # Container arguments. VyOS `argument` is a single-valued leaf — a
-          # second `set` REPLACES the first, so config + feature gate must be
-          # one combined string.
-          # `arguments` since VyOS 2026.11 (`argument` before; the config migration renamed it).
-          - set container name otel-collector arguments '--config=/etc/otel/config.yml --feature-gates=+filelog.allowFileDeletion'
+          # What the collector is started with. It goes into `command`: VyOS
+          # 2026.11 passes `arguments` to the container only when `command`
+          # is set too (conf_mode/container.py), and the config migration had
+          # turned the old `argument` into a lone `arguments`. From the update
+          # at 00:25Z until 01:22Z on 2026-12-05 the collector therefore ran
+          # the image's default config and shipped nothing.
+          # `command` is a single-valued leaf: config path and feature gate
+          # must be one string.
+          - delete container name otel-collector arguments
+          - set container name otel-collector command '--config=/etc/otel/config.yml --feature-gates=+filelog.allowFileDeletion'
 
           # Mount the config directory
           - set container name otel-collector volume otel-config source /config/otel
