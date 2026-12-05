@@ -850,3 +850,130 @@ groups:
     annotations:
       summary: Cloudflare DNS record or zone change
       description: Account audit log saw a dns_record or zone create/update/delete. Legit changes come from tofu applies; anything else is an incident.
+  # tailscale.config_audit: Tailscale's own configuration audit log
+  # (event_name = TARGET.ACTION[.PROPERTY], vigil docs/schema.md). One alert
+  # per event kind and actor. ACL updates from tofu applies fire too: match
+  # them against the apply (principal = the tofu OAuth client id). The two
+  # DISABLE events would blind the flow-log feed and exit-node logging.
+  - uid: cloud-audit-tailscale-config-change
+    title: Tailscale Sensitive Configuration Change
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 900
+        to: 0
+      datasourceUid: clickhouse
+      model:
+        datasource:
+          type: grafana-clickhouse-datasource
+          uid: clickhouse
+        format: 1
+        intervalMs: 1000
+        maxDataPoints: 43200
+        rawSql: |
+          SELECT JSONExtractString(Body, 'event_name') AS event_name,
+                 JSONExtractString(Body, 'principal') AS principal,
+                 any(JSONExtractString(Body, 'resource')) AS resource,
+                 count() AS value
+          FROM otel.otel_logs
+          WHERE ServiceName = 'vigil'
+            AND ResourceAttributes['collector'] = 'tailscale.config_audit'
+            AND Timestamp > now() - INTERVAL 15 MINUTE
+            AND JSONExtractString(Body, 'event_name') IN ('TAILNET.UPDATE.ACL', 'API_KEY.CREATE', 'NODE.APPROVE', 'TAILNET.DISABLE.NETWORK_FLOW_LOGGING', 'TAILNET.DISABLE.LOG_EXIT_FLOWS')
+          GROUP BY event_name, principal
+        queryType: sql
+        editorType: sql
+        refId: A
+    - refId: B
+      datasourceUid: __expr__
+      model:
+        type: reduce
+        expression: A
+        reducer: last
+        refId: B
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        type: threshold
+        expression: B
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+        refId: C
+    noDataState: OK
+    execErrState: Error
+    for: 0s
+    labels:
+      severity: warning
+      domain: security
+    annotations:
+      summary: 'Tailscale {{ $labels.event_name }} by {{ $labels.principal }}'
+      description: 'Tailscale configuration audit log: {{ $labels.event_name }} by {{ $labels.principal }} on {{ $labels.resource }} (ACL update, auth/API key created, device approved, or flow/exit logging disabled). Expected only from a tofu apply or a deliberate console change; otherwise treat as an incident.'
+  # tailscale.flow_logs: a device talked to an address it has not talked to
+  # since the flow-log feed started (aether.tailnet_flow_peer_first_seen,
+  # clickhouse/31-tailnet-flow-logs.sql). Devices with less than 7 days of
+  # history are skipped so a new feed or a new device does not alert on
+  # everything it touches.
+  - uid: cloud-audit-tailscale-new-destination
+    title: Tailnet Device New Destination
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 900
+        to: 0
+      datasourceUid: clickhouse
+      model:
+        datasource:
+          type: grafana-clickhouse-datasource
+          uid: clickhouse
+        format: 1
+        intervalMs: 1000
+        maxDataPoints: 43200
+        rawSql: |
+          SELECT if(NodeName = '', NodeId, NodeName) AS device, DstIP AS destination, 1 AS value
+          FROM (
+            SELECT NodeId, DstIP, anyLast(NodeName) AS NodeName, min(FirstSeen) AS first_seen
+            FROM aether.tailnet_flow_peer_first_seen
+            GROUP BY NodeId, DstIP
+            HAVING first_seen > now() - INTERVAL 15 MINUTE
+          )
+          WHERE NodeId IN (
+            SELECT NodeId
+            FROM aether.tailnet_flow_peer_first_seen
+            GROUP BY NodeId
+            HAVING min(FirstSeen) < now() - INTERVAL 7 DAY
+          )
+        queryType: sql
+        editorType: sql
+        refId: A
+    - refId: B
+      datasourceUid: __expr__
+      model:
+        type: reduce
+        expression: A
+        reducer: last
+        refId: B
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        type: threshold
+        expression: B
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+        refId: C
+    noDataState: OK
+    execErrState: Error
+    for: 0s
+    labels:
+      severity: warning
+      domain: security
+    annotations:
+      summary: 'Tailnet device {{ $labels.device }} reached new destination {{ $labels.destination }}'
+      description: 'Tailscale network flow logs: {{ $labels.device }} exchanged traffic (virtual, subnet or exit) with {{ $labels.destination }} for the first time since flow logging began. Look at aether.tailnet_flow_logs for the ports and volume; for admin-subnet destinations aether.tailnet_attributed_conn joins the Zeek view.'

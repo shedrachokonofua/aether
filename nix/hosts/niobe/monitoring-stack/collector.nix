@@ -196,6 +196,14 @@ let
         send_batch_size = 10000;
         send_batch_max_size = 20000;
       };
+      # Tailscale network flow logs from vigil (cloud-audit): bursts of up to
+      # 500 records per request every 5 minutes; each record expands to up to
+      # 256 rows in ClickHouse.
+      "batch/tailnet_flows" = {
+        timeout = "10s";
+        send_batch_size = 2000;
+        send_batch_max_size = 4000;
+      };
       "transform/metrics".metric_statements = [ {
         context = "datapoint";
         statements = [
@@ -247,6 +255,10 @@ let
         # (tofu/home/kubernetes/otel_collector.tf), aggregated per minute by
         # clickhouse/29-k8s-flows.sql into aether.k8s_flows.
         { source = "k8s_flows"; pipeline = "logs/clickhouse/k8s_flows"; }
+        # Tailscale network flow logs from vigil's tailscale.flow_logs
+        # collector, one row per flow via clickhouse/31-tailnet-flow-logs.sql
+        # into aether.tailnet_flow_logs (never otel.otel_logs).
+        { source = "tailnet_flow_logs"; pipeline = "logs/clickhouse/tailnet_flows"; }
         # Router config-drift channel, landing in network.ingest (17-* MV).
         { source = "router_drift"; pipeline = "logs/clickhouse/vyos_observations"; }
       ];
@@ -285,6 +297,12 @@ let
         logs_table_name = "k8s_flow_ingest";
         timeout = "30s";
         sending_queue = { enabled = true; num_consumers = 1; queue_size = 5000; };
+        retry_on_failure = retry "300s";
+      };
+      "clickhouse/tailnet_flows" = chExporter "aether" {
+        logs_table_name = "tailnet_flow_ingest";
+        timeout = "30s";
+        sending_queue = { enabled = true; num_consumers = 1; queue_size = 1000; };
         retry_on_failure = retry "300s";
       };
       "clickhouse/network_observations" = chExporter "network" {
@@ -333,6 +351,11 @@ let
           receivers = [ "routing/logs" ];
           processors = [ "batch/k8s_flows" ];
           exporters = [ "clickhouse/k8s_flows" ];
+        };
+        "logs/clickhouse/tailnet_flows" = {
+          receivers = [ "routing/logs" ];
+          processors = [ "batch/tailnet_flows" ];
+          exporters = [ "clickhouse/tailnet_flows" ];
         };
         "logs/default" = { receivers = [ "routing/logs" ]; exporters = [ "clickhouse/otel" ]; };
         "logs/loki_push" = {

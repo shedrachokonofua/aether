@@ -663,6 +663,11 @@ tasks:
             --exclude=secrets/ \
             --exclude=tofu/.terraform \
             --exclude=node_modules \
+            --exclude=/CLAUDE.md \
+            --exclude=/config/tofu-state.config \
+            --exclude=/tofu/.terraform.lock.hcl \
+            --exclude=/tofu/home/secrets/ \
+            --exclude=/ansible/playbooks/public_gateway_stack/caddy/aether-link-caddy \
             ./ root@{{.BUILD_IP}}:{{.REMOTE_BUILD_PATH}}/
           SYSTEM_PATH=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.BUILD_IP}} \
             "cd {{.REMOTE_BUILD_PATH}} && SSH_CA_PUBKEY=\"$SSH_CA_PUBKEY\" nix --extra-experimental-features 'nix-command flakes' build --print-out-paths .#nixosConfigurations.\"{{.FLAKE_TARGET}}\".config.system.build.toplevel --no-link --impure")
@@ -683,6 +688,11 @@ tasks:
             --exclude=secrets/ \
             --exclude=tofu/.terraform \
             --exclude=node_modules \
+            --exclude=/CLAUDE.md \
+            --exclude=/config/tofu-state.config \
+            --exclude=/tofu/.terraform.lock.hcl \
+            --exclude=/tofu/home/secrets/ \
+            --exclude=/ansible/playbooks/public_gateway_stack/caddy/aether-link-caddy \
             ./ root@{{.TARGET_IP}}:{{.REMOTE_PATH}}/
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.TARGET_IP}} \
             "cd {{.REMOTE_PATH}} && SSH_CA_PUBKEY=\"$SSH_CA_PUBKEY\" nix --extra-experimental-features 'nix-command flakes' run nixpkgs#nixos-rebuild -- switch --flake .#{{.FLAKE_TARGET}} --impure"

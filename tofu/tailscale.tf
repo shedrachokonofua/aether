@@ -123,13 +123,50 @@ resource "tailscale_oauth_client" "home_gateway_oauth_client" {
   }
 }
 
-# vigil cloud-audit forwarder — read-only tailnet state (devices, ACL, keys).
-# Scopes verified against https://tailscale.com/kb/1623/.
+# vigil cloud-audit forwarder — read-only tailnet state (devices, ACL, keys),
+# the configuration audit log (tailscale.config_audit) and network flow logs
+# (tailscale.flow_logs). Scopes verified against https://tailscale.com/kb/1623/
+# and the API's OpenAPI spec (logging endpoints, 2026-12-05).
+#
+# Scope changes update the client in place (provider 0.30: no RequiresReplace
+# on scopes; PUT /keys/{id} keeps the secret), so the id/secret in Bao
+# kv/aether/cloud-audit do not change. If a provider upgrade ever replaces the
+# client instead, the same apply writes the new secret to Bao
+# (tofu/home/openbao_cloud_audit.tf) and vigil picks it up on its next loop
+# iteration (it re-reads Bao every iteration).
 resource "tailscale_oauth_client" "cloud_audit" {
   description = "cloud-audit vigil read-only OAuth client"
-  scopes      = ["devices:core:read", "policy_file:read", "auth_keys:read"]
+  scopes = [
+    "devices:core:read",
+    "policy_file:read",
+    "auth_keys:read",
+    "logs:configuration:read",
+    "logs:network:read",
+  ]
 
   lifecycle {
     create_before_destroy = true
   }
+}
+
+# Network flow logs (Premium, since 2026-12-05). Only the field set here is
+# sent: the provider PATCHes fields present in the plan and reads the rest
+# back. Destroying this resource does NOT switch logging off (the provider's
+# delete is a no-op); turn it off by setting false and applying. Needs the
+# tofu client's `logs:network` scope (it has `all`).
+#
+# Exit-node destination logging is not here: Tailscale only offers it in the
+# admin console (Logs -> Network flow logs -> Logging actions), it needs log
+# streaming configured first and a sales contract (docs/tailscale.md).
+# 2026-12-05: the API answered "networkFlowLoggingOn: feature not available"
+# after the owner's plan upgrade, so this is off until Tailscale shows network
+# flow logs as available on the tailnet (Logs -> Network flow logs in the admin
+# console). Flip the local, plan, apply.
+locals {
+  tailscale_network_flow_logging = false
+}
+
+resource "tailscale_tailnet_settings" "this" {
+  count                   = local.tailscale_network_flow_logging ? 1 : 0
+  network_flow_logging_on = true
 }

@@ -177,3 +177,34 @@ read-only OAuth client (tofu/tailscale.tf `cloud_audit`, secret in Bao
 `device.key_expiry_disabled`, `route.approved`, and `acl.changed` events into
 ClickHouse `otel.otel_logs`. Alert rules `cloud-audit-tailscale-device-or-route` and
 `cloud-audit-tailscale-acl-drift` (warning-first).
+
+### Configuration audit and flow logs (prepared, not deployed)
+
+Prepared on branch `prep/tailscale-logs` (aether and vigil); nothing below is
+live until the deploy steps run.
+
+- **vigil `tailscale.config_audit`** reads
+  `GET /api/v2/tailnet/{tailnet}/logging/configuration?start=&end=` every
+  5 min into `otel.otel_logs` (same envelope as the other collectors;
+  `event_name` = Tailscale's `TARGET.ACTION[.PROPERTY]`, e.g.
+  `TAILNET.UPDATE.ACL`, `API_KEY.CREATE`, `NODE.APPROVE`).
+- **vigil `tailscale.flow_logs`** reads
+  `GET /api/v2/tailnet/{tailnet}/logging/network?start=&end=` (30-day
+  retention) and ships records with `log.source=tailnet_flow_logs`; the
+  central collector routes them to `aether.tailnet_flow_ingest`, and
+  `clickhouse/31-tailnet-flow-logs.sql` expands them to one row per flow in
+  `aether.tailnet_flow_logs` (90 days), plus `aether.tailnet_node_addresses`
+  (tailnet IP to device) and `aether.tailnet_flow_peer_first_seen`.
+- **`aether.tailnet_attributed_conn(from, to)`** joins Zeek connections the
+  admin subnet router masqueraded to `10.0.2.2` back to the real tailnet
+  source in `aether.tailnet_gateway_flows` (destination, ports, 60 s).
+- The `cloud_audit` OAuth client gains `logs:configuration:read` and
+  `logs:network:read` (updated in place; the secret does not change), and
+  `tailscale_tailnet_settings.this` turns network flow logging on.
+- Alert rules `cloud-audit-tailscale-config-change` and
+  `cloud-audit-tailscale-new-destination` (warning).
+- **Exit-node destination logging** cannot be set through the API or the
+  provider: it is an admin-console action (Logs → Network flow logs →
+  Logging actions → Enable exit node destination logging), and Tailscale
+  requires log streaming to be configured first and a sales contract. No
+  exit node is declared in this repo.

@@ -18,6 +18,23 @@ locals {
   vigil_image = "registry.gitlab.home.shdr.ch/so/vigil@sha256:4525ea6b9db94c65cee5c80259e53af3cb1d16ee5fe58cffb849ce0caefa5149"
   vigil_ns    = module.namespace["cloud-audit"].name
 
+  # tailscale.config_audit and tailscale.flow_logs exist only in vigil builds
+  # from branch prep/tailscale-logs onward (vigil 02994b0+). vigil rejects
+  # unknown [collectors] keys at startup, so flip this to true in the same
+  # change that re-pins vigil_image to such a build, never before.
+  vigil_tailscale_logs = false
+  vigil_tailscale_logs_toml = local.vigil_tailscale_logs ? join("\n", [
+    "",
+    "# Configuration audit log -> otel.otel_logs (logs:configuration:read).",
+    "[collectors.\"tailscale.config_audit\"]",
+    "enabled = true",
+    "",
+    "# Network flow logs -> log.source=tailnet_flow_logs -> aether.tailnet_flow_logs",
+    "# (logs:network:read; ClickHouse 31-tailnet-flow-logs.sql, central collector route).",
+    "[collectors.\"tailscale.flow_logs\"]",
+    "enabled = true",
+  ]) : ""
+
   vigil_config_toml = <<-EOT
     state_dir = "/var/lib/vigil"
 
@@ -78,7 +95,7 @@ locals {
     enabled = true
 
     [collectors."tailscale.state"]
-    enabled = true
+    enabled = true${local.vigil_tailscale_logs_toml}
 
     [collectors."cloudflare.audit"]
     enabled = true
