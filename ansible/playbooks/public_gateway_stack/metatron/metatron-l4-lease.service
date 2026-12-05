@@ -1,0 +1,24 @@
+[Unit]
+Description=Metatron Internal WireGuard L4 Lease & Ephemeral L7 Grant Control Plane (10.1.0.10 ONLY)
+After=wg-quick@wg-site.service metatron-l4-lease-nft.service
+BindsTo=wg-quick@wg-site.service
+Requires=metatron-l4-lease-nft.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 /usr/local/libexec/metatron/metatron-l4-lease.py --bind 10.1.0.10 --port 9456 --key-file /etc/metatron/lease-control.key --grants-dir /run/metatron/active-scans --auth-group metatron-auth
+Restart=on-failure
+RestartSec=3s
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/run/metatron/active-scans
+ReadOnlyPaths=/etc/metatron
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_CHOWN CAP_FOWNER
+AmbientCapabilities=CAP_NET_ADMIN
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,418 @@
+# =============================================================================
+# Metatron Estate Flight Simulator — Operational Invariants
+# =============================================================================
+# Evaluated against an in-memory petgraph clone BEFORE enforcing any VyOS
+# firewall/routing edit, Tailscale ACL change, CiliumNetworkPolicy tightening,
+# host reboot, or quarantine action.
+#
+# Verdict contract (honest 3-state — never guesses on unmodeled NAT/L7 rules):
+#   - preserved: modeled graph confirms invariant still holds after proposed diff
+#   - lost:      modeled graph proves proposed diff breaks a must_preserve edge
+#                or introduces a forbidden must_deny edge
+#   - unknown:   proposed diff touches an unmodeled dynamic NAT/L7 rule; require
+#                human confirmation + observed flow review
+#
+# Modeled vs observed cross-check joins each capability to 30-day ClickHouse
+# telemetry (zeek.conn, aether.k8s_flows, aether.tailnet_gateway_flows).
+
+version: 1
+
+simulation:
+  verdicts: [preserved, lost, unknown]
+  observed_flow_lookback_days: 30
+  block_on_must_preserve_lost: true
+  block_on_must_deny_violated: true
+  warn_on_unknown: true
+
+invariants:
+  # ===========================================================================
+  # MUST-PRESERVE INVARIANTS (12) — Prevent self-inflicted lockouts & outages
+  # ===========================================================================
+
+  - id: phone-to-adguard
+    name: "Android phone (PERSONAL_WG) reaches Home AdGuard DNS"
+    kind: must_preserve
+    severity: critical
+    layer: vyos
+    flow_source: zeek.conn
+    source:
+      zone: PERSONAL_WG
+      subjects: ["device:android-phone"]
+    destination:
+      zone: GIGAHUB
+      subjects: ["host:adguard", "host:adguard-secondary"]
+      ips: ["192.168.2.236", "192.168.2.237"]
+    protocols: [udp, tcp]
+    ports: [53]
+    rationale: "RethinkDNS on the daily-driver phone depends on AdGuard over PERSONAL_WG; blocking breaks all phone DNS."
+
+  - id: phone-to-link-wg
+    name: "Android phone reaches link WireGuard endpoint"
+    kind: must_preserve
+    severity: critical
+    layer: multi
+    flow_source: zeek.conn
+    source:
+      zone: WAN
+      subjects: ["device:android-phone"]
+    destination:
+      zone: CLOUD_AWS
+      subjects: ["host:link"]
+    protocols: [udp]
+    ports: [51820]
+    rationale: "Zero Bell WAN ports are opened; link UDP/51820 is the sole ingress for PERSONAL_WG."
+
+  - id: management-stack-to-harmonia
+    name: "NixOS hosts reach management-stack local harmonia rollback cache"
+    kind: must_preserve
+    severity: critical
+    layer: vyos
+    flow_source: zeek.conn
+    source:
+      zones: [INFRA, GIGAHUB]
+      cidrs: ["10.0.2.0/24", "192.168.2.0/24"]
+    destination:
+      subjects: ["host:management-stack"]
+      ips: ["192.168.2.241", "10.0.2.15"]
+    protocols: [tcp]
+    ports: [5000]
+    rationale: "DNS/identity NixOS hosts must pull or roll back closures from management-stack even while k8s or VyOS is down (C8)."
+
+  - id: management-stack-to-proxmox
+    name: "management-stack reaches all five Proxmox hosts on Gigahub L2"
+    kind: must_preserve
+    severity: critical
+    layer: multi
+    flow_source: zeek.conn
+    source:
+      zone: GIGAHUB
+      subjects: ["host:management-stack"]
+      ips: ["192.168.2.241"]
+    destination:
+      zone: GIGAHUB
+      subjects: ["pve:niobe", "pve:trinity", "pve:oracle", "pve:smith", "pve:neo"]
+      ips: ["192.168.2.201", "192.168.2.202", "192.168.2.203", "192.168.2.204", "192.168.2.205"]
+    protocols: [tcp]
+    ports: [22, 8006]
+    rationale: "Bell-network apply runner must snapshot, migrate, and recover VMs without transiting VyOS."
+
+  - id: management-stack-to-vyos
+    name: "management-stack reaches VyOS router on Gigahub L2"
+    kind: must_preserve
+    severity: critical
+    layer: multi
+    flow_source: zeek.conn
+    source:
+      zone: GIGAHUB
+      subjects: ["host:management-stack"]
+      ips: ["192.168.2.241"]
+    destination:
+      zone: GIGAHUB
+      subjects: ["host:vyos-router"]
+      ips: ["192.168.2.231"]
+    protocols: [tcp]
+    ports: [22]
+    rationale: "Router image upgrades and automatic fallback require direct Gigahub-segment SSH from management-stack."
+
+  - id: management-stack-to-openbao-clickhouse
+    name: "management-stack reaches OpenBao & ClickHouse on VLAN 2 L2"
+    kind: must_preserve
+    severity: critical
+    layer: multi
+    flow_source: zeek.conn
+    source:
+      zone: INFRA
+      subjects: ["host:management-stack"]
+      ips: ["10.0.2.15"]
+    destination:
+      zone: INFRA
+      subjects: ["host:openbao", "host:monitoring-stack"]
+      ips: ["10.0.2.9", "10.0.2.3"]
+    protocols: [tcp]
+    ports: [8200, 8123]
+    rationale: "Apply jobs mint short-lived credentials from OpenBao and emit pipeline_events to ClickHouse over VLAN 2 L2."
+
+  - id: k8s-nodes-to-dns
+    name: "Talos Kubernetes nodes reach DNS resolvers"
+    kind: must_preserve
+    severity: critical
+    layer: vyos
+    flow_source: zeek.conn
+    source:
+      zone: SERVICES
+      subjects: ["group:talos-nodes"]
+      ips: ["10.0.3.16", "10.0.3.17", "10.0.3.18", "10.0.3.22", "10.0.3.23", "10.0.3.24", "10.0.3.25", "10.0.3.26"]
+    destination:
+      zones: [SERVICES, GIGAHUB]
+      subjects: ["host:vyos-router", "host:adguard", "host:adguard-secondary"]
+      ips: ["10.0.3.1", "192.168.2.236", "192.168.2.237"]
+    protocols: [udp, tcp]
+    ports: [53]
+    rationale: "CoreDNS and kubelet image pulls fail cluster-wide if Talos nodes lose upstream DNS."
+
+  - id: k8s-nodes-to-openbao
+    name: "Talos Kubernetes workloads & ESO reach OpenBao"
+    kind: must_preserve
+    severity: critical
+    layer: multi
+    flow_source: aether.k8s_flows
+    source:
+      zone: SERVICES
+      k8s_namespaces: ["external-secrets", "daimyo-system", "metatron"]
+    destination:
+      zone: INFRA
+      subjects: ["host:openbao"]
+      ips: ["10.0.2.9"]
+    protocols: [tcp]
+    ports: [8200]
+    rationale: "External Secrets Operator and workload identity depend on OpenBao on VLAN 2."
+
+  - id: k8s-nodes-to-step-ca
+    name: "cert-manager & step-issuer reach step-ca for TLS renewal"
+    kind: must_preserve
+    severity: critical
+    layer: multi
+    flow_source: aether.k8s_flows
+    source:
+      zone: SERVICES
+      k8s_namespaces: ["cert-manager"]
+    destination:
+      zone: GIGAHUB
+      subjects: ["host:step-ca"]
+      ips: ["192.168.2.235"]
+    protocols: [tcp]
+    ports: [443]
+    rationale: "Short-lived internal mTLS and Istio CA certs expire if cert-manager cannot reach step-ca."
+
+  - id: k8s-to-otel-clickhouse
+    name: "Kubernetes & VM collectors reach monitoring-stack OTLP ingest"
+    kind: must_preserve
+    severity: high
+    layer: vyos
+    flow_source: zeek.conn
+    source:
+      zones: [SERVICES, INFRA]
+      cidrs: ["10.0.3.0/24", "10.0.2.0/24"]
+    destination:
+      zone: INFRA
+      subjects: ["host:monitoring-stack"]
+      ips: ["10.0.2.3"]
+    protocols: [tcp]
+    ports: [4317, 4318, 5140]
+    rationale: "Blind observability or lost Talos kmsg during a change breaks detection and rollback gates."
+
+  - id: workloads-to-keycloak
+    name: "Internal apps & Gateway reach Keycloak OIDC issuer"
+    kind: must_preserve
+    severity: high
+    layer: multi
+    flow_source: aether.k8s_flows
+    source:
+      zone: SERVICES
+      k8s_namespaces: ["metatron", "cicada", "daimyo-system", "grafana", "pharos", "assay"]
+    destination:
+      zone: INFRA
+      subjects: ["host:keycloak", "host:home-gateway-stack"]
+      ips: ["10.0.2.8", "10.0.2.2"]
+    protocols: [tcp]
+    ports: [443, 8443]
+    rationale: "Breaking Keycloak JWKS/token exchange locks the operator out of Metatron, Cicada, Daimyo, and Grafana."
+
+  - id: vyos-to-site-wg-fabric
+    name: "VyOS router maintains WireGuard fabric to link, vigilant, and rama"
+    kind: must_preserve
+    severity: critical
+    layer: vyos
+    flow_source: zeek.conn
+    source:
+      zone: LOCAL
+      subjects: ["host:vyos-router"]
+    destination:
+      zones: [CLOUD_AWS, CLOUD_GCP, CLOUD_OCI]
+      ips: ["10.1.0.10", "10.2.0.10", "10.3.0.10"]
+    protocols: [udp, tcp]
+    ports: [51820, 9100, 9586]
+    rationale: "Site-to-site WireGuard fabric carries public ingress, uptime monitoring, and PERSONAL_WG routing."
+
+  # ===========================================================================
+  # MUST-DENY INVARIANTS (10) — Hard trust-boundary enforcement
+  # ===========================================================================
+
+  - id: guest-vlan-to-infra
+    name: "Guest VLAN (10.0.7.0/24) cannot reach INFRA or Gigahub management"
+    kind: must_deny
+    severity: critical
+    layer: vyos
+    flow_source: zeek.conn
+    source:
+      zone: GUEST
+      cidrs: ["10.0.7.0/24"]
+    destination:
+      zones: [INFRA, GIGAHUB]
+      cidrs: ["10.0.2.0/24", "192.168.2.0/24"]
+    protocols: [tcp, udp, icmp]
+    ports: ["*"]
+    rationale: "Untrusted Wi-Fi guests must stay isolated to WAN only."
+
+  - id: tailnet-guest-to-admin
+    name: "Shared Tailscale guests (tailscale0) cannot reach admin or INFRA control plane"
+    kind: must_deny
+    severity: critical
+    layer: tailscale
+    flow_source: aether.tailnet_gateway_flows
+    source:
+      interface: tailscale0
+      tags: ["tag:shared-guest", "tag:metatron-guest"]
+    destination:
+      zones: [INFRA, GIGAHUB]
+      subjects: ["host:openbao", "host:step-ca", "host:vyos-router", "host:monitoring-stack", "group:proxmox-hosts"]
+      cidrs: ["10.0.2.0/24", "192.168.2.0/24"]
+    protocols: [tcp, udp]
+    ports: ["*"]
+    exceptions:
+      - destination: "10.0.2.2"
+        ports: [443, 53, 2222]
+        reason: "Co-founder shared gateway allowlist (Caddy 443, DNS 53, GitLab SSH 2222 only)."
+    rationale: "11 shared tailnet peers must remain strictly boxed to 443/53/2222 and never reach admin/INFRA."
+
+  - id: iot-vlan-to-infra
+    name: "IoT VLAN (10.0.6.0/24) cannot reach INFRA or Gigahub management"
+    kind: must_deny
+    severity: critical
+    layer: vyos
+    flow_source: zeek.conn
+    source:
+      zone: IOT
+      cidrs: ["10.0.6.0/24"]
+    destination:
+      zones: [INFRA, GIGAHUB]
+      cidrs: ["10.0.2.0/24", "192.168.2.0/24"]
+    protocols: [tcp, udp]
+    ports: ["*"]
+    rationale: "Compromised smart appliances must never pivot into Proxmox, OpenBao, ClickHouse, or identity infrastructure."
+
+  - id: iot-vlan-to-services
+    name: "IoT VLAN (10.0.6.0/24) cannot reach Services VLAN except Home Assistant"
+    kind: must_deny
+    severity: high
+    layer: vyos
+    flow_source: zeek.conn
+    source:
+      zone: IOT
+      cidrs: ["10.0.6.0/24"]
+    destination:
+      zone: SERVICES
+      cidrs: ["10.0.3.0/24"]
+    protocols: [tcp, udp]
+    ports: ["*"]
+    exceptions:
+      - destination: "10.0.3.9"
+        ports: [8123, 5580, 1883]
+        reason: "Declared iot-management-stack (Home Assistant / Matter / MQTT)."
+    rationale: "IoT devices must not reach Talos nodes, GitLab, or cluster LoadBalancer VIPs."
+
+  - id: iot-vlan-direct-external-dns
+    name: "IoT VLAN cannot bypass home DNS via direct port 53 or DoH"
+    kind: must_deny
+    severity: high
+    layer: vyos
+    flow_source: zeek.conn
+    source:
+      zone: IOT
+      cidrs: ["10.0.6.0/24"]
+    destination:
+      zone: WAN
+      cidrs: ["0.0.0.0/0"]
+    protocols: [udp, tcp]
+    ports: [53, 853]
+    rationale: "Forced home DNS guarantees AdGuard visibility and Phase-2 Permissions Receipt enforcement."
+
+  - id: personal-wg-to-infra
+    name: "PERSONAL_WG (phone/laptop VPN) cannot reach INFRA, Proxmox, OpenBao, or Talos API"
+    kind: must_deny
+    severity: critical
+    layer: vyos
+    flow_source: zeek.conn
+    source:
+      zone: PERSONAL_WG
+    destination:
+      zones: [INFRA, GIGAHUB]
+      subjects: ["host:openbao", "host:step-ca", "host:vyos-router", "host:monitoring-stack", "group:proxmox-hosts", "vip:talos-api"]
+      cidrs: ["10.0.2.0/24", "192.168.2.0/24", "10.0.3.20/32"]
+    protocols: [tcp, udp]
+    ports: ["*"]
+    exceptions:
+      - destination: "192.168.2.236"
+        ports: [53]
+        reason: "AdGuard primary DNS."
+      - destination: "192.168.2.237"
+        ports: [53]
+        reason: "AdGuard secondary DNS."
+      - destination: "10.0.2.2"
+        ports: [443]
+        reason: "Personal web apps behind Caddy SSO."
+    rationale: "A lost or compromised phone must never reach infrastructure control planes (D4)."
+
+  - id: metatron-kali-to-control-plane
+    name: "Daimyo metatron-kali Kata sandboxes cannot bypass Go Recording Proxy to hit control plane"
+    kind: must_deny
+    severity: critical
+    layer: cilium
+    flow_source: aether.k8s_flows
+    source:
+      k8s_labels:
+        sandbox-class: metatron-kali
+    destination:
+      zones: [INFRA, GIGAHUB, K8S_CONTROL_PLANE]
+      k8s_namespaces: ["daimyo-system", "kube-system", "external-secrets"]
+      ips: ["10.0.2.9", "10.0.3.20", "192.168.2.231"]
+    protocols: [tcp, udp]
+    ports: ["*"]
+    rationale: "Host Tetragon is blind inside Kata microVMs; Cilium egress + Go Recording Proxy are the hard containment boundary."
+
+  - id: vcluster-seven30-to-host-infra
+    name: "vc-seven30 tenant workloads cannot reach host cluster daimyo-system, OpenBao, or ClickHouse admin"
+    kind: must_deny
+    severity: critical
+    layer: cilium
+    flow_source: aether.k8s_flows
+    source:
+      k8s_namespaces: ["vcluster-seven30"]
+    destination:
+      k8s_namespaces: ["daimyo-system", "metatron", "cicada"]
+      ips: ["10.0.2.9", "10.0.2.3"]
+    protocols: [tcp]
+    ports: ["*"]
+    rationale: "Multi-tenant vcluster isolation boundary."
+
+  - id: morpheus-to-home-control-plane
+    name: "OCI morpheus outside vantage holds zero home keys and cannot reach internal WG or link control plane"
+    kind: must_deny
+    severity: critical
+    layer: multi
+    flow_source: zeek.conn
+    source:
+      zone: CLOUD_OCI
+      subjects: ["host:morpheus"]
+    destination:
+      zones: [INFRA, GIGAHUB, SERVICES]
+      ips: ["10.1.0.10", "10.0.2.0/24", "10.0.3.0/24", "192.168.2.0/24"]
+    protocols: [tcp, udp]
+    ports: ["*"]
+    rationale: "morpheus is stateless outside-in only: pulls signed manifests from OCI In bucket and writes to Out bucket (D3)."
+
+  - id: media-vlan-to-infra
+    name: "Media VLAN (10.0.5.0/24) cannot reach INFRA or Gigahub management"
+    kind: must_deny
+    severity: high
+    layer: vyos
+    flow_source: zeek.conn
+    source:
+      zone: MEDIA
+      cidrs: ["10.0.5.0/24"]
+    destination:
+      zones: [INFRA, GIGAHUB]
+      cidrs: ["10.0.2.0/24", "192.168.2.0/24"]
+    protocols: [tcp, udp]
+    ports: ["*"]
+    rationale: "Smart TVs and streaming boxes must stay segmented from infrastructure."

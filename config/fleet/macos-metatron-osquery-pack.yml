@@ -1,0 +1,160 @@
+# Fleet GitOps policies and scheduled osquery packs for macOS workstations
+# (Mac mini & MacBook). Apply with:
+#   fleetctl apply -f config/fleet/macos-metatron-osquery-pack.yml
+#
+# Feeds Metatron Hygiene (macOS OS/Homebrew/app SLA board) and endpoint posture
+# verification (Santa v2026.10 ESF+FAA, LuLu v4.6, FileVault, SIP, PQ SSH KEX).
+---
+apiVersion: v1
+kind: policy
+spec:
+  name: macos-santa-esf-active
+  platform: darwin
+  description: "North Pole Security Santa ESF daemon is running and logging JSON telemetry."
+  resolution: "Install OSS Santa v2026.10 and apply config/fleet/macos-santa-lulu.mobileconfig via Fleet MDM."
+  query: >-
+    SELECT 1 FROM processes
+    WHERE name IN ('com.northpolesec.santa.daemon', 'santad')
+      AND EXISTS (SELECT 1 FROM file WHERE path = '/var/db/santa/santa.json');
+  critical: true
+---
+apiVersion: v1
+kind: policy
+spec:
+  name: macos-lulu-extension-active
+  platform: darwin
+  description: "Objective-See LuLu v4.6 outbound firewall network extension is active."
+  resolution: "Install LuLu v4.6 and ensure com.objective-see.lulu.extension is activated."
+  query: >-
+    SELECT 1 FROM processes
+    WHERE name LIKE '%lulu%' OR path LIKE '%LuLu.app%';
+  critical: false
+---
+apiVersion: v1
+kind: policy
+spec:
+  name: macos-filevault-enabled
+  platform: darwin
+  description: "FileVault full-disk encryption is enabled on the boot volume."
+  resolution: "Enable FileVault in System Settings -> Privacy & Security -> FileVault."
+  query: >-
+    SELECT 1 FROM disk_encryption
+    WHERE encrypted = 1 AND (name LIKE '/dev/disk%' OR uuid != '');
+  critical: true
+---
+apiVersion: v1
+kind: policy
+spec:
+  name: macos-sip-enabled
+  platform: darwin
+  description: "System Integrity Protection (SIP) is enabled."
+  resolution: "Re-enable SIP from macOS Recovery (`csrutil enable`)."
+  query: >-
+    SELECT 1 FROM sip_config WHERE config_flag = 'sip' AND enabled = 1;
+  critical: true
+---
+apiVersion: v1
+kind: policy
+spec:
+  name: macos-gatekeeper-enabled
+  platform: darwin
+  description: "Gatekeeper assessments are enabled."
+  resolution: "Run `sudo spctl --master-enable`."
+  query: >-
+    SELECT 1 FROM gatekeeper WHERE assessments_enabled = 1;
+  critical: false
+---
+apiVersion: v1
+kind: policy
+spec:
+  name: macos-pq-ssh-kex-enforced
+  platform: darwin
+  description: "Post-quantum SSH KEX drop-in (05-aether-pq-kex.conf) precedes macOS apple.conf classical overrides."
+  resolution: "Run `sudo ./scripts/macos-remediate-pq-ssh.sh --apply` on this Mac."
+  query: >-
+    SELECT 1 FROM file
+    WHERE path = '/etc/ssh/ssh_config.d/05-aether-pq-kex.conf'
+      AND size > 0;
+  critical: false
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-macos-apps
+  platform: darwin
+  description: "Daily macOS installed application inventory for Metatron Hygiene CVE/SLA board."
+  query: >-
+    SELECT name, bundle_identifier, bundle_short_version, bundle_version, path, last_opened_time
+    FROM apps;
+  interval: 86400
+  logging: snapshot
+  observer_can_run: false
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-macos-homebrew-packages
+  platform: darwin
+  description: "Daily Homebrew formula/cask version inventory for Metatron Hygiene CVE/SLA board."
+  query: >-
+    SELECT name, version, path FROM homebrew_packages;
+  interval: 86400
+  logging: snapshot
+  observer_can_run: false
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-macos-launchd-persistence
+  platform: darwin
+  description: "Hourly LaunchAgent/LaunchDaemon persistence inventory (differential)."
+  query: >-
+    SELECT name, label, program, program_arguments, run_at_load, keep_alive, path
+    FROM launchd
+    WHERE path NOT LIKE '/System/Library/%';
+  interval: 3600
+  logging: differential
+  observer_can_run: false
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-macos-listening-ports
+  platform: darwin
+  description: "Hourly listening socket inventory with process attribution."
+  query: >-
+    SELECT lp.port, lp.protocol, lp.address, p.pid, p.name, p.path, p.uid
+    FROM listening_ports lp
+    LEFT JOIN processes p ON lp.pid = p.pid
+    WHERE lp.port != 0;
+  interval: 3600
+  logging: snapshot
+  observer_can_run: false
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-macos-ssh-config-files
+  platform: darwin
+  description: "Daily audit of /etc/ssh drop-ins (tracks apple.conf classical KEX overrides)."
+  query: >-
+    SELECT path, size, mtime, sha256
+    FROM file f
+    JOIN hash h USING (path)
+    WHERE path LIKE '/etc/ssh/%' AND f.type = 'regular';
+  interval: 86400
+  logging: snapshot
+  observer_can_run: false
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-macos-certificates
+  platform: darwin
+  description: "Daily System keychain & trust store certificate inventory for CBOM / PQC signing posture."
+  query: >-
+    SELECT common_name, issuer, key_algorithm, signing_algorithm, key_strength, not_valid_after, ca
+    FROM certificates;
+  interval: 86400
+  logging: snapshot
+  observer_can_run: false

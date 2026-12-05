@@ -1,0 +1,17 @@
+# CrowdSec enrichment whitelist for Metatron post-quantum verified L7 scans.
+#
+# Matches ONLY Caddy's un-spoofable top-level JSON `log_append` field
+# (`metatron_verified == "true"`), which Caddy emits ONLY after local
+# `metatron-pqc-auth` (127.0.0.1:9455) verifies a short-lived (<= 10m)
+# 256-bit BLAKE3-MAC or FIPS 204 ML-DSA-87/65 token.
+#
+# Never whitelists by static IP or client HTTP header. Unauthenticated probes
+# and the unexempt canary always carry `metatron_verified == "false"` and are
+# evaluated and blocked by CrowdSec normally.
+name: aether/metatron-pqc-verified
+description: "Skip CrowdSec bans only for Caddy requests verified by metatron-pqc-auth (log_append metatron_verified=true)"
+filter: "evt.Parsed.program == 'caddy'"
+whitelist:
+  reason: "Verified Metatron PQC L7 sweep (un-spoofable Caddy log_append)"
+  expression:
+    - "UnmarshalJSON(evt.Line.Raw, evt.Unmarshaled, 'caddy_json') in ['', nil] && evt.Unmarshaled.caddy_json.metatron_verified == 'true'"

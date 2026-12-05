@@ -1,0 +1,174 @@
+---
+# Metatron Post-Quantum L7 Auth Verifier & Internal WG L4 Lease on `link`
+# ========================================================================
+# Installs:
+#   - metatron-pqc-auth.service     (127.0.0.1:9455, BLAKE3-MAC-256 / ML-DSA-87/65, ZERO ES256)
+#   - metatron-l4-lease-nft.service (kernel-expiring nftables timeout sets, timeout 15m)
+#   - metatron-l4-lease.service     (10.1.0.10:9456 WG ONLY, max_ttl=900s)
+#   - CrowdSec parser whitelist matching ONLY un-spoofable Caddy `log_append metatron_verified=true`
+#   - Unexempt canary verifier (`/usr/local/bin/metatron-canary-verify` + `/etc/metatron/canary-check.json`)
+
+- name: Deploy Metatron PQC L7 auth verifier and internal WG L4 lease
+  hosts: link
+  gather_facts: true
+  become: true
+  tags: [metatron-pqc]
+  roles:
+    - common
+  tasks:
+    - name: Create metatron-auth system group
+      ansible.builtin.group:
+        name: metatron-auth
+        system: true
+        state: present
+
+    - name: Create unprivileged metatron-auth system user
+      ansible.builtin.user:
+        name: metatron-auth
+        group: metatron-auth
+        system: true
+        home: /var/empty
+        shell: /sbin/nologin
+        create_home: false
+        state: present
+
+    - name: Create Metatron directories on link
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: /usr/local/libexec/metatron, owner: root, group: root, mode: "0755" }
+        - { path: /etc/metatron, owner: root, group: root, mode: "0750" }
+        - { path: /etc/nftables.d, owner: root, group: root, mode: "0700" }
+        - { path: /run/metatron, owner: root, group: metatron-auth, mode: "0750" }
+        - { path: /run/metatron/active-scans, owner: root, group: metatron-auth, mode: "0750" }
+
+    - name: Ensure /run/metatron tmpfiles entry persists across reboots
+      ansible.builtin.copy:
+        dest: /etc/tmpfiles.d/metatron.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          d /run/metatron 0750 root metatron-auth -
+          d /run/metatron/active-scans 0750 root metatron-auth -
+
+    - name: Generate 256-bit WG control-plane BLAKE3-MAC key if absent
+      ansible.builtin.shell: |
+        set -euo pipefail
+        umask 077
+        openssl rand -hex 32 > /etc/metatron/lease-control.key
+      args:
+        creates: /etc/metatron/lease-control.key
+      no_log: true
+
+    - name: Enforce permissions on WG lease control key
+      ansible.builtin.file:
+        path: /etc/metatron/lease-control.key
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Install Metatron PQC L7 verifier and WG L4 lease daemons
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "/usr/local/libexec/metatron/{{ item }}"
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - metatron-pqc-auth.py
+        - metatron-l4-lease.py
+      notify:
+        - Restart metatron-pqc-auth
+        - Restart metatron-l4-lease
+
+    - name: Install Metatron unexempt canary check config and runner
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: canary-check.json, dest: /etc/metatron/canary-check.json, mode: "0644" }
+        - { src: metatron-canary-verify.py, dest: /usr/local/bin/metatron-canary-verify, mode: "0755" }
+
+    - name: Install kernel-expiring L4 lease nftables rules
+      ansible.builtin.copy:
+        src: metatron-l4-lease.nft
+        dest: /etc/nftables.d/metatron-l4-lease.nft
+        owner: root
+        group: root
+        mode: "0600"
+        validate: "/usr/sbin/nft -c -f %s"
+      notify: Reload metatron-l4-lease-nft
+
+    - name: Install CrowdSec parser whitelist for un-spoofable Caddy log_append metatron_verified=true
+      ansible.builtin.copy:
+        src: crowdsec-metatron-verified-whitelist.yaml
+        dest: /etc/crowdsec/parsers/s02-enrich/metatron-pqc-verified.yaml
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart CrowdSec
+
+    - name: Install Metatron systemd service units
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - metatron-l4-lease-nft.service
+        - metatron-pqc-auth.service
+        - metatron-l4-lease.service
+      notify: Reload systemd
+
+    - name: Flush handlers before enabling services
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable and start Metatron L4 nftables table, PQC verifier, and WG lease daemon
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop:
+        - metatron-l4-lease-nft.service
+        - metatron-pqc-auth.service
+        - metatron-l4-lease.service
+
+    - name: Verify metatron-pqc-auth rejects classical ES256/RS256 and forged tokens
+      ansible.builtin.command: /usr/local/bin/metatron-canary-verify --skip-public-canary
+      changed_when: false
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Reload metatron-l4-lease-nft
+      ansible.builtin.systemd:
+        name: metatron-l4-lease-nft.service
+        state: restarted
+
+    - name: Restart metatron-pqc-auth
+      ansible.builtin.systemd:
+        name: metatron-pqc-auth.service
+        state: restarted
+
+    - name: Restart metatron-l4-lease
+      ansible.builtin.systemd:
+        name: metatron-l4-lease.service
+        state: restarted
+
+    - name: Restart CrowdSec
+      ansible.builtin.systemd:
+        name: crowdsec
+        state: restarted

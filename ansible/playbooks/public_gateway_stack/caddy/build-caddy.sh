@@ -1,13 +1,24 @@
 #!/bin/bash
 # Build custom Caddy binary with CrowdSec and Cloudflare plugins
 # Run this locally before deploying: ./build-caddy.sh
+#
+# Minimum Caddy version: v2.11.2 (CVE-2026-30851 forward_auth copy_headers fix).
 
-set -e
+set -euo pipefail
 
-CADDY_VERSION="${CADDY_VERSION:-latest}"
+MIN_CADDY_VERSION="2.11.2"
+CADDY_VERSION="${CADDY_VERSION:-v2.11.2}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-echo "Building Caddy with plugins..."
+if [[ "$CADDY_VERSION" != "latest" ]]; then
+  ver_clean="${CADDY_VERSION#v}"
+  if [[ "$(printf '%s\n%s\n' "$MIN_CADDY_VERSION" "$ver_clean" | sort -V | head -n1)" != "$MIN_CADDY_VERSION" ]]; then
+    echo "ERROR: CADDY_VERSION=$CADDY_VERSION is below minimum $MIN_CADDY_VERSION (CVE-2026-30851)" >&2
+    exit 1
+  fi
+fi
+
+echo "Building Caddy ${CADDY_VERSION} with plugins..."
 echo "Output directory: $SCRIPT_DIR"
 
 # Run builder image natively (host arch); cross-compile to linux/amd64.

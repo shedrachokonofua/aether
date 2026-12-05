@@ -36,6 +36,7 @@
       request>headers>X-Litellm-Api-Key delete
       request>headers>X-Supervisor-Token delete
       request>headers>X-Registry-Auth delete
+      request>headers>X-Metatron-Auth delete
       request>headers>Sec-Websocket-Protocol delete
       # A key in the path (Kestra webhook triggers), then secrets in the query.
       request>uri multi_regexp {
@@ -96,13 +97,56 @@
   }
 }
 
+# Post-quantum L7 scan authentication guard (Metatron morpheus -> link).
+#
+# Requires Caddy >= 2.11.2 (CVE-2026-30851 fix) plus explicit defense-in-depth
+# header stripping before forward_auth. Only requests verified by local
+# `metatron-pqc-auth` (127.0.0.1:9455) using a short-lived (<= 10m) 256-bit
+# BLAKE3-MAC or FIPS 204 ML-DSA-87/65 token bypass CrowdSec/AppSec and receive
+# the un-spoofable Caddy JSON `log_append` field `metatron_verified: "true"`.
+# Classical ES256/RS256 tokens are rejected (403). Normal requests and the
+# unexempt canary probe omit X-Metatron-Auth and traverse crowdsec + appsec.
+(metatron_pqc_guard) {
+  request_header -X-Metatron-Verified
+  request_header -X-Metatron-Scan-Id
+  request_header -X-Metatron-Auth-Mode
+  vars metatron_verified false
+
+  @has_metatron_auth header X-Metatron-Auth *
+  route @has_metatron_auth {
+    forward_auth 127.0.0.1:9455 {
+      uri /verify
+      header_up X-Metatron-Auth {http.request.header.X-Metatron-Auth}
+      header_up X-Metatron-Client-IP {client_ip}
+      header_up X-Metatron-Host {host}
+      header_up X-Metatron-Method {method}
+      header_up X-Metatron-Uri {uri}
+      copy_headers X-Metatron-Verified X-Metatron-Scan-Id X-Metatron-Auth-Mode
+    }
+    vars metatron_verified true
+    log_append metatron_verified "true"
+    log_append metatron_scan_id {http.request.header.X-Metatron-Scan-Id}
+    log_append metatron_auth_mode {http.request.header.X-Metatron-Auth-Mode}
+    request_header -X-Metatron-Auth
+    request_header -X-Metatron-Verified
+    request_header -X-Metatron-Scan-Id
+    request_header -X-Metatron-Auth-Mode
+  }
+
+  @not_metatron_verified not vars metatron_verified true
+  route @not_metatron_verified {
+    log_append metatron_verified "false"
+    crowdsec
+    appsec
+  }
+}
+
 # tv.shdr.ch - Direct access (bypasses Cloudflare proxy)
-# Protected by CrowdSec bouncer + AppSec WAF
+# Protected by CrowdSec bouncer + AppSec WAF (bypassed only by PQC-verified Metatron scans)
 tv.shdr.ch {
   import access_logs
   route {
-    crowdsec
-    appsec
+    import metatron_pqc_guard
     reverse_proxy 10.0.2.2:9443 {
       header_up Host {host}
       header_up X-Real-IP {remote_host}
@@ -118,8 +162,7 @@ nextcloud.shdr.ch {
   header Strict-Transport-Security "max-age=15552000; includeSubDomains"
 
   route {
-    crowdsec
-    appsec
+    import metatron_pqc_guard
     reverse_proxy 10.0.2.2:9443 {
       header_up Host {host}
       header_up X-Real-IP {remote_host}
@@ -141,8 +184,7 @@ seven30.xyz, *.seven30.xyz {
     # route, Caddy orders route ahead of respond, so the proxy below
     # answered before the guard was ever evaluated.
     respond @direct_access "Access denied" 403
-    crowdsec
-    appsec
+    import metatron_pqc_guard
     reverse_proxy 10.0.2.2:9443 {
       header_up Host {host}
       header_up X-Real-IP {client_ip}
@@ -164,8 +206,7 @@ attain.ing, *.attain.ing {
     # route, Caddy orders route ahead of respond, so the proxy below
     # answered before the guard was ever evaluated.
     respond @direct_access "Access denied" 403
-    crowdsec
-    appsec
+    import metatron_pqc_guard
     reverse_proxy 10.0.2.2:9443 {
       header_up Host {host}
       header_up X-Real-IP {client_ip}
@@ -188,8 +229,7 @@ shdr.ch, *.shdr.ch {
     # route, Caddy orders route ahead of respond, so the proxy below
     # answered before the guard was ever evaluated.
     respond @direct_access "Access denied" 403
-    crowdsec
-    appsec
+    import metatron_pqc_guard
     reverse_proxy 10.0.2.2:9443 {
       header_up Host {host}
       header_up X-Real-IP {client_ip}

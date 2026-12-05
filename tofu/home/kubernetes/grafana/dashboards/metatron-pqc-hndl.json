@@ -1,0 +1,395 @@
+{
+  "uid": "metatron-pqc-hndl",
+  "title": "Metatron — PQC & HNDL Confidentiality Risk (CNSA 2.0)",
+  "description": "Two-queue Post-Quantum Cryptography burn-down: Queue 1 HNDL Confidentiality Risk (ML-KEM / key-wrap weighted by data lifetime) vs Queue 2 Auth & Signing CNSA 2.0 Readiness + PQC Regression Guard (ClickHouse).",
+  "tags": ["metatron", "pqc", "cnsa-2.0", "cbom", "security"],
+  "timezone": "",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5m",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "time": { "from": "now-7d", "to": "now" },
+  "templating": { "list": [] },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "panels": [],
+      "title": "PQC Regression Guard & Two-Queue CNSA 2.0 Overview",
+      "type": "row"
+    },
+    {
+      "type": "stat",
+      "title": "PQC regressions (24h)",
+      "description": "Assets that previously achieved nist_quantum_security_level >= 3 and regressed to classical (level 0).",
+      "id": 2,
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT count() AS value FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 24 HOUR AND regressed_from_pqc = 1",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Queue 1: Urgent HNDL exposures",
+      "description": "Classical KEX or at-rest key-wrap carrying >= 10y confidential data over WAN/offsite paths.",
+      "id": 3,
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT count() AS value FROM (SELECT asset_id, crypto_role, argMax(nist_quantum_security_level, observed_at) AS qlevel, argMax(confidentiality_years, observed_at) AS conf_y, argMax(exposure_surface, observed_at) AS surface FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY GROUP BY asset_id, crypto_role) WHERE crypto_role IN ('kex', 'key_wrap', 'at_rest') AND qlevel = 0 AND conf_y >= 10 AND surface IN ('wan', 'offsite', 'public')",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 1 },
+              { "color": "red", "value": 5 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Queue 1: HNDL PQ coverage (%)",
+      "description": "Share of confidential transport KEX and key-wrap assets at NIST PQ level >= 3.",
+      "id": 4,
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT if(count() = 0, 100.0, round(100.0 * countIf(qlevel >= 3) / count(), 1)) AS value FROM (SELECT asset_id, crypto_role, argMax(nist_quantum_security_level, observed_at) AS qlevel FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY AND crypto_role IN ('kex', 'key_wrap', 'at_rest') GROUP BY asset_id, crypto_role)",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 60 },
+              { "color": "green", "value": 90 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Queue 2: Classical auth/signing",
+      "description": "Remaining RSA/ECDSA/ES256/RS256 signing, JWT, cert, or SSH host-key primitives.",
+      "id": 5,
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT count() AS value FROM (SELECT asset_id, crypto_role, argMax(nist_quantum_security_level, observed_at) AS qlevel FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY AND crypto_role IN ('signing', 'auth', 'cert') GROUP BY asset_id, crypto_role) WHERE qlevel = 0",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "blue", "value": 1 },
+              { "color": "orange", "value": 15 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Queue 2: Auth/signing PQ (%)",
+      "description": "Share of signing/auth primitives on ML-DSA / BLAKE3-MAC (NIST PQ level >= 3).",
+      "id": 6,
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT if(count() = 0, 100.0, round(100.0 * countIf(qlevel >= 3) / count(), 1)) AS value FROM (SELECT asset_id, crypto_role, argMax(nist_quantum_security_level, observed_at) AS qlevel FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY AND crypto_role IN ('signing', 'auth', 'cert') GROUP BY asset_id, crypto_role)",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "orange", "value": null },
+              { "color": "blue", "value": 50 },
+              { "color": "green", "value": 90 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Legacy TLS < 1.3 flows (24h)",
+      "description": "Passive Zeek SSL handshakes negotiating TLS < 1.3 (incapable of ML-KEM KEX).",
+      "id": 7,
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT count() AS value FROM zeek.ssl WHERE Timestamp >= now() - INTERVAL 24 HOUR AND established = true AND version != 'TLSv13' AND version != ''",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 1 },
+              { "color": "red", "value": 50 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+      "id": 10,
+      "panels": [],
+      "title": "Queue 1 — HNDL Confidentiality Risk (Urgent Today: KEX & At-Rest Key Wrap)",
+      "type": "row"
+    },
+    {
+      "type": "table",
+      "title": "HNDL Confidentiality Queue (Ranked by Lifetime-Weighted Exposure)",
+      "id": 11,
+      "gridPos": { "h": 9, "w": 14, "x": 0, "y": 6 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT asset_id, argMax(detection_layer, observed_at) AS layer, crypto_role, argMax(algorithm, observed_at) AS algorithm, argMax(data_class, observed_at) AS data_class, argMax(confidentiality_years, observed_at) AS conf_years, argMax(exposure_surface, observed_at) AS surface, argMax(nist_quantum_security_level, observed_at) AS pq_level, round(argMax(confidentiality_years, observed_at) * multiIf(argMax(exposure_surface, observed_at) = 'public', 3.0, argMax(exposure_surface, observed_at) IN ('wan', 'offsite'), 2.5, 1.0), 1) AS hndl_risk_score, max(observed_at) AS last_seen FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY AND crypto_role IN ('kex', 'key_wrap', 'at_rest') GROUP BY asset_id, crypto_role HAVING pq_level < 3 ORDER BY hndl_risk_score DESC, conf_years DESC LIMIT 100",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": { "showHeader": true, "sortBy": [{ "displayName": "hndl_risk_score", "desc": true }] }
+    },
+    {
+      "type": "timeseries",
+      "title": "HNDL Queue Burn-Down Over Time (Classical vs PQ Assets)",
+      "id": 12,
+      "gridPos": { "h": 9, "w": 10, "x": 14, "y": 6 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT $__timeInterval(observed_at) AS time, if(nist_quantum_security_level >= 3, 'PQ-Protected (L3/L5)', 'Classical HNDL Risk (L0)') AS series, uniqExact(asset_id) AS assets FROM metatron.crypto_posture WHERE observed_at >= $__fromTime AND observed_at <= $__toTime AND crypto_role IN ('kex', 'key_wrap', 'at_rest') GROUP BY time, series ORDER BY time",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 0
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 15 },
+          "color": { "mode": "palette-classic" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Classical HNDL Risk (L0)" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "PQ-Protected (L3/L5)" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }]
+          }
+        ]
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 15 },
+      "id": 20,
+      "panels": [],
+      "title": "Queue 2 — Auth & Signing CNSA 2.0 Readiness + Regression Guard Alerts",
+      "type": "row"
+    },
+    {
+      "type": "table",
+      "title": "Auth, Signing, JWKS & Static CBOM Classical Inventory",
+      "id": 21,
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT asset_id, argMax(detection_layer, observed_at) AS layer, crypto_role, argMax(algorithm, observed_at) AS algorithm, argMax(nist_quantum_security_level, observed_at) AS pq_level, argMax(target_cnsa_algorithm, observed_at) AS target_algorithm, max(observed_at) AS last_seen FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 7 DAY AND crypto_role IN ('signing', 'auth', 'cert') GROUP BY asset_id, crypto_role ORDER BY pq_level ASC, asset_id ASC LIMIT 100",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": { "showHeader": true }
+    },
+    {
+      "type": "table",
+      "title": "PQC Regression Events (Downgraded Back to Classical)",
+      "id": 22,
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT observed_at AS time, asset_id, detection_layer, crypto_role, previous_algorithm, algorithm AS regressed_algorithm, exposure_surface FROM metatron.crypto_posture WHERE observed_at >= now() - INTERVAL 30 DAY AND regressed_from_pqc = 1 ORDER BY observed_at DESC LIMIT 50",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": { "showHeader": true }
+    },
+    {
+      "type": "alertlist",
+      "title": "Active Metatron PQC / HNDL Regression Alerts",
+      "id": 23,
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 24 },
+      "datasource": { "type": "datasource", "uid": "grafana" },
+      "options": {
+        "viewMode": "list",
+        "groupMode": "default",
+        "maxItems": 20,
+        "sortOrder": 3,
+        "dashboardAlerts": false,
+        "alertInstanceLabelFilter": "{domain=\"metatron\",pillar=\"pqc\"}",
+        "stateFilter": { "firing": true, "pending": true, "noData": false, "normal": false, "error": true }
+      }
+    }
+  ]
+}

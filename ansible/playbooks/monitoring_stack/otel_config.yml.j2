@@ -1,10 +1,43 @@
+{# R2 (Custos/Metatron guardrail): Bearer-token authn + direct TLS 1.3 gate.
+   Both flags default to false in site.yml so existing collectors continue
+   shipping uninterrupted until every VM and k8s collector carries the token
+   and step-ca trust bundle. #}
+{% if otlp_ingest_authn_enabled | default(false) | bool %}
+extensions:
+  bearertokenauth/otlp_ingest:
+    scheme: "Bearer"
+    token: "{{ secrets.otel.ingest_bearer_token }}"
+
+{% endif %}
 receivers:
   otlp:
     protocols:
       grpc:
         endpoint: "0.0.0.0:4317"
+{% if otlp_ingest_authn_enabled | default(false) | bool %}
+        auth:
+          authenticator: bearertokenauth/otlp_ingest
+{% endif %}
+{% if otlp_ingest_tls_enabled | default(false) | bool %}
+        tls:
+          cert_file: /etc/otelcol-contrib/tls/server.crt
+          key_file: /etc/otelcol-contrib/tls/server.key
+          client_ca_file: /etc/otelcol-contrib/tls/ca.crt
+          min_version: "1.3"
+{% endif %}
       http:
         endpoint: "0.0.0.0:4318"
+{% if otlp_ingest_authn_enabled | default(false) | bool %}
+        auth:
+          authenticator: bearertokenauth/otlp_ingest
+{% endif %}
+{% if otlp_ingest_tls_enabled | default(false) | bool %}
+        tls:
+          cert_file: /etc/otelcol-contrib/tls/server.crt
+          key_file: /etc/otelcol-contrib/tls/server.key
+          client_ca_file: /etc/otelcol-contrib/tls/ca.crt
+          min_version: "1.3"
+{% endif %}
 
   # Generic Loki push-API receiver: a non-OTLP bridge for tools that cannot emit
   # OTLP (currently unpoller UniFi events from home-gateway-stack); lands in
@@ -460,6 +493,9 @@ exporters:
 
 
 service:
+{% if otlp_ingest_authn_enabled | default(false) | bool %}
+  extensions: [bearertokenauth/otlp_ingest]
+{% endif %}
   telemetry:
     logs:
       level: warn

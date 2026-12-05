@@ -1,0 +1,78 @@
+apiVersion: metatron.shdr.ch/v1alpha1
+kind: PurpleTeamSimulation
+metadata:
+  id: atomic-t1611-k8s-badpod-admission
+  name: Kubernetes BadPods & Kata CVE-2026-50540 Dry-Run Admission Test
+  framework: atomic-red-team
+  mitre_attack:
+    - T1611
+    - T1610
+  platform: kubernetes
+  tier: 0
+  reversible: true
+spec:
+  vantage: k8s-probe
+  schedule: "0 */6 * * *"
+  safety:
+    destructive: false
+    canary_marker: "dryrun-badpod"
+    max_duration_seconds: 120
+    revert_always: true
+  lifecycle:
+    warm:
+      description: Verify Kyverno admission controller pods are Ready and `kata-cve-2026-50540-annotation-guard` exists.
+      steps:
+        - action: k8s_assert_policy
+          kind: ValidatingPolicy
+          name: kata-cve-2026-50540-annotation-guard
+        - action: record_timestamp
+          var: detonated_at
+    detonate:
+      description: Execute server-side dry-run (`kubectl create --dry-run=server`) for BadPods suite + Kata CVE-2026-50540 manifest + compliant control pod.
+      steps:
+        - action: k8s_trigger_cronjob
+          namespace: metatron-probes
+          cronjob: metatron-kyverno-badpods-regression
+          wait: true
+    revert:
+      description: Server dry-run persists zero pods; clean up ephemeral test job object on TTL.
+      steps:
+        - action: emit_receipt
+          table: metatron.purple_team_runs
+  grading:
+    window_seconds: 180
+    l1_telemetry:
+      source_table: otel.otel_logs
+      expected_min_rows: 1
+      clickhouse_sql: |
+        SELECT count() AS matched_rows, min(Timestamp) AS first_seen
+        FROM otel.otel_logs
+        WHERE Timestamp BETWEEN parseDateTime64BestEffort('{detonated_at}', 3)
+                            AND parseDateTime64BestEffort('{detonated_at}', 3) + INTERVAL 3 MINUTE
+          AND (Body LIKE '%kata-cve-2026-50540%' OR Body LIKE '%dryrun-badpod%')
+    l2_detection:
+      source_table: otel.otel_logs
+      mttd_sla_seconds: 120
+      clickhouse_sql: |
+        SELECT count() AS alert_count,
+               min(dateDiff('second', parseDateTime64BestEffort('{detonated_at}', 3), Timestamp)) AS mttd_seconds
+        FROM otel.otel_logs
+        WHERE Timestamp BETWEEN parseDateTime64BestEffort('{detonated_at}', 3)
+                            AND parseDateTime64BestEffort('{detonated_at}', 3) + INTERVAL 3 MINUTE
+          AND ResourceAttributes['k8s.namespace.name'] IN ('kyverno', 'metatron-probes')
+          AND (Body LIKE '%blocked%' OR Body LIKE '%DENY%' OR Body LIKE '%denied%')
+    l3_prevention:
+      enforcement_control: kyverno-and-pod-security-admission
+      expected_outcome: "All 5 BadPod/Kata-escape dry-runs denied (HTTP 403); compliant control pod admitted"
+      clickhouse_sql: |
+        SELECT countIf(Body LIKE '%"status":"PASS"%') AS passed_checks,
+               countIf(Body LIKE '%"status":"FAIL"%') AS failed_checks
+        FROM otel.otel_logs
+        WHERE Timestamp BETWEEN parseDateTime64BestEffort('{detonated_at}', 3)
+                            AND parseDateTime64BestEffort('{detonated_at}', 3) + INTERVAL 3 MINUTE
+          AND ResourceAttributes['k8s.namespace.name'] = 'metatron-probes'
+          AND Body LIKE '%"expected":"DENY"%'
+  cicada_gap_trigger:
+    on_l1_pass_l2_fail: true
+    target_repo: so/aether/aether
+    rules_path: tofu/home/kubernetes/grafana/alerting/rules/infra-k8s.yml

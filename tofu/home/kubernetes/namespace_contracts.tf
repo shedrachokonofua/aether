@@ -1485,6 +1485,88 @@ locals {
         "goldilocks.fairwinds.com/enabled" = "true"
       }
     }
+    "metatron" = {
+      tier                    = "app"
+      owner                   = "aether"
+      backup                  = "critical"
+      exposure                = "internal"
+      create_s3_backup_secret = false
+      description             = "Metatron unified post-quantum security, CBOM, NDR & patching control plane (so/metatron)"
+      source_file             = "tofu/home/kubernetes/metatron.tf"
+      egress                  = "allowlist"
+      registry_access         = "gitlab"
+      hostnames = [
+        "metatron.home.shdr.ch",
+      ]
+      extra_labels = {
+        "app.kubernetes.io/managed-by" = "opentofu"
+        "app.kubernetes.io/part-of"    = "metatron"
+        "aether.shdr.ch/arch"          = "amd64"
+      }
+    }
+    "org-metatron" = {
+      tier                    = "guest"
+      owner                   = "daimyo"
+      backup                  = "none"
+      exposure                = "none"
+      create_s3_backup_secret = false
+      description             = "Daimyo org-metatron CRDs (CaMeL P-LLM/Q-LLM agents, SandboxClass, Cedar policies)"
+      source_file             = "tofu/home/kubernetes/metatron_daimyo.tf"
+      extra_labels = {
+        "app.kubernetes.io/managed-by" = "opentofu"
+        "app.kubernetes.io/part-of"    = "metatron"
+      }
+    }
+    "metatron-tasks" = {
+      tier                    = "sandbox"
+      owner                   = "daimyo"
+      backup                  = "none"
+      exposure                = "none"
+      egress                  = "allowlist"
+      registry_access         = "gitlab"
+      create_s3_backup_secret = false
+      description             = "Daimyo metatron Kata task and metatron-kali sandbox pods (Recording Proxy egress only)"
+      source_file             = "tofu/home/kubernetes/metatron_daimyo.tf"
+      extra_labels = {
+        "app.kubernetes.io/managed-by"       = "opentofu"
+        "app.kubernetes.io/part-of"          = "metatron"
+        "aether.shdr.ch/quota-profile"       = "sandbox-large"
+        "pod-security.kubernetes.io/enforce" = "restricted"
+      }
+    }
+    "metatron-probes" = {
+      tier                    = "agent"
+      owner                   = "aether"
+      backup                  = "none"
+      exposure                = "internal"
+      egress                  = "allowlist"
+      registry_access         = "gitlab"
+      create_s3_backup_secret = false
+      description             = "Metatron self-hosted Interactsh OAST, Recording Proxy contract, ntfy approval bridge, and assumed-breach probes"
+      source_file             = "tofu/home/kubernetes/metatron_probes.tf"
+      hostnames = [
+        "oast.home.shdr.ch",
+      ]
+      extra_labels = {
+        "app.kubernetes.io/managed-by" = "opentofu"
+        "app.kubernetes.io/part-of"    = "metatron"
+      }
+    }
+    "kubescape" = {
+      tier                    = "platform"
+      owner                   = "aether"
+      backup                  = "none"
+      exposure                = "none"
+      egress                  = "allowlist"
+      create_s3_backup_secret = false
+      description             = "Kubescape eBPF runtime reachability and OpenVEX CRD generator feeding Trivy --vex"
+      source_file             = "tofu/home/kubernetes/metatron_probes.tf"
+      extra_labels = {
+        "app.kubernetes.io/managed-by"       = "opentofu"
+        "app.kubernetes.io/part-of"          = "metatron"
+        "pod-security.kubernetes.io/enforce" = "privileged"
+      }
+    }
   }
 }
 
@@ -1520,6 +1602,7 @@ locals {
   synthetic_probe_path_overrides = {
     # GET / is not a route; /ui/config.json is the public sign-in config.
     "cicada.home.shdr.ch"      = "/ui/config.json"
+    "metatron.home.shdr.ch"    = "/ui/config.json"
     "antigravity.home.shdr.ch" = "/health"
     "muse.home.shdr.ch"        = "/health"
     "grok.home.shdr.ch"        = "/health"

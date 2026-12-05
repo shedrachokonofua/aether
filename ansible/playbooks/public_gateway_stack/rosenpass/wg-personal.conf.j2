@@ -1,0 +1,22 @@
+# Managed by Ansible (public_gateway_stack/rosenpass/site.yml)
+# Inner WireGuard relay forwarding roaming PERSONAL_WG traffic (10.250.0.0/24)
+# from link's public wg-site (UDP 51820) directly into VyOS wg20 (PERSONAL_WG zone).
+[Interface]
+PrivateKey = {{ secrets.wireguard.aws_personal_private_key }}
+Address = 10.250.0.1/32
+ListenPort = {{ personal_wg_listen_port }}
+MTU = 1300
+Table = {{ personal_wg_table }}
+
+# Policy route: ALL packets sourced from 10.250.0.0/24 (phone/laptop) use table 250
+# which has a single default route into VyOS wg20 (never exits AWS directly).
+PostUp = ip route replace default dev %i table {{ personal_wg_table }}
+PostUp = ip rule del pref 90 from {{ personal_wg_subnet }} lookup {{ personal_wg_table }} 2>/dev/null || true
+PostUp = ip rule add pref 90 from {{ personal_wg_subnet }} lookup {{ personal_wg_table }}
+PreDown = ip rule del pref 90 from {{ personal_wg_subnet }} lookup {{ personal_wg_table }} 2>/dev/null || true
+
+[Peer]
+# Peer = home/router (VyOS wg20, PERSONAL_WG zone)
+PublicKey = {{ secrets.wireguard.vyos_personal_public_key }}
+PresharedKey = {{ secrets.wireguard.psk_vyos_personal }}
+AllowedIPs = 0.0.0.0/0

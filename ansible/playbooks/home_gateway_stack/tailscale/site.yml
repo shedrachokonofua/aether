@@ -1,83 +1,81 @@
 ---
-# Two Tailscale nodes run on this VM: the node shared with co-founders
-# ("tailscale") and the admin-only subnet router ("tailscale-admin").
+# Two Tailscale nodes run on home-gateway-stack, now isolated in separate
+# Linux network namespaces (`ts-shared` and `ts-admin`) running Tailscale v1.106.4+:
 #
-# A plain run deploys and restarts both. Tags limit which node's files change:
-#   --tags tailscale-shared   the shared node and the GitLab SSH forward
-#   --tags tailscale-admin    the admin subnet router
+# 1. `tailscale` (aether-home-gateway, tag:home-gateway, tailscale0, 100.76.131.97)
+#    -> Isolated in `ip netns` `ts-shared` (veth 169.254.251.2/30 <-> host .1/30).
+#    -> Runs native `--netfilter-mode=on` inside `ts-shared` (zero conflict with admin).
+#    -> Hosts `dnsmasq`, `gitlab-ssh-forward`, and `zeek-tailscale0` (L3 TUN DLT_RAW).
+#    -> Forwards TCP 443 to host Caddy's `100.76.131.97:443` listener preserving
+#       true co-founder 100.x.y.z source IPs and Caddy's shared-only catch-all.
 #
-# The admin router is restarted in every case, and always last. The shared
-# tailscaled removes all ts-* netfilter chains when it is restarted, even with
-# --netfilter-mode=off, and only a start of the admin router puts them back.
-# On 2026-12-04 a shared-only restart left the admin router without its
-# forward and MASQUERADE rules until it was restarted by hand.
+# 2. `tailscale-admin` (aether-admin-gateway, tag:admin-gateway, tsadmin0, 100.99.79.59)
+#    -> Isolated in `ip netns` `ts-admin` (veth 169.254.252.2/30 <-> host .1/30).
+#    -> Runs `--snat-subnet-routes=false` so VyOS, Suricata, and Zeek on ids-stack
+#       see true 100.x.y.z admin peer IPs end-to-end (paired with VyOS static route
+#       `100.64.0.0/10 next-hop 10.0.2.2` in home_router/configure_router.yml).
+#    -> Runs native `--netfilter-mode=on` in its own routing table 52 & ts-* chains.
 #
-# The same thing happened at the next boot: After=tailscale-pod.service only
-# waits until the shared pod is started, not until its tailscaled has finished
-# starting, so the shared node removed the chains about a second after the
-# admin router had built them, and they stayed missing for 2 min 45 s. Two
-# things now cover that:
-#   - the admin pod waits (ExecStartPre, at most 60 s) until the shared node
-#     reports Running before it starts;
-#   - tailscale-chain-guard runs every 20 s and restarts the admin router if
-#     its chains are gone, whatever removed them.
-- name: Deploy tailscale subnet router (rootful)
+# Both nodes run Tailscale v1.106.4+ enabling native ephemeral ML-KEM-768 hybrid
+# post-quantum WireGuard (`wg-v1-ts-pqh-v1` / `hybrid-pq`).
+#
+# Isolating the two daemons in separate netnses permanently eliminates routing
+# table-52 & ts-* netfilter chain clobbering, retiring the legacy
+# `tailscale-shared-accept.timer` / `tailscale-chain-guard` workarounds.
+- name: Deploy Tailscale PQ gateways in isolated ip netns (rootful)
   hosts: home-gateway-stack
   gather_facts: true
   roles:
     - common
+  vars:
+    # Pinned to v1.106.4+ for native ephemeral ML-KEM-768 hybrid-pq WireGuard.
+    tailscale_image: "docker.io/tailscale/tailscale:v1.106.4"
+    tailscale_min_pq_version: "1.106.3"
+    tailscale_shared_ip: "{{ tf_outputs.home_gateway_tailscale_ip.value }}"
   tasks:
-    - name: Ensure ip forwarding is enabled
-      tags: [tailscale-shared, tailscale-admin]
+    - name: Ensure ip forwarding, nonlocal bind, and loose rp_filter are enabled
+      tags: [tailscale-shared, tailscale-admin, tailscale-netns]
       ansible.builtin.sysctl:
-        name: "{{ item }}"
-        value: 1
+        name: "{{ item.name }}"
+        value: "{{ item.value }}"
         state: present
+        sysctl_file: /etc/sysctl.d/90-aether-tailscale-netns.conf
       become: true
       loop:
-        - net.ipv4.ip_forward
-        - net.ipv6.conf.all.forwarding
+        - { name: net.ipv4.ip_forward, value: "1" }
+        - { name: net.ipv6.conf.all.forwarding, value: "1" }
+        - { name: net.ipv4.ip_nonlocal_bind, value: "1" }
+        - { name: net.ipv4.conf.all.rp_filter, value: "2" }
+        - { name: net.ipv4.conf.default.rp_filter, value: "2" }
 
-    - name: Create state directory
-      tags: [tailscale-shared]
-      file:
-        path: /var/lib/tailscale
+    - name: Create Tailscale state directories
+      tags: [tailscale-shared, tailscale-admin]
+      ansible.builtin.file:
+        path: "{{ item }}"
         state: directory
         mode: "0700"
+      loop:
+        - /var/lib/tailscale
+        - /var/lib/tailscale-admin
       become: true
 
-    - name: Create admin Tailscale state directory
-      tags: [tailscale-admin]
-      file:
-        path: /var/lib/tailscale-admin
-        state: directory
-        mode: "0700"
-      become: true
-
-    # /run is tmpfs and is wiped on every reboot, so a one-shot dir create does
-    # not survive: after a reboot the admin tailscale container fails to mount
-    # its socket dir (statfs ... no such file or directory) and the subnet router
-    # never comes back. A tmpfiles.d drop-in recreates it on every boot, before
-    # the quadlet starts.
-    - name: Persist admin Tailscale runtime dir across reboots (tmpfiles.d)
-      tags: [tailscale-admin]
+    - name: Persist Tailscale runtime directories across reboots (tmpfiles.d)
+      tags: [tailscale-shared, tailscale-admin]
       ansible.builtin.copy:
         dest: /etc/tmpfiles.d/tailscale-admin.conf
-        content: "d /run/tailscale-admin 0755 root root -\n"
+        content: |
+          d /run/tailscale-shared 0755 root root -
+          d /run/tailscale-admin 0755 root root -
+          d /run/netns 0755 root root -
         mode: "0644"
       become: true
 
-    - name: Create admin Tailscale runtime directory now
-      tags: [tailscale-admin]
+    - name: Create Tailscale runtime directories now
+      tags: [tailscale-shared, tailscale-admin]
       ansible.builtin.command: systemd-tmpfiles --create /etc/tmpfiles.d/tailscale-admin.conf
       changed_when: false
       become: true
 
-    # Until February 2026 this node ran rootless and kept its state under
-    # /home/aether/tailscale. That directory still held a copy of the node's
-    # keys, readable by the unprivileged user, and earlier versions of this
-    # playbook copied it over the live state on every run. The old copy has
-    # the default --netfilter-mode, which breaks the admin router (see below).
     - name: Remove the old rootless Tailscale state directory
       tags: [tailscale-shared]
       ansible.builtin.file:
@@ -85,162 +83,276 @@
         state: absent
       become: true
 
-    - name: Install the wait-for-shared-node script
-      tags: [tailscale-shared, tailscale-admin]
+    # -------------------------------------------------------------------------
+    # Dual ip netns isolation (`ts-shared` & `ts-admin`)
+    # -------------------------------------------------------------------------
+    - name: Install Tailscale dual-netns setup script
+      tags: [tailscale-shared, tailscale-admin, tailscale-netns]
       ansible.builtin.copy:
-        dest: /usr/local/sbin/tailscale-wait-shared
+        dest: /usr/local/sbin/tailscale-netns-setup
         owner: root
         group: root
         mode: "0755"
         content: |
-          #!/bin/sh
+          #!/usr/bin/env bash
           # Managed by Ansible (home_gateway_stack/tailscale/site.yml).
-          # Run before the admin router starts. The shared tailscaled removes
-          # every ts-* netfilter chain while it starts, so the admin router
-          # must build its chains after that, not before. Never fails: the
-          # admin router has to come up even if the shared node cannot.
-          systemctl is-enabled --quiet tailscale-pod.service 2>/dev/null || exit 0
-          i=0
-          while [ "$i" -lt 30 ]; do
-            if podman exec tailscale tailscale status --json 2>/dev/null | grep -Eq '"BackendState": *"Running"'; then
-              sleep 3
-              exit 0
-            fi
-            sleep 2
-            i=$((i + 1))
-          done
-          echo "shared node not Running after 60 s; starting the admin router anyway"
-          exit 0
-      become: true
+          # Creates isolated Linux network namespaces `ts-shared` and `ts-admin`
+          # with dedicated veth transit links, SNAT-free 100.64.0.0/10 routing for
+          # `ts-admin`, and conntrack-marked return routing for `ts-shared` -> Caddy.
+          set -euo pipefail
 
-    - name: Install the chain guard script
-      tags: [tailscale-shared, tailscale-admin]
-      ansible.builtin.copy:
-        dest: /usr/local/sbin/tailscale-chain-guard
-        owner: root
-        group: root
-        mode: "0755"
-        content: |
-          #!/bin/sh
-          # Managed by Ansible (home_gateway_stack/tailscale/site.yml).
-          # The admin router owns the ts-* netfilter chains. Run every 20 s:
-          #  1. if its chains are gone (the shared tailscaled removes them
-          #     whenever it starts), restart the admin router to rebuild them;
-          #  2. make sure traffic from the shared node's tailscale0 is accepted
-          #     (every rebuild of ts-input drops that rule).
-          set -u
-          chains_ok() {
-            iptables -C ts-input -i tsadmin0 -j ACCEPT 2>/dev/null &&
-              iptables -t nat -S ts-postrouting 2>/dev/null | grep -q MASQUERADE
+          SHARED_TS_IP="{{ tailscale_shared_ip }}"
+          LAN_IP="{{ vm.home_gateway_stack.ip }}"
+
+          ensure_netns() {
+            local ns="$1"
+            ip netns list | awk '{print $1}' | grep -qx "$ns" || ip netns add "$ns"
+            ip netns exec "$ns" ip link set lo up
+            ip netns exec "$ns" sysctl -qw net.ipv4.ip_forward=1
+            ip netns exec "$ns" sysctl -qw net.ipv6.conf.all.forwarding=1
+            ip netns exec "$ns" sysctl -qw net.ipv4.conf.all.rp_filter=2
+            ip netns exec "$ns" sysctl -qw net.ipv4.conf.default.rp_filter=2
           }
-          wait_chains() { # seconds
-            n=0
-            while [ "$n" -lt "$1" ]; do chains_ok && return 0; sleep 3; n=$((n + 3)); done
-            chains_ok
+
+          ensure_veth() {
+            local ns="$1" h_if="$2" n_if="$3" h_ip="$4" n_ip="$5"
+            if ! ip link show "$h_if" >/dev/null 2>&1; then
+              ip link add "$h_if" type veth peer name "$n_if"
+            fi
+            if ip link show "$n_if" >/dev/null 2>&1; then
+              ip link set "$n_if" netns "$ns"
+            fi
+            ip addr replace "${h_ip}/30" dev "$h_if"
+            ip link set "$h_if" up
+            sysctl -qw "net.ipv4.conf.${h_if}.rp_filter=2"
+
+            ip netns exec "$ns" ip addr replace "${n_ip}/30" dev "$n_if"
+            ip netns exec "$ns" ip link set "$n_if" up
+            ip netns exec "$ns" ip route replace default via "$h_ip" dev "$n_if"
           }
-          systemctl is-active --quiet tailscale-admin-pod.service || exit 0
-          # A router that is just starting needs a few seconds to build them.
-          if ! wait_chains 15; then
-            stamp=/run/tailscale-chain-guard.last
-            now=$(date +%s)
-            last=$(cat "$stamp" 2>/dev/null || echo 0)
-            if [ $((now - last)) -lt 120 ]; then
-              echo "ts-* chains missing; admin router was restarted $((now - last)) s ago, not restarting again yet"
-              exit 1
-            fi
-            # Restarting while the shared node is still starting would be
-            # wasted: it would remove the new chains too.
-            /usr/local/sbin/tailscale-wait-shared
-            if ! chains_ok; then
-              echo "$now" > "$stamp"
-              echo "ts-* chains missing: restarting the admin router"
-              systemctl restart --no-block tailscale-admin-pod.service
-              sleep 5
-              wait_chains 60 || { echo "ts-* chains still missing after the restart"; exit 1; }
-              echo "ts-* chains rebuilt"
-            fi
+
+          ensure_netns ts-shared
+          ensure_netns ts-admin
+
+          ensure_veth ts-shared veth-tssh-h veth-tssh-n 169.254.251.1 169.254.251.2
+          ensure_veth ts-admin  veth-tsadm-h veth-tsadm-n 169.254.252.1 169.254.252.2
+
+          # Bind shared Tailscale IP on a host dummy interface so host Caddy's
+          # `bind <tailscale_ip>` shared-only vhosts & 403 catch-all keep working
+          # with zero Caddyfile changes while tailscale0 lives in ts-shared.
+          if ! ip link show dummy-tssh >/dev/null 2>&1; then
+            ip link add dummy-tssh type dummy
           fi
-          iptables -C ts-input -i tailscale0 -j ACCEPT 2>/dev/null || iptables -I ts-input 1 -i tailscale0 -j ACCEPT
+          ip addr replace "${SHARED_TS_IP}/32" dev dummy-tssh
+          ip link set dummy-tssh up
+
+          # SNAT-off return route in host netns: all admin tailnet replies from
+          # VyOS (via `static route 100.64.0.0/10 next-hop 10.0.2.2`) enter ts-admin.
+          ip route replace 100.64.0.0/10 via 169.254.252.2 dev veth-tsadm-h
+
+          # Policy routing table 201 for conntrack-marked shared-peer replies -> ts-shared
+          ip route replace default via 169.254.251.2 dev veth-tssh-h table 201
+          ip rule del pref 201 fwmark 0x101 lookup 201 2>/dev/null || true
+          ip rule add pref 201 fwmark 0x101 lookup 201
+
+          # Host netns nftables:
+          #  - Masquerade ONLY veth transit IPs (169.254.251.2, 169.254.252.2) for
+          #    tailscaled DERP/STUN/WG control & transport egress. NEVER SNAT 100.64.0.0/10.
+          #  - Mark traffic arriving from ts-shared (`veth-tssh-h`) with ct mark 0x101
+          #    and DNAT 169.254.251.1:443 -> SHARED_TS_IP:443 (Caddy shared listener).
+          nft -f - <<EOF
+          table inet tailscale_netns
+          delete table inet tailscale_netns
+          table inet tailscale_netns {
+            chain prerouting {
+              type nat hook prerouting priority dstnat; policy accept;
+              iifname "veth-tssh-h" ip daddr 169.254.251.1 tcp dport 443 dnat to ${SHARED_TS_IP}:443
+            }
+            chain mangle_prerouting {
+              type filter hook prerouting priority mangle; policy accept;
+              iifname "veth-tssh-h" ct state new ct mark set 0x101
+            }
+            chain mangle_output {
+              type route hook output priority mangle; policy accept;
+              ct mark 0x101 meta mark set ct mark
+            }
+            chain postrouting {
+              type nat hook postrouting priority srcnat; policy accept;
+              ip saddr { 169.254.251.2, 169.254.252.2 } oifname != { "veth-tssh-h", "veth-tsadm-h" } masquerade
+            }
+          }
+          EOF
+
+          # Inside ts-shared: forward co-founder HTTPS (tailscale0 -> SHARED_TS_IP:443)
+          # to host Caddy via veth-tssh-n without SNATing co-founder source IPs.
+          ip netns exec ts-shared nft -f - <<EOF
+          table inet ts_shared_caddy
+          delete table inet ts_shared_caddy
+          table inet ts_shared_caddy {
+            chain prerouting {
+              type nat hook prerouting priority dstnat; policy accept;
+              iifname "tailscale0" ip daddr ${SHARED_TS_IP} tcp dport 443 dnat to 169.254.251.1:443
+            }
+            chain forward {
+              type filter hook forward priority filter; policy accept;
+              iifname "tailscale0" oifname "veth-tssh-n" ip daddr 169.254.251.1 tcp dport 443 accept
+              iifname "veth-tssh-n" oifname "tailscale0" ct state established,related accept
+            }
+          }
+          EOF
+
+          # Inside ts-admin: ensure forwarded subnet-routed traffic is allowed without SNAT.
+          ip netns exec ts-admin nft -f - <<EOF
+          table inet ts_admin_fwd
+          delete table inet ts_admin_fwd
+          table inet ts_admin_fwd {
+            chain forward {
+              type filter hook forward priority filter; policy accept;
+              iifname "tsadmin0" oifname "veth-tsadm-n" accept
+              iifname "veth-tsadm-n" oifname "tsadmin0" ct state established,related accept
+            }
+          }
+          EOF
+
+          echo "Tailscale dual ip netns (ts-shared, ts-admin) configured cleanly (LAN=${LAN_IP}, shared=${SHARED_TS_IP})"
       become: true
 
-    - name: Create tailscale pod (rootful)
+    - name: Install Tailscale dual-netns systemd service
+      tags: [tailscale-shared, tailscale-admin, tailscale-netns]
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/tailscale-netns.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Configure isolated ip netns (ts-shared & ts-admin) for dual Tailscale gateways
+          After=network-online.target
+          Wants=network-online.target
+          Before=tailscale-pod.service tailscale-admin-pod.service
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/local/sbin/tailscale-netns-setup
+
+          [Install]
+          WantedBy=multi-user.target
+      become: true
+
+    - name: Enable and start tailscale-netns service
+      tags: [tailscale-shared, tailscale-admin, tailscale-netns]
+      ansible.builtin.systemd:
+        name: tailscale-netns.service
+        enabled: true
+        state: restarted
+        daemon_reload: true
+      become: true
+
+    # -------------------------------------------------------------------------
+    # Retire legacy host-netns chain-guard / wait-shared workarounds
+    # (no longer needed once ts-shared and ts-admin each own their own netns)
+    # -------------------------------------------------------------------------
+    - name: Stop and disable retired tailscale-shared-accept timer/service
+      tags: [tailscale-shared, tailscale-admin]
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop:
+        - tailscale-shared-accept.timer
+        - tailscale-shared-accept.service
+      failed_when: false
+      become: true
+
+    - name: Remove retired host-netns guard units and scripts
+      tags: [tailscale-shared, tailscale-admin]
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/tailscale-shared-accept.timer
+        - /etc/systemd/system/tailscale-shared-accept.service
+        - /usr/local/sbin/tailscale-chain-guard
+        - /usr/local/sbin/tailscale-wait-shared
+      become: true
+
+    # -------------------------------------------------------------------------
+    # Shared node (`tailscale0`) inside `ts-shared` netns — Tailscale v1.106.4+
+    # -------------------------------------------------------------------------
+    - name: Create tailscale shared pod (rootful, isolated ts-shared netns)
       tags: [tailscale-shared]
       containers.podman.podman_pod:
         name: tailscale
         state: quadlet
-        network: host
+        network: "ns:/run/netns/ts-shared"
         restart_policy: on-failure
         recreate: true
         quadlet_options:
           - |
+            [Unit]
+            After=tailscale-netns.service
+            Requires=tailscale-netns.service
+
             [Install]
             WantedBy=multi-user.target
       become: true
 
-    - name: Create tailscale container (rootful)
+    - name: Create tailscale shared container (v1.106.4+ hybrid-pq)
       tags: [tailscale-shared]
       containers.podman.podman_container:
         name: tailscale
-        image: docker.io/tailscale/tailscale:latest
+        image: "{{ tailscale_image }}"
         state: quadlet
         pod: tailscale.pod
         cap_add:
           - NET_ADMIN
           - NET_RAW
         env:
-          # This node's own client. It can only mint auth keys for
-          # tag:home-gateway (tofu/tailscale.tf).
           TS_AUTHKEY: "{{ tf_outputs.tailscale_home_gateway_oauth_client_secret.value }}?ephemeral=false"
-          # Log in only when the node has no saved login. Without this the
-          # node asks Tailscale for a new auth key at every start, and cannot
-          # start once its client has been replaced. TS_EXTRA_ARGS are applied
-          # at that first login and kept in the node's saved settings.
           TS_AUTH_ONCE: "true"
           TS_USERSPACE: "false"
           TS_ROUTES: ""
           TS_ACCEPT_DNS: "false"
           TS_HOSTNAME: "aether-home-gateway"
-          # --netfilter-mode=off: this VM runs two tailscaled instances in the
-          # host netns (this shared node + tailscale-admin). Both manage the same
-          # ts-* netfilter chains and the last writer wins; when this node wrote
-          # them, the admin subnet router lost its tsadmin0 SNAT rule and remote
-          # clients' 10/8 traffic reached the LAN un-NATed (dead replies). This
-          # node advertises no routes and needs no netfilter management — the
-          # admin node must be the sole ts-* chain owner.
-          TS_EXTRA_ARGS: "--advertise-tags=tag:home-gateway --netfilter-mode=off"
+          # Own isolated netns -> safe to manage its own ts-* netfilter chains.
+          TS_EXTRA_ARGS: "--advertise-tags=tag:home-gateway --netfilter-mode=on"
+          TS_SOCKET: "/var/run/tailscale-shared/tailscaled.sock"
           TS_STATE_DIR: "/var/lib/tailscale"
         volumes:
           - /var/lib/tailscale:/var/lib/tailscale:Z
+          - /var/run/tailscale-shared:/var/run/tailscale-shared:Z
           - /dev/net/tun:/dev/net/tun
         security_opt:
           - label=disable
       become: true
 
-    - name: Create admin Tailscale pod (rootful)
+    # -------------------------------------------------------------------------
+    # Admin subnet router (`tsadmin0`) inside `ts-admin` netns — SNAT OFF, PQ ON
+    # -------------------------------------------------------------------------
+    - name: Create admin Tailscale pod (rootful, isolated ts-admin netns)
       tags: [tailscale-admin]
       containers.podman.podman_pod:
         name: tailscale-admin
         state: quadlet
-        network: host
+        network: "ns:/run/netns/ts-admin"
         restart_policy: on-failure
         recreate: true
         quadlet_options:
           - |
             [Unit]
-            After=tailscale-pod.service
-
-            [Service]
-            ExecStartPre=/usr/local/sbin/tailscale-wait-shared
+            After=tailscale-netns.service
+            Requires=tailscale-netns.service
 
             [Install]
             WantedBy=multi-user.target
       become: true
 
-    - name: Create admin Tailscale container (rootful)
+    - name: Create admin Tailscale container (v1.106.4+ hybrid-pq, SNAT off)
       tags: [tailscale-admin]
       containers.podman.podman_container:
         name: tailscale-admin
-        image: docker.io/tailscale/tailscale:latest
+        image: "{{ tailscale_image }}"
         state: quadlet
         pod: tailscale-admin.pod
         cap_add:
@@ -253,7 +365,10 @@
           TS_ROUTES: "10.0.0.0/8,192.168.0.0/16"
           TS_ACCEPT_DNS: "false"
           TS_HOSTNAME: "aether-admin-gateway"
-          TS_EXTRA_ARGS: "--advertise-tags=tag:admin-gateway"
+          # --snat-subnet-routes=false preserves true 100.x.y.z peer source IPs
+          # end-to-end across VyOS, Suricata, and Zeek on ids-stack.
+          # Requires VyOS static route `100.64.0.0/10 next-hop 10.0.2.2`.
+          TS_EXTRA_ARGS: "--advertise-tags=tag:admin-gateway --snat-subnet-routes=false"
           TS_TAILSCALED_EXTRA_ARGS: "--tun=tsadmin0 --port=41642"
           TS_SOCKET: "/var/run/tailscale-admin/tailscaled.sock"
           TS_STATE_DIR: "/var/lib/tailscale-admin"
@@ -265,61 +380,20 @@
           - label=disable
       become: true
 
-    # The admin tailscaled owns the shared ts-* netfilter chains (see
-    # --netfilter-mode=off above) and installs a CGNAT anti-spoof rule
-    # scoped to ITS interface: `DROP !tsadmin0 src 100.64.0.0/10`. That
-    # rule silently drops all peer traffic arriving on the shared node's
-    # tailscale0 (cofounder DNS/HTTPS/SSH — broke s30 login on 2026-08-12
-    # when a :latest pull restarted tailscale-admin and rewrote the chain).
-    # tailscaled would install exactly this ACCEPT itself if it managed
-    # tailscale0; ACL enforcement happens inside tailscaled before packets
-    # reach the interface. A timer re-asserts it after every chain rewrite,
-    # and the same run rebuilds the chains if they are missing altogether.
-    - name: Install ts-input accept unit for shared tailscale0
-      tags: [tailscale-shared, tailscale-admin]
-      ansible.builtin.copy:
-        dest: /etc/systemd/system/tailscale-shared-accept.service
-        mode: "0644"
-        content: |
-          [Unit]
-          Description=Keep the admin router's ts-* chains and the accept for shared tailscale0
-
-          [Service]
-          Type=oneshot
-          TimeoutStartSec=240
-          ExecStart=/usr/local/sbin/tailscale-chain-guard
-      become: true
-
-    - name: Install ts-input accept timer
-      tags: [tailscale-shared, tailscale-admin]
-      ansible.builtin.copy:
-        dest: /etc/systemd/system/tailscale-shared-accept.timer
-        mode: "0644"
-        content: |
-          [Unit]
-          Description=Re-assert shared tailscale0 accept after ts-input rewrites
-
-          [Timer]
-          OnBootSec=30s
-          OnUnitActiveSec=20s
-          AccuracySec=5s
-
-          [Install]
-          WantedBy=timers.target
-      become: true
-
-    - name: Create GitLab SSH forward container (rootful)
+    # GitLab SSH forward lives inside ts-shared so it binds tailscale0 directly.
+    - name: Create GitLab SSH forward container (inside ts-shared netns)
       tags: [tailscale-shared]
       containers.podman.podman_container:
         name: gitlab-ssh-forward
         image: docker.io/alpine/socat:latest
         state: quadlet
-        network: host
-        command: "TCP-LISTEN:2222,bind={{ tf_outputs.home_gateway_tailscale_ip.value }},fork,reuseaddr TCP:{{ vm.gitlab.ip }}:2222"
+        network: "ns:/run/netns/ts-shared"
+        command: "TCP-LISTEN:2222,bind={{ tailscale_shared_ip }},fork,reuseaddr TCP:{{ vm.gitlab.ip }}:2222"
         quadlet_options:
           - |
             [Unit]
-            After=tailscale-pod.service
+            After=tailscale-netns.service tailscale-pod.service
+            Requires=tailscale-netns.service
 
             [Service]
             Restart=on-failure
@@ -336,7 +410,7 @@
         scope: system
       become: true
 
-    - name: Start tailscale quadlet
+    - name: Start shared Tailscale quadlet
       tags: [tailscale-shared]
       ansible.builtin.systemd:
         name: tailscale-pod
@@ -344,12 +418,17 @@
         scope: system
       become: true
 
-    # The shared node must not manage netfilter: the admin router owns the
-    # ts-* chains. The setting lives in the node's saved state (it is applied
-    # at first login only), so check it after every start.
-    - name: Wait for the shared node to be running
+    - name: Start admin Tailscale quadlet
+      tags: [tailscale-admin]
+      ansible.builtin.systemd:
+        name: tailscale-admin-pod
+        state: restarted
+        scope: system
+      become: true
+
+    - name: Wait for shared node to reach Running state
       tags: [tailscale-shared]
-      ansible.builtin.command: podman exec tailscale tailscale status --json
+      ansible.builtin.command: podman exec tailscale tailscale --socket=/var/run/tailscale-shared/tailscaled.sock status --json
       register: shared_status
       until: shared_status.rc == 0 and (shared_status.stdout | from_json).BackendState == "Running"
       retries: 20
@@ -358,47 +437,61 @@
       check_mode: false
       become: true
 
-    - name: Read the shared node's saved settings
-      tags: [tailscale-shared]
-      ansible.builtin.command: podman exec tailscale tailscale debug prefs
-      register: shared_prefs
-      changed_when: false
-      check_mode: false
-      become: true
-
-    - name: Stop unless the shared node leaves netfilter alone
-      tags: [tailscale-shared]
-      ansible.builtin.assert:
-        that:
-          - (shared_prefs.stdout | from_json).NetfilterMode == 0
-          - "'tag:home-gateway' in (shared_prefs.stdout | from_json).AdvertiseTags"
-        fail_msg: >-
-          The shared node is running with netfilter management on, or without
-          its tag. It will rewrite the ts-* chains and break the admin subnet
-          router. Fix its settings (tailscale up with the flags in
-          TS_EXTRA_ARGS) before anything else.
-
-    - name: Start admin Tailscale quadlet
-      tags: [tailscale-shared, tailscale-admin]
-      ansible.builtin.systemd:
-        name: tailscale-admin-pod
-        state: restarted
-        scope: system
-      become: true
-
-    # The accept rule for tailscale0 (below) can only go in once the admin
-    # router has rebuilt its chains: the accept unit does nothing while
-    # ts-input is missing.
-    - name: Wait for the admin router to rebuild its netfilter chains
-      tags: [tailscale-shared, tailscale-admin]
-      ansible.builtin.shell: iptables -t nat -S ts-postrouting | grep -q MASQUERADE && iptables -C ts-input -i tsadmin0 -j ACCEPT
-      register: admin_chains
-      until: admin_chains.rc == 0
+    - name: Wait for admin node to reach Running state
+      tags: [tailscale-admin]
+      ansible.builtin.command: podman exec tailscale-admin tailscale --socket=/var/run/tailscale-admin/tailscaled.sock status --json
+      register: admin_status
+      until: admin_status.rc == 0 and (admin_status.stdout | from_json).BackendState == "Running"
       retries: 20
       delay: 3
       changed_when: false
       check_mode: false
       become: true
+
+    # Apply SNAT-off + netfilter mode on existing saved states (TS_AUTH_ONCE only
+    # applies TS_EXTRA_ARGS at initial login, so `tailscale set` converges existing state).
+    - name: Enforce native netfilter-mode on shared node inside ts-shared netns
+      tags: [tailscale-shared]
+      ansible.builtin.command: >-
+        podman exec tailscale tailscale --socket=/var/run/tailscale-shared/tailscaled.sock
+        set --netfilter-mode=on
+      changed_when: false
+      become: true
+
+    - name: Enforce --snat-subnet-routes=false on admin node inside ts-admin netns
+      tags: [tailscale-admin]
+      ansible.builtin.command: >-
+        podman exec tailscale-admin tailscale --socket=/var/run/tailscale-admin/tailscaled.sock
+        set --snat-subnet-routes=false
+      changed_when: false
+      become: true
+
+    - name: Verify Tailscale v1.106.4+ hybrid-pq capability on shared node
+      tags: [tailscale-shared]
+      ansible.builtin.assert:
+        that:
+          - ((shared_status.stdout | from_json).Version.split('-')[0]) is version(tailscale_min_pq_version, '>=')
+        fail_msg: "Shared gateway Tailscale version must be >= {{ tailscale_min_pq_version }} for ML-KEM-768 hybrid-pq."
+
+    - name: Verify Tailscale v1.106.4+ hybrid-pq capability and SNAT-off on admin node
+      tags: [tailscale-admin]
+      block:
+        - name: Read admin node saved prefs
+          ansible.builtin.command: >-
+            podman exec tailscale-admin tailscale --socket=/var/run/tailscale-admin/tailscaled.sock debug prefs
+          register: admin_prefs
+          changed_when: false
+          check_mode: false
+          become: true
+
+        - name: Assert admin node version >= 1.106.3 and NoSNAT is enabled
+          ansible.builtin.assert:
+            that:
+              - ((admin_status.stdout | from_json).Version.split('-')[0]) is version(tailscale_min_pq_version, '>=')
+              - (admin_prefs.stdout | from_json).NoSNAT == true
+            fail_msg: >-
+              Admin gateway must run Tailscale >= {{ tailscale_min_pq_version }} with
+              NoSNAT=true (--snat-subnet-routes=false).
 
     - name: Start GitLab SSH forward
       tags: [tailscale-shared]
@@ -406,28 +499,4 @@
         name: gitlab-ssh-forward
         state: restarted
         scope: system
-      become: true
-
-    - name: Enable and start ts-input accept timer
-      tags: [tailscale-shared, tailscale-admin]
-      ansible.builtin.systemd:
-        name: tailscale-shared-accept.timer
-        enabled: true
-        state: restarted
-        scope: system
-      become: true
-
-    - name: Assert shared tailscale0 accept now
-      tags: [tailscale-shared, tailscale-admin]
-      ansible.builtin.systemd:
-        name: tailscale-shared-accept.service
-        state: restarted
-        scope: system
-      become: true
-
-    - name: Stop unless both nodes' netfilter rules are in place
-      tags: [tailscale-shared, tailscale-admin]
-      ansible.builtin.shell: iptables -C ts-input -i tailscale0 -j ACCEPT && iptables -t nat -S ts-postrouting | grep -q MASQUERADE
-      changed_when: false
-      check_mode: false
       become: true

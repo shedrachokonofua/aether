@@ -281,6 +281,18 @@ variable "pharos_oauth_client_secret" {
   description = "Pharos Keycloak OIDC client secret"
 }
 
+variable "metatron_oauth_client_secret" {
+  type        = string
+  sensitive   = true
+  description = "Metatron Keycloak OIDC service-account client secret"
+}
+
+variable "metatron_clickhouse_password" {
+  type        = string
+  sensitive   = true
+  description = "Metatron ClickHouse service password on monitoring-stack"
+}
+
 # =============================================================================
 # NFS Storage
 # =============================================================================

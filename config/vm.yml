@@ -354,6 +354,30 @@ estate_scanner:
   gateway: "10.0.2.1"
   vlan: 2
 
+# Bell-network apply runner & local Harmonia host-closure mirror (D9, C8).
+# Dual-homed NixOS VM on niobe (local disk — never depends on Ceph, k8s, or
+# VyOS to apply or roll back):
+#   - eth0 (Gigahub 192.168.2.241): default route, Proxmox, VyOS, PBS, step-ca, AdGuard
+#   - eth1 (VLAN 2  10.0.2.15):     L2-adjacent to OpenBao, ClickHouse, home-gateway
+management_stack:
+  id: 1045
+  name: "management-stack"
+  node: "niobe"
+  admin: "aether"
+  cores: 4
+  memory: 4096
+  disk_gb: 64
+  disk_datastore: "local-lvm"
+  ip:
+    gigahub: "192.168.2.241"
+    vyos: "10.0.2.15"
+  gateway:
+    gigahub: "192.168.2.1"
+    vyos: "10.0.2.1"
+  vlan: 2
+  ports:
+    harmonia: 5000
+
 
 # =============================================================================
 # Talos Kubernetes Cluster

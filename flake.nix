@@ -255,6 +255,44 @@
             sshCaModule
           ];
         };
+        # Metatron stateless OCI outside-in vantage (aarch64-linux, NixOS 26.11).
+        # Deliberately excludes sshCaModule and base.nix: zero SSH, zero home
+        # credentials, zero WireGuard, 0 inbound ports.
+        morpheus = nixpkgsUnstable.lib.nixosSystem {
+          system = "aarch64-linux";
+          modules = [
+            ./nix/hosts/morpheus
+          ];
+        };
+
+        # Flat Nix host layout (D2, D9). Switch to nixos.lib.nixosSystem +
+        # otelFromPinOverlay once nixos-drafts-2611 merges (NixOS 26.11).
+        management-stack = nixpkgs.lib.nixosSystem {
+          inherit system;
+          specialArgs = sharedSpecialArgs;
+          modules = [
+            { nixpkgs.overlays = [ otelFixOverlay ]; }
+            ./nix/hosts/management-stack
+            sshCaModule
+          ];
+        };
+        metatron-vantage = nixpkgs.lib.nixosSystem {
+          inherit system;
+          specialArgs = sharedSpecialArgs;
+          modules = [
+            {
+              nixpkgs.overlays = [
+                otelFixOverlay
+                # Pull Nuclei 3.11+ from unstable to avoid the 3.5.1 catalog deadlock.
+                (final: prev: {
+                  nuclei = nixpkgsUnstable.legacyPackages.${system}.nuclei;
+                })
+              ];
+            }
+            ./nix/hosts/metatron-vantage
+            sshCaModule
+          ];
+        };
       };
     in
     # Per-system outputs (dev shells + packages)

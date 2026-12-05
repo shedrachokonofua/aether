@@ -85,8 +85,14 @@ To replace the password of `grafana_readonly`, `hyperdx_reader` or
 `secrets.clickhouse` and the old value under `<key>_previous`, then run
 `ansible-playbook ansible/playbooks/monitoring_stack/site.yml --tags clickhouse-access`.
 ClickHouse now accepts both. Apply the consumers (`grafana.tf`, `holmesgpt.tf`,
-`orion.tf`, `hyperdx.tf`), delete `<key>_previous`, and run the tag again: the
-old password is refused. The `turmeric` user's password is a
+`orion.tf`, `hyperdx.tf`), and **for `hyperdx_reader` specifically**, also run
+`nix develop --command ./scripts/sync-hyperdx-connection.sh --apply` (or update
+**Team Settings → Connections** in the HyperDX UI): HyperDX only imports
+`connections.json` into MongoDB on an empty database, so rolling the pod after
+updating `hyperdx-config` leaves the stale password in MongoDB and breaks the
+ClickStack MCP (`meridian.tf`). Verify `clickstack_list_sources` succeeds, then
+delete `<key>_previous` and run the `clickhouse-access` tag again so the old
+password is refused. The `turmeric` user's password is a
 `random_password` in `turmeric.tf`; replace it with `tofu apply -replace` and
 restart Turmeric's three deployments, because the chart does not restart them
 when the Secret changes. Its `turmeric_ro_*` project readers are rotated by

@@ -5,6 +5,7 @@
     - vm_baseline
     - dnf
     - role: vm_monitoring_agent
+      zeek_tailscale_enabled: true
       prometheus_scrape_configs:
         - job_name: "caddy"
           scrape_interval: 15s
@@ -33,6 +34,9 @@
 
 - name: Deploy dnsmasq (split DNS for peer tailnets)
   import_playbook: dnsmasq/site.yml
+
+- name: Deploy dedicated libpcap Zeek sensor on tailscale0 (DLT_RAW)
+  import_playbook: zeek-tailscale/site.yml
 
 - name: Deploy rotating-proxy pod
   import_playbook: rotating-proxy/site.yml

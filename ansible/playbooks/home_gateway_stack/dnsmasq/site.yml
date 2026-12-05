@@ -19,17 +19,18 @@
         mode: "0644"
       become: true
 
-    - name: Create dnsmasq pod (rootful)
+    - name: Create dnsmasq pod (rootful, inside ts-shared netns)
       containers.podman.podman_pod:
         name: dnsmasq
         state: quadlet
-        network: host
+        network: "ns:/run/netns/ts-shared"
         restart_policy: on-failure
         recreate: true
         quadlet_options:
           - |
             [Unit]
-            After=tailscale-pod.service
+            After=tailscale-netns.service tailscale-pod.service
+            Requires=tailscale-netns.service
 
             [Install]
             WantedBy=multi-user.target

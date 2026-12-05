@@ -1,0 +1,291 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: Metatron — PQC, Hygiene SLA & Purple-Team
+    folder: Alerts
+    interval: 5m
+    rules:
+      - uid: metatron-pqc-regression
+        title: Metatron PQC Regression Detected
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT count() AS value
+                FROM metatron.crypto_posture
+                WHERE observed_at >= now() - INTERVAL 1 HOUR
+                  AND regressed_from_pqc = 1
+                HAVING count() > 0
+              queryType: sql
+              editorType: sql
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: critical
+          domain: metatron
+          pillar: pqc
+        annotations:
+          summary: "Post-quantum cryptography regression detected"
+          description: "One or more previously PQ-protected services regressed back to classical cryptography in metatron.crypto_posture."
+
+      - uid: metatron-hndl-critical-exposure
+        title: Metatron Queue 1 HNDL Critical Exposure
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 86400
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT count() AS value
+                FROM metatron.crypto_posture
+                WHERE observed_at >= now() - INTERVAL 24 HOUR
+                  AND crypto_role IN ('kex', 'key_wrap', 'at_rest')
+                  AND nist_quantum_security_level = 0
+                  AND confidentiality_years >= 25
+                  AND exposure_surface IN ('wan', 'offsite', 'public')
+                HAVING count() > 0
+              queryType: sql
+              editorType: sql
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        labels:
+          severity: warning
+          domain: metatron
+          pillar: pqc
+        annotations:
+          summary: "Queue 1 HNDL classical exposure on 25y+ confidential data"
+          description: "Long-lived confidential data (backups/secrets/recovery) is traversing or wrapped with classical-only cryptography."
+
+      - uid: metatron-bod2604-kev-sla-breach
+        title: Metatron BOD 26-04 72h KEV SLA Breach
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT count() AS value
+                FROM estate_updates.vulnerabilities FINAL
+                WHERE state = 'open'
+                  AND in_kev = 1
+                  AND vex_status != 'not_affected'
+                  AND dateDiff('hour', first_seen_at, now()) > 72
+                HAVING count() > 0
+              queryType: sql
+              editorType: sql
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: critical
+          domain: metatron
+          pillar: hygiene
+        annotations:
+          summary: "Reachable KEV exceeded BOD 26-04 72h remediation SLA"
+          description: "A reachable, non-OpenVEX-suppressed CISA/VulnCheck KEV remains open past 72 hours."
+
+      - uid: metatron-purple-l3-prevention-regression
+        title: Metatron Purple-Team L3 Prevention Regression
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 86400
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT count() AS value
+                FROM metatron.purple_team_runs
+                WHERE detonated_at >= now() - INTERVAL 24 HOUR
+                  AND l3_prevention_applicable = 1
+                  AND l3_prevention_pass = 0
+                HAVING count() > 0
+              queryType: sql
+              editorType: sql
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: critical
+          domain: metatron
+          pillar: purple-team
+        annotations:
+          summary: "Purple-team L3 prevention control unexpectedly allowed canary"
+          description: "A scheduled Atomic/Stratus canary bypassed an active L3 prevention control (Kyverno, WAF, CrowdSec, Cilium, or OpenBao)."
+
+      - uid: metatron-purple-silent-detection-gap
+        title: Metatron Purple-Team Silent Detection Gap (L1 Pass / L2 Fail)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 604800
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                WITH ranked AS (
+                  SELECT
+                    simulation_id,
+                    l1_telemetry_pass,
+                    l2_detection_pass,
+                    row_number() OVER (PARTITION BY simulation_id ORDER BY detonated_at DESC) AS rn
+                  FROM metatron.purple_team_runs
+                  WHERE detonated_at >= now() - INTERVAL 14 DAY
+                )
+                SELECT count() AS value
+                FROM (
+                  SELECT simulation_id
+                  FROM ranked
+                  WHERE rn <= 2
+                  GROUP BY simulation_id
+                  HAVING sum(l1_telemetry_pass) = 2 AND sum(l2_detection_pass) = 0
+                )
+                HAVING count() > 0
+              queryType: sql
+              editorType: sql
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          domain: metatron
+          pillar: purple-team
+        annotations:
+          summary: "Silent detection gap detected across 2 consecutive purple-team runs"
+          description: "Telemetry arrived (L1 PASS) but detection failed (L2 FAIL) twice in a row; trigger Cicada Detection-as-Code MR."

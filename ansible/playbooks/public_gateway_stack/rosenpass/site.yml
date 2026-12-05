@@ -1,0 +1,99 @@
+---
+# Configure PERSONAL_WG inner WireGuard relay (`wg-personal` -> VyOS `wg20`) and
+# Rosenpass post-quantum PSK rotation (Classic McEliece + ML-KEM every 2 min)
+# on the AWS public gateway (`link`).
+#
+# Traffic path (zero Bell WAN open ports; reuses link's already-open UDP 51820):
+#   Phone (RethinkDNS, 10.250.0.10) / Laptop (WG+Rosenpass, 10.250.0.11)
+#     --[UDP 51820, wg-site]--> link (policy table 250: from 10.250.0.0/24)
+#     --[internal wg-personal UDP 51821 inside wg10]--> VyOS wg20 (PERSONAL_WG zone)
+#     --> Home Technitium DNS (10.53.0.1) + Caddy personal apps (:443) + Home WAN.
+#
+# Guarded cleanly on SOPS key presence (`secrets.wireguard.aws_personal_private_key`)
+# so running public_gateway_stack/site.yml before generating personal WG/Rosenpass
+# keys is a safe no-op.
+- name: Configure PERSONAL_WG inner relay and Rosenpass PQ PSK rotation on link
+  hosts: link
+  gather_facts: true
+  become: true
+  tags: [personal-wg, rosenpass]
+  roles:
+    - common
+  vars:
+    personal_wg_interface: wg-personal
+    personal_wg_listen_port: 51821
+    personal_wg_table: 250
+    personal_wg_subnet: "10.250.0.0/24"
+    rosenpass_listen_addr: "10.1.0.10:9999"
+    rosenpass_version: "0.2.2"
+  tasks:
+    - name: Skip PERSONAL_WG / Rosenpass until SOPS keys are populated
+      ansible.builtin.debug:
+        msg: "secrets.wireguard.aws_personal_private_key not set; skipping PERSONAL_WG + Rosenpass staging."
+      when: secrets.wireguard.aws_personal_private_key is not defined
+
+    - name: Deploy PERSONAL_WG inner relay and Rosenpass PQ PSK daemon
+      when: secrets.wireguard.aws_personal_private_key is defined
+      block:
+        - name: Render wg-personal WireGuard configuration (table 250 -> VyOS wg20)
+          ansible.builtin.template:
+            src: wg-personal.conf.j2
+            dest: "/etc/wireguard/{{ personal_wg_interface }}.conf"
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+          register: wg_personal_cfg
+
+        - name: Enable and start wg-personal interface
+          ansible.builtin.systemd:
+            name: "wg-quick@{{ personal_wg_interface }}"
+            enabled: true
+            state: "{{ 'restarted' if wg_personal_cfg.changed else 'started' }}"
+            daemon_reload: true
+
+        - name: Create Rosenpass configuration and key directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0700"
+          loop:
+            - /etc/rosenpass
+            - /etc/rosenpass/keys
+
+        - name: Render Rosenpass PQ PSK rotation config (Classic McEliece + ML-KEM)
+          ansible.builtin.template:
+            src: rosenpass.toml.j2
+            dest: /etc/rosenpass/config.toml
+            owner: root
+            group: root
+            mode: "0600"
+          register: rosenpass_cfg
+
+        - name: Install Rosenpass systemd unit
+          ansible.builtin.template:
+            src: rosenpass.service.j2
+            dest: /etc/systemd/system/rosenpass.service
+            owner: root
+            group: root
+            mode: "0644"
+          register: rosenpass_unit
+
+        - name: Check whether Rosenpass binary and local PQ keypair are installed
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - /usr/local/bin/rosenpass
+            - /etc/rosenpass/keys/link.sk
+            - /etc/rosenpass/keys/link.pk
+          register: rosenpass_prereqs
+
+        - name: Enable and start Rosenpass when binary and PQ keypair are present
+          ansible.builtin.systemd:
+            name: rosenpass.service
+            enabled: true
+            state: "{{ 'restarted' if (rosenpass_cfg.changed or rosenpass_unit.changed) else 'started' }}"
+            daemon_reload: true
+          when: rosenpass_prereqs.results | map(attribute='stat.exists') | list is all

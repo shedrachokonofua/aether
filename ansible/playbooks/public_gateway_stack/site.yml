@@ -37,6 +37,13 @@
         match: from 10.3.0.0/16
     site_wireguard_enable_forwarding: true
     site_wireguard_topology_role: hub
+    # Enable PERSONAL_WG relay (phone RethinkDNS + laptop WG/Rosenpass via UDP 51820
+    # -> internal wg-personal -> VyOS wg20 PERSONAL_WG zone; zero Bell WAN open ports).
+    site_wireguard_personal_enabled: "{{ (secrets.wireguard.aws_personal_private_key is defined) | bool }}"
+    site_wireguard_personal_interface: wg-personal
+    site_wireguard_personal_subnet: 10.250.0.0/24
+    site_wireguard_personal_listen_port: 51821
+    site_wireguard_rosenpass_port: 9999
     site_wireguard_monitoring_ports:
       - 19531
       - 6060
@@ -58,6 +65,22 @@
     site_wireguard_forward_allow_cidrs:
       - 10.0.4.0/24
       - "{{ vm.estate_scanner.ip }}/32"
+    # Ephemeral Metatron L4 nftables lease & L7 scan-grant API on internal WG
+    # (10.1.0.10:9456 ONLY — unreachable from the internet or morpheus).
+    site_wireguard_service_allow:
+      - proto: tcp
+        port: 9456
+        daddr: 10.1.0.10
+        cidrs:
+          - "{{ vm.talos_trinity.ip }}/32"
+          - "{{ vm.talos_neo.ip }}/32"
+          - "{{ vm.talos_niobe.ip }}/32"
+          - "{{ vm.talos_smith.ip }}/32"
+          - "{{ vm.talos_tank.ip }}/32"
+          - "{{ vm.talos_dozer.ip }}/32"
+          - "{{ vm.talos_mouse.ip }}/32"
+          - "{{ vm.talos_sparks.ip }}/32"
+          - "{{ vm.estate_scanner.ip }}/32"
     # Spokes the home monitoring source scrapes through the hub (forwarded).
     site_wireguard_monitoring_targets:
       - 10.2.0.10
@@ -116,7 +139,7 @@
         daddr: 192.168.2.237
         proto: udp
         ports: [53]
-    site_wireguard_peers:
+    site_wireguard_site_peers:
       - site: home
         host: router
         public_key: "{{ secrets.wireguard.vyos_public_key }}"
@@ -143,6 +166,32 @@
           # Rama sources this anycast DNS IP when home VRRP is down; hub crypto-routes it.
           - 10.53.0.1/32
           - 10.254.0.4/32
+    # Personal roaming peers reuse link's already-open UDP 51820 socket (zero new
+    # public ports, zero Bell WAN open ports). Policy routing (table 250) forces
+    # 10.250.0.0/24 into wg-personal -> VyOS wg20 PERSONAL_WG zone.
+    site_wireguard_personal_peers: >-
+      {{
+        (
+          [{
+            'site': 'personal',
+            'host': 'android-phone',
+            'public_key': secrets.wireguard.personal_phone_public_key,
+            'preshared_key': secrets.wireguard.psk_personal_phone,
+            'allowed_ips': ['10.250.0.10/32']
+          }]
+          if (secrets.wireguard.personal_phone_public_key is defined) else []
+        ) + (
+          [{
+            'site': 'personal',
+            'host': 'laptop',
+            'public_key': secrets.wireguard.personal_laptop_public_key,
+            'preshared_key': secrets.wireguard.psk_personal_laptop,
+            'allowed_ips': ['10.250.0.11/32']
+          }]
+          if (secrets.wireguard.personal_laptop_public_key is defined) else []
+        )
+      }}
+    site_wireguard_peers: "{{ site_wireguard_site_peers + site_wireguard_personal_peers }}"
   roles:
     - common
     - role: site_wireguard
@@ -165,8 +214,14 @@
 - name: Deploy CrowdSec
   import_playbook: crowdsec/site.yml
 
+- name: Deploy Metatron PQC L7 auth verifier and internal WG L4 lease
+  import_playbook: metatron/site.yml
+
 - name: Deploy caddy
   import_playbook: caddy/site.yml
 
 - name: Configure sshd key exchange
   import_playbook: ssh/site.yml
+
+- name: Configure PERSONAL_WG inner relay & Rosenpass PQ PSK rotation
+  import_playbook: rosenpass/site.yml

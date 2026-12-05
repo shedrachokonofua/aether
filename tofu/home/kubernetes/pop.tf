@@ -28,11 +28,12 @@ locals {
     } }))}&orgId=1",
   "PROJECT", "{project}"), "DEPLOY", "{deploy}")
   # Immutable digests emitted by the pop CI images job (image-digests.env).
-  # pop-api and pop-origin: so/pop main ca047f4 (agent skill: MCP `skill`
-  # tool + GET /v1/skill; [db] document storage, pop_apps.tf). The precondition
+  # pop-api and pop-origin: so/pop main ee2b885 (built-in feedback via
+  # barnacle, migrations 10-11, compression, upload size fix; turmeric edge
+  # is off until TURMERIC_* is configured). The precondition
   # on helm_release.pop keeps refusing to apply if either tag is ever reset to null.
-  pop_api_image_tag    = "sha256:8567da2dab7c26857b645487818fb06622c1740a3f174ce4e539ebab3715aeb2"
-  pop_origin_image_tag = "sha256:1d956d8d62fd460ac4c5044d683f8f98ef34016b16495dc56c13c458f8a0000c"
+  pop_api_image_tag    = "sha256:791ef6de35980bd8adb313ff8fecb79a921eab9996f2052bf4c44831c71c6d7e"
+  pop_origin_image_tag = "sha256:ea96d5ea0f3a639d840b9e18800b1454df1be8e3cdf52533801e73bb6669ee46"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.

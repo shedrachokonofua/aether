@@ -1,0 +1,142 @@
+---
+# Dedicated libpcap Zeek worker on L3 TUN `tailscale0` (`DLT_RAW`) inside the
+# `ts-shared` network namespace on home-gateway-stack.
+#
+# Captures decrypted L7 telemetry (TLS SNI, JA4/JA4S, TLS 1.3 named-group curve,
+# X.509 certs, DNS queries, SSH KEX/cipher/HASSH, Community ID) for all 11
+# co-founder shared peers hitting `aether-home-gateway` (`100.76.131.97`).
+#
+# Logs are written as JSON to `/var/lib/zeek-tailscale/logs/*.log` and shipped
+# by `vm_monitoring_agent` (log.source=zeek, zeek.sensor=tailscale0) straight
+# into ClickHouse `zeek.ingest` -> typed `zeek.*` tables.
+- name: Deploy dedicated libpcap Zeek L3 TUN sensor on tailscale0
+  hosts: home-gateway-stack
+  gather_facts: true
+  roles:
+    - common
+  vars:
+    zeek_tailscale_image: "localhost/aether-zeek-tailscale:7.2-metatron"
+  tasks:
+    - name: Create Zeek tailscale0 directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /etc/zeek-tailscale
+        - /etc/zeek-tailscale/build
+        - /var/lib/zeek-tailscale
+        - /var/lib/zeek-tailscale/logs
+        - /var/lib/zeek-tailscale/spool
+      become: true
+
+    - name: Copy Metatron Zeek Dockerfile for tailscale0 sensor
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../../../nix/hosts/oracle/ids-stack/zeek.Dockerfile"
+        dest: /etc/zeek-tailscale/build/Dockerfile
+        mode: "0644"
+      register: zeek_ts_dockerfile
+      become: true
+
+    - name: Copy Metatron Zeek site policy script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../../../nix/hosts/oracle/ids-stack/metatron.zeek"
+        dest: /etc/zeek-tailscale/metatron.zeek
+        mode: "0644"
+      register: zeek_ts_policy
+      become: true
+
+    - name: Build local Metatron Zeek image for tailscale0 (when Dockerfile changes or image missing)
+      ansible.builtin.shell: |
+        if ! podman image exists "{{ zeek_tailscale_image }}" || [ "{{ zeek_ts_dockerfile.changed | string }}" = "True" ]; then
+          podman build --pull=missing -t "{{ zeek_tailscale_image }}" /etc/zeek-tailscale/build
+        fi
+      args:
+        executable: /bin/bash
+      become: true
+      changed_when: zeek_ts_dockerfile.changed
+
+    - name: Create zeek-tailscale0 container quadlet (inside ts-shared netns, libpcap DLT_RAW)
+      containers.podman.podman_container:
+        name: zeek-tailscale0
+        image: "{{ zeek_tailscale_image }}"
+        pull: never
+        state: quadlet
+        network: "ns:/run/netns/ts-shared"
+        cap_add:
+          - NET_RAW
+          - NET_ADMIN
+        workdir: /logs
+        env:
+          ZEEK_INTERFACE: tailscale0
+        volumes:
+          - /var/lib/zeek-tailscale/logs:/logs:Z
+          - /var/lib/zeek-tailscale/spool:/var/spool/zeek:Z
+          - /etc/zeek-tailscale/metatron.zeek:/usr/local/zeek/share/zeek/site/metatron.zeek:ro,Z
+        # L3 TUN interface (`tailscale0`, DLT_RAW): libpcap captures decrypted L3 IP
+        # packets directly; -C ignores virtual TUN offloaded checksums.
+        command: >-
+          zeek -C -i tailscale0 local metatron.zeek
+          LogAscii::use_json=T
+          Log::default_rotation_interval=1day
+          Pcap::snaplen=65535
+        security_opt:
+          - label=disable
+        quadlet_options:
+          - |
+            [Unit]
+            Description=Metatron Zeek libpcap L3 TUN sensor on shared tailscale0 (DLT_RAW)
+            After=tailscale-netns.service tailscale-pod.service
+            Requires=tailscale-netns.service
+            Wants=tailscale-pod.service
+
+            [Service]
+            Restart=always
+            RestartSec=10s
+            MemoryMax=1G
+            CPUQuota=50%
+
+            [Install]
+            WantedBy=multi-user.target
+      register: zeek_ts_quadlet
+      become: true
+
+    - name: Install hourly Zeek tailscale0 log cleanup unit and timer
+      ansible.builtin.copy:
+        dest: "{{ item.dest }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - dest: /etc/systemd/system/zeek-tailscale-cleanup.service
+          content: |
+            [Unit]
+            Description=Clean up rotated Zeek tailscale0 logs older than 24h
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/bin/find /var/lib/zeek-tailscale/logs -name '*.log' -mtime +1 -delete
+        - dest: /etc/systemd/system/zeek-tailscale-cleanup.timer
+          content: |
+            [Unit]
+            Description=Hourly cleanup of rotated Zeek tailscale0 logs
+
+            [Timer]
+            OnCalendar=hourly
+            Persistent=true
+
+            [Install]
+            WantedBy=timers.target
+      become: true
+
+    - name: Reload systemd and start zeek-tailscale0 sensor & cleanup timer
+      ansible.builtin.systemd:
+        name: "{{ item.name }}"
+        enabled: true
+        state: "{{ item.state }}"
+        daemon_reload: true
+      loop:
+        - { name: zeek-tailscale0.service, state: "{{ 'restarted' if (zeek_ts_quadlet.changed or zeek_ts_policy.changed or zeek_ts_dockerfile.changed) else 'started' }}" }
+        - { name: zeek-tailscale-cleanup.timer, state: started }
+      become: true

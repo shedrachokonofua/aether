@@ -14,6 +14,11 @@ table inet aether_wireguard {
     iifname "{{ site_wireguard_interface }}" ip saddr {{ cidr }} ip daddr {{ svc.daddr | default(site_wireguard_source_address) }} {{ svc.proto }} dport {{ svc.port }} accept
 {% endfor %}
 {% endfor %}
+{% if site_wireguard_personal_enabled | default(false) %}
+    # VyOS wg20 inner PERSONAL_WG tunnel + Rosenpass PQ PSK rotation over internal wg10
+    iifname "{{ site_wireguard_interface }}" ip saddr {{ site_wireguard_personal_vyos_transit_ip }} ip daddr {{ site_wireguard_source_address }} udp dport { {{ site_wireguard_personal_listen_port }}, {{ site_wireguard_rosenpass_port }} } accept
+    iifname "{{ site_wireguard_interface }}" ip saddr {{ site_wireguard_personal_subnet }} ip daddr {{ site_wireguard_source_address }} udp dport {{ site_wireguard_rosenpass_port }} accept
+{% endif %}
     iifname "{{ site_wireguard_interface }}" counter drop
   }
 
@@ -32,6 +37,13 @@ table inet aether_wireguard {
     iifname "{{ site_wireguard_interface }}" oifname "{{ site_wireguard_interface }}" ip saddr {{ s }} ip daddr {{ fwd.daddr }} {{ fwd.proto }} dport { {{ fwd.ports | join(', ') }} } accept
 {% endfor %}
 {% endfor %}
+{% if site_wireguard_personal_enabled | default(false) %}
+    # Steer roaming personal devices (10.250.0.0/24) strictly between wg-site and
+    # wg-personal (VyOS PERSONAL_WG zone); block all direct lateral reach to cloud spokes.
+    iifname "{{ site_wireguard_interface }}" oifname "{{ site_wireguard_personal_interface }}" ip saddr {{ site_wireguard_personal_subnet }} accept
+    iifname "{{ site_wireguard_personal_interface }}" oifname "{{ site_wireguard_interface }}" ip daddr {{ site_wireguard_personal_subnet }} accept
+    iifname "{{ site_wireguard_personal_interface }}" counter drop
+{% endif %}
     iifname "{{ site_wireguard_interface }}" oifname "{{ site_wireguard_interface }}" ip protocol icmp accept
     iifname "{{ site_wireguard_interface }}" oifname "{{ site_wireguard_interface }}" counter drop
   }

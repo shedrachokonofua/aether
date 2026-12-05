@@ -49,6 +49,7 @@ in
     ../../../modules/openbao-agent.nix
     ../../../modules/osquery-agent.nix
     ./clickhouse.nix
+    ./metatron-enrichment.nix
     ./collector.nix
     ./exporters.nix
     ./host-services.nix

@@ -394,6 +394,25 @@ resource "local_sensitive_file" "seaweedfs_s3_config" {
           ])
         }
       ],
+      [
+        {
+          name = "metatron"
+          credentials = [{
+            accessKey = random_password.metatron_s3_access_key.result
+            secretKey = random_password.metatron_s3_secret_key.result
+          }]
+          actions = [
+            "Read:${local.metatron_s3_bucket}",
+            "Write:${local.metatron_s3_bucket}",
+            "List:${local.metatron_s3_bucket}",
+            "Tagging:${local.metatron_s3_bucket}",
+            "Read:${local.metatron_s3_bucket}/*",
+            "Write:${local.metatron_s3_bucket}/*",
+            "List:${local.metatron_s3_bucket}/*",
+            "Tagging:${local.metatron_s3_bucket}/*",
+          ]
+        }
+      ],
     )
   })
 }

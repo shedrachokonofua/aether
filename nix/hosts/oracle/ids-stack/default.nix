@@ -17,9 +17,25 @@
     ../../../modules/step-ca-cert.nix # Certificate auto-renewal (for machine auth)
     ../../../modules/openbao-agent.nix # Secrets from OpenBao
     ../../../modules/osquery-agent.nix # Fleet-managed osquery endpoint
-    ./zeek.nix                         # Zeek network monitor
+    ../../../modules/metatron-canaries.nix # sshesame SSH canary + passive Responder -A
+    ./zeek.nix                         # Zeek network monitor (10-package Metatron stack)
     ./suricata.nix                     # Suricata network IDS
   ];
+
+  # Metatron zero-FP lateral-movement & poisoning canaries:
+  # - sshesame listens on TCP 2222 (real sshd stays on 22)
+  # - Responder runs strictly with -A (analyze-only, NEVER answering/poisoning)
+  aether.metatron-canaries = {
+    sshesame = {
+      enable = true;
+      listenAddress = "0.0.0.0:2222";
+      openFirewall = true;
+    };
+    responderAnalyze = {
+      enable = true;
+      interface = "eth0";
+    };
+  };
 
   # step-ca certificate auto-renewal (used for machine auth to OpenBao).
   # Deploy this host with `task configure:ids-stack`; its closure is built on

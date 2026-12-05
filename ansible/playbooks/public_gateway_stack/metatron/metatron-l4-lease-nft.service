@@ -1,0 +1,14 @@
+[Unit]
+Description=Metatron kernel-expiring L4 nftables lease table
+After=network-pre.target nftables.service
+Before=metatron-l4-lease.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables.d/metatron-l4-lease.nft
+ExecReload=/usr/sbin/nft -f /etc/nftables.d/metatron-l4-lease.nft
+ExecStop=/usr/sbin/nft delete table inet metatron_l4_lease
+
+[Install]
+WantedBy=multi-user.target

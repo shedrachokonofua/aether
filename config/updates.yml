@@ -1,0 +1,471 @@
+# =============================================================================
+# Metatron Hygiene (Custos) — Declarative Multi-OS Update & Patching Policy
+# =============================================================================
+# Published into ClickHouse `estate_updates.policy` (C7) and enforced by
+# Metatron Hygiene, CI validation, and the Bell-network apply runner
+# (`management-stack`).
+#
+# Guardrails encoded here:
+#   C1-C3: Observe reads K8s chart versions from workload labels (ZERO Secret
+#          reads); probes ship over existing OTel/exporter pipes.
+#   C4:    Skip kernel checks inside Proxmox LXCs (share PVE host kernel).
+#   C5:    `MISSING` status flags config/vm.yml ghosts (vyos-packer, bazzite-builder).
+#   C6:    Includes `backup-stack` (PBS + restic) in policy.
+#   C7:    Compare nixpkgs rev + kernel first, then full store path; publish
+#          this file into ClickHouse `estate_updates.policy`.
+#   C8:    `attic` + `ncps` stay in k8s; `management-stack` mirrors ONLY the
+#          ~10-15 built NixOS host closures onto local `harmonia`.
+#   C9:    NixOS canaries = [adguard-secondary, ids-stack]; `nix-builder`
+#          marked `intermittent: true`.
+#   C10:   Commit public SSH CA key for pure CI builds.
+#   C11:   Start with 2 tofu apply jobs (`home`, `kestra-flows`) on single
+#          Bell runner `management-stack`.
+#   C12:   `ansible/roles/dnf` enables dnf-automatic.timer & defaults
+#          `dnf_system_upgrade_enabled: false`.
+#   D4:    macOS uses live Fleet (`fleet.home.shdr.ch`); NO Fleet on Android.
+#   D7:    Jump `flake.lock` -> NixOS 26.11; track Keel as explicit exception.
+#   R1:    Weekly digest-only soak for 2 weeks before paging on SPOF EOL /
+#          silent probe.
+#   R2:    Hard gate: OTLP bearer-token authn + direct TLS required BEFORE
+#          auto-promoting `nixos-stable` canaries.
+#   R3:    Subjects keyed by stable `subject_name`, NEVER Proxmox VMID.
+#   R6:    `metatron-probe` capped at MemoryMax=128M, CPUQuota=20%, Nice=19;
+#          pilot-verified on 512 MiB `step-ca` first.
+#   R8:    OpenBao JWT roles narrowed to exact project path `so/aether/aether`.
+
+version: 1
+
+identity:
+  key_by: subject_name # R3: never Proxmox VMID (survives 1016 -> 1037 swaps)
+  inventory_ghost_state: MISSING # C5: catch config/vm.yml ghosts
+
+rollout:
+  # R1: Run weekly digest-only for 2 weeks before paging on SPOF EOL / silent probe
+  digest_only_soak_weeks: 2
+  digest_only_soak_until: "2026-12-19"
+  page_on_spof_eol_after_soak: true
+  page_on_silent_probe_after_soak: true
+
+gates:
+  # R2: Never auto-promote nixos-stable pointers until OTLP ingest authn + TLS live
+  nixos_auto_pull_requires_otlp_authn: true
+  nixos_auto_pull_requires_otlp_tls: true
+  otlp_authn_live: false
+  otlp_tls_live: false
+  # C10-C11: CI & apply bootstrap boundaries
+  pure_ci_ssh_ca_pubkey_committed: true
+  bell_runner_host: management-stack
+  ci_apply_bootstrap_stacks:
+    - home
+    - kestra-flows
+
+probe_limits:
+  # R6: Cheap, OOM-safe host observation verified on 512 MiB step-ca first
+  memory_max: "128M"
+  cpu_quota: "20%"
+  nice: 19
+  pilot_host: step-ca
+  cached_metadata_only: true
+  lxc_skip_kernel_check: true # C4
+
+binary_cache_boundary:
+  # C8: Dev/CI caches stay in k8s; Bell runner mirrors host closures only
+  k8s_caches:
+    - name: attic
+      url: "https://attic.home.shdr.ch"
+      role: private-push
+    - name: ncps
+      url: "https://nix-cache.home.shdr.ch"
+      role: pull-through-proxy
+  bell_mirror:
+    host: management-stack
+    service: harmonia
+    urls:
+      - "http://192.168.2.241:5000"
+      - "http://10.0.2.15:5000"
+    scope: host-closures-only
+    retained_generations_per_host: 2
+
+target_defaults:
+  platform_target: nixos
+  expected_interval_hours: 2
+
+windows:
+  nightly:
+    cron: "0 4 * * *"
+    duration: 2h
+    tz: America/Toronto
+  spof_maintenance:
+    cron: "0 5 * * 0"
+    duration: 2h
+    tz: America/Toronto
+
+blackouts:
+  - name: pbs-nightly
+    cron: "0 2 * * *"
+    duration: 90m
+    tz: America/Toronto
+
+failure_domains:
+  dns-lan: [adguard, adguard-secondary]
+  proxmox-cluster: [niobe, trinity, oracle, smith, neo]
+  talos-controlplane: [talos-trinity, talos-neo, talos-niobe]
+
+cve_sla:
+  vulncheck_kev: 72h
+  cisa_kev_bod_26_04: 72h
+  critical_exposed: 72h
+  high: 14d
+  default: next-update
+  epss_v4_elevate_threshold: 0.20
+  openvex_not_affected_exempt: true
+
+classes:
+  nixos-lock:
+    track_id: "nixos:26.11"
+    merge: auto
+    apply: pull
+    gated_on: otlp_authn_and_tls # R2
+    compare_order: [nixpkgs_rev, kernel, store_path] # C7
+    canaries: [adguard-secondary, ids-stack] # C9 (not sleeping nix-builder)
+    soak: 24h
+    behind_max_age_days: 14
+
+  nixos-release:
+    track_id: "nixos:26.11"
+    merge: review
+    dossier: true
+    eol_warning_days: 60
+
+  vyos:
+    track_id: "vyos:rolling"
+    merge: review
+    dossier: true
+    apply: pipeline
+    sbom_scanner: trivy-sbom
+    behind_max_age_days: 60
+
+  fedora-patch:
+    track_id: "fedora:43"
+    apply: policy
+    dnf_system_upgrade_enabled: false # C12
+    advisory_source: "dnf -C updateinfo --security"
+    security_pending_max_age_days: 7
+    pending_activation_max_age_days: 7
+
+  debian-pve-patch:
+    track_id: "pve:9"
+    apply: pipeline
+    advisory_source: debsecan
+    security_pending_max_age_days: 7
+    pending_activation_max_age_days: 14
+
+  ubuntu-patch:
+    track_id: "ubuntu:24.04"
+    apply: policy
+    advisory_source: trivy-rootfs
+    security_pending_max_age_days: 7
+    pending_activation_max_age_days: 7
+
+  al2023-release:
+    track_id: "al2023"
+    merge: review
+    apply: pipeline
+    advisory_source: trivy-rootfs
+    swap_guard_below_mib: 2048
+    security_pending_max_age_days: 7
+    pending_activation_max_age_days: 7
+
+  talos:
+    track_id: "talos:1.14"
+    merge: review
+    dossier: true
+    apply: pipeline
+
+  kubernetes:
+    track_id: "k8s:1.36"
+    merge: review
+    dossier: true
+    apply: pipeline
+
+  chart:
+    merge: review
+    apply: pipeline
+    version_source: workload-labels # C1: NEVER read cluster Secrets
+
+  image-stateless:
+    merge: auto
+    apply: pipeline
+    vex_source: kubescape-ebpf-openvex
+
+  image-stateful:
+    merge: review
+    apply: pipeline
+    vex_source: kubescape-ebpf-openvex
+
+  macos-fleet:
+    track_id: "macos:15"
+    apply: fleet
+    fleet_url: "https://fleet.home.shdr.ch"
+    sources: [softwareupdate, brew, osquery]
+    security_pending_max_age_days: 7
+    pending_activation_max_age_days: 7
+
+# D7: Explicit tracked exceptions (visible on SLA board, exempt from
+# DECLARED_NOT_APPLIED drift alarms).
+exceptions:
+  keel:
+    reason: "D7: In-house GitLab :latest images force-updated by Keel; CVEs and digests remain tracked in estate_updates."
+    applies_to_namespaces:
+      - orion
+      - helios
+      - minos
+      - mnemo
+      - deskplane
+      - frame-gallery
+      - pharos
+      - instacart-mcp
+      - mcp
+    workloads:
+      - orion
+      - helios
+      - minos
+      - mnemo
+      - deskplane
+      - frame-gallery
+      - pharos
+      - instacart-mcp
+      - x-bridge
+      - antigravity-bridge
+      - espn-mcp
+      - finviz-mcp
+    excluded_workloads:
+      - cicada
+      - metatron
+      - daimyo
+
+targets:
+  # --- Physical Proxmox hosts (PVE 9 / Debian 13) ----------------------------
+  niobe:   { platform: proxmox, platform_target: proxmox, update_class: debian-pve-patch, spof: false, is_lxc: false }
+  trinity: { platform: proxmox, platform_target: proxmox, update_class: debian-pve-patch, spof: false, is_lxc: false }
+  oracle:  { platform: proxmox, platform_target: proxmox, update_class: debian-pve-patch, spof: true,  is_lxc: false }
+  smith:   { platform: proxmox, platform_target: proxmox, update_class: debian-pve-patch, spof: false, is_lxc: false }
+  neo:     { platform: proxmox, platform_target: proxmox, update_class: debian-pve-patch, spof: false, is_lxc: false }
+
+  # --- Router ----------------------------------------------------------------
+  vyos-router: { platform: vyos, platform_target: vyos, update_class: vyos, spof: true, is_lxc: false }
+
+  # --- NixOS hosts (VMs & LXCs) ----------------------------------------------
+  adguard:
+    platform: nixos
+    platform_target: nixos
+    update_class: nixos-lock
+    spof: false
+    is_lxc: true # C4: skip kernel check
+    failure_domain: dns-lan
+  adguard-secondary:
+    platform: nixos
+    platform_target: nixos
+    update_class: nixos-lock
+    spof: false
+    is_lxc: true # C4
+    is_canary: true # C9
+    failure_domain: dns-lan
+  ids-stack:
+    platform: nixos
+    platform_target: nixos
+    update_class: nixos-lock
+    spof: false
+    is_lxc: false
+    is_canary: true # C9
+  bastion:
+    platform: nixos
+    platform_target: nixos
+    update_class: nixos-lock
+    spof: false
+    is_lxc: true # C4
+  notifications-stack:
+    platform: nixos
+    platform_target: nixos
+    update_class: nixos-lock
+    spof: false
+    is_lxc: false
+  seaweedfs:
+    platform: nixos
+    platform_target: nixos
+    update_class: nixos-lock
+    spof: true
+    is_lxc: true # C4
+  nix-builder:
+    platform: nixos
+    platform_target: nixos
+    update_class: nixos-lock
+    spof: false
+    is_lxc: false
+    is_intermittent: true # C9: powers off after 1h idle; reports INTERMITTENT
+  management-stack:
+    platform: nixos
+    platform_target: nixos
+    update_class: nixos-lock
+    spof: true
+    is_lxc: false
+  metatron-vantage:
+    platform: nixos
+    platform_target: nixos
+    update_class: nixos-lock
+    spof: false
+    is_lxc: true # C4: unprivileged LXC 1036 on neo (10.0.2.13)
+  estate-scanner:
+    platform: nixos
+    platform_target: nixos
+    update_class: nixos-lock
+    spof: false
+    is_lxc: true # C4: legacy scanner superseded by metatron-vantage on cutover
+  morpheus:
+    platform: nixos
+    platform_target: nixos
+    update_class: nixos-lock
+    spof: false
+    is_lxc: false
+    ram_mib: 6144
+
+  # --- Backup Stack (C6: explicitly included in policy) ----------------------
+  backup-stack:
+    platform: debian
+    platform_target: debian
+    update_class: debian-pve-patch
+    spof: true
+    is_lxc: true # C4: Proxmox Backup Server / restic LXC on smith (192.168.2.233)
+
+  # --- Fedora / NixOS-migration guests ---------------------------------------
+  network-file-server:
+    platform: fedora
+    platform_target: nixos
+    update_class: fedora-patch
+    spof: true
+    is_lxc: true # C4
+  iot-management-stack:
+    platform: fedora
+    platform_target: nixos
+    update_class: fedora-patch
+    spof: false
+    is_lxc: false
+  step-ca:
+    platform: fedora
+    platform_target: nixos
+    update_class: fedora-patch
+    spof: true
+    is_lxc: true # C4
+    ram_mib: 512 # R6: metatron-probe pilot host
+  openbao:
+    platform: fedora
+    platform_target: nixos
+    update_class: fedora-patch
+    spof: true
+    is_lxc: true # C4
+    ram_mib: 1024
+  keycloak:
+    platform: fedora
+    platform_target: nixos
+    update_class: fedora-patch
+    spof: true
+    is_lxc: true # C4
+  home-gateway-stack:
+    platform: fedora
+    platform_target: nixos
+    update_class: fedora-patch
+    spof: true
+    is_lxc: false
+  monitoring-stack:
+    platform: fedora
+    platform_target: nixos
+    update_class: fedora-patch
+    spof: true
+    is_lxc: false
+  gitlab:
+    platform: fedora
+    platform_target: nixos
+    update_class: fedora-patch
+    spof: true
+    is_lxc: false
+
+  # --- Inventory ghosts tracked explicitly for C5 MISSING detection ----------
+  vyos-packer:
+    platform: fedora
+    platform_target: retired
+    update_class: fedora-patch
+    spof: false
+    is_lxc: false
+    inventory_present: true # C5: surfaces MISSING while still present in config/vm.yml
+  bazzite-builder:
+    platform: fedora
+    platform_target: fedora
+    update_class: fedora-patch
+    spof: false
+    is_lxc: false
+    inventory_present: true # C5: surfaces MISSING while powered off / absent in config/vm.yml
+
+  # --- Cloud VPS fabric ------------------------------------------------------
+  link:
+    platform: al2023
+    platform_target: al2023
+    update_class: al2023-release
+    spof: true
+    is_lxc: false
+    ram_mib: 1024
+    exposed_ports: ["22/tcp", "443/tcp", "51820/udp"]
+  vigilant:
+    platform: debian
+    platform_target: debian
+    update_class: debian-pve-patch
+    spof: false
+    is_lxc: false
+    ram_mib: 969
+  rama:
+    platform: ubuntu
+    platform_target: ubuntu
+    update_class: ubuntu-patch
+    spof: false
+    is_lxc: false
+
+  # --- Talos / Kubernetes cluster --------------------------------------------
+  aether-k8s:
+    platform: talos
+    platform_target: talos
+    update_class: talos
+    spof: true
+    is_lxc: false
+
+  # --- macOS Workstations (Fleet MDM + osquery; NO Fleet on Android D4) ------
+  mac-mini:
+    platform: macos
+    platform_target: macos
+    update_class: macos-fleet
+    spof: false
+    is_lxc: false
+    probe_source: fleet
+  macbook:
+    platform: macos
+    platform_target: macos
+    update_class: macos-fleet
+    spof: false
+    is_lxc: false
+    is_intermittent: true
+    probe_source: fleet
+
+declared_extractors:
+  "vyos-router/vyos-image":
+    file: ansible/playbooks/home_router/pack_vyos.yml
+    regex: 'vyos-(?P<v>[0-9.]+-[0-9]+-rolling)-generic'
+  "aether-k8s/talos-os":
+    file: tofu/home/cloud_images.tf
+    hcl_local: talos_version
+  "aether-k8s/kubernetes":
+    file: tofu/home/talos_cluster.tf
+    hcl_local: kubernetes_version
+  "*/nixos-generation":
+    file: flake.lock
+    json_path: .nodes.nixpkgs.locked.rev
+  "*/fedora-releasever":
+    file: ansible/roles/dnf/defaults/main.yml
+    yaml_path: .dnf_system_upgrade_releasever

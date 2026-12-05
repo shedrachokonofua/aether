@@ -41,6 +41,16 @@
         - reload systemd
         - restart dnf-automatic timer
 
+    # C12: Ensure dnf-automatic.timer is actually enabled and started (previously
+    # only the override drop-in was written without enabling the timer unit).
+    - name: Enable and start dnf-automatic timer
+      become: true
+      systemd:
+        name: dnf-automatic.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
 - name: Perform Fedora system upgrade
   when:
     - ansible_distribution == "Fedora"

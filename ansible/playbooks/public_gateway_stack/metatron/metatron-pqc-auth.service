@@ -1,0 +1,28 @@
+[Unit]
+Description=Metatron Post-Quantum L7 Auth Verifier (loopback only for Caddy forward_auth)
+After=network-online.target
+Wants=network-online.target
+Before=caddy.service
+
+[Service]
+Type=simple
+User=metatron-auth
+Group=metatron-auth
+RuntimeDirectory=metatron
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 /usr/local/libexec/metatron/metatron-pqc-auth.py --bind 127.0.0.1 --port 9455 --grants-dir /run/metatron/active-scans
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/run/metatron/active-scans
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

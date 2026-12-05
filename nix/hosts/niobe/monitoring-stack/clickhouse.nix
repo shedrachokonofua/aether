@@ -48,7 +48,7 @@ let
   # ", sha256_hash BY '<previous>'" only while a rotation is in progress.
   prevHash = field: ''{{ with secret "kv/data/aether/monitoring-stack" }}{{ if .Data.data.${field}_prev }}, sha256_hash BY '{{ .Data.data.${field}_prev | sha256Hex }}'{{ end }}{{ end }}'';
 
-  grafanaDatabases = [ "zeek" "suricata" "argos" "network" "estate_scan" "otel" "aether" ];
+  grafanaDatabases = [ "zeek" "suricata" "argos" "network" "estate_scan" "estate_updates" "metatron" "otel" "aether" ];
   otelTables = [ "otel_logs" "otel_traces" "otel_metrics_gauge" "otel_metrics_sum" "otel_metrics_histogram" "otel_metrics_exponential_histogram" "otel_metrics_summary" "hyperdx_sessions" ];
 
   # site.yml "Reconcile Grafana ClickHouse read-only access", then
@@ -75,6 +75,7 @@ let
     '') grafanaDatabases}
     -- dictGet is its own privilege; SELECT on the database does not cover it.
     GRANT dictGet ON network.identity TO grafana_readonly_role;
+    GRANT dictGet ON metatron.* TO grafana_readonly_role;
     CREATE USER IF NOT EXISTS grafana_readonly
       IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_grafana_readonly_password"}'
       HOST LOCAL, IP '10.0.2.2' GRANTEES NONE;
@@ -125,10 +126,13 @@ let
     ]}
     ${lib.concatMapStrings (db: ''
     GRANT SELECT ON ${db}.* TO agent_reader;
-    '') [ "zeek" "suricata" "network" ]}
+    '') [ "zeek" "suricata" "network" "estate_updates" "metatron" ]}
     -- dictGet is its own privilege; SELECT on the database does not cover it.
     GRANT dictGet ON network.identity TO staff_reader_role;
     GRANT dictGet ON network.identity TO agent_reader;
+    GRANT SELECT ON metatron.* TO staff_reader_role;
+    GRANT dictGet ON metatron.* TO staff_reader_role;
+    GRANT dictGet ON metatron.* TO agent_reader;
 
     ${lib.concatMapStrings (t: ''
     CREATE ROW POLICY OR REPLACE staff_rows ON otel.${t}
@@ -210,6 +214,33 @@ let
       HOST IP '${vm.estate_scanner.ip}' GRANTEES NONE;
     GRANT estate_scan_writer_role TO estate_scan;
     ALTER USER estate_scan DEFAULT ROLE estate_scan_writer_role;
+
+    CREATE ROLE OR REPLACE metatron_service_role SETTINGS
+      readonly = 0,
+      max_execution_time = 60,
+      max_memory_usage = 2000000000,
+      max_threads = 4,
+      max_concurrent_queries_for_user = 8,
+      max_rows_to_read = 2000000000,
+      max_bytes_to_read = 50000000000,
+      max_result_rows = 200000,
+      result_overflow_mode = 'throw';
+    ${lib.concatMapStrings (db: ''
+    GRANT SELECT ON ${db}.* TO metatron_service_role;
+    GRANT SHOW DATABASES ON ${db}.* TO metatron_service_role;
+    GRANT SHOW TABLES ON ${db}.* TO metatron_service_role;
+    GRANT SHOW COLUMNS ON ${db}.* TO metatron_service_role;
+    '') [ "zeek" "suricata" "network" "otel" "aether" "argos" "estate_scan" "estate_updates" "metatron" ]}
+    GRANT dictGet ON network.identity TO metatron_service_role;
+    GRANT dictGet ON metatron.* TO metatron_service_role;
+    GRANT INSERT ON metatron.* TO metatron_service_role;
+    GRANT INSERT ON estate_updates.* TO metatron_service_role;
+    GRANT CREATE TEMPORARY TABLE ON *.* TO metatron_service_role;
+    CREATE USER OR REPLACE metatron
+      IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "metatron_clickhouse_password"}'
+      HOST IP '127.0.0.1', '::1', '${vm.monitoring_stack.ip}', '10.0.3.0/24', '10.244.0.0/16' GRANTEES NONE;
+    GRANT metatron_service_role TO metatron;
+    ALTER USER metatron DEFAULT ROLE metatron_service_role;
   '';
 
   # Immutable migration ledgers: SHA-256 of the exact file bytes, as the
@@ -239,7 +270,7 @@ let
       done
       ch --query "INSERT INTO network.mac_first_seen SELECT lower(mac_address) AS mac, min(timestamp), max(timestamp), anyLast(hostname) FROM network.observations WHERE mac_address IS NOT NULL AND mac_address != ''' AND lower(substring(mac_address, 2, 1)) NOT IN ('1', '3', '5', '7', '9', 'b', 'd', 'f') GROUP BY mac"
       ch --query "INSERT INTO network.mac_ip_history SELECT lower(mac_address) AS mac, lower(ip_address) AS ip, min(timestamp), max(timestamp), anyLast(hostname), source_type FROM network.observations WHERE mac_address IS NOT NULL AND mac_address != ''' AND ip_address IS NOT NULL AND ip_address != ''' AND source_type != ''' AND lower(substring(mac_address, 2, 1)) NOT IN ('1', '3', '5', '7', '9', 'b', 'd', 'f') GROUP BY mac, ip, source_type"
-      for f in 20-otel-schema.sql 02-typed-tables.sql 21-host-auth-events.sql 22-router-firewall-events.sql 23-tailnet-gateway-flows.sql 24-address-identity.sql 09-vyos-observations.sql 10-argos-schema.sql 11-estate-scan-schema.sql 12-estate-scan-inventory.sql 19-estate-scan-service-observations.sql 25-suricata-dns-v3.sql; do
+      for f in 20-otel-schema.sql 02-typed-tables.sql 21-host-auth-events.sql 22-router-firewall-events.sql 23-tailnet-gateway-flows.sql 24-address-identity.sql 25-suricata-dns-v3.sql 26-estate-updates.sql 27-metatron.sql 28-metatron-zeek-pqc-enrichment.sql 09-vyos-observations.sql 10-argos-schema.sql 11-estate-scan-schema.sql 12-estate-scan-inventory.sql 19-estate-scan-service-observations.sql; do
         apply "${playbook}/clickhouse/$f"
       done
 

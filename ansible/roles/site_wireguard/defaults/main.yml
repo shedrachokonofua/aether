@@ -28,3 +28,10 @@ site_wireguard_service_forwards: []
 site_wireguard_monitoring_source: 10.0.2.3
 site_wireguard_monitoring_ports:
   - 19531
+# Optional PERSONAL_WG hub relay (link -> VyOS wg20 over wg-personal) + Rosenpass PQ PSK rotation.
+site_wireguard_personal_enabled: false
+site_wireguard_personal_interface: wg-personal
+site_wireguard_personal_subnet: 10.250.0.0/24
+site_wireguard_personal_vyos_transit_ip: 10.254.0.2/32
+site_wireguard_personal_listen_port: 51821
+site_wireguard_rosenpass_port: 9999

@@ -1,6 +1,6 @@
-# Zeek Network Security Monitor
-# Captures traffic from ens19 (mirror bridge) in promiscuous mode
-# Logs stored in /var/lib/zeek/logs as JSON for OTEL ingestion
+# Zeek Network Security Monitor (Metatron 10-package NDR + PQC wire telemetry)
+# Captures traffic from ens19 (mirror bridge) in promiscuous mode.
+# Logs stored in /var/lib/zeek/logs as JSON for OTEL ingestion.
 #
 # Estate scanner (docs/exploration/estate-scanning.md):
 # Do NOT blanket-exclude the scanner source IP (config/vm.yml estate_scanner.ip,
@@ -11,20 +11,59 @@
 # exists. VyOS mirrors eth1 only — same-L2 VLAN 2 probes may not appear here.
 { config, lib, pkgs, ... }:
 
+let
+  zeekContext = pkgs.runCommand "aether-zeek-context" { } ''
+    mkdir -p $out
+    cp ${./zeek.Dockerfile} $out/Dockerfile
+  '';
+
+  # Content-addressed local tag: rebuilds only when zeek.Dockerfile changes;
+  # subsequent boots require zero outbound network access.
+  zeekImage = "localhost/aether-zeek:${builtins.substring 0 12 (builtins.baseNameOf zeekContext)}";
+in
 {
   # Zeek JSON logs with proper parsing (extracts fields into LogAttributes)
   aether.otel-agent.jsonFilelogs.zeek = {
     include = [ "/var/lib/zeek/logs/*.log" "/var/lib/zeek/logs/**/*.log" ];
     exclude = [ "/var/lib/zeek/logs/stats.log" ];
     timestampField = "ts";
-    resourceAttributes."log.source" = "zeek";
+    resourceAttributes = {
+      "log.source" = "zeek";
+      "zeek.sensor" = "ids-stack-ens19";
+    };
   };
+
+  # Declarative Metatron Zeek site policy (10 packages + PQ TLS/SSH/X509/DHCP/ARP)
+  environment.etc."zeek/site/metatron.zeek" = {
+    source = ./metatron.zeek;
+    mode = "0444";
+  };
+
   # Data directories for Zeek
   systemd.tmpfiles.rules = [
     "d /var/lib/zeek 0755 root root -"
     "d /var/lib/zeek/logs 0755 root root -"
     "d /var/lib/zeek/spool 0755 root root -"
   ];
+
+  # Build the 10-package Metatron Zeek container image whenever Dockerfile changes
+  systemd.services.zeek-image = {
+    description = "Build the Metatron 10-package Zeek container image";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    path = [ config.virtualisation.podman.package ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      TimeoutStartSec = "30min";
+      Restart = "on-failure";
+      RestartSec = "30";
+    };
+    unitConfig.StartLimitIntervalSec = 0;
+    script = ''
+      podman image exists ${zeekImage} || podman build --pull=missing -t ${zeekImage} ${zeekContext}
+    '';
+  };
 
   # Set ens19 (mirror interface) to promiscuous mode on boot
   systemd.services.zeek-interface-setup = {
@@ -46,10 +85,12 @@
   virtualisation.quadlet.containers.zeek = {
     autoStart = true;
     containerConfig = {
-      image = "docker.io/zeek/zeek:latest";
+      image = zeekImage;
+      pull = "never";
       volumes = [
         "/var/lib/zeek/logs:/logs:Z"
         "/var/lib/zeek/spool:/var/spool/zeek:Z"
+        "/etc/zeek/site/metatron.zeek:/usr/local/zeek/share/zeek/site/metatron.zeek:ro,Z"
       ];
       # 2026-09-14: the mirror copies same-host VM frames before their offloaded
       # TCP checksums exist — 2,900 of 6,000 sampled TCP packets on the IDS tap
@@ -57,7 +98,7 @@
       # as 41–63% CaptureLoss. -C ignores checksums. Pcap::snaplen=65535 keeps
       # GSO super-frames whole (48,251 truncated_tcp_payload weirds/day at the
       # default 9,216).
-      exec = "zeek -C -i ens19 local LogAscii::use_json=T Log::default_rotation_interval=1day Pcap::snaplen=65535";
+      exec = "zeek -C -i ens19 local metatron.zeek LogAscii::use_json=T Log::default_rotation_interval=1day Pcap::snaplen=65535";
       podmanArgs = [
         "--network=host"
         "--cap-add=NET_ADMIN"
@@ -71,11 +112,14 @@
       RestartSec = "10";
     };
     unitConfig = {
-      Description = "Zeek Network Security Monitor";
-      After = [ "zeek-interface-setup.service" ];
-      Requires = [ "zeek-interface-setup.service" ];
+      Description = "Zeek Network Security Monitor (Metatron 10-package stack)";
+      After = [ "zeek-image.service" "zeek-interface-setup.service" ];
+      Requires = [ "zeek-image.service" "zeek-interface-setup.service" ];
     };
   };
+
+  # Restart Zeek automatically when metatron.zeek changes
+  systemd.services.zeek.restartTriggers = [ ./metatron.zeek ];
 
   # Cleanup old Zeek logs (OTEL ingests them quickly, 24h retention is plenty)
   systemd.services.zeek-log-cleanup = {
@@ -94,4 +138,3 @@
     };
   };
 }
-

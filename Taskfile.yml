@@ -987,6 +987,20 @@ tasks:
     desc: Reissue and install the NixOS monitoring stack's step-ca machine certificate (restores vault-agent secrets)
     cmds:
       - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=monitoring_stack {{.CLI_ARGS}}
+  configure:management-stack:
+    desc: Build the NixOS management-stack on nix-builder, copy the closure, and activate it
+    vars:
+      TARGET_IP:
+        sh: echo "${TARGET_IP:-$(yq '.management_stack.ip.gigahub' config/vm.yml)}"
+      BUILD_IP:
+        sh: yq '.nix_builder.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          BUILD_IP: "{{.BUILD_IP}}"
+          REMOTE_BUILD_PATH: /root/aether-build
+          FLAKE_TARGET: management-stack
   deploy:ids-stack:
     desc: Full deploy - provision VM + configure NixOS
     cmds:

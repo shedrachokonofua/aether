@@ -1,0 +1,102 @@
+# OpenTelemetry Collector config for macOS workstations (Mac mini & MacBook).
+# Ships:
+#  1. North Pole Security Santa v2026.10 ESF & FAA JSON events (/var/db/santa/santa.json)
+#     -> ClickHouse otel.otel_logs (ResourceAttributes['log.source'] = 'macos_santa')
+#  2. Objective-See LuLu v4.6 Unified Log stream (/var/log/metatron/lulu.ndjson,
+#     written by scripts/macos-lulu-log-bridge.sh via LaunchDaemon)
+#     -> ClickHouse otel.otel_logs (ResourceAttributes['log.source'] = 'macos_lulu')
+#
+# Consumed by ClickHouse view `metatron.v_macos_endpoint_events`
+# (ansible/playbooks/monitoring_stack/clickhouse/28-metatron-zeek-pqc-enrichment.sql).
+
+receivers:
+  filelog/macos_santa:
+    include:
+      - /var/db/santa/santa.json
+    start_at: end
+    storage: file_storage/metatron_macos
+    include_file_name: true
+    operators:
+      - type: json_parser
+        on_error: send
+
+  filelog/macos_lulu:
+    include:
+      - /var/log/metatron/lulu.ndjson
+    start_at: end
+    storage: file_storage/metatron_macos
+    include_file_name: true
+    operators:
+      - type: json_parser
+        on_error: send
+
+processors:
+  batch:
+    send_batch_size: 512
+    timeout: 5s
+
+  resourcedetection:
+    detectors: [system]
+    system:
+      hostname_sources: [os]
+      resource_attributes:
+        host.name:
+          enabled: true
+        os.type:
+          enabled: true
+
+  transform/service_name:
+    log_statements:
+      - context: resource
+        statements:
+          - set(attributes["service.name"], attributes["host.name"]) where attributes["service.name"] == nil
+
+  resource/macos_santa:
+    attributes:
+      - key: log.source
+        value: macos_santa
+        action: upsert
+      - key: os.type
+        value: darwin
+        action: upsert
+
+  resource/macos_lulu:
+    attributes:
+      - key: log.source
+        value: macos_lulu
+        action: upsert
+      - key: os.type
+        value: darwin
+        action: upsert
+
+extensions:
+  file_storage/metatron_macos:
+    directory: /var/lib/metatron-otel
+    create_directory: true
+
+exporters:
+  otlphttp:
+    endpoint: https://otel.home.shdr.ch
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 120s
+    sending_queue:
+      enabled: true
+      num_consumers: 4
+      queue_size: 2048
+
+service:
+  telemetry:
+    logs:
+      level: warn
+  extensions: [file_storage/metatron_macos]
+  pipelines:
+    logs/santa:
+      receivers: [filelog/macos_santa]
+      processors: [resourcedetection, transform/service_name, resource/macos_santa, batch]
+      exporters: [otlphttp]
+    logs/lulu:
+      receivers: [filelog/macos_lulu]
+      processors: [resourcedetection, transform/service_name, resource/macos_lulu, batch]
+      exporters: [otlphttp]

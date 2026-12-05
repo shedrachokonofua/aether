@@ -10,9 +10,11 @@
 #
 # Boxes:
 #   aether-adguard-secondary  VM.Standard.E2.1.Micro (x86, Always-Free)  -> offsite AdGuard
-#   aether-oci-a1             VM.Standard.A1.Flex 2 OCPU / 12 GB (ARM, Always-Free) -> bare workhorse
-#                             (Oracle cut the A1 Always-Free allowance from 4/24 to
-#                             2/12 on 2026-06-15; 4/24 on PAYG would bill ~$28/mo)
+#   aether-oci-a1             VM.Standard.A1.Flex 1 OCPU / 4 GB (ARM, Always-Free) -> offsite DNS/workhorse (rama)
+#   metatron-morpheus         VM.Standard.A1.Flex 1 OCPU / 4 GB (ARM, Always-Free + zramSwap) -> stateless outside-in vantage (morpheus.tf)
+#                             Combined total: 2 OCPU / 8 GB — strictly inside Oracle's 2/12
+#                             policy cap (4 GB spare) and the 4/24 ratecard on PAYG subscription
+#                             77150195 (B93297 = 3,000 OCPU-hr, B93298 = 18,000 GB-hr, B88327 = 10 TB).
 #
 # Network exposure: security list opens only TCP/22 (key-only bootstrap; tighten to the
 # home WAN once WireGuard is up). There is no UDP/51820 rule: rama dials out to link. :53 and
@@ -142,9 +144,10 @@ resource "oci_core_instance" "a1" {
   shape               = "VM.Standard.A1.Flex"
 
   shape_config {
-    # Full current A1 Always-Free allowance (2 OCPU / 12 GB since 2026-06-15).
-    ocpus         = 2
-    memory_in_gbs = 12
+    # Split cleanly inside the 2 OCPU / 12 GB cap: rama 1/4 + morpheus 1/4 = 2/8 total
+    # (4 GB spare under Oracle's 2/12 cap and well inside the 4/24 ratecard on sub 77150195).
+    ocpus         = 1
+    memory_in_gbs = 4
   }
 
   create_vnic_details {

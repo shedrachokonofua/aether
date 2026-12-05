@@ -1,0 +1,182 @@
+---
+# Deploy Metatron ClickHouse enrichment dict refresh & Tailscale PQ sync timers
+# on monitoring-stack.
+#
+# Credentials:
+# - ClickHouse admin password is written root-only (0600) from SOPS secrets.
+# - Tailscale read-only OAuth credentials reuse the existing `cloud_audit` client
+#   from tofu/tailscale.tf (scopes: devices:core:read, policy_file:read, auth_keys:read).
+- name: Create Metatron enrichment runtime and secret directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: /opt/metatron, mode: "0755" }
+    - { path: /etc/metatron, mode: "0700" }
+  become: true
+
+- name: Install Metatron enrichment scripts
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../../scripts/{{ item }}"
+    dest: "/opt/metatron/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - metatron-refresh-dicts.py
+    - metatron-sync-tailscale.py
+  become: true
+
+- name: Write ClickHouse password file for Metatron enrichment timers
+  ansible.builtin.copy:
+    dest: /etc/metatron/clickhouse.password
+    content: "{{ secrets.clickhouse.password }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  become: true
+
+- name: Write optional IPinfo Lite token file if declared in secrets
+  ansible.builtin.copy:
+    dest: /etc/metatron/ipinfo.token
+    content: "{{ secrets.metatron.ipinfo_lite_token }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  when: secrets.metatron is defined and secrets.metatron.ipinfo_lite_token is defined and secrets.metatron.ipinfo_lite_token | length > 0
+  no_log: true
+  become: true
+
+- name: Write Tailscale cloud_audit OAuth credentials for peer sync
+  ansible.builtin.copy:
+    dest: "{{ item.dest }}"
+    content: "{{ item.value }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - dest: /etc/metatron/tailscale-oauth.id
+      value: "{{ tf_outputs.tailscale_cloud_audit_oauth_client_id.value | default('') }}"
+    - dest: /etc/metatron/tailscale-oauth.secret
+      value: "{{ tf_outputs.tailscale_cloud_audit_oauth_client_secret.value | default('') }}"
+  when:
+    - tf_outputs.tailscale_cloud_audit_oauth_client_id is defined
+    - tf_outputs.tailscale_cloud_audit_oauth_client_secret is defined
+  no_log: true
+  become: true
+
+- name: Install metatron-refresh-dicts systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/metatron-refresh-dicts.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Metatron 10-dictionary ClickHouse threat/context refresh
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/python3 /opt/metatron/metatron-refresh-dicts.py \
+        --clickhouse-url http://127.0.0.1:{{ vm.monitoring_stack.ports.clickhouse }} \
+        --clickhouse-user {{ clickhouse_admin_user }} \
+        --clickhouse-password-file /etc/metatron/clickhouse.password \
+        --ipinfo-token-file /etc/metatron/ipinfo.token
+      NoNewPrivileges=yes
+      PrivateTmp=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      MemoryMax=512M
+      CPUQuota=50%
+      Nice=15
+  become: true
+  register: metatron_dicts_service
+
+- name: Install metatron-refresh-dicts systemd timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/metatron-refresh-dicts.timer
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Daily refresh of Metatron 10 free ClickHouse enrichment dictionaries
+
+      [Timer]
+      OnCalendar=*-*-* 04:15:00
+      RandomizedDelaySec=15m
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+  become: true
+  register: metatron_dicts_timer
+
+- name: Install metatron-sync-tailscale systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/metatron-sync-tailscale.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Metatron Tailscale peer & hybrid-pq status sync to ClickHouse
+      After=network-online.target
+      Wants=network-online.target
+      ConditionPathExists=/etc/metatron/tailscale-oauth.id
+      ConditionPathExists=/etc/metatron/tailscale-oauth.secret
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/python3 /opt/metatron/metatron-sync-tailscale.py \
+        --oauth-client-id-file /etc/metatron/tailscale-oauth.id \
+        --oauth-client-secret-file /etc/metatron/tailscale-oauth.secret \
+        --clickhouse-url http://127.0.0.1:{{ vm.monitoring_stack.ports.clickhouse }} \
+        --clickhouse-user {{ clickhouse_admin_user }} \
+        --clickhouse-password-file /etc/metatron/clickhouse.password
+      NoNewPrivileges=yes
+      PrivateTmp=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      MemoryMax=128M
+      CPUQuota=20%
+      Nice=15
+  become: true
+  register: metatron_ts_service
+
+- name: Install metatron-sync-tailscale systemd timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/metatron-sync-tailscale.timer
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=5-minute sync of Tailscale peers & hybrid-pq status to ClickHouse
+
+      [Timer]
+      OnBootSec=2min
+      OnUnitActiveSec=5min
+      AccuracySec=15s
+
+      [Install]
+      WantedBy=timers.target
+  become: true
+  register: metatron_ts_timer
+
+- name: Enable and start Metatron enrichment timers
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop:
+    - metatron-refresh-dicts.timer
+    - metatron-sync-tailscale.timer
+  become: true

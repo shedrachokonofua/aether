@@ -83,6 +83,31 @@ output "oci_tokenexchange_client_secret" {
   description = "Confidential app client_secret for Keycloak->OCI UPST token-exchange"
 }
 
+output "oci_morpheus_public_ip" {
+  value       = try(module.oci[0].morpheus_public_ip, "")
+  description = "Public IPv4 address of the stateless morpheus OCI vantage"
+}
+
+output "oci_morpheus_instance_id" {
+  value       = try(module.oci[0].morpheus_instance_id, "")
+  description = "OCID of the morpheus OCI instance"
+}
+
+output "oci_morpheus_in_bucket" {
+  value       = try(module.oci[0].morpheus_in_bucket, "")
+  description = "OCI Object Storage bucket for signed morpheus scan manifests"
+}
+
+output "oci_morpheus_out_bucket" {
+  value       = try(module.oci[0].morpheus_out_bucket, "")
+  description = "OCI Object Storage bucket for write-only morpheus sweep results"
+}
+
+output "oci_morpheus_object_storage_namespace" {
+  value       = try(module.oci[0].morpheus_object_storage_namespace, "")
+  description = "OCI Object Storage namespace hosting morpheus In/Out buckets"
+}
+
 output "tailscale_admin_gateway_oauth_client_id" {
   value = tailscale_oauth_client.admin_gateway_oauth_client.id
 }

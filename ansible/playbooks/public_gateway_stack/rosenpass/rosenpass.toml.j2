@@ -1,0 +1,24 @@
+# Managed by Ansible (public_gateway_stack/rosenpass/site.yml)
+# Rosenpass post-quantum PSK rotation daemon (Classic McEliece + ML-KEM every ~2 min).
+# Rotates ephemeral 256-bit PQ PSKs directly into live Linux WireGuard peers
+# without modifying WireGuard itself.
+public_key = "/etc/rosenpass/keys/link.pk"
+secret_key = "/etc/rosenpass/keys/link.sk"
+listen = ["{{ rosenpass_listen_addr }}"]
+verbosity = "Quiet"
+
+{% if secrets.wireguard.personal_laptop_public_key is defined %}
+[[peers]]
+# Personal laptop (10.250.0.11/32 on wg-site)
+public_key = "/etc/rosenpass/keys/laptop.pk"
+device = "wg-site"
+peer = "{{ secrets.wireguard.personal_laptop_public_key }}"
+{% endif %}
+
+{% if secrets.wireguard.vyos_personal_public_key is defined %}
+[[peers]]
+# VyOS PERSONAL_WG inner leg (wg-personal <-> wg20)
+public_key = "/etc/rosenpass/keys/vyos.pk"
+device = "{{ personal_wg_interface }}"
+peer = "{{ secrets.wireguard.vyos_personal_public_key }}"
+{% endif %}

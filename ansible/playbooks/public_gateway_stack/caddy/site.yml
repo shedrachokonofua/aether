@@ -47,6 +47,23 @@
         mode: "0755"
       notify: Restart Caddy
 
+    - name: Read installed Caddy version
+      command: /usr/local/bin/caddy version
+      register: caddy_version_cmd
+      changed_when: false
+
+    - name: Enforce Caddy >= 2.11.2 (CVE-2026-30851 forward_auth copy_headers fix)
+      ansible.builtin.assert:
+        that:
+          - caddy_semver | length > 0
+          - caddy_semver is version('2.11.2', '>=')
+        fail_msg: >-
+          Caddy version '{{ caddy_version_cmd.stdout | trim }}' is below 2.11.2
+          (vulnerable to CVE-2026-30851). Rebuild aether-link-caddy with
+          build-caddy.sh (CADDY_VERSION>=v2.11.2) before deploying.
+      vars:
+        caddy_semver: "{{ (caddy_version_cmd.stdout | regex_search('v?([0-9]+\\.[0-9]+\\.[0-9]+)', '\\1')) | default([''], true) | first }}"
+
     - name: Create Caddy directories
       file:
         path: "{{ item }}"

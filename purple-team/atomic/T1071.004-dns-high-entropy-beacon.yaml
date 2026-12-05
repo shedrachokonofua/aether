@@ -1,0 +1,80 @@
+apiVersion: metatron.shdr.ch/v1alpha1
+kind: PurpleTeamSimulation
+metadata:
+  id: atomic-t1071-004-dns-beacon
+  name: High-Entropy DNS Tunneling & Beacon Canary
+  framework: atomic-red-team
+  mitre_attack:
+    - T1071.004
+    - T1048.003
+  platform: network
+  tier: 1
+  reversible: true
+spec:
+  vantage: metatron-vantage
+  schedule: "15 4 * * 2,5"
+  safety:
+    destructive: false
+    canary_marker: "metatron-purple-dns-beacon"
+    max_duration_seconds: 120
+    revert_always: true
+  lifecycle:
+    warm:
+      description: Confirm self-hosted Interactsh OAST (`oast.home.shdr.ch`) and Zeek DNS pipeline health.
+      steps:
+        - action: clickhouse_assert_fresh
+          table: zeek.dns
+          max_age_seconds: 120
+        - action: record_timestamp
+          var: detonated_at
+    detonate:
+      description: Emit 12 periodic (5s interval) benign high-entropy TXT/A queries under `<random48>.canary.oast.home.shdr.ch`.
+      steps:
+        - action: dns_periodic_queries
+          base_domain: "canary.oast.home.shdr.ch"
+          label_entropy_bits: 160
+          query_type: "TXT"
+          count: 12
+          interval_seconds: 5
+          marker_prefix: "mpb"
+    revert:
+      description: Flush canary correlation tag from temporary test state; no resolver rules modified.
+      steps:
+        - action: emit_receipt
+          table: metatron.purple_team_runs
+  grading:
+    window_seconds: 300
+    l1_telemetry:
+      source_table: zeek.dns
+      expected_min_rows: 10
+      clickhouse_sql: |
+        SELECT count() AS matched_rows, min(Timestamp) AS first_seen
+        FROM zeek.dns
+        WHERE Timestamp BETWEEN parseDateTime64BestEffort('{detonated_at}', 3)
+                            AND parseDateTime64BestEffort('{detonated_at}', 3) + INTERVAL 5 MINUTE
+          AND query LIKE '%.canary.oast.home.shdr.ch'
+    l2_detection:
+      source_table: metatron.triage_ledger
+      mttd_sla_seconds: 240
+      clickhouse_sql: |
+        SELECT count() AS alert_count,
+               min(dateDiff('second', parseDateTime64BestEffort('{detonated_at}', 3), observed_at)) AS mttd_seconds
+        FROM metatron.triage_ledger
+        WHERE observed_at BETWEEN parseDateTime64BestEffort('{detonated_at}', 3)
+                              AND parseDateTime64BestEffort('{detonated_at}', 3) + INTERVAL 5 MINUTE
+          AND (has(signals, 'dns_high_entropy') OR has(signals, 'rita_beacon'))
+    l3_prevention:
+      enforcement_control: adguard-forced-dns
+      expected_outcome: "Direct bypass to 8.8.8.8:53 blocked by VyOS forced-DNS rule; internal resolver logs all queries"
+      clickhouse_sql: |
+        SELECT count() AS forced_dns_blocks
+        FROM aether.router_fw_events
+        WHERE Timestamp BETWEEN parseDateTime64BestEffort('{detonated_at}', 3)
+                            AND parseDateTime64BestEffort('{detonated_at}', 3) + INTERVAL 5 MINUTE
+          AND DPort IN (53, 853)
+          AND Dst = '8.8.8.8'
+          AND Action = 'D'
+  cicada_gap_trigger:
+    on_l1_pass_l2_fail: true
+    target_repo: so/aether/aether
+    rules_path: tofu/home/kubernetes/grafana/alerting/rules/metatron.yml

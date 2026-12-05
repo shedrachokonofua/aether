@@ -1,0 +1,364 @@
+{
+  "uid": "metatron-hygiene-sla",
+  "title": "Metatron — Multi-OS Hygiene, BOD 26-04 KEV SLA & OpenVEX",
+  "description": "Estate-wide Multi-OS patch freshness board (NixOS, VyOS, Fedora, Proxmox/Debian, Talos/K8s, macOS/Fleet), BOD 26-04 72h KEV SLA tracker, and Kubescape eBPF OpenVEX suppression ratio (ClickHouse).",
+  "tags": ["metatron", "hygiene", "patching", "kev", "openvex", "security"],
+  "timezone": "",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5m",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "time": { "from": "now-14d", "to": "now" },
+  "templating": { "list": [] },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "panels": [],
+      "title": "BOD 26-04 72h KEV SLA & OpenVEX Reachability Overview",
+      "type": "row"
+    },
+    {
+      "type": "stat",
+      "title": "Reachable KEVs > 72h SLA",
+      "description": "BOD 26-04 breach: reachable, non-VEX-suppressed CISA/VulnCheck KEV open longer than 72 hours.",
+      "id": 2,
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT count() AS value FROM estate_updates.vulnerabilities FINAL WHERE state = 'open' AND in_kev = 1 AND vex_status != 'not_affected' AND dateDiff('hour', first_seen_at, now()) > 72",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Reachable KEVs <= 72h",
+      "description": "Active reachable KEVs currently inside the 72h BOD 26-04 remediation window.",
+      "id": 3,
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT count() AS value FROM estate_updates.vulnerabilities FINAL WHERE state = 'open' AND in_kev = 1 AND vex_status != 'not_affected' AND dateDiff('hour', first_seen_at, now()) <= 72",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 1 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "OpenVEX suppression ratio",
+      "description": "Percentage of container CVEs proven unreachable by Kubescape eBPF ApplicationProfiles (trivy --vex).",
+      "id": 4,
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT if(sum(total_cves) = 0, 0.0, round(100.0 * sum(not_affected_vex_cves) / sum(total_cves), 1)) AS value FROM (SELECT namespace, argMax(total_cves, measured_at) AS total_cves, argMax(not_affected_vex_cves, measured_at) AS not_affected_vex_cves FROM metatron.openvex_metrics WHERE measured_at >= now() - INTERVAL 24 HOUR GROUP BY namespace)",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "orange", "value": null },
+              { "color": "blue", "value": 50 },
+              { "color": "green", "value": 75 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Hosts out of patch SLA",
+      "description": "Subjects across NixOS, VyOS, Fedora, Debian/Proxmox, Talos, and macOS exceeding policy freshness.",
+      "id": 5,
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT count() AS value FROM estate_updates.status_v WHERE sla_status IN ('BREACH', 'STALE')",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 1 },
+              { "color": "red", "value": 5 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "MISSING inventory ghosts",
+      "description": "Guardrail C4: declared config/vm.yml subjects absent from live probe telemetry.",
+      "id": 6,
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT count() AS value FROM estate_updates.status_v WHERE sla_status = 'MISSING'",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 1 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "VERIFIED_CLOSED fixes (30d)",
+      "description": "Closed-loop Cicada remediations re-verified post-deploy by Metatron Clean-Room Verifier.",
+      "id": 7,
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT count() AS value FROM estate_updates.vulnerabilities FINAL WHERE state = 'VERIFIED_CLOSED' AND closed_at >= now() - INTERVAL 30 DAY",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "green", "value": null }]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+      "id": 10,
+      "panels": [],
+      "title": "Multi-OS Patch Freshness Board (NixOS · VyOS · Fedora · Proxmox/Debian · Talos · macOS)",
+      "type": "row"
+    },
+    {
+      "type": "table",
+      "title": "Multi-OS Subject Freshness & Drift Matrix",
+      "id": 11,
+      "gridPos": { "h": 9, "w": 14, "x": 0, "y": 6 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT subject_name, os_family, running_version, declared_version, upstream_version, pending_security_updates, age_days, sla_status, last_observed_at FROM estate_updates.status_v ORDER BY multiIf(sla_status = 'BREACH', 1, sla_status = 'STALE', 2, sla_status = 'MISSING', 3, sla_status = 'DRIFT', 4, 5) ASC, age_days DESC LIMIT 150",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": { "showHeader": true }
+    },
+    {
+      "type": "timeseries",
+      "title": "Pending Security Updates by OS Family",
+      "id": 12,
+      "gridPos": { "h": 9, "w": 10, "x": 14, "y": 6 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT $__timeInterval(observed_at) AS time, os_family, sum(pending_security_updates) AS pending_updates FROM estate_updates.observations WHERE observed_at >= $__fromTime AND observed_at <= $__toTime GROUP BY time, os_family ORDER BY time",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 0
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 12 },
+          "color": { "mode": "palette-classic" }
+        },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 15 },
+      "id": 20,
+      "panels": [],
+      "title": "BOD 26-04 KEV Queue & Kubescape OpenVEX Noise Suppression",
+      "type": "row"
+    },
+    {
+      "type": "table",
+      "title": "Active KEV & High-EPSS v4 Remediation Queue",
+      "id": 21,
+      "gridPos": { "h": 8, "w": 14, "x": 0, "y": 16 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT cve_id, subject_name, os_family, package_name, installed_version, fixed_version, in_kev, round(epss_score, 3) AS epss, vex_status, dateDiff('hour', first_seen_at, now()) AS hours_open, 72 - dateDiff('hour', first_seen_at, now()) AS bod2604_remaining_h, cicada_mr_state FROM estate_updates.vulnerabilities FINAL WHERE state = 'open' AND (in_kev = 1 OR epss_score >= 0.4) ORDER BY in_kev DESC, vex_status = 'not_affected' ASC, hours_open DESC LIMIT 100",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": { "showHeader": true }
+    },
+    {
+      "type": "table",
+      "title": "Kubescape eBPF OpenVEX Suppression by Namespace",
+      "id": 22,
+      "gridPos": { "h": 8, "w": 10, "x": 14, "y": 16 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse" },
+          "rawSql": "SELECT namespace, argMax(total_cves, measured_at) AS total_cves, argMax(reachable_cves, measured_at) AS reachable_cves, argMax(not_affected_vex_cves, measured_at) AS vex_suppressed, if(argMax(total_cves, measured_at) = 0, 0.0, round(100.0 * argMax(not_affected_vex_cves, measured_at) / argMax(total_cves, measured_at), 1)) AS suppression_pct, max(measured_at) AS last_sync FROM metatron.openvex_metrics WHERE measured_at >= now() - INTERVAL 7 DAY GROUP BY namespace ORDER BY reachable_cves DESC, total_cves DESC",
+          "queryType": "sql",
+          "editorType": "sql",
+          "refId": "A",
+          "format": 1
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": { "showHeader": true }
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "description": "Unexempt canary verification contract for link CrowdSec + AppSec + PQC L7 auth",
+  "verifier_url": "http://127.0.0.1:9455/verify",
+  "lease_health_url": "http://10.1.0.10:9456/healthz",
+  "canary_probes": [
+    {
+      "name": "unexempt-appsec-sqli-probe",
+      "description": "Unauthenticated AppSec WAF trigger MUST be blocked (403) when X-Metatron-Auth is absent",
+      "url": "https://tv.shdr.ch/?metatron_canary=1%27%20OR%201%3D1--",
+      "omit_auth_header": true,
+      "expected_status_in": [403, 429]
+    },
+    {
+      "name": "unexempt-dotenv-probe",
+      "description": "Unauthenticated /.env probe MUST be blocked by AppSec/CrowdSec",
+      "url": "https://tv.shdr.ch/.env",
+      "omit_auth_header": true,
+      "expected_status_in": [403, 404, 429]
+    }
+  ],
+  "negative_auth_checks": [
+    {
+      "name": "reject-classical-es256",
+      "header": "v1.ES256.canaryscan01.9999999999.ZmFrZQ",
+      "expected_status": 403,
+      "expected_error": "classical_algorithm_forbidden"
+    },
+    {
+      "name": "reject-classical-rs256",
+      "header": "v1.RS256.canaryscan01.9999999999.ZmFrZQ",
+      "expected_status": 403,
+      "expected_error": "classical_algorithm_forbidden"
+    },
+    {
+      "name": "reject-forged-blake3",
+      "header": "v1.blake3-mac-256.nonexistent01.9999999999.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "expected_status": 403
+    }
+  ]
+}

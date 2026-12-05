@@ -10,5 +10,7 @@ dnf_automatic_reboot: "when-needed" # Options: never, when-needed, when-changed
 dnf_automatic_timer_oncalendar: "05:00" # Run at 5am daily
 
 # System upgrade configuration
-dnf_system_upgrade_enabled: true
+# C12: Default false so routine playbook runs never trigger accidental Fedora
+# major-release upgrades; opt in explicitly per-host during planned upgrades.
+dnf_system_upgrade_enabled: false
 dnf_system_upgrade_releasever: 43

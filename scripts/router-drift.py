@@ -78,6 +78,9 @@ UNDECLARED_ALLOWLIST = (
     "set service suricata ",                                    # configure_suricata.yml
     "set system task-scheduler task router-config-snapshot ",   # configure_config_snapshot.yml
     "set system task-scheduler task vyos-exporter",             # vyos_exporter role
+    # --- Metatron dynamic containment address-group entries (1-tap ntfy / IoT auto-quarantine) ---
+    "set firewall group address-group QUARANTINE_HOSTS address ",
+    "set firewall group address-group BLOCKED_EXT_IPS address ",
 )
 
 

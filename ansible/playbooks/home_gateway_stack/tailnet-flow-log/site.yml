@@ -1,20 +1,15 @@
 ---
-# Record every new connection that arrives from the tailnet.
+# Record every new connection arriving from the tailnet on home-gateway-stack.
 #
-# The admin subnet router rewrites the source of forwarded traffic to this VM's
-# LAN address (SNAT), so home hosts, Zeek and the router see 10.0.2.2 instead of
-# the tailnet device. This VM is the only place the real 100.x source is
-# visible. One log-only nftables rule on the two Tailscale interfaces writes a
-# kernel line per new connection; the monitoring agent ships kernel lines and
-# ClickHouse parses them into aether.tailnet_gateway_flows
+# With dual `ip netns` (`ts-shared` + `ts-admin`) and `--snat-subnet-routes=false`
+# on `tsadmin0`, tailnet traffic now crosses the host netns via `veth-tsadm-h`
+# (admin subnet router) and `veth-tssh-h` (shared co-founder gateway), while
+# `tsadmin0` and `tailscale0` live inside their respective network namespaces.
+#
+# Installing log-only nftables hooks inside BOTH `ts-admin` (`tsadmin0`) and
+# `ts-shared` (`tailscale0`) preserves the exact `TSFLOW IN=tsadmin0|tailscale0`
+# kernel log format consumed by ClickHouse `aether.tailnet_gateway_flows_mv`
 # (monitoring_stack/clickhouse/23-tailnet-gateway-flows.sql).
-#
-# The rule lives in its own nftables table. tailscaled rewrites the ts-* chains
-# in the iptables tables and never touches this one, so there is no ordering
-# race with it (unlike tailscale-shared-accept above). The chain's policy is
-# accept and its only statement is `log`: it cannot drop or alter a packet.
-#
-# This playbook never restarts Tailscale.
 - name: Log new tailnet connections on the home gateway
   hosts: home-gateway-stack
   gather_facts: false
@@ -36,19 +31,35 @@
           }
       register: tsflow_ruleset
 
+    - name: Install tailnet flow log loader script (host + ts-shared + ts-admin netns)
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/tailnet-flow-log-apply
+        mode: "0755"
+        content: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          /usr/sbin/nft -f /etc/nftables/tsflow.nft
+          for ns in ts-shared ts-admin; do
+            if ip netns list | awk '{print $1}' | grep -qx "$ns"; then
+              ip netns exec "$ns" /usr/sbin/nft -f /etc/nftables/tsflow.nft
+            fi
+          done
+      register: tsflow_script
+
     - name: Install tailnet flow log unit
       ansible.builtin.copy:
         dest: /etc/systemd/system/tailnet-flow-log.service
         mode: "0644"
         content: |
           [Unit]
-          Description=Log new connections arriving from the tailnet
-          After=network-pre.target
+          Description=Log new connections arriving from the tailnet (host + ts-shared + ts-admin)
+          After=network-pre.target tailscale-netns.service
+          Wants=tailscale-netns.service
 
           [Service]
           Type=oneshot
           RemainAfterExit=yes
-          ExecStart=/usr/sbin/nft -f /etc/nftables/tsflow.nft
+          ExecStart=/usr/local/sbin/tailnet-flow-log-apply
           ExecStop=/usr/sbin/nft delete table inet tsflow
 
           [Install]
@@ -59,5 +70,5 @@
       ansible.builtin.systemd:
         name: tailnet-flow-log.service
         enabled: true
-        state: "{{ 'restarted' if (tsflow_ruleset.changed or tsflow_unit.changed) else 'started' }}"
+        state: "{{ 'restarted' if (tsflow_ruleset.changed or tsflow_script.changed or tsflow_unit.changed) else 'started' }}"
         daemon_reload: true

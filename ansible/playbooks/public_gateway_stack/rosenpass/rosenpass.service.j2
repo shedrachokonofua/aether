@@ -1,0 +1,22 @@
+[Unit]
+Description=Rosenpass Post-Quantum WireGuard PSK Rotation (Classic McEliece + ML-KEM)
+After=network-online.target wg-quick@wg-site.service wg-quick@{{ personal_wg_interface }}.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/rosenpass exchange-config /etc/rosenpass/config.toml
+Restart=always
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/etc/rosenpass
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+MemoryMax=128M
+CPUQuota=20%
+
+[Install]
+WantedBy=multi-user.target

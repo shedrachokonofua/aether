@@ -1,0 +1,280 @@
+# =============================================================================
+# Metatron Confidentiality Data Classes (HNDL Risk Weighting)
+# =============================================================================
+# Source of truth published into ClickHouse `metatron.data_classes` and joined
+# against CycloneDX 1.7 CBOM findings in `metatron.crypto_posture` to separate:
+#   - Queue 1 (HNDL Confidentiality Risk): KEX & at-rest key-wrap carrying
+#     long-lived private data over WAN/offsite/shared surfaces
+#   - Queue 2 (Auth & Signing Readiness): OIDC JWTs, X.509 certs, SSH host keys
+#
+# Replaces flat "% PQ" vanity scoring with confidentiality-lifetime-weighted
+# harvest-now-decrypt-later (HNDL) prioritization per NSA Dec 2026 CNSA 2.0.
+
+version: 1
+
+classes:
+  public:
+    confidentiality_days: 0
+    confidentiality_years: 0.0
+    hndl_weight: 0.0
+    description: "Publicly readable content with zero confidentiality lifetime (static sites, status pages, ACME challenges)."
+
+  ephemeral:
+    confidentiality_days: 30
+    confidentiality_years: 0.082
+    hndl_weight: 0.25
+    description: "Short-lived operational telemetry, build caches, and transient traffic whose confidentiality decays within 30 days."
+
+  personal:
+    confidentiality_days: 3650
+    confidentiality_years: 10.0
+    hndl_weight: 1.0
+    description: "Personal photos, documents, finance, private code, identity sessions, and personal device VPN traffic (10-year lifetime)."
+
+  backups_secrets_recovery:
+    confidentiality_days: 9125
+    confidentiality_years: 25.0
+    hndl_weight: 2.5
+    description: "Long-lived backups, SOPS/age ciphertext, OpenBao KV/Transit, step-ca/PKI roots, and disaster-recovery material (25-year+ lifetime)."
+
+exposure_multipliers:
+  wan_public: 4.0
+  wan_tunnel: 3.5
+  offsite_backup: 3.5
+  tailnet_shared: 2.5
+  lan_internal: 1.0
+  cluster_internal: 0.75
+  local_at_rest: 0.5
+
+surfaces:
+  # --- backups_secrets_recovery (25y) ----------------------------------------
+  - pattern: "backup-stack:pbs/*"
+    kind: backup
+    data_class: backups_secrets_recovery
+    exposure_surface: offsite_backup
+    description: "Proxmox Backup Server datastores and restic offsite encrypted backups (192.168.2.233)."
+
+  - pattern: "repo:so/aether/aether:secrets/*"
+    kind: secret
+    data_class: backups_secrets_recovery
+    exposure_surface: offsite_backup
+    description: "SOPS-encrypted secrets and age recipient keys in git (high HNDL priority for classical age X25519)."
+
+  - pattern: "seaweedfs:bucket/db-backups"
+    kind: bucket
+    data_class: backups_secrets_recovery
+    exposure_surface: local_at_rest
+    description: "CNPG Postgres and database backup objects on SeaweedFS."
+
+  - pattern: "seaweedfs:bucket/daimyo-backups"
+    kind: bucket
+    data_class: backups_secrets_recovery
+    exposure_surface: local_at_rest
+    description: "Daimyo control-plane backup bucket."
+
+  - pattern: "seaweedfs:bucket/siren-backups"
+    kind: bucket
+    data_class: backups_secrets_recovery
+    exposure_surface: local_at_rest
+    description: "Siren backup bucket."
+
+  - pattern: "host:openbao:8200"
+    kind: secret
+    data_class: backups_secrets_recovery
+    exposure_surface: lan_internal
+    description: "OpenBao KV v2, Transit, and PKI secrets engine (10.0.2.9)."
+
+  - pattern: "host:step-ca:443"
+    kind: secret
+    data_class: backups_secrets_recovery
+    exposure_surface: lan_internal
+    description: "step-ca internal X.509 and SSH user CA (192.168.2.235)."
+
+  - pattern: "host:management-stack:*"
+    kind: host
+    data_class: backups_secrets_recovery
+    exposure_surface: lan_internal
+    description: "Bell-network apply runner and disaster-recovery host-closure mirror (niobe)."
+
+  # --- personal (10y) --------------------------------------------------------
+  - pattern: "tunnel:wireguard:personal_wg"
+    kind: tunnel
+    data_class: personal
+    exposure_surface: wan_tunnel
+    description: "Android RethinkDNS & laptop WireGuard (+ PQ PSK / Rosenpass) via link into PERSONAL_WG."
+
+  - pattern: "tunnel:wireguard:site-fabric/*"
+    kind: tunnel
+    data_class: personal
+    exposure_surface: wan_tunnel
+    description: "VyOS site-to-site WireGuard fabric to link (AWS), vigilant (GCP), and rama (OCI)."
+
+  - pattern: "tunnel:tailscale:tsadmin0"
+    kind: tunnel
+    data_class: personal
+    exposure_surface: wan_tunnel
+    description: "Admin Tailscale subnet router on home-gateway-stack (requires v1.106.4+ hybrid-pq)."
+
+  - pattern: "tunnel:tailscale:tailscale0"
+    kind: tunnel
+    data_class: personal
+    exposure_surface: tailnet_shared
+    description: "Shared co-founder Tailscale bridge on home-gateway-stack (requires v1.106.4+ hybrid-pq)."
+
+  - pattern: "service:auth.shdr.ch"
+    kind: service
+    data_class: personal
+    exposure_surface: wan_public
+    description: "Keycloak SSO identity provider (aether & seven30 realms)."
+
+  - pattern: "service:gitlab.home.shdr.ch"
+    kind: service
+    data_class: personal
+    exposure_surface: tailnet_shared
+    description: "Private GitLab repositories (so/* and seven30/*) and container registry."
+
+  - pattern: "service:immich.home.shdr.ch"
+    kind: service
+    data_class: personal
+    exposure_surface: lan_internal
+    description: "Personal photo & video archive."
+
+  - pattern: "service:nextcloud.home.shdr.ch"
+    kind: service
+    data_class: personal
+    exposure_surface: lan_internal
+    description: "Personal files, calendars, and contacts."
+
+  - pattern: "service:assay.home.shdr.ch"
+    kind: service
+    data_class: personal
+    exposure_surface: lan_internal
+    description: "Personal finance ingestion and cockpit."
+
+  - pattern: "service:dawarich.home.shdr.ch"
+    kind: service
+    data_class: personal
+    exposure_surface: lan_internal
+    description: "Personal location history."
+
+  - pattern: "service:mnemo.home.shdr.ch"
+    kind: service
+    data_class: personal
+    exposure_surface: lan_internal
+    description: "Personal email/OTP & memory store."
+
+  - pattern: "service:pharos.home.shdr.ch"
+    kind: service
+    data_class: personal
+    exposure_surface: lan_internal
+    description: "Personal EPUB library and reading notes."
+
+  - pattern: "service:metatron.home.shdr.ch"
+    kind: service
+    data_class: personal
+    exposure_surface: lan_internal
+    description: "Metatron security graph, CBOM, NDR triage ledger, and verified PoC receipts."
+
+  - pattern: "seaweedfs:bucket/metatron-artifacts"
+    kind: bucket
+    data_class: personal
+    exposure_surface: local_at_rest
+    description: "Metatron PoC traces, Go Recording Proxy captures, Playwright receipts, and CBOM exports."
+
+  - pattern: "service:daimyo.home.shdr.ch"
+    kind: service
+    data_class: personal
+    exposure_surface: lan_internal
+    description: "Daimyo agent control plane and workspaces."
+
+  - pattern: "service:cicada.home.shdr.ch"
+    kind: service
+    data_class: personal
+    exposure_surface: lan_internal
+    description: "Cicada software factory control plane."
+
+  - pattern: "host:network-file-server:/mnt/hdd/data"
+    kind: host
+    data_class: personal
+    exposure_surface: lan_internal
+    description: "Shared NFS/Samba ZFS dataset on smith."
+
+  - pattern: "vlan:personal:10.0.4.0/24"
+    kind: vlan
+    data_class: personal
+    exposure_surface: lan_internal
+    description: "Personal workstations and trusted user devices."
+
+  # --- ephemeral (30d) -------------------------------------------------------
+  - pattern: "service:otel.home.shdr.ch"
+    kind: service
+    data_class: ephemeral
+    exposure_surface: lan_internal
+    description: "Central OTLP telemetry ingest on monitoring-stack."
+
+  - pattern: "service:nix-cache.home.shdr.ch"
+    kind: service
+    data_class: ephemeral
+    exposure_surface: lan_internal
+    description: "ncps pull-through Nix binary cache (public upstream NARs)."
+
+  - pattern: "service:attic.home.shdr.ch"
+    kind: service
+    data_class: ephemeral
+    exposure_surface: lan_internal
+    description: "Attic private Nix binary cache in Kubernetes."
+
+  - pattern: "host:management-stack:5000"
+    kind: service
+    data_class: ephemeral
+    exposure_surface: lan_internal
+    description: "Local Harmonia NixOS host-closure mirror on management-stack."
+
+  - pattern: "oci:bucket/metatron-morpheus-*"
+    kind: bucket
+    data_class: ephemeral
+    exposure_surface: wan_public
+    description: "Signed scan manifests (In) and scan result artifacts (Out) for stateless morpheus."
+
+  - pattern: "service:comfyui.home.shdr.ch"
+    kind: service
+    data_class: ephemeral
+    exposure_surface: lan_internal
+    description: "Local GPU image generation and inference workloads."
+
+  - pattern: "vlan:iot:10.0.6.0/24"
+    kind: vlan
+    data_class: ephemeral
+    exposure_surface: lan_internal
+    description: "IoT appliance VLAN monitored by Zeek/Suricata."
+
+  - pattern: "vlan:media:10.0.5.0/24"
+    kind: vlan
+    data_class: ephemeral
+    exposure_surface: lan_internal
+    description: "Media playback devices VLAN."
+
+  - pattern: "vlan:guest:10.0.7.0/24"
+    kind: vlan
+    data_class: ephemeral
+    exposure_surface: lan_internal
+    description: "Untrusted guest Wi-Fi VLAN."
+
+  # --- public (0y) -----------------------------------------------------------
+  - pattern: "service:pop.home.shdr.ch"
+    kind: service
+    data_class: public
+    exposure_surface: wan_public
+    description: "Pop static-site hosting platform public sites."
+
+  - pattern: "service:status.shdr.ch"
+    kind: service
+    data_class: public
+    exposure_surface: wan_public
+    description: "Public uptime status page."
+
+  - pattern: "service:edge-public-static/*"
+    kind: service
+    data_class: public
+    exposure_surface: wan_public
+    description: "Unauthenticated public web frontends and ACME HTTP-01 responders."

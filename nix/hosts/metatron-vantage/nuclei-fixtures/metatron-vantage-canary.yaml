@@ -1,0 +1,22 @@
+id: aether-estate-scan-fixture
+
+info:
+  name: Metatron Vantage Controlled Canary Fixture
+  author: aether
+  severity: info
+  tags: canary,fixture,metatron
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        name: fixture-marker
+        part: body
+        words:
+          - "metatron-vantage-fixture-canary-ok"

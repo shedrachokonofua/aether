@@ -26,3 +26,14 @@ task ansible:playbook -- public_gateway_stack/tailscale/site.yml
 ```bash
 task ansible:playbook -- public_gateway_stack/caddy/site.yml
 ```
+
+### Deploy Metatron PQC L7 Auth & WG L4 Lease
+
+```bash
+task ansible:playbook -- public_gateway_stack/metatron/site.yml
+```
+
+- **Caddy >= 2.11.2 (`CVE-2026-30851`):** `caddy/build-caddy.sh` defaults to `v2.11.2` and `caddy/site.yml` fails closed if the binary is `< 2.11.2`.
+- **PQC L7 auth (`metatron-pqc-auth.service`, `127.0.0.1:9455`):** verifies short-lived (`<= 10m`) `blake3-mac-256`, `ml-dsa-65`, or `ml-dsa-87` `X-Metatron-Auth` headers (zero classical `ES256`/`RS256`) and appends un-spoofable `log_append metatron_verified "true"` for Caddy logs and CrowdSec.
+- **Internal WG L4 lease (`metatron-l4-lease.service`, `10.1.0.10:9456`):** WG-only control plane adding scanned IPs to a kernel-expiring `nftables` timeout set (`table inet metatron_l4_lease`, `timeout 15m`, `max_ttl=900s`).
+- **Unexempt canary check:** `/usr/local/bin/metatron-canary-verify` verifies both PQC classical-algorithm rejection and that unexempt probes without `X-Metatron-Auth` remain blocked by CrowdSec/AppSec.

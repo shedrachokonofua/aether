@@ -5,8 +5,8 @@ This role manages DNF package manager on RHEL-based systems (Fedora, CentOS, RHE
 ## Features
 
 - Always installs `python3-libdnf5` (required for Ansible dnf module)
-- Configures automatic system updates via `dnf-automatic` (enabled by default)
-- Fedora system-upgrade workflow (download + reboot) enabled by default
+- Configures and enables automatic system updates via `dnf-automatic.timer` (enabled by default)
+- Fedora system-upgrade workflow (download + reboot) disabled by default (`dnf_system_upgrade_enabled: false`, Custos guardrail `C12`)
 - Automatic updates include:
   - Automatic reboots when needed
   - Daily updates at 5am
@@ -27,7 +27,7 @@ All variables have sensible defaults defined in `defaults/main.yml`:
 | `dnf_automatic_update_type`      | `default`     | Type of updates to apply (`default` for all, `security` for security only) |
 | `dnf_automatic_reboot`           | `when-needed` | Reboot policy: `never`, `when-needed`, or `when-changed`                   |
 | `dnf_automatic_timer_oncalendar` | `05:00`       | Time to run updates (systemd calendar format)                              |
-| `dnf_system_upgrade_enabled`     | `true`        | Whether to run `dnf system-upgrade` workflow on Fedora hosts               |
+| `dnf_system_upgrade_enabled`     | `false`       | Whether to run `dnf system-upgrade` workflow on Fedora hosts (`C12`)       |
 | `dnf_system_upgrade_releasever`  | `43`          | Target Fedora release version for the upgrade                              |
 
 ## Example Playbook
@@ -65,15 +65,15 @@ Custom automatic update configuration:
 
 ## Timer Management
 
-By default, the role configures `dnf-automatic-install.timer` which applies updates automatically. To check the timer status:
+By default, the role enables and starts `dnf-automatic.timer`, which applies updates automatically. To check the timer status:
 
 ```bash
-systemctl status dnf-automatic-install.timer
+systemctl status dnf-automatic.timer
 systemctl list-timers dnf-automatic*
 ```
 
 To manually trigger an update:
 
 ```bash
-systemctl start dnf-automatic-install.service
+systemctl start dnf-automatic.service
 ```

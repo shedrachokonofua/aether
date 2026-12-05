@@ -5,6 +5,15 @@
   vars:
     # Disable OTLP receiver in vm_monitoring_agent - central collector handles it
     otlp_receiver_enabled: false
+    # R2 (Custos/Metatron hard gate): Require bearer-token authn + direct TLS on
+    # central OTLP ingest BEFORE enabling NixOS auto-pull canary promotion.
+    # Staged false so existing collectors keep shipping until rolled out:
+    #   1. Seed secrets.otel.ingest_bearer_token and configure all VM/k8s agents
+    #   2. Flip otlp_ingest_authn_enabled: true (validate zero collector drops)
+    #   3. Flip otlp_ingest_tls_enabled: true (direct TLS 1.3 via step-ca cert)
+    #   4. Flip gates.otlp_authn_live / otlp_tls_live in config/updates.yml
+    otlp_ingest_authn_enabled: false
+    otlp_ingest_tls_enabled: false
     clickhouse_admin_user: aether
     clickhouse_grafana_user: grafana_readonly
     clickhouse_grafana_role: grafana_readonly_role
@@ -14,6 +23,8 @@
       - argos
       - network
       - estate_scan
+      - estate_updates
+      - metatron
     # Preserve the final newline: immutable migration ledger checksum.
     estate_scan_schema_checksum: "{{ lookup('file', playbook_dir ~ '/clickhouse/11-estate-scan-schema.sql', rstrip=False) | hash('sha256') }}"
     estate_scan_inventory_schema_checksum: "{{ lookup('file', playbook_dir ~ '/clickhouse/12-estate-scan-inventory.sql', rstrip=False) | hash('sha256') }}"
@@ -265,11 +276,53 @@
       register: blackbox_ca_install
       tags: [blackbox]
 
+    - name: Validate OTLP ingest bearer token is decrypted when R2 authn is enabled
+      ansible.builtin.assert:
+        that:
+          - secrets.otel is defined
+          - secrets.otel.ingest_bearer_token is string
+          - secrets.otel.ingest_bearer_token | length >= 32
+          - not secrets.otel.ingest_bearer_token.startswith('ENC[')
+        fail_msg: >-
+          R2 OTLP ingest authn is enabled, but secrets.otel.ingest_bearer_token
+          is missing, too short (<32 chars), or still encrypted.
+      when: otlp_ingest_authn_enabled | default(false) | bool
+      no_log: true
+      tags: [otel]
+
+    - name: Create otel TLS directory when R2 direct TLS is enabled
+      become: true
+      ansible.builtin.file:
+        path: ./otel/tls
+        state: directory
+        mode: "0750"
+        owner: aether
+        group: aether
+      when: otlp_ingest_tls_enabled | default(false) | bool
+      tags: [otel]
+
+    - name: Stage step-ca machine TLS certs for central OTLP collector (R2)
+      become: true
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "./otel/tls/{{ item.dest }}"
+        remote_src: true
+        owner: aether
+        group: aether
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: /etc/ssl/certs/machine.crt, dest: server.crt, mode: "0644" }
+        - { src: /etc/ssl/private/machine.key, dest: server.key, mode: "0600" }
+        - { src: /etc/ssl/certs/step-ca-root.crt, dest: ca.crt, mode: "0644" }
+      when: otlp_ingest_tls_enabled | default(false) | bool
+      tags: [otel]
+
     - name: Create otel config
       template:
         src: ./otel_config.yml.j2
         dest: ./otel/otel_config.yml
-        mode: "0644"
+        mode: "{{ '0600' if (otlp_ingest_authn_enabled | default(false) | bool) else '0644' }}"
+      no_log: "{{ otlp_ingest_authn_enabled | default(false) | bool }}"
       tags: [otel]
 
     - name: Create PVE exporter config
@@ -449,8 +502,11 @@
         image: docker.io/otel/opentelemetry-collector-contrib:0.156.0
         pod: monitoring-stack.pod
         pull: missing
-        volumes:
-          - /home/aether/otel/otel_config.yml:/etc/otelcol-contrib/config.yaml:Z
+        volumes: >-
+          {{
+            ['/home/aether/otel/otel_config.yml:/etc/otelcol-contrib/config.yaml:Z']
+            + (['/home/aether/otel/tls:/etc/otelcol-contrib/tls:ro,Z'] if (otlp_ingest_tls_enabled | default(false) | bool) else [])
+          }}
         env:
           GOGC: "200" # ~0.15 core less GC CPU for ~+2GB RSS; box has ample free RAM.
           GOMEMLIMIT: "3GiB" # MUST stay below the memory_limiter soft refusal (limit-spike = 3200MiB): GC fights heap growth before the limiter drops data (2026-07-11 incident)
@@ -604,7 +660,7 @@
         - clickhouse_health.content | trim == "Ok."
       retries: 30
       delay: 5
-      tags: [clickhouse, clickhouse-grafana-reader, argos, estate-scan, clickhouse-access, zeek-retention]
+      tags: [clickhouse, clickhouse-grafana-reader, argos, estate-scan, estate-updates, metatron, clickhouse-access, zeek-retention]
 
     # Init scripts are not rerun on existing volumes; reconcile after readiness.
     - name: Copy and label ClickHouse telemetry schema
@@ -754,6 +810,83 @@
           - /docker-entrypoint-initdb.d/24-address-identity.sql
       tags: [clickhouse, clickhouse-otel, address-identity]
 
+    # Estate Updates (Metatron Hygiene / Custos) schema — append-only 120d
+    # observations, declared pins, upstream EOL, KEV/EPSS/OpenVEX vulns,
+    # config/updates.yml policy rows, and status_current view.
+    - name: Copy and label estate updates schema
+      ansible.builtin.copy:
+        src: ./clickhouse/26-estate-updates.sql
+        dest: /home/aether/clickhouse/init/26-estate-updates.sql
+        mode: "0644"
+        setype: container_file_t
+      become: true
+      tags: [clickhouse, estate-updates, metatron]
+
+    - name: Reconcile estate updates schema
+      containers.podman.podman_container_exec:
+        name: clickhouse
+        argv:
+          - clickhouse-client
+          - --user
+          - "{{ clickhouse_admin_user }}"
+          - --multiquery
+          - --queries-file
+          - /docker-entrypoint-initdb.d/26-estate-updates.sql
+      tags: [clickhouse, estate-updates, metatron]
+
+    # Metatron unified PQC CBOM, Temporal Rewind ASOF JOIN tables, shadow
+    # policy receipts, triage ledger, purple scorecard, and 10 enrichment dicts
+    # (authenticated over HOST LOCAL as metatron_dictionary). Must follow
+    # 26-estate-updates.sql because v_rewind_coverage reads estate_updates.
+    - name: Copy and label Metatron schema
+      ansible.builtin.copy:
+        src: ./clickhouse/27-metatron.sql
+        dest: /home/aether/clickhouse/init/27-metatron.sql
+        mode: "0644"
+        setype: container_file_t
+      become: true
+      tags: [clickhouse, metatron]
+
+    - name: Reconcile Metatron schema
+      containers.podman.podman_container_exec:
+        name: clickhouse
+        argv:
+          - clickhouse-client
+          - --user
+          - "{{ clickhouse_admin_user }}"
+          - --multiquery
+          - --queries-file
+          - /docker-entrypoint-initdb.d/27-metatron.sql
+      tags: [clickhouse, metatron]
+
+    # Metatron Zeek/Suricata PQC wire columns, extended 90d typed tables/MVs
+    # (x509, dhcp/ja4d, arp, conn_long, mdns, ssdp, vpn_tunnel), and passive
+    # non-PQC wire views. Runs after 27-metatron.sql.
+    - name: Copy and label Metatron Zeek PQC & enrichment schema
+      ansible.builtin.copy:
+        src: ./clickhouse/28-metatron-zeek-pqc-enrichment.sql
+        dest: /home/aether/clickhouse/init/28-metatron-zeek-pqc-enrichment.sql
+        mode: "0644"
+        setype: container_file_t
+      become: true
+      tags: [clickhouse, clickhouse-otel, metatron, metatron-enrichment]
+
+    - name: Reconcile Metatron Zeek PQC & enrichment schema
+      containers.podman.podman_container_exec:
+        name: clickhouse
+        argv:
+          - clickhouse-client
+          - --user
+          - "{{ clickhouse_admin_user }}"
+          - --multiquery
+          - --queries-file
+          - /docker-entrypoint-initdb.d/28-metatron-zeek-pqc-enrichment.sql
+      tags: [clickhouse, clickhouse-otel, metatron, metatron-enrichment]
+
+    - name: Deploy Metatron dictionary refresh & Tailscale PQ sync timers
+      ansible.builtin.import_tasks: metatron_enrichment.yml
+      tags: [metatron, metatron-enrichment]
+
     # Init scripts run only on an empty ClickHouse volume. Reapply this
     # idempotent DDL after readiness so existing monitoring-stack deployments
     # gain the VyOS observation schema too.
@@ -787,7 +920,7 @@
           The Grafana ClickHouse credential is unavailable or still encrypted;
           run the tagged play normally so common : Load secrets executes.
       register: clickhouse_grafana_secret_check
-      tags: [clickhouse, clickhouse-grafana-reader, estate-scan, clickhouse-access]
+      tags: [clickhouse, clickhouse-grafana-reader, estate-scan, estate-updates, metatron, clickhouse-access]
 
     # Exact replacement prevents out-of-band grants from accumulating on this
     # IaC-owned agent-facing identity.
@@ -819,6 +952,7 @@
             {% endfor %}
             -- dictGet is its own privilege; SELECT on the database does not cover it.
             GRANT dictGet ON network.identity TO {{ clickhouse_grafana_role }};
+            GRANT dictGet ON metatron.* TO {{ clickhouse_grafana_role }};
             CREATE USER IF NOT EXISTS {{ clickhouse_grafana_user }}
               IDENTIFIED WITH sha256_hash BY '{{ secrets.clickhouse.grafana_readonly_password | hash("sha256") }}'
               HOST LOCAL, IP '10.0.2.2' GRANTEES NONE;
@@ -832,7 +966,7 @@
       when:
         - clickhouse_grafana_secret_check is defined
         - clickhouse_grafana_secret_check is succeeded
-      tags: [clickhouse, clickhouse-grafana-reader, estate-scan, clickhouse-access]
+      tags: [clickhouse, clickhouse-grafana-reader, estate-scan, estate-updates, metatron, clickhouse-access]
 
     - name: Load ClickHouse telemetry tenants
       ansible.builtin.include_vars:

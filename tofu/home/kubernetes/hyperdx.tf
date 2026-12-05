@@ -27,6 +27,16 @@ resource "random_password" "hyperdx_mongodb" {
 
 resource "random_uuid" "hyperdx_api_key" {}
 
+# NOTE on `clickhouse.hyperdx_password` rotations (ClickStack MCP + UI):
+# HyperDX imports `connections.json` into its MongoDB `connections` collection
+# ONLY on initial bootstrap when MongoDB has no existing connection records.
+# Updating this Secret rolls the HyperDX pod (via `config-checksum` below), but
+# MongoDB keeps the previously stored password — causing `clickstack` MCP
+# (`meridian.tf` -> `/api/mcp`) and the UI to fail ClickHouse auth as
+# `hyperdx_reader` after a rotation. After rotating `clickhouse.hyperdx_password`,
+# run `nix develop --command ./scripts/sync-hyperdx-connection.sh --apply`
+# (or update Team Settings -> Connections in the UI) BEFORE deleting
+# `clickhouse.hyperdx_password_previous` (see docs/monitoring.md).
 resource "kubernetes_secret_v1" "hyperdx_config" {
   metadata {
     name      = "hyperdx-config"

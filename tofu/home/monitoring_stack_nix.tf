@@ -18,6 +18,11 @@
 # degraded, because it is what shows the degradation. Not an HA resource: its
 # data disk cannot leave niobe.
 
+resource "random_password" "metatron_clickhouse_password" {
+  length  = 32
+  special = false
+}
+
 resource "vault_kv_secret_v2" "monitoring_stack" {
   mount = vault_mount.kv.path
   name  = "aether/monitoring-stack"
@@ -35,6 +40,10 @@ resource "vault_kv_secret_v2" "monitoring_stack" {
       clickhouse_agent_reader_password          = var.secrets["clickhouse.agent_reader_password"]
       clickhouse_agent_reader_password_prev     = lookup(var.secrets, "clickhouse.agent_reader_password_previous", "")
       estate_scan_clickhouse_password           = var.secrets["estate_scan.clickhouse_password"]
+      metatron_clickhouse_password              = random_password.metatron_clickhouse_password.result
+      tailscale_cloud_audit_client_id           = var.cloud_audit_tailscale_client_id
+      tailscale_cloud_audit_client_secret       = var.cloud_audit_tailscale_client_secret
+      ipinfo_lite_token                         = lookup(var.secrets, "metatron.ipinfo_lite_token", "")
       proxmox_user                              = var.secrets["proxmox.cluster_username"]
       proxmox_token_name                        = var.secrets["proxmox.monitoring_token_id"]
       proxmox_token_value                       = var.secrets["proxmox.monitoring_secret"]

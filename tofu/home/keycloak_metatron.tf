@@ -1,0 +1,113 @@
+# =============================================================================
+# Metatron OIDC Clients (aether realm)
+# =============================================================================
+# Mirrors the Cicada client split in tofu/home/keycloak.tf:
+#   1. `metatron` (confidential, service account): Metatron backend -> Daimyo
+#      and Cicada APIs (client credentials, aud=daimyo + aud=cicada).
+#   2. `metatron-operator` (public, PKCE + device grant): embedded React 19 UI
+#      at https://metatron.home.shdr.ch/ui/* and CLI login (aud=metatron +
+#      aud=daimyo + realm roles in `groups`).
+
+resource "keycloak_openid_client" "metatron" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = "metatron"
+  name      = "Metatron"
+  enabled   = true
+
+  access_type                  = "CONFIDENTIAL"
+  service_accounts_enabled     = true
+  standard_flow_enabled        = false
+  implicit_flow_enabled        = false
+  direct_access_grants_enabled = false
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "metatron_daimyo_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.metatron.id
+  name      = "daimyo-audience"
+
+  included_client_audience = keycloak_openid_client.daimyo.client_id
+  add_to_access_token      = true
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "metatron_cicada_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.metatron.id
+  name      = "cicada-audience"
+
+  included_client_audience = keycloak_openid_client.cicada.client_id
+  add_to_access_token      = true
+}
+
+resource "keycloak_openid_client" "metatron_operator" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = "metatron-operator"
+  name      = "Metatron (operator)"
+  enabled   = true
+
+  access_type                  = "PUBLIC"
+  standard_flow_enabled        = true
+  direct_access_grants_enabled = false
+  implicit_flow_enabled        = false
+  pkce_code_challenge_method   = "S256"
+
+  oauth2_device_authorization_grant_enabled = true
+
+  root_url = "https://metatron.home.shdr.ch"
+  base_url = "https://metatron.home.shdr.ch/ui/"
+
+  valid_redirect_uris = [
+    "https://metatron.home.shdr.ch/ui/*",
+    "http://127.0.0.1:8080/ui/*",
+  ]
+
+  valid_post_logout_redirect_uris = [
+    "https://metatron.home.shdr.ch/ui/",
+    "http://127.0.0.1:8080/ui/",
+  ]
+
+  web_origins = [
+    "https://metatron.home.shdr.ch",
+    "http://127.0.0.1:8080",
+  ]
+}
+
+resource "keycloak_openid_client_default_scopes" "metatron_operator_default_scopes" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.metatron_operator.id
+
+  default_scopes = [
+    "profile",
+    "email",
+  ]
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "metatron_operator_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.metatron_operator.id
+  name      = "metatron-audience"
+
+  included_client_audience = keycloak_openid_client.metatron.client_id
+  add_to_access_token      = true
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "metatron_operator_daimyo_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.metatron_operator.id
+  name      = "daimyo-audience"
+
+  included_client_audience = keycloak_openid_client.daimyo.client_id
+  add_to_access_token      = true
+}
+
+resource "keycloak_openid_user_realm_role_protocol_mapper" "metatron_operator_groups" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.metatron_operator.id
+  name      = "groups"
+
+  claim_name          = "groups"
+  multivalued         = true
+  add_to_id_token     = false
+  add_to_access_token = true
+  add_to_userinfo     = false
+}

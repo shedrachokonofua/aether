@@ -1,0 +1,85 @@
+apiVersion: metatron.shdr.ch/v1alpha1
+kind: PurpleTeamSimulation
+metadata:
+  id: stratus-oci-iam-policy-canary
+  name: OCI IAM Policy Creation & Vigil Cloud-Audit Detection Canary
+  framework: stratus-red-team
+  mitre_attack:
+    - T1098
+    - T1078.004
+  platform: oci
+  tier: 1
+  reversible: true
+spec:
+  vantage: metatron-core
+  schedule: "0 5 * * 1"
+  safety:
+    destructive: false
+    canary_marker: "metatron-purple-oci-canary"
+    max_duration_seconds: 180
+    revert_always: true
+  lifecycle:
+    warm:
+      description: Confirm Vigil `cloud-audit` pod is healthy and isolated canary compartment OCID is configured.
+      steps:
+        - action: oci_verify_compartment
+          compartment_name: "metatron-purple-sandbox"
+        - action: record_timestamp
+          var: detonated_at
+    detonate:
+      description: Create a benign, zero-privilege canary IAM policy (`Allow group metatron-empty-canary to inspect compartments in compartment metatron-purple-sandbox`) tagged with `metatron-purple-oci-canary`.
+      steps:
+        - action: oci_iam_create_policy
+          name: "metatron-purple-oci-canary-{run_id}"
+          compartment_name: "metatron-purple-sandbox"
+          statements:
+            - "Allow group metatron-empty-canary to inspect compartments in compartment metatron-purple-sandbox"
+          freeform_tags:
+            metatron_purple_run: "{run_id}"
+    revert:
+      description: Delete the temporary canary IAM policy immediately and verify HTTP 404 on subsequent lookup.
+      steps:
+        - action: oci_iam_delete_policy
+          name: "metatron-purple-oci-canary-{run_id}"
+          compartment_name: "metatron-purple-sandbox"
+        - action: emit_receipt
+          table: metatron.purple_team_runs
+  grading:
+    window_seconds: 600
+    l1_telemetry:
+      source_table: otel.otel_logs
+      expected_min_rows: 1
+      clickhouse_sql: |
+        SELECT count() AS matched_rows, min(Timestamp) AS first_seen
+        FROM otel.otel_logs
+        WHERE Timestamp BETWEEN parseDateTime64BestEffort('{detonated_at}', 3)
+                            AND parseDateTime64BestEffort('{detonated_at}', 3) + INTERVAL 10 MINUTE
+          AND ServiceName = 'cloud-audit'
+          AND LogAttributes['cloud.provider'] = 'oci'
+          AND Body LIKE '%metatron-purple-oci-canary%'
+    l2_detection:
+      source_table: otel.otel_logs
+      mttd_sla_seconds: 480
+      clickhouse_sql: |
+        SELECT count() AS alert_count,
+               min(dateDiff('second', parseDateTime64BestEffort('{detonated_at}', 3), Timestamp)) AS mttd_seconds
+        FROM otel.otel_logs
+        WHERE Timestamp BETWEEN parseDateTime64BestEffort('{detonated_at}', 3)
+                            AND parseDateTime64BestEffort('{detonated_at}', 3) + INTERVAL 10 MINUTE
+          AND Body LIKE '%CreatePolicy%'
+          AND Body LIKE '%metatron-purple-oci-canary%'
+    l3_prevention:
+      enforcement_control: oci-compartment-least-privilege
+      expected_outcome: "Canary principal is denied creating policies in root tenancy compartment (HTTP 404/403)"
+      clickhouse_sql: |
+        SELECT count() AS root_compartment_denials
+        FROM otel.otel_logs
+        WHERE Timestamp BETWEEN parseDateTime64BestEffort('{detonated_at}', 3)
+                            AND parseDateTime64BestEffort('{detonated_at}', 3) + INTERVAL 10 MINUTE
+          AND ServiceName = 'cloud-audit'
+          AND LogAttributes['cloud.provider'] = 'oci'
+          AND Body LIKE '%NotAuthorizedOrNotFound%'
+  cicada_gap_trigger:
+    on_l1_pass_l2_fail: true
+    target_repo: so/aether/aether
+    rules_path: tofu/home/kubernetes/grafana/alerting/rules/cloud-audit.yml

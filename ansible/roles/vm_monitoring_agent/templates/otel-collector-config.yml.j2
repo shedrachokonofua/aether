@@ -95,6 +95,24 @@ receivers:
         value: gigahub_observations
     max_log_size: 1MiB
 {% endif %}
+{% if zeek_tailscale_enabled | default(false) %}
+  # Dedicated libpcap Zeek L3 TUN sensor on shared tailscale0 (DLT_RAW).
+  filelog/zeek_tailscale:
+    include:
+      - /var/lib/zeek-tailscale/logs/*.log
+      - /var/lib/zeek-tailscale/logs/**/*.log
+    exclude:
+      - /var/lib/zeek-tailscale/logs/stats.log
+    start_at: end
+    include_file_name: true
+    storage: file_storage/zeek_tailscale_cursor
+    operators:
+      - type: json_parser
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: epoch
+          layout: s
+{% endif %}
 
   filelog:
     storage: file_storage/filelog_cursor_storage
@@ -189,6 +207,22 @@ processors:
         value: "gigahub_observations"
         action: insert
 {% endif %}
+{% if zeek_tailscale_enabled | default(false) %}
+  resource/zeek_tailscale:
+    attributes:
+      - key: host.name
+        value: "{{ inventory_hostname }}"
+        action: insert
+      - key: service.name
+        value: "{{ inventory_hostname }}"
+        action: insert
+      - key: log.source
+        value: "zeek"
+        action: insert
+      - key: zeek.sensor
+        value: "home-gateway-tailscale0"
+        action: insert
+{% endif %}
 
 extensions:
   file_storage/journald_cursor_storage:
@@ -212,6 +246,10 @@ extensions:
       on_start: true
       directory: /var/lib/gigahub-exporter/otel-storage
 {% endif %}
+{% if zeek_tailscale_enabled | default(false) %}
+  file_storage/zeek_tailscale_cursor:
+    directory: {{ otel_collector_storage_path }}
+{% endif %}
 
 exporters:
   otlphttp:
@@ -229,7 +267,7 @@ service:
               otlp:
                 protocol: http/protobuf
                 endpoint: {{ otlp_endpoint }}
-  extensions: [file_storage/journald_cursor_storage, file_storage/filelog_cursor_storage{% if qss_observations_enabled | default(false) %}, file_storage/qss_observation_cursor{% endif %}{% if gigahub_observations_enabled | default(false) %}, file_storage/gigahub_observation_cursor{% endif %}]
+  extensions: [file_storage/journald_cursor_storage, file_storage/filelog_cursor_storage{% if qss_observations_enabled | default(false) %}, file_storage/qss_observation_cursor{% endif %}{% if gigahub_observations_enabled | default(false) %}, file_storage/gigahub_observation_cursor{% endif %}{% if zeek_tailscale_enabled | default(false) %}, file_storage/zeek_tailscale_cursor{% endif %}]
 
   pipelines:
     metrics:
@@ -250,6 +288,12 @@ service:
     logs/gigahub_observations:
       receivers: [filelog/gigahub_observations]
       processors: [{% if otel_memory_limit_mib | int > 0 %}memory_limiter, {% endif %}batch, resource/gigahub_observations]
+      exporters: [otlphttp]
+{% endif %}
+{% if zeek_tailscale_enabled | default(false) %}
+    logs/zeek_tailscale:
+      receivers: [filelog/zeek_tailscale]
+      processors: [{% if otel_memory_limit_mib | int > 0 %}memory_limiter, {% endif %}batch, resource/zeek_tailscale]
       exporters: [otlphttp]
 {% endif %}
 {% if otlp_receiver_enabled | default(true) %}
