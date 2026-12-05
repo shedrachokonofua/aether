@@ -940,6 +940,25 @@ locals {
         "goldilocks.fairwinds.com/enabled" = "true"
       }
     }
+    "remux" = {
+      tier                    = "app",
+      owner                   = "aether",
+      backup                  = "standard",
+      exposure                = "internal",
+      create_s3_backup_secret = false,
+      description             = "Remux media server; its internet traffic leaves through a ProtonVPN sidecar"
+      source_file             = "tofu/home/kubernetes/remux.tf",
+      egress                  = "internet",
+      registry_access         = "github",
+      hostnames = [
+        "remux.home.shdr.ch",
+      ],
+      extra_labels = {
+        "goldilocks.fairwinds.com/enabled" = "true"
+        # The VPN sidecar needs NET_ADMIN, which baseline forbids.
+        "pod-security.kubernetes.io/enforce" = "privileged"
+      }
+    }
     "qbittorrent" = {
       tier                    = "app",
       owner                   = "aether",
