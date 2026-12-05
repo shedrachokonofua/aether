@@ -1,0 +1,67 @@
+---
+# Capture bridge for the rack switch mirror (see configure_mirror.yml).
+#
+# Rack switch SFP+ port 16 (mirror destination) is cabled to oracle's spare
+# X710 port enp2s0f1np1. vmbr_span joins that port to the second capture NIC
+# of ids-stack (tofu/home/ids_stack.tf), where Zeek runs as `ids-stack-span`.
+# Nothing else may join this bridge.
+#
+# Every frame arrives on the physical port with someone else's MAC. A learning
+# bridge would learn those MACs on that port and then drop the unicast frames
+# addressed to them as "same port", so learning is off on the physical port
+# and ageing_time 0 keeps the forwarding table empty: the bridge floods
+# everything to the tap, like vmbr_mirror (create_mirror_bridge.yml).
+#
+# Only `ifup vmbr_span` runs, never `ifreload -a`: the other interfaces of
+# this Proxmox host stay untouched.
+
+- name: Create the span capture bridge on oracle
+  hosts: oracle
+  gather_facts: false
+  roles:
+    - common
+  vars:
+    span_bridge: vmbr_span
+    span_port: enp2s0f1np1
+  tasks:
+    - name: Check that the span port exists
+      ansible.builtin.command: ip link show {{ span_port }}
+      changed_when: false
+
+    - name: Declare the bridge in /etc/network/interfaces
+      ansible.builtin.blockinfile:
+        path: /etc/network/interfaces
+        marker: "# {mark} ANSIBLE MANAGED - rack switch span bridge"
+        block: |
+          auto {{ span_bridge }}
+          iface {{ span_bridge }} inet manual
+                  bridge-ports {{ span_port }}
+                  bridge-stp off
+                  bridge-fd 0
+                  # Flood everything to the capture tap (see playbook header)
+                  post-up ip link set {{ span_bridge }} type bridge ageing_time 0
+                  post-up bridge link set dev {{ span_port }} learning off flood on mcast_flood on
+                  # The port has no `auto` stanza; bring it up with the bridge
+                  post-up ip link set dev {{ span_port }} up
+      register: span_bridge_config
+
+    # ifdown first so that a changed stanza is applied as a whole; only this
+    # bridge, which carries nothing but the mirror.
+    - name: (Re)start only the span bridge
+      ansible.builtin.shell: ifdown {{ span_bridge }} 2>/dev/null; ifup {{ span_bridge }}
+      when: span_bridge_config.changed
+
+    - name: Verify the bridge
+      ansible.builtin.shell: |
+        set -e
+        [ "$(cat /sys/class/net/{{ span_bridge }}/bridge/ageing_time)" = "0" ] || { echo "ageing_time not 0"; exit 1; }
+        [ "$(cat /sys/class/net/{{ span_port }}/brport/learning)" = "0" ] || { echo "learning on {{ span_port }}"; exit 1; }
+        [ "$(cat /sys/class/net/{{ span_port }}/master/ifindex 2>/dev/null)" = "$(cat /sys/class/net/{{ span_bridge }}/ifindex)" ] || { echo "{{ span_port }} not in {{ span_bridge }}"; exit 1; }
+        ip -o link show {{ span_port }} | grep -q '[<,]UP[,>]' || { echo "{{ span_port }} is not up"; exit 1; }
+        echo "ok: {{ span_bridge }} with {{ span_port }}, learning off, ageing_time 0"
+      register: span_verify
+      changed_when: false
+
+    - name: Show the result
+      ansible.builtin.debug:
+        msg: "{{ span_verify.stdout }}"
