@@ -34,12 +34,6 @@ locals {
       exposure    = "internal"
       criticality = "high"
     }
-    "bastion.home.shdr.ch" = {
-      path        = ""
-      namespace   = "bastion"
-      exposure    = "internal"
-      criticality = "normal"
-    }
     "clickhouse.home.shdr.ch" = {
       path        = "/ping"
       namespace   = "monitoring-stack"

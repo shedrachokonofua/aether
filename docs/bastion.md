@@ -2,8 +2,9 @@
 
 Break-glass admin host. Sits on **VLAN 2 (INFRA, 10.0.2.10)** as an unprivileged
 NixOS LXC on `oracle`. Carries the lab toolchain (tofu, ansible, kubectl,
-talosctl, bao, step, sops, glab, …) and exposes a browser SSH terminal at
-`https://bastion.home.shdr.ch`.
+talosctl, bao, step, sops, glab, …). SSH only: the browser terminal (termix
+behind oauth2-proxy at `bastion.home.shdr.ch`) was retired on 2026-12-05,
+with its gateway route, Keycloak client `bastion` and `kv/aether/bastion`.
 
 The point of this box is to be reachable on a day everything else is on fire —
 specifically, when the Talos cluster is broken. So it lives off k8s,
@@ -13,22 +14,15 @@ self-contained on Proxmox.
 
 | Layer | Where | Notes |
 |---|---|---|
-| LXC | `oracle`, id `1010`, VLAN tag `2` | NixOS image `nixos-base-lxc.tar.xz`, podman with nesting on |
+| LXC | `oracle`, id `1010`, VLAN tag `2` | NixOS image `nixos-base-lxc.tar.xz`; NixOS 26.11 since 2026-12-05 |
 | NixOS module | `nix/hosts/oracle/bastion.nix` | flake target `.#bastion` |
 | Provisioning | `ansible/playbooks/bastion/site.yml` | clones the adguard pattern, plus step-ca cert bootstrap (the LXC analogue of cloud-init `write_files`) |
-| Public TLS | home gateway Caddy → `10.0.2.10:4180` plain HTTP | `Caddyfile.j2` has the `bastion.home.shdr.ch` block; bastion has **no** local Caddy |
-| Auth gate | `oauth2-proxy` on bastion, OIDC against Keycloak (client `bastion`) | `allowed-role = admin`; cookie name `_bastion_oauth2_proxy` to avoid collision with the gateway's `.shdr.ch`-scoped cookie |
-| Backend | `termix` in podman, listening on `127.0.0.1:8080` inside the LXC | image `ghcr.io/lukegus/termix:latest`; container DNS pinned to AdGuard so version-check egress works |
-| Secrets | `kv/aether/bastion` in OpenBao | written by `tofu/home/bastion.tf` (mints cookie via `random_password`, reads Keycloak client secret directly), rendered to `/run/secrets/oauth2-proxy.env` by `aether.openbao-agent` |
 
-## Two access paths
+## Access
 
-1. **SSH cert (always):** `step ssh login` → SSH cert good for 16h → `ssh
-   admin@bastion.home.shdr.ch`. This is the real escape hatch and works even
-   when Keycloak / oauth2-proxy / Caddy are down.
-2. **Browser terminal:** `https://bastion.home.shdr.ch` → Keycloak login (must
-   hold realm role `admin`) → termix UI. Convenient, but depends on more
-   moving pieces; never let it become the only way in.
+`step ssh login` → SSH cert good for 16h → `ssh admin@bastion.home.shdr.ch`.
+Works when Keycloak, the gateway and Kubernetes are down; that is the point
+of this host. The firewall admits only port 22.
 
 ## Deploy
 
@@ -38,10 +32,6 @@ task deploy:bastion          # provision + nixos-rebuild
 task provision:bastion       # destroy + recreate the LXC, mint cert, push to /etc/ssl/
 task configure:bastion       # nixos-rebuild via _nixos-deploy (rsync + remote build)
 ```
-
-`task tofu:apply` (full or `-target=…bastion…`) creates the Keycloak client
-and writes the Bao KV secret. Run that before the first deploy so vault-agent
-has something to render.
 
 ## Things that bit during initial setup
 
@@ -54,16 +44,9 @@ has something to render.
   stack outputs (the dev shell now has `boto3` so this works without manual
   awscli fallback). Playbook is now idempotent on the leaf/chain split too —
   `cb005e4`.
-- **Cookie collision** between the gateway's `.shdr.ch`-scoped `_oauth2_proxy`
-  cookie and the bastion-local one. Renamed bastion's to `_bastion_oauth2_proxy`.
-- **Container couldn't egress.** LXC booted with `net.ipv4.ip_forward=0` and
-  podman's MASQUERADE rule had nothing to forward. Set explicitly via
-  `boot.kernel.sysctl`. Stale netavark DNAT rules from previous container
-  restarts also competed for `127.0.0.1:8080` — flush via
-  `iptables -t nat -F NETAVARK-DN-…` then restart the container.
-- **Container DNS** went through six public resolvers podman injects when
-  the host uses systemd-resolved on `127.0.0.53`. Pinned to AdGuard
-  (`facts.vm.adguard.ip`) so resolution is one hop, deterministic.
+- The browser-terminal setup also hit a cookie-name collision with the
+  gateway's oauth2-proxy and container egress/DNS problems under podman;
+  moot since termix was retired.
 
 ## Cert expiry monitoring
 

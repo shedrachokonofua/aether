@@ -3,8 +3,8 @@
 #
 # Break-glass admin host. Sits on INFRA (VLAN 2, 10.0.2.10), trusts the lab SSH
 # CA so cert-only auth works out of the box, ships with the full lab toolchain
-# (tofu/ansible/kubectl/talosctl/bao/step/sops/...), and serves termix at
-# https://bastion.home.shdr.ch behind oauth2-proxy + Keycloak for browser access.
+# (tofu/ansible/kubectl/talosctl/bao/step/sops/...). SSH only: the browser
+# terminal (termix) was retired on 2026-12-05.
 #
 # Prerequisites:
 #   task nix:upload-lxc-image   # one-time: builds and uploads NixOS base image

@@ -308,10 +308,6 @@ bastion:
   ip: "10.0.2.10"
   gateway: "10.0.2.1"
   vlan: 2
-  ports:
-    https: 443
-    termix: 8080
-    oauth2_proxy: 4180
 
 ids_stack:
   id: 1028
