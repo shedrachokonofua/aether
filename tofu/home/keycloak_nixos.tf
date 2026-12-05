@@ -4,7 +4,7 @@
 # ansible/playbooks/keycloak/provision_nixos_lxc.yml; its machine certificate
 # lets vault-agent read kv/aether/keycloak.
 #
-# Config: nix/hosts/oracle/keycloak. Deploy: task configure:keycloak-nixos.
+# Config: nix/hosts/oracle/keycloak. Deploy: task configure:keycloak.
 
 # The local PostgreSQL role's password. Only Keycloak on the same container
 # uses it (PostgreSQL listens on loopback only).

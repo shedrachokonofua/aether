@@ -23,7 +23,7 @@ services may have additional passthrough devices, datasets, or mount points.
 | `iot_management_stack` | `iot-management-stack` | Niobe | VM (NixOS) | 4 | 4 GiB | 32 GB | `tofu/home/iot_management_stack.tf` |
 | `notifications_stack` | `notifications-stack` | Niobe | VM (NixOS) | 2 | 2 GiB | 32 GB | `tofu/home/notifications_stack.tf` |
 | `seaweedfs` | `seaweedfs` | Smith | LXC | 4 | 4 GiB | 32 GB | Ansible SeaweedFS provisioning |
-| `keycloak` | `keycloak` | Oracle | LXC | 2 | 2 GiB | 32 GB | Ansible Keycloak provisioning |
+| `keycloak` | `keycloak` | Oracle | LXC (NixOS, PostgreSQL) | 2 | 2 GiB | 32 GB | `nix/hosts/oracle/keycloak`, `ansible/playbooks/keycloak/provision_nixos_lxc.yml` |
 | `step_ca` | `step-ca` | Oracle | LXC (NixOS) | 2 | 1 GiB | 16 GB | `nix/hosts/oracle/step-ca`, `ansible/playbooks/step_ca/provision_nixos_lxc.yml` |
 | `openbao` | `openbao` | Oracle | LXC (NixOS) | 2 | 2 GiB | 32 GB | `nix/hosts/oracle/openbao`, `ansible/playbooks/openbao/provision_nixos_lxc.yml` |
 | `adguard` | `adguard` | Oracle | LXC | 1 | 2 GiB | 20 GB | Ansible provision, NixOS configure |

@@ -10,7 +10,7 @@
 #
 # On first creation it mints a step-ca machine certificate and pushes it in,
 # so vault-agent can read kv/aether/keycloak (as for bastion). Reissue an
-# expired one with: task configure:keycloak-nixos-cert
+# expired one with: task configure:keycloak-cert
 #
 # State inside: /var/lib/postgresql (all realms), /var/lib/keycloak-secrets,
 # /var/backup/postgresql (daily dump), /var/log/keycloak. The container's disk

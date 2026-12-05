@@ -109,7 +109,7 @@ task audit:router-drift            # live-vs-IaC diff over SSH (exits 1 on drift
 task audit:router-drift-remote     # zero-SSH drift check (both sides from ClickHouse)
 task configure:gateway
 task configure:monitoring
-task configure:keycloak
+task configure:keycloak            # NixOS LXC (nix/hosts/oracle/keycloak)
 task configure:backup
 task configure:site-fabric
 task configure:site-metrics

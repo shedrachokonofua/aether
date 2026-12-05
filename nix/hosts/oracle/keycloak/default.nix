@@ -191,7 +191,7 @@ in
 
   # The machine certificate is pushed in by the provisioning playbook
   # (ansible/playbooks/keycloak/provision_nixos_lxc.yml); this keeps it
-  # renewed. Reissue after a long outage: task configure:keycloak-nixos-cert.
+  # renewed. Reissue after a long outage: task configure:keycloak-cert.
   aether.step-ca-cert = {
     enable = true;
     onRenew = [ "vault-agent.service" ];
@@ -369,6 +369,10 @@ in
       Restart = "on-failure";
       RestartSec = "10";
       TimeoutStartSec = "5min";
+      # The export/import helpers run kc.sh as root and leave a root-owned
+      # /tmp/vertx-cache behind, which the service then cannot write
+      # (AccessDeniedException on the 2026-12-05 rehearsal).
+      PrivateTmp = true;
     };
   };
 
