@@ -25,13 +25,13 @@ router:
     vyos: "10.0.0.0"
 
 home_gateway_stack:
-  id: 1002
+  id: 1040
   name: "home-gateway-stack"
-  node: "oracle"
+  node: "trinity"
   admin: "aether"
   cores: 4
   memory: 4096
-  disk_gb: 128
+  disk_gb: 48
   ip: "10.0.2.2"
   gateway: "10.0.2.1"
   ports:
@@ -50,19 +50,6 @@ home_gateway_stack:
   # forward to it.
   tailscale_ip: "100.76.131.97"
 
-# NixOS replacement for home_gateway_stack, built beside it on a spare address
-# (tofu/home/home_gateway_stack_nix.tf, nix/hosts/trinity/home-gateway-stack).
-# At the switch it takes over 10.0.2.2.
-home_gateway_stack_nix:
-  id: 1040
-  name: "home-gateway-stack-nix"
-  node: "trinity"
-  admin: "aether"
-  cores: 4
-  memory: 4096
-  disk_gb: 48
-  ip: "10.0.2.16"
-  gateway: "10.0.2.1"
 
 monitoring_stack:
   id: 1003

@@ -460,15 +460,6 @@ tasks:
       - task: configure:vyos-observations
       - ansible-playbook ansible/playbooks/home_router/configure_otel.yml
       - task: configure:vyos-exporter
-  configure:gateway:
-    cmds: [ansible-playbook ansible/playbooks/home_gateway_stack/site.yml]
-  configure:caddy:
-    cmds: [ansible-playbook ansible/playbooks/home_gateway_stack/caddy/site.yml]
-  configure:tailnet-flow-log:
-    desc: Log new tailnet connections on the home gateway (never restarts Tailscale)
-    cmds: ['ansible-playbook ansible/playbooks/home_gateway_stack/tailnet-flow-log/site.yml {{.CLI_ARGS}}']
-  configure:dnsmasq:
-    cmds: [ansible-playbook ansible/playbooks/home_gateway_stack/dnsmasq/site.yml]
   configure:monitoring:
     cmds:
       - ansible-playbook ansible/playbooks/monitoring_stack/site.yml {{.CLI_ARGS}}
@@ -953,11 +944,11 @@ tasks:
           BUILD_IP: "{{.BUILD_IP}}"
           REMOTE_BUILD_PATH: /root/aether-build
           FLAKE_TARGET: iot-management-stack
-  configure:home-gateway-stack-nix:
-    desc: Build the NixOS home gateway on nix-builder, copy the closure, and activate it
+  configure:home-gateway-stack:
+    desc: Build the NixOS home gateway on nix-builder, copy the closure, and activate it (TARGET_IP overrides the address)
     vars:
       TARGET_IP:
-        sh: yq '.home_gateway_stack_nix.ip' config/vm.yml
+        sh: echo "${TARGET_IP:-$(yq '.home_gateway_stack.ip' config/vm.yml)}"
       BUILD_IP:
         sh: yq '.nix_builder.ip' config/vm.yml
     cmds:
@@ -967,10 +958,10 @@ tasks:
           BUILD_IP: "{{.BUILD_IP}}"
           REMOTE_BUILD_PATH: /root/aether-build
           FLAKE_TARGET: home-gateway-stack
-  configure:home-gateway-stack-nix-cert:
+  configure:home-gateway-stack-cert:
     desc: Reissue and install the NixOS home gateway's step-ca machine certificate (restores vault-agent secrets)
     cmds:
-      - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=home_gateway_stack_nix {{.CLI_ARGS}}
+      - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=home_gateway_stack {{.CLI_ARGS}}
   configure:monitoring-stack-nix:
     desc: Build the NixOS monitoring stack on nix-builder, copy the closure, and activate it
     vars:

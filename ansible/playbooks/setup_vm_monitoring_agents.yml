@@ -5,7 +5,6 @@
     - game-server
     - gateway-stack
     - gitlab
-    - home-gateway-stack
     - monitoring-stack
     - router
     - nfs

@@ -40,31 +40,32 @@ resource "vault_kv_secret_v2" "home_gateway_stack" {
 module "home_gateway_stack_nix_cloud_config" {
   source = "./modules/nixos_cloud_config"
 
-  name = local.vm.home_gateway_stack_nix.name
-  # Both addresses: the build address and the one it takes over at the switch.
-  ip_addresses = [local.vm.home_gateway_stack_nix.ip, local.vm.home_gateway_stack.ip]
-  node_name    = local.vm.home_gateway_stack_nix.node
+  # Build-time name and addresses: the seed is read once, and changing them
+  # would only re-request a certificate that is never re-read.
+  name         = "home-gateway-stack-nix"
+  ip_addresses = ["10.0.2.16", local.vm.home_gateway_stack.ip]
+  node_name    = local.vm.home_gateway_stack.node
   # Shared storage, so the VM can start on any node (it is an HA resource).
   datastore_id         = "cephfs"
   provisioner_password = var.secrets["step_ca.provisioner_password"]
 }
 
 resource "proxmox_virtual_environment_vm" "home_gateway_stack_nix" {
-  vm_id       = local.vm.home_gateway_stack_nix.id
-  name        = local.vm.home_gateway_stack_nix.name
-  node_name   = local.vm.home_gateway_stack_nix.node
+  vm_id       = local.vm.home_gateway_stack.id
+  name        = local.vm.home_gateway_stack.name
+  node_name   = local.vm.home_gateway_stack.node
   description = "Home Gateway Stack (NixOS) - Caddy, Tailscale nodes, UniFi, rotating proxy"
 
   stop_on_destroy = true
 
   cpu {
-    cores = local.vm.home_gateway_stack_nix.cores
+    cores = local.vm.home_gateway_stack.cores
     # Portable across the HA group, with the AVX MongoDB needs.
     type = "x86-64-v3"
   }
 
   memory {
-    dedicated = local.vm.home_gateway_stack_nix.memory
+    dedicated = local.vm.home_gateway_stack.memory
   }
 
   network_device {
@@ -75,7 +76,7 @@ resource "proxmox_virtual_environment_vm" "home_gateway_stack_nix" {
   disk {
     datastore_id = "ceph-vm-disks"
     file_id      = local.nixos_vm_image
-    size         = local.vm.home_gateway_stack_nix.disk_gb
+    size         = local.vm.home_gateway_stack.disk_gb
     interface    = "virtio0"
   }
 
@@ -85,13 +86,13 @@ resource "proxmox_virtual_environment_vm" "home_gateway_stack_nix" {
     ip_config {
       ipv4 {
         # The switch sets this to local.vm.home_gateway_stack.ip.
-        address = "${local.vm.home_gateway_stack_nix.ip}/24"
-        gateway = local.vm.home_gateway_stack_nix.gateway
+        address = "${local.vm.home_gateway_stack.ip}/24"
+        gateway = local.vm.home_gateway_stack.gateway
       }
     }
 
     dns {
-      servers = [local.vm.home_gateway_stack_nix.gateway]
+      servers = [local.vm.home_gateway_stack.gateway]
     }
 
     user_data_file_id = module.home_gateway_stack_nix_cloud_config.file_id

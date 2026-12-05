@@ -41,12 +41,11 @@
 
 let
   svc = facts.vm.home_gateway_stack;
-  build = facts.vm.home_gateway_stack_nix;
   ports = svc.ports;
 
   # The LAN address Caddy serves on. The build address until the switch; the
   # commit that makes the switch sets it to svc.ip (10.0.2.2).
-  lanIp = build.ip;
+  lanIp = svc.ip;
 
   # The shared Tailscale node's address. It comes with the node's state.
   tsIp = svc.tailscale_ip;
@@ -122,13 +121,21 @@ let
   # --- Tailscale ----------------------------------------------------------------
   tailscaleImage = "docker.io/tailscale/tailscale@sha256:95e528798bebe75f39b10e74e7051cf51188ee615934f232ba7ad06a3390ffa1"; # 1.94.2
   sharedCli = "${podman} exec tailscale tailscale --socket=/tmp/tailscaled.sock";
-  adminIptables = "${podman} exec tailscale-admin iptables";
+  # NixOS 26.11's kernel (6.18) has no legacy iptables modules, so both
+  # nodes run tailscale's nftables backend (in the host network namespace)
+  # and the checks read it with the host's nft. Seen at the 2026-12-05 switch:
+  # the admin router could not start with TS_DEBUG_FIREWALL_MODE=iptables.
+  nft = "${pkgs.nftables}/bin/nft";
+  grep = "${pkgs.gnugrep}/bin/grep";
+  # tailscale writes interface matches as wildcards ("tsadmin0*").
+  sharedAcceptOk = "${nft} list chain ip filter ts-input 2>/dev/null | ${grep} -qE 'iifname \"tailscale0\\*?\".*accept'";
+  sharedAcceptAdd = "${nft} insert rule ip filter ts-input iifname \"tailscale0\" counter accept";
 
   # The two rules the admin router must have; both disappear whenever the
   # shared node's tailscaled starts (docs/tailscale.md, "Restart order").
   adminChainsOk = pkgs.writeShellScript "tailscale-admin-chains-ok" ''
-    ${adminIptables} -C ts-input -i tsadmin0 -j ACCEPT 2>/dev/null &&
-      ${adminIptables} -t nat -S ts-postrouting 2>/dev/null | ${pkgs.gnugrep}/bin/grep -q MASQUERADE
+    ${nft} list chain ip filter ts-input 2>/dev/null | ${grep} -qE 'iifname "tsadmin0\*?".*accept' &&
+      ${nft} list chain ip nat ts-postrouting 2>/dev/null | ${grep} -qi masquerade
   '';
 
   # ExecStartPost of the shared node: the unit is not "started" until its
@@ -171,8 +178,7 @@ let
     set -u
     for _ in $(${pkgs.coreutils}/bin/seq 30); do
       if ${adminChainsOk}; then
-        ${adminIptables} -C ts-input -i tailscale0 -j ACCEPT 2>/dev/null ||
-          ${adminIptables} -I ts-input 1 -i tailscale0 -j ACCEPT
+        ${sharedAcceptOk} || ${sharedAcceptAdd}
         echo "TSGUARD: admin router chains in place, tailscale0 accepted"
         exit 0
       fi
@@ -201,8 +207,8 @@ let
       ${systemctl} restart tailscale-admin.service
       exit 1
     fi
-    if ! ${adminIptables} -C ts-input -i tailscale0 -j ACCEPT 2>/dev/null; then
-      ${adminIptables} -I ts-input 1 -i tailscale0 -j ACCEPT
+    if ! ${sharedAcceptOk}; then
+      ${sharedAcceptAdd}
       echo "TSGUARD: tailscale0 accept was missing; re-inserted" >&2
       exit 1
     fi
@@ -222,8 +228,8 @@ let
         TS_USERSPACE = "false";
         TS_ACCEPT_DNS = "false";
         TS_STATE_DIR = stateDir;
-        # Both nodes write the same iptables backend, the one the guard reads.
-        TS_DEBUG_FIREWALL_MODE = "iptables";
+        # Both nodes write the same backend, the one the guard reads (nft).
+        TS_DEBUG_FIREWALL_MODE = "nftables";
       } // env;
       volumes = [ "${stateDir}:${stateDir}" ] ++ extraVolumes;
       devices = [ "/dev/net/tun:/dev/net/tun" ];
@@ -297,18 +303,54 @@ let
         option tcp-check
     ${lib.concatMapStrings (s: "    server ${s.name} 127.0.0.1:${toString s.port} check inter 10s fall 2 rise 2\n") protonvpnServers}'';
 
+  # The upstream image (ghcr.io/whyvl/wireproxy) is gone from the registry:
+  # the Fedora guest only had it cached, and the 2026-12-05 switch could not
+  # pull it. The image is now built here from the NixOS package and loaded
+  # into podman, so no registry is involved.
+  wireproxyImageArchive = pkgs.dockerTools.buildLayeredImage {
+    name = "localhost/wireproxy";
+    tag = "nix-${pkgs.wireproxy.version}";
+    contents = [ pkgs.wireproxy pkgs.cacert ];
+    config.Entrypoint = [ "${pkgs.wireproxy}/bin/wireproxy" ];
+  };
+  wireproxyImage = "localhost/wireproxy:nix-${pkgs.wireproxy.version}";
+
+  # The uplink is PPPoE: the largest packet that leaves unfragmented is 1492
+  # bytes, and bigger ones are dropped without an ICMP reply (measured from
+  # this guest on 2026-12-05). With the default tunnel MTU (1420 + 80 bytes of
+  # WireGuard and UDP/IP) the handshakes passed and no data did. Each tunnel
+  # therefore runs from a copy of its config with MTU set below the path
+  # limit. The copy lives on tmpfs; the stored config is not changed.
+  wireproxyMtu = 1380;
+  wireproxyConfig = name: pkgs.writeShellScript "wireproxy-config-${name}" ''
+    set -eu
+    ${pkgs.coreutils}/bin/install -d -m 0700 /run/rotating-proxy
+    ${pkgs.gawk}/bin/awk -v mtu=${toString wireproxyMtu} '
+      /^[[:space:]]*MTU[[:space:]]*=/ { next }
+      { print }
+      /^[[:space:]]*\[Interface\]/ && !done { print "MTU = " mtu; done = 1 }
+    ' /var/lib/rotating-proxy/${name}.conf > /run/rotating-proxy/${name}.conf.new
+    ${pkgs.coreutils}/bin/chmod 0600 /run/rotating-proxy/${name}.conf.new
+    ${pkgs.coreutils}/bin/mv -f /run/rotating-proxy/${name}.conf.new /run/rotating-proxy/${name}.conf
+  '';
+
   wireproxyContainers = lib.listToAttrs (map (s: lib.nameValuePair "wireproxy-${s.name}" {
     autoStart = true;
     containerConfig = {
-      image = "ghcr.io/whyvl/wireproxy@sha256:5fafcdef36dbdc5f42c66bb4ea78022a5d42a7edbd1f2076bf1242af93e7e327"; # 9dad356
+      image = wireproxyImage;
+      pull = "never";
       pod = config.virtualisation.quadlet.pods.rotating-proxy.ref;
       addCapabilities = [ "NET_ADMIN" ];
-      volumes = [ "/var/lib/rotating-proxy/${s.name}.conf:/etc/wireproxy/config:ro" ];
+      volumes = [ "/run/rotating-proxy/${s.name}.conf:/etc/wireproxy/config:ro" ];
       exec = "-c /etc/wireproxy/config";
     };
-    serviceConfig = containerService;
+    serviceConfig = containerService // {
+      ExecStartPre = [ "${wireproxyConfig s.name}" ];
+    };
     unitConfig = noStartLimit // {
       Description = "WireProxy ${s.name} (SOCKS5 on ${toString s.port})";
+      After = [ "wireproxy-image.service" ];
+      Requires = [ "wireproxy-image.service" ];
       # Written outside this config (WireGuard keys); see the header.
       ConditionPathExists = "/var/lib/rotating-proxy/${s.name}.conf";
     };
@@ -348,6 +390,11 @@ in
   # changes the address, and with it the id). The Fedora guest's keys are
   # moved here at the switch so clients keep trusting 10.0.2.2.
   services.cloud-init.settings.ssh_deletekeys = false;
+  # The cloud-init seed carries the build-time name; without these cloud-init
+  # puts it back at every boot (seen on notifications-stack).
+  networking.hostName = "home-gateway-stack";
+  systemd.services.cloud-init-hostname.enable = false;
+  services.cloud-init.settings.preserve_hostname = true;
 
   aether.openbao-agent = {
     enable = true;
@@ -603,6 +650,18 @@ in
     mode = "0444";
   };
 
+  systemd.services.wireproxy-image = {
+    description = "Load the wireproxy image built from the NixOS package";
+    path = [ config.virtualisation.podman.package ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      podman image exists ${wireproxyImage} || podman load -i ${wireproxyImageArchive}
+    '';
+  };
+
   systemd.services.caddy-image = {
     description = "Build the Caddy image when its recipe changes";
     after = [ "network-online.target" ];
@@ -642,6 +701,10 @@ in
       Description = "Caddy (home gateway)";
       After = [ "caddy-image.service" "vault-agent.service" "network-online.target" ];
       Requires = [ "caddy-image.service" ];
+      # Never start without the certificate store copied from the old gateway:
+      # an empty store makes Caddy order a new certificate for every site
+      # (it ordered 19 on the build guest on 2026-12-05 before being stopped).
+      ConditionPathExists = "/var/lib/caddy/data/caddy/acme";
       Wants = [ "vault-agent.service" "network-online.target" ];
     };
   };

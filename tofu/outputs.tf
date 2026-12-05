@@ -1,8 +1,3 @@
-output "home_gateway_stack_console_password" {
-  value     = module.home.gateway_stack_console_password
-  sensitive = true
-}
-
 output "home_monitoring_stack_console_password" {
   value     = module.home.monitoring_stack_console_password
   sensitive = true
