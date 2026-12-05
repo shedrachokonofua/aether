@@ -15,10 +15,8 @@ locals {
   # resolver, and the gateway's address must be reachable past Gluetun's
   # firewall; everything else leaves through the VPN. A new internal addon
   # host must be added here.
-  home_gateway_cidr       = "10.0.2.2/32" # home gateway (Caddy), as in the network policies
-  remux_local_hostnames   = ["aiometadata.home.shdr.ch", "aiostreams.home.shdr.ch"]
-  remux_vpn_countries     = "Canada,United States"
-  remux_vpn_wireguard_mtu = 1380 # same as the gateway's tunnels: the PPPoE uplink takes 1492
+  home_gateway_cidr     = "10.0.2.2/32" # home gateway (Caddy), as in the network policies
+  remux_local_hostnames = ["aiometadata.home.shdr.ch", "aiostreams.home.shdr.ch"]
 }
 
 # =============================================================================
@@ -176,14 +174,14 @@ resource "kubernetes_deployment_v1" "remux" {
 
           env {
             name  = "WIREGUARD_MTU"
-            value = tostring(local.remux_vpn_wireguard_mtu)
+            value = tostring(local.gluetun_wireguard_mtu)
           }
 
           # Nearby exits for streaming, on servers that allow BitTorrent
           # (Proton's port-forwarding servers are its P2P servers).
           env {
             name  = "SERVER_COUNTRIES"
-            value = local.remux_vpn_countries
+            value = local.gluetun_server_countries
           }
 
           env {

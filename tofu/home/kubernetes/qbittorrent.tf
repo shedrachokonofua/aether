@@ -8,9 +8,19 @@
 # (same path as sabnzbd; the existing *arr remap rules continue to work).
 
 locals {
-  qbittorrent_image          = "lscr.io/linuxserver/qbittorrent:latest"
-  qbittorrent_exporter_image = "ghcr.io/martabal/qbittorrent-exporter:latest"
-  gluetun_image              = "ghcr.io/qdm12/gluetun:latest"
+  # Pinned on 2026-12-05 to the builds that were running (all three were
+  # floating `latest` tags pulled at every container start).
+  qbittorrent_image          = "lscr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls491@sha256:bed7ec2b4268d7a904c864440a78c18ecc53e6b7e054413e9d1c99afb8c7f163"
+  qbittorrent_exporter_image = "ghcr.io/martabal/qbittorrent-exporter:v2.0.4@sha256:9289fc5ad5cef7af6af5af5ab5ed7b8d609827490ba374df858905d66da7ec5f"
+  # Gluetun master build 8e39ca5 (2026-12-04), not a release: remux needs
+  # DNS_PUBLIC_NAMES_AS_LOCAL, which the latest release (v3.41.3) lacks.
+  # Move to the first release that has it.
+  gluetun_image = "ghcr.io/qdm12/gluetun@sha256:ebc2f52f2a7bd31fa48f37fb68be2bd56718280171e1a6b6393f1fb168afef5c"
+
+  # Server choice for every Gluetun sidecar. PORT_FORWARD_ONLY=on (set per
+  # sidecar) keeps Gluetun on Proton's P2P servers.
+  gluetun_server_countries = "Canada,United States"
+  gluetun_wireguard_mtu    = 1380 # same as the gateway's tunnels: the PPPoE uplink takes 1492
 
   qbittorrent_host          = "qbittorrent.home.shdr.ch"
   qbittorrent_port          = 8080
@@ -238,6 +248,21 @@ resource "kubernetes_deployment_v1" "qbittorrent" {
                 key  = "wireguard_private_key"
               }
             }
+          }
+
+          env {
+            name  = "WIREGUARD_MTU"
+            value = tostring(local.gluetun_wireguard_mtu)
+          }
+
+          env {
+            name  = "SERVER_COUNTRIES"
+            value = local.gluetun_server_countries
+          }
+
+          env {
+            name  = "PORT_FORWARD_ONLY"
+            value = "on"
           }
 
           env {
