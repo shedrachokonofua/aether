@@ -169,6 +169,11 @@ resource "kubernetes_deployment_v1" "qbittorrent" {
     template {
       metadata {
         labels = local.qbittorrent_labels
+        annotations = {
+          # A new VPN key or qBittorrent login replaces the pod; the containers
+          # read both from the environment, which is only set at start.
+          "aether.shdr.ch/secret-sha" = nonsensitive(sha256(jsonencode(kubernetes_secret_v1.qbittorrent.data)))
+        }
       }
 
       spec {
