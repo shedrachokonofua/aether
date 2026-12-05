@@ -4,7 +4,7 @@
 # config/technitium-settings.json (same source the nix LXC resolvers use),
 # reconciled by scripts/technitium-apply.sh so blocklists/zones/upstreams
 # never drift.
-technitium_image: docker.io/technitium/dns-server:15.4.0
+technitium_image: docker.io/technitium/dns-server:15.6.2@sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245
 technitium_conf_dir: /opt/technitium/config
 technitium_log_dir: /var/log/technitium
 # Log Exporter NDJSON (per-client query attribution). A small systemd unit

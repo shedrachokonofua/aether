@@ -57,14 +57,11 @@ in
   services.technitium-dns-server = {
     enable = true;
     openFirewall = false;
-    # 15.4.0 cluster-wide (matches rama's container tag; primary ns2 must not
-    # trail its secondaries). Vendored under nix/packages because nixos-25.11
-    # carries 15.2 (SDK 9) and 15.4 targets .NET 10; drop the vendor once
-    # nixpkgs ships >= 15.4.
-    package = pkgs.callPackage ../../packages/technitium-dns-server/package.nix {
-      technitium-dns-server-library =
-        pkgs.callPackage ../../packages/technitium-dns-server-library/package.nix { };
-    };
+    # nixos-26.11's package (15.6.2), the same release as ns3's container
+    # (ansible/roles/technitium_dns); the cluster primary ns2 must not trail
+    # its secondaries, so upgrade ns2 first. The vendored 15.4.0 build under
+    # nix/packages was dropped once nixpkgs carried >= 15.4.
+    package = pkgs.technitium-dns-server;
   };
 
   # 2026-07-16 incident rule: services on a resolver box get hard resource
