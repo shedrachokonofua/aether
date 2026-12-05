@@ -10,6 +10,7 @@
 
 let
   rehearsal = config.aether.monitoring-stack.rehearsal;
+  gigahubObs = config.aether.monitoring-stack.gigahubObservations;
   vm = facts.vm;
   ports = vm.monitoring_stack.ports;
   live = lib.optional (!rehearsal) "multi-user.target";
@@ -187,6 +188,7 @@ let
 
     [device]
     address = "192.168.2.1"
+    ${lib.optionalString gigahubObs ''instance = "gigahub"''}
     scheme = "https"
     tls_accept_invalid_certs = true
 
@@ -194,6 +196,12 @@ let
     method = "sha512"
     username_file = "/run/secrets/gigahub-username"
     password_file = "/run/secrets/gigahub-password"
+
+    ${lib.optionalString gigahubObs ''
+    [observations]
+    enabled = true
+    directory = "/var/lib/gigahub-exporter/observations"
+    ''}
 
     ${lib.concatMapStrings (c: ''
     [collectors.${c}]

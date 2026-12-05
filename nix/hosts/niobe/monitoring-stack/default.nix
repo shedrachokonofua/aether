@@ -67,6 +67,18 @@ in
     '';
   };
 
+  options.aether.monitoring-stack.gigahubObservations = lib.mkOption {
+    type = lib.types.bool;
+    default = false;
+    description = ''
+      Write and ship the GigaHub exporter's host observations
+      (log.source=gigahub_observations -> network.observations). Needs an
+      exporter release newer than the pinned v0.2.0, whose config parser
+      rejects the [observations] table (deny_unknown_fields). Keep false
+      until that pin is bumped here and in ansible/roles/gigahub_exporter.
+    '';
+  };
+
   config = {
     # The cloud-init seed carries the build-time name; the Grafana rules match
     # ServiceName = 'monitoring-stack'.
@@ -211,6 +223,39 @@ in
           compaction = { on_start = true; directory = "/var/lib/qss-exporter/otel-storage"; };
         };
         resourceAttributes = { "log.source" = "qss_observations"; };
+      };
+
+      # Same shape as qss_observations; the central collector already routes
+      # log.source=gigahub_observations (collector.nix) into network.ingest,
+      # where 16-gigahub-observations.sql's MV feeds network.observations.
+      extraLogPipelines.gigahub_observations = lib.mkIf cfg.gigahubObservations {
+        receiver = {
+          include = [ "/var/lib/gigahub-exporter/observations/*.ndjson" ];
+          exclude = [
+            "/var/lib/gigahub-exporter/observations/*.tmp"
+            "/var/lib/gigahub-exporter/observations/quarantine/*"
+          ];
+          start_at = "beginning";
+          delete_after_read = true;
+          retry_on_failure = { enabled = true; max_elapsed_time = 0; };
+          operators = [
+            {
+              type = "json_parser";
+              parse_from = "body";
+              parse_to = "attributes";
+              timestamp = { parse_from = "attributes.timestamp"; layout = "%Y-%m-%dT%H:%M:%S.%LZ"; };
+            }
+            { type = "add"; field = ''attributes["log.source"]''; value = "gigahub_observations"; }
+          ];
+          max_log_size = "1MiB";
+        };
+        storage = {
+          directory = "/var/lib/gigahub-exporter/otel-storage";
+          create_directory = true;
+          timeout = "1s";
+          compaction = { on_start = true; directory = "/var/lib/gigahub-exporter/otel-storage"; };
+        };
+        resourceAttributes = { "log.source" = "gigahub_observations"; };
       };
     };
   };
