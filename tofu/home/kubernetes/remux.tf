@@ -6,8 +6,17 @@ locals {
   remux_image  = "ghcr.io/lostb1t/remux:0.19.0"
   remux_host   = "remux.home.shdr.ch"
   remux_port   = 3000
-  remux_ns     = local.media_ns
+  remux_ns     = module.namespace["remux"].name
   remux_labels = { app = "remux" }
+
+  # Remux fetches addon data from aiometadata through the home gateway's
+  # Caddy (aiometadata.home.shdr.ch). That name resolves through the cluster
+  # resolver, and the gateway's address must be reachable past Gluetun's
+  # firewall; everything else leaves through the VPN.
+  home_gateway_cidr       = "10.0.2.2/32" # home gateway (Caddy), as in the network policies
+  remux_local_hostnames   = ["aiometadata.home.shdr.ch"]
+  remux_vpn_countries     = "Canada,United States"
+  remux_vpn_wireguard_mtu = 1380 # same as the gateway's tunnels: the PPPoE uplink takes 1492
 }
 
 # =============================================================================
@@ -17,10 +26,10 @@ locals {
 # address. It moves to its own namespace, where a Gluetun sidecar may hold
 # NET_ADMIN, and its traffic leaves through ProtonVPN like qbittorrent's.
 #
-# Step 1 (this state): the remux namespace, a new volume and the VPN key exist;
-# remux is stopped, and one pod in each namespace mounts a volume so the data
-# can be copied with tar between them. Step 2 runs remux in the new namespace
-# and removes the two pods. The old volume stays until the move is verified.
+# Step 1 (0f13a56a) created the namespace, a new volume and the VPN key, and
+# copied the data while remux was stopped (41 files, checksums identical).
+# Step 2 (this state) runs remux in the new namespace. The old volume in media
+# stays, unused, as the way back until 2026-12-12.
 
 moved {
   from = kubernetes_persistent_volume_claim_v1.remux_data
@@ -64,58 +73,9 @@ resource "kubernetes_secret_v1" "remux" {
   }
 }
 
-resource "kubernetes_pod_v1" "remux_move" {
-  for_each = {
-    media = { namespace = local.media_ns, claim = kubernetes_persistent_volume_claim_v1.remux_data_media.metadata[0].name, read_only = true }
-    remux = { namespace = module.namespace["remux"].name, claim = kubernetes_persistent_volume_claim_v1.remux.metadata[0].name, read_only = false }
-  }
-
-  depends_on = [kubernetes_deployment_v1.remux]
-
-  metadata {
-    name      = "remux-move"
-    namespace = each.value.namespace
-    labels    = { app = "remux-move" }
-  }
-
-  spec {
-    restart_policy                   = "Never"
-    termination_grace_period_seconds = 1
-
-    container {
-      name    = "move"
-      image   = local.remux_image
-      command = ["sleep", "infinity"]
-
-      volume_mount {
-        name       = "data"
-        mount_path = "/data"
-        read_only  = each.value.read_only
-      }
-
-      resources {
-        requests = { cpu = "10m", memory = "32Mi" }
-        limits   = { cpu = "1", memory = "256Mi" }
-      }
-    }
-
-    volume {
-      name = "data"
-      persistent_volume_claim {
-        claim_name = each.value.claim
-        read_only  = each.value.read_only
-      }
-    }
-  }
-
-  lifecycle {
-    # Set at admission by Kyverno.
-    ignore_changes = [spec[0].priority_class_name, spec[0].image_pull_secrets]
-  }
-}
-
 # =============================================================================
-# PVC in media (Ceph RBD): the data before the move, kept until it is verified
+# PVC in media (Ceph RBD): the data as it was before the move; unused, kept as
+# the way back until 2026-12-12, then removed
 # =============================================================================
 
 resource "kubernetes_persistent_volume_claim_v1" "remux_data_media" {
@@ -145,7 +105,7 @@ resource "kubernetes_persistent_volume_claim_v1" "remux_data_media" {
 # =============================================================================
 
 resource "kubernetes_deployment_v1" "remux" {
-  depends_on = [kubernetes_persistent_volume_claim_v1.remux_data_media]
+  depends_on = [kubernetes_persistent_volume_claim_v1.remux, kubernetes_secret_v1.remux]
 
   metadata {
     name      = "remux"
@@ -154,8 +114,7 @@ resource "kubernetes_deployment_v1" "remux" {
   }
 
   spec {
-    # Stopped while its data is copied to the remux namespace (step 1).
-    replicas = 0
+    replicas = 1
 
     strategy {
       type = "Recreate"
@@ -168,9 +127,123 @@ resource "kubernetes_deployment_v1" "remux" {
     template {
       metadata {
         labels = local.remux_labels
+        annotations = {
+          # A new VPN key replaces the pod; Gluetun reads it at start.
+          "aether.shdr.ch/secret-sha" = nonsensitive(sha256(jsonencode(kubernetes_secret_v1.remux.data)))
+        }
       }
 
       spec {
+        # ---------------------------------------------------------------------
+        # Gluetun: ProtonVPN tunnel and firewall for the pod's network
+        # ---------------------------------------------------------------------
+        container {
+          name    = "gluetun"
+          image   = local.gluetun_image
+          command = local.gluetun_command
+
+          security_context {
+            capabilities {
+              add = ["NET_ADMIN"]
+            }
+          }
+
+          env {
+            name  = "VPN_SERVICE_PROVIDER"
+            value = "protonvpn"
+          }
+
+          env {
+            name  = "VPN_TYPE"
+            value = "wireguard"
+          }
+
+          env {
+            name = "WIREGUARD_PRIVATE_KEY"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.remux.metadata[0].name
+                key  = "wireguard_private_key"
+              }
+            }
+          }
+
+          env {
+            name  = "WIREGUARD_MTU"
+            value = tostring(local.remux_vpn_wireguard_mtu)
+          }
+
+          # Nearby exits for streaming, on servers that allow BitTorrent
+          # (Proton's port-forwarding servers are its P2P servers).
+          env {
+            name  = "SERVER_COUNTRIES"
+            value = local.remux_vpn_countries
+          }
+
+          env {
+            name  = "PORT_FORWARD_ONLY"
+            value = "on"
+          }
+
+          env {
+            name  = "DNS_PUBLIC_NAMES_AS_LOCAL"
+            value = join(",", local.remux_local_hostnames)
+          }
+
+          env {
+            name  = "TZ"
+            value = "America/Toronto"
+          }
+
+          env {
+            name  = "FIREWALL_INPUT_PORTS"
+            value = tostring(local.remux_port)
+          }
+
+          env {
+            name  = "FIREWALL_OUTBOUND_SUBNETS"
+            value = join(",", [local.cluster_pod_cidr, local.cluster_service_cidr, local.home_gateway_cidr])
+          }
+
+          volume_mount {
+            name       = "gluetun"
+            mount_path = "/gluetun"
+          }
+
+          resources {
+            requests = {
+              cpu    = "50m"
+              memory = "64Mi"
+            }
+            limits = {
+              cpu    = "500m"
+              memory = "256Mi"
+            }
+          }
+
+          startup_probe {
+            exec {
+              command = ["/gluetun-entrypoint", "healthcheck"]
+            }
+            failure_threshold = 30
+            period_seconds    = 10
+            timeout_seconds   = 10
+          }
+
+          liveness_probe {
+            exec {
+              command = ["/gluetun-entrypoint", "healthcheck"]
+            }
+            initial_delay_seconds = 30
+            period_seconds        = 30
+            timeout_seconds       = 10
+            failure_threshold     = 5
+          }
+        }
+
+        # ---------------------------------------------------------------------
+        # Remux (shares Gluetun's network namespace)
+        # ---------------------------------------------------------------------
         container {
           name  = "remux"
           image = local.remux_image
@@ -233,8 +306,13 @@ resource "kubernetes_deployment_v1" "remux" {
         volume {
           name = "data"
           persistent_volume_claim {
-            claim_name = kubernetes_persistent_volume_claim_v1.remux_data_media.metadata[0].name
+            claim_name = kubernetes_persistent_volume_claim_v1.remux.metadata[0].name
           }
+        }
+
+        volume {
+          name = "gluetun"
+          empty_dir {}
         }
       }
     }
@@ -251,6 +329,8 @@ resource "kubernetes_deployment_v1" "remux" {
 # =============================================================================
 
 resource "kubernetes_service_v1" "remux" {
+  depends_on = [module.namespace["remux"]]
+
   metadata {
     name      = "remux"
     namespace = local.remux_ns

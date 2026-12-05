@@ -930,7 +930,6 @@ locals {
         "lidarr.home.shdr.ch",
         "prowlarr.home.shdr.ch",
         "radarr.home.shdr.ch",
-        "remux.home.shdr.ch",
         "sabnzbd.home.shdr.ch",
         "sonarr.home.shdr.ch",
         "stremthru.home.shdr.ch",
