@@ -48,6 +48,20 @@ let
   # ", sha256_hash BY '<previous>'" only while a rotation is in progress.
   prevHash = field: ''{{ with secret "kv/data/aether/monitoring-stack" }}{{ if .Data.data.${field}_prev }}, sha256_hash BY '{{ .Data.data.${field}_prev | sha256Hex }}'{{ end }}{{ end }}'';
 
+  # Concurrent queries per reader user. Grafana's alert scheduler runs every
+  # rule of a group at the same tick (Infrastructure - Kubernetes has 28 rules
+  # on a 1m interval, Services 24, Security 22, Hosts 21, Network 20), all as
+  # grafana_readonly. At 8, ClickHouse answered the rest with
+  # TOO_MANY_SIMULTANEOUS_QUERIES ("Current: 8, maximum: 8"): 4961 such
+  # errors in the 48h to 2026-12-05 in Grafana's logs, every one of them at 8.
+  # grafana_readonly holds both grafana_readonly_role and staff_reader_role
+  # (and agent_reader/staff users hold staff_reader_role), and both carry the
+  # limit, so both use this one value; with different values the later role
+  # would win. Each query stays capped at 2 GB and the host has about 18 GB,
+  # but alert queries read a few MB; the server-wide max_concurrent_queries
+  # (not set here, default 100) still bounds the total.
+  readerConcurrentQueries = 32;
+
   grafanaDatabases = [ "zeek" "suricata" "argos" "network" "estate_scan" "estate_updates" "metatron" "otel" "aether" ];
   otelTables = [ "otel_logs" "otel_traces" "otel_metrics_gauge" "otel_metrics_sum" "otel_metrics_histogram" "otel_metrics_exponential_histogram" "otel_metrics_summary" "hyperdx_sessions" ];
 
@@ -62,7 +76,7 @@ let
       max_execution_time = 30 MIN 1 MAX 60 CHANGEABLE_IN_READONLY,
       max_memory_usage = 2000000000,
       max_threads = 4,
-      max_concurrent_queries_for_user = 8,
+      max_concurrent_queries_for_user = ${toString readerConcurrentQueries},
       max_rows_to_read = 2000000000,
       max_bytes_to_read = 100000000000,
       max_result_rows = 200000,
@@ -92,7 +106,7 @@ let
         readonly = 1 READONLY,
         max_execution_time = 60 MIN 1 MAX 60 CHANGEABLE_IN_READONLY,
         max_memory_usage = 2000000000 READONLY,
-        max_concurrent_queries_for_user = 8 READONLY
+        max_concurrent_queries_for_user = ${toString readerConcurrentQueries} READONLY
     TO staff_reader_role;
 
     CREATE ROLE IF NOT EXISTS hyperdx_reader_role;

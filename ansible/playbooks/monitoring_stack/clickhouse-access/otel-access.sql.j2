@@ -6,7 +6,7 @@ CREATE SETTINGS PROFILE OR REPLACE staff_reader_profile SETTINGS
     readonly = 1 READONLY,
     max_execution_time = 60 MIN 1 MAX 60 CHANGEABLE_IN_READONLY,
     max_memory_usage = 2000000000 READONLY,
-    max_concurrent_queries_for_user = 8 READONLY
+    max_concurrent_queries_for_user = 32 READONLY
 TO staff_reader_role;
 
 -- HyperDX sets per-query output settings (e.g. date_time_output_format), which

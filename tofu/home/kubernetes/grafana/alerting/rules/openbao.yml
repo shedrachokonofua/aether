@@ -1,0 +1,272 @@
+# =============================================================================
+# OpenBao audit alerting
+# =============================================================================
+# Source: the audit file device on the OpenBao host, shipped by its OTel agent
+# (nix/hosts/oracle/openbao/default.nix, aether.openbao.shipAudit). Each line
+# lands in otel.otel_logs with ResourceAttributes['log.source']='openbao-audit'
+# and Body = the raw audit JSON line (one line per request and per response;
+# secret values are HMAC-hashed by OpenBao). Fields are read with
+# JSONExtract*(Body, ...) and follow OpenBao's audit format: type
+# (request|response), request.operation, request.path, response.auth.policies,
+# error. NOT yet checked against live lines (none had been shipped when these
+# were written); check one line after the first deploy.
+#
+# Alert text carries counts only: no request data, tokens or paths.
+#
+# Audit-device failures come from the server log (journald, unit
+# openbao.service, level error/warn on the audit module), plus a silence rule:
+# the audit log carries about 220 lines a minute, so none for 15m means the
+# shipping or the device is broken.
+
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: OpenBao Audit
+    folder: Alerts
+    interval: 1m
+    rules:
+      # A token with the root policy was issued, or a root generation was started or completed. The initial root token was revoked on 2026-12-03; nothing legitimate does this routinely.
+      - uid: openbao-root-token-created
+        title: OpenBao Root Token Created
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1200
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT count() AS value FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 15 MINUTE AND ResourceAttributes['log.source'] = 'openbao-audit' AND JSONExtractString(Body, 'type') = 'response' AND JSONExtractString(Body, 'error') = '' AND JSONExtractString(Body, 'request', 'operation') IN ('create', 'update', 'delete') AND (startsWith(JSONExtractString(Body, 'request', 'path'), 'sys/generate-root') OR (startsWith(JSONExtractString(Body, 'request', 'path'), 'auth/token/create') AND (has(JSONExtract(Body, 'response', 'auth', 'policies', 'Array(String)'), 'root') OR has(JSONExtract(Body, 'response', 'auth', 'token_policies', 'Array(String)'), 'root'))))
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: critical
+          domain: security
+        annotations:
+          summary: "OpenBao root token created or root generation used"
+          description: "{{ $values.B.Value | printf \"%.0f\" }} audit response(s) in the last 15 minutes for sys/generate-root or a token issued with the root policy. Read the audit lines on the OpenBao host (/var/log/openbao/audit.log) or otel.otel_logs (log.source=openbao-audit) to see the caller."
+
+      # An ACL policy was written or deleted (sys/policies/acl/*, or the legacy sys/policy/*). Expected during a tofu apply of the openbao stack; unexpected otherwise.
+      - uid: openbao-policy-changed
+        title: OpenBao Policy Changed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1200
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT count() AS value FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 15 MINUTE AND ResourceAttributes['log.source'] = 'openbao-audit' AND JSONExtractString(Body, 'type') = 'response' AND JSONExtractString(Body, 'error') = '' AND JSONExtractString(Body, 'request', 'operation') IN ('create', 'update', 'delete') AND (startsWith(JSONExtractString(Body, 'request', 'path'), 'sys/policies/acl/') OR startsWith(JSONExtractString(Body, 'request', 'path'), 'sys/policy/'))
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          domain: security
+        annotations:
+          summary: "OpenBao ACL policy changed"
+          description: "{{ $values.B.Value | printf \"%.0f\" }} policy write/delete audit response(s) in the last 15 minutes. Match them to a tofu apply; otherwise read the audit lines (otel.otel_logs, log.source=openbao-audit)."
+
+      # An auth method was enabled, tuned or disabled (sys/auth/*).
+      - uid: openbao-auth-method-changed
+        title: OpenBao Auth Method Changed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1200
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT count() AS value FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 15 MINUTE AND ResourceAttributes['log.source'] = 'openbao-audit' AND JSONExtractString(Body, 'type') = 'response' AND JSONExtractString(Body, 'error') = '' AND JSONExtractString(Body, 'request', 'operation') IN ('create', 'update', 'delete') AND startsWith(JSONExtractString(Body, 'request', 'path'), 'sys/auth/')
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          domain: security
+        annotations:
+          summary: "OpenBao auth method enabled, tuned or disabled"
+          description: "{{ $values.B.Value | printf \"%.0f\" }} sys/auth audit response(s) in the last 15 minutes. Match them to a tofu apply; otherwise read the audit lines (otel.otel_logs, log.source=openbao-audit)."
+
+      # The server logged an error or warning about an audit device or backend (a failed write blocks requests, since OpenBao refuses to serve without a working audit device).
+      - uid: openbao-audit-device-error
+        title: OpenBao Audit Device Error
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT count() AS value FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 10 MINUTE AND ResourceAttributes['host.name'] = 'openbao' AND JSONExtractString(Body, '_SYSTEMD_UNIT') = 'openbao.service' AND JSONExtractString(JSONExtractString(Body, 'MESSAGE'), '@level') IN ('error', 'warn') AND (JSONExtractString(JSONExtractString(Body, 'MESSAGE'), '@module') = 'audit' OR positionCaseInsensitive(JSONExtractString(JSONExtractString(Body, 'MESSAGE'), '@message'), 'audit') > 0)
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: critical
+          domain: security
+        annotations:
+          summary: "OpenBao reports an audit device error"
+          description: "{{ $values.B.Value | printf \"%.0f\" }} error/warning log line(s) about audit in the last 10 minutes. Run journalctl -u openbao on the OpenBao host and check /var/log/openbao (disk space, permissions)."
+
+      # No audit line reached ClickHouse for 15 minutes. Normal traffic is about 220 lines a minute, so this is a broken device, a stopped collector or a broken path to the monitoring stack.
+      - uid: openbao-audit-silent
+        title: OpenBao Audit Log Silent
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT count() AS value FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 15 MINUTE AND ResourceAttributes['log.source'] = 'openbao-audit'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+              refId: C
+        noDataState: Alerting
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: critical
+          domain: security
+        annotations:
+          summary: "No OpenBao audit lines in ClickHouse for 15 minutes"
+          description: "otel.otel_logs holds no log.source=openbao-audit line for 15 minutes. Check openbao.service and opentelemetry-collector.service on the OpenBao host and the audit file under /var/log/openbao."

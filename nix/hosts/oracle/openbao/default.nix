@@ -367,6 +367,11 @@ in
       MemoryMax = "384M";
     };
     systemd.services.opentelemetry-collector.environment.GOMEMLIMIT = "256MiB";
+    # On since 2026-12-05: the audit alerts (grafana/alerting/rules/openbao.yml)
+    # read these lines from otel.otel_logs (resource log.source=openbao-audit,
+    # Body = the raw audit JSON line). About 440 MB a day raw, a few tens of MB
+    # compressed.
+    aether.openbao.shipAudit = true;
     aether.otel-agent.jsonFilelogs = lib.mkIf cfg.shipAudit {
       openbao_audit = {
         include = [ auditLog ];

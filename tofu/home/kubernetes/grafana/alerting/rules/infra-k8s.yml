@@ -1186,6 +1186,111 @@ groups:
           summary: CNPG WAL archiving is failing for {{ $labels.namespace }}/{{ $labels.cluster }}
           description: WAL archiving failures are increasing; point-in-time recovery may be at risk
 
+      # WAL files waiting to be archived (archive_status/*.ready). A healthy
+      # cluster holds 0-2 (litellm peaks near 35 for a minute); turmeric sat
+      # at ~620 while archiving was broken. Independent of how busy the
+      # cluster is, unlike "seconds since last archival", which is hours on
+      # an idle healthy database.
+      - uid: cnpg-wal-archive-backlog
+        title: CNPG WAL Archive Backlog
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT r.namespace AS namespace, r.cluster AS cluster, nc.backup AS backup, toFloat64(r.mx) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, max(Value) AS mx FROM otel.otel_metrics_gauge WHERE MetricName='cnpg_collector_pg_wal_archive_status' AND Attributes['value']='ready' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, cluster HAVING mx > 50) AS r INNER JOIN aether.namespace_contract AS nc ON nc.namespace = r.namespace AND nc.backup IN ('critical','standard')
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        labels:
+          severity: critical
+          channel: page
+        annotations:
+          summary: CNPG WAL archive backlog for {{ $labels.namespace }}/{{ $labels.cluster }}
+          description: '{{ $values.B.Value | printf "%.0f" }} WAL files are waiting to be archived. The WAL volume fills if this keeps growing; check the barman-cloud plugin sidecar logs and the object store.'
+
+      # The most recent archive attempt failed: the last failure is newer than
+      # the last success (or nothing was ever archived). Catches a cluster
+      # whose archiving never worked, where a failed_count increase rule has
+      # no baseline.
+      - uid: cnpg-wal-last-archive-failed
+        title: CNPG Last WAL Archive Attempt Failed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT g.namespace AS namespace, g.cluster AS cluster, nc.backup AS backup, toFloat64(g.since_failure) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, argMaxIf(Value, TimeUnix, MetricName='cnpg_pg_stat_archiver_seconds_since_last_failure') AS since_failure, argMaxIf(Value, TimeUnix, MetricName='cnpg_pg_stat_archiver_seconds_since_last_archival') AS since_archival FROM otel.otel_metrics_gauge WHERE MetricName IN ('cnpg_pg_stat_archiver_seconds_since_last_failure','cnpg_pg_stat_archiver_seconds_since_last_archival') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, cluster, Attributes['pod'] HAVING since_failure >= 0 AND (since_archival < 0 OR since_failure < since_archival)) AS g INNER JOIN aether.namespace_contract AS nc ON nc.namespace = g.namespace AND nc.backup IN ('critical','standard')
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [-1]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        labels:
+          severity: critical
+          channel: page
+        annotations:
+          summary: CNPG WAL archiving last attempt failed for {{ $labels.namespace }}/{{ $labels.cluster }}
+          description: 'The last WAL archive attempt failed {{ $values.B.Value | printf "%.0f" }}s ago and no archive has succeeded since. Point-in-time recovery stops advancing; check the barman-cloud plugin sidecar logs.'
+
       - uid: cnpg-backup-stale
         title: CNPG Backup Stale
         condition: C
