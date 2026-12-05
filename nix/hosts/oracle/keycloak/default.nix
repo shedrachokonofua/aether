@@ -310,12 +310,13 @@ in
     enableStrictShellChecks = true;
   };
 
-  # Keycloak 26.6.4, the release the Fedora guest runs (flake.nix takes it
-  # from the nixpkgsUnstable pin; 26.11 has 26.8.2). Never older, and no
-  # upgrade as part of the move.
+  # The release this host runs: 26.8.2 from nixos-26.11 since 2026-12-05
+  # (upgraded from 26.6.4; the database schema does not go back). A flake
+  # update that moves it fails here, so a Keycloak upgrade is always a
+  # deliberate change with a database backup first.
   assertions = [{
-    assertion = config.services.keycloak.package.version == "26.6.4";
-    message = "Keycloak is ${config.services.keycloak.package.version}, the Fedora guest runs 26.6.4";
+    assertion = config.services.keycloak.package.version == "26.8.2";
+    message = "Keycloak is ${config.services.keycloak.package.version}; this host is pinned to 26.8.2";
   }];
 
   services.keycloak = {

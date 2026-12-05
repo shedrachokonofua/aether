@@ -212,15 +212,6 @@
             {
               nixpkgs.overlays = [
                 otelFromPinOverlay
-                # The Fedora guest runs Keycloak 26.6.4 and its database has
-                # been migrated to that schema. nixos-26.11 ships 26.8.2 (an
-                # upgrade, not part of this move) and nixos-25.11 26.4.7 (a
-                # downgrade); the nixpkgsUnstable pin has exactly 26.6.4 (same
-                # upstream zip). The host asserts the version, so a flake
-                # update that moves the pin fails the build instead.
-                (final: prev: {
-                  keycloak = nixpkgsUnstable.legacyPackages.${system}.keycloak;
-                })
               ];
             }
             ./nix/hosts/oracle/keycloak

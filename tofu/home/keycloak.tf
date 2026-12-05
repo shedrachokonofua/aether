@@ -83,8 +83,11 @@ resource "keycloak_realm" "aether" {
   client_authentication_flow = keycloak_authentication_flow.clients_federated.alias
 
   web_authn_passwordless_policy {
-    relying_party_entity_name         = "keycloak"
-    require_resident_key              = "Yes"
+    relying_party_entity_name = "keycloak"
+    require_resident_key      = "Yes"
+    # Keycloak 26.7 replaced require_resident_key with discoverable_credential
+    # and migrated "Yes" to "required"; without this an apply resets it.
+    discoverable_credential           = "required"
     user_verification_requirement     = "required"
     passwordless_passkeys_enabled     = true
     avoid_same_authenticator_register = false
@@ -2797,5 +2800,27 @@ resource "keycloak_openid_client" "turmeric" {
 
   web_origins = [
     "https://turmeric.home.shdr.ch",
+  ]
+}
+
+# Keycloak 26.8.2 requires the kc-admin-api scope on admin API tokens; the
+# upgrade adds it only to admin-cli and security-admin-console. These two
+# service-account clients call the admin API, so they get it explicitly (the
+# list is their default set at the upgrade, plus kc-admin-api).
+resource "keycloak_openid_client_default_scopes" "gitlab_ci_default_scopes" {
+  realm_id  = keycloak_openid_client.gitlab_ci.realm_id
+  client_id = keycloak_openid_client.gitlab_ci.id
+  default_scopes = [
+    "acr", "basic", "email", "profile", "roles", "service_account", "web-origins",
+    "kc-admin-api",
+  ]
+}
+
+resource "keycloak_openid_client_default_scopes" "seven30_crossplane_default_scopes" {
+  realm_id  = keycloak_openid_client.seven30_crossplane.realm_id
+  client_id = keycloak_openid_client.seven30_crossplane.id
+  default_scopes = [
+    "acr", "basic", "email", "profile", "roles", "service_account", "web-origins",
+    "kc-admin-api",
   ]
 }
