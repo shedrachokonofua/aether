@@ -292,6 +292,10 @@ adguard_secondary:
   memory: 2048
   disk_gb: 20
   ip: "192.168.2.237"
+  # Technitium VRRP (keepalived) address, held by ns2 (this guest) or ns1
+  # (adguard). Reserved: never give it to another guest. VM 1045 took it on
+  # 2026-12-05 03:45Z and house DNS failed until it was stopped at 05:44Z.
+  vip: "192.168.2.238"
   gateway: "192.168.2.1"
   ports:
     dns: 53

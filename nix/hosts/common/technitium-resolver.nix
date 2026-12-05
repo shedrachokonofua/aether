@@ -3,7 +3,7 @@
 # is reconciled declaratively by scripts/technitium-apply.sh (oneshot below)
 # from config/technitium-settings.json + the per-host overlay built from the
 # aether.technitium options each host sets.
-{ config, lib, pkgs, modulesPath, ... }:
+{ config, lib, pkgs, modulesPath, facts, ... }:
 
 let
   cfg = config.aether.technitium;
@@ -189,7 +189,7 @@ in
       priority = cfg.vrrpPriority;
       noPreempt = false;
       virtualIps = [
-        { addr = "192.168.2.238/24"; }
+        { addr = "${facts.vm.adguard_secondary.vip}/24"; }
       ];
       trackScripts = [ "DNS53_CHECK" ];
       # Unicast VRRP: multicast 224.0.0.18 does not survive the oracle<->
