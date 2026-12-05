@@ -115,16 +115,22 @@
     commands:
       - rm -rf /tmp/vyos-exporter-deploy
 
+# Until 2026-12-05 this task wrote the hook with printf '%s\\n'. In a YAML
+# block scalar that is a literal backslash-n, not a line end: every run
+# appended one more copy to a single line the boot script could not run
+# ("install-systemd.shn/config/...: No such file" at boot), so the exporter
+# never came back by itself after an image change. The sed removes that line.
 - name: Register persistent VyOS exporter boot hook
   vyos.vyos.vyos_command:
     commands:
       - >-
         sudo install -d -m 0755 /config/scripts;
         if [ ! -e /config/scripts/vyos-postconfig-bootup.script ]; then
-          printf '%s\\n' '#!/bin/sh' | sudo tee /config/scripts/vyos-postconfig-bootup.script >/dev/null;
+          echo '#!/bin/sh' | sudo tee /config/scripts/vyos-postconfig-bootup.script >/dev/null;
         fi;
+        sudo sed -i '/install-systemd\.sh\\n/d' /config/scripts/vyos-postconfig-bootup.script;
         if ! sudo grep -qxF '{{ vyos_exporter_root }}/install-systemd.sh' /config/scripts/vyos-postconfig-bootup.script; then
-          printf '%s\\n' '{{ vyos_exporter_root }}/install-systemd.sh' | sudo tee -a /config/scripts/vyos-postconfig-bootup.script >/dev/null;
+          echo '{{ vyos_exporter_root }}/install-systemd.sh' | sudo tee -a /config/scripts/vyos-postconfig-bootup.script >/dev/null;
         fi;
         sudo chmod 0755 /config/scripts/vyos-postconfig-bootup.script
 

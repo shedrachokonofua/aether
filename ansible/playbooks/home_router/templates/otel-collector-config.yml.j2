@@ -9,7 +9,7 @@ receivers:
       http:
         endpoint: "0.0.0.0:4318"
 
-  # VyOS syslog/file-based logs (non-Suricata)
+  # VyOS syslog/file-based logs
   filelog:
     storage: file_storage/filelog_cursor_storage
     include:
@@ -19,22 +19,6 @@ receivers:
       - /var/log/frr/*.log
     include_file_path: true
     include_file_name: true
-
-  # Suricata EVE JSON logs - separate receiver for tagging
-  filelog/suricata:
-    storage: file_storage/filelog_cursor_storage
-    include:
-      - /var/log/suricata/eve.json
-    include_file_path: true
-    include_file_name: true
-    operators:
-      # Parse Suricata EVE JSON - json_parser extracts nested objects as JSON strings
-      # ClickHouse MVs use JSONExtract functions to access nested fields
-      - type: json_parser
-        timestamp:
-          parse_from: attributes.timestamp
-          layout: '%Y-%m-%dT%H:%M:%S.%f%z'
-        on_error: send
 
   # Sealed exporter records are parsed once, checkpointed persistently, then
   # deleted only after the OTLP exporter accepts them for delivery.
@@ -120,11 +104,6 @@ processors:
     send_batch_size: 1000
     timeout: 10s
 
-  # Larger batches for high-volume Suricata logs
-  batch/suricata:
-    send_batch_size: 5000
-    timeout: 5s
-
   resource:
     attributes:
       - key: host.name
@@ -140,21 +119,8 @@ processors:
         value: "router"
         action: insert
 
-  # Tag Suricata logs for ClickHouse routing at monitoring stack
-  resource/suricata:
-    attributes:
-      - key: host.name
-        value: "{{ inventory_hostname }}"
-        action: insert
-      - key: service.name
-        value: "{{ inventory_hostname }}"
-        action: insert
-      - key: log.source
-        value: "suricata"
-        action: insert
-
-  # Central routing/logs matches log.source in RESOURCE context (same pattern
-  # as suricata). The filelog `add` operator only sets a record attribute.
+  # Central routing/logs matches log.source in RESOURCE context. The filelog
+  # `add` operator only sets a record attribute.
   resource/vyos_observations:
     attributes:
       - key: host.name
@@ -229,11 +195,6 @@ service:
     logs:
       receivers: [otlp, filelog]
       processors: [batch, resource]
-      exporters: [otlphttp]
-    # Suricata logs -> ClickHouse (via monitoring stack routing)
-    logs/suricata:
-      receivers: [filelog/suricata]
-      processors: [batch/suricata, resource/suricata]
       exporters: [otlphttp]
     # Sealed NDJSON observations are already fully structured; only the
     # resource routing identity is added before central ClickHouse routing.

@@ -1,9 +1,9 @@
 # IDS Stack VM configuration
-# NOTE: Suricata has been moved to run directly on VyOS router
-# See: ansible/playbooks/home_router/configure_suricata.yml
 #
-# Zeek runs as a container capturing traffic from ens19 (mirror bridge)
-# Logs are stored in /var/lib/zeek/logs
+# Zeek and Suricata both read the traffic the VyOS router mirrors to ens19
+# (mirror bridge). Zeek runs as a container (zeek.nix, logs in
+# /var/lib/zeek/logs); Suricata runs as a NixOS service (suricata.nix, EVE in
+# /var/log/suricata).
 #
 # Secrets Flow:
 # - App secrets: SOPS -> Terraform -> OpenBao -> vault-agent -> /run/secrets/
@@ -18,6 +18,7 @@
     ../../../modules/openbao-agent.nix # Secrets from OpenBao
     ../../../modules/osquery-agent.nix # Fleet-managed osquery endpoint
     ./zeek.nix                         # Zeek network monitor
+    ./suricata.nix                     # Suricata network IDS
   ];
 
   # step-ca certificate auto-renewal (used for machine auth to OpenBao).

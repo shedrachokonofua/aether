@@ -23,8 +23,5 @@
 - name: Deploy VyOS exporter
   import_playbook: configure_vyos_exporter.yml
 
-- name: Configure Suricata IDS
-  import_playbook: configure_suricata.yml
-
 - name: Destroy VyOS Packer
   import_playbook: destroy_vyos_packer.yml

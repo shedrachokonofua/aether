@@ -40,30 +40,50 @@
           - "sudo chmod 755 /config/router-drift /config/router-drift/observations"
           - "sudo chmod 700 /config/router-drift/otel-storage"
 
+    # The three local temp-file tasks also run in check mode, so that a dry
+    # run reaches the container definition below.
     - name: Generate OTEL config locally
       template:
         src: templates/otel-collector-config.yml.j2
         dest: "/tmp/vyos-otel-config.yml"
         mode: "0644"
       delegate_to: localhost
+      check_mode: false
 
     - name: Read generated config
       slurp:
         src: "/tmp/vyos-otel-config.yml"
       register: otel_config_content
       delegate_to: localhost
+      check_mode: false
+
+    # The file is written with `echo`, which adds one newline to the rendered
+    # text; the comparison below accounts for it.
+    - name: Read the checksum of the deployed OTEL config
+      vyos.vyos.vyos_command:
+        commands:
+          - "sudo sha256sum /config/otel/config.yml 2>/dev/null | cut -d ' ' -f 1"
+      register: otel_config_deployed
+      changed_when: false
+      check_mode: false
 
     - name: Deploy OTEL config to VyOS
       vyos.vyos.vyos_command:
         commands:
           - "echo '{{ otel_config_content.content | b64decode | replace(\"'\", \"'\\''\") }}' | sudo tee /config/otel/config.yml"
           - "sudo chmod 644 /config/otel/config.yml"
+      register: otel_config_deploy
+      when: >-
+        (otel_config_deployed.stdout[0] | default('') | trim)
+        != (((otel_config_content.content | b64decode) ~ '\n') | hash('sha256'))
+      changed_when: true
 
     - name: Cleanup local temp file
       file:
         path: "/tmp/vyos-otel-config.yml"
         state: absent
       delegate_to: localhost
+      check_mode: false
 
     # -------------------------------------------------------------------------
     # Enable podman socket for container metrics collection
@@ -107,7 +127,8 @@
           # Container arguments. VyOS `argument` is a single-valued leaf — a
           # second `set` REPLACES the first, so config + feature gate must be
           # one combined string.
-          - set container name otel-collector argument '--config=/etc/otel/config.yml --feature-gates=+filelog.allowFileDeletion'
+          # `arguments` since VyOS 2026.11 (`argument` before; the config migration renamed it).
+          - set container name otel-collector arguments '--config=/etc/otel/config.yml --feature-gates=+filelog.allowFileDeletion'
 
           # Mount the config directory
           - set container name otel-collector volume otel-config source /config/otel
@@ -165,19 +186,26 @@
         save: true
       register: container_config
 
-    - name: Restart container if config changed
+    # The collector reads its config file only at start.
+    #
+    # `restart container` goes through the systemd unit VyOS generates for the
+    # container. A raw `podman restart` stops the container, podman removes it
+    # (the unit runs it with --rm), the unit ends cleanly and nothing starts it
+    # again: on 2026-12-05 that left the router without its collector for 50 s
+    # until it was restarted this way.
+    - name: Restart container if its definition or the collector config changed
       vyos.vyos.vyos_command:
         commands:
-          - "sudo podman restart otel-collector || sudo podman start otel-collector || true"
-      when: container_config.changed
+          - "restart container otel-collector"
+      when: container_config.changed or otel_config_deploy is changed
 
     - name: Verify OTEL container is running
       vyos.vyos.vyos_command:
         commands:
-          - "sudo podman ps --filter name=otel-collector --format '{{ '{{' }}.Status{{ '}}' }}'"
+          - "systemctl is-active vyos-container-otel-collector.service"
       register: container_status
       changed_when: false
-
-    - name: Display container status
-      debug:
-        msg: "OTEL Collector container status: {{ container_status.stdout_lines }}"
+      until: container_status is succeeded and (container_status.stdout[0] | default('') | trim) == 'active'
+      retries: 12
+      delay: 5
+      when: not ansible_check_mode

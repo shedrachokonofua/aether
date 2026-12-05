@@ -335,7 +335,7 @@ Each tool answers different questions:
 
 1. ✅ Create IDS Stack VM (Infrastructure VLAN, 4GB RAM)
 2. ✅ Configure VyOS port mirror to span port
-3. ✅ Install Suricata with ET Open rules (on VyOS router)
+3. ✅ Install Suricata with ET Open rules (on the VyOS router until 2026-12-05, on the IDS Stack VM since)
 4. ✅ Install Zeek (quadlet container)
 5. ✅ Install Wazuh Manager (quadlet container)
 6. ✅ Configure EVE JSON logging + Zeek logs + Wazuh alerts
@@ -473,7 +473,7 @@ net1: virtio,bridge=vmbr1,firewall=0
 
 | Component    | Location    | Ongoing                                  |
 | ------------ | ----------- | ---------------------------------------- |
-| Suricata     | VyOS Router | Rule updates (automated via cron)        |
+| Suricata     | IDS Stack   | ET Open rules are fetched when the VM boots and at each deploy (`suricata-update.service`) |
 | Zeek         | IDS Stack   | Minimal (container auto-updates)         |
 | Wazuh        | IDS Stack   | Rule tuning, FIM path adjustments        |
 | Wazuh agents | VMs         | Part of `vm_monitoring_agent` role (TBD) |
@@ -559,7 +559,7 @@ Enterprise vulnerability scanner.
 
 **Phase 1 complete.** IDS Stack VM deployed on Oracle with:
 
-- **Suricata** — Running on VyOS router, EVE JSON to ClickHouse
+- **Suricata** — NixOS service on IDS Stack (`nix/hosts/oracle/ids-stack/suricata.nix`), EVE JSON to ClickHouse. It ran on the VyOS router from 2026-01 until 2026-12-05; VyOS 2026.11 has no Suricata service.
 - **Zeek** — Container on IDS Stack, protocol logs to ClickHouse
 - **Wazuh Manager** — Container on IDS Stack, alerts to Loki
 

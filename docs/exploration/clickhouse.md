@@ -588,41 +588,27 @@ service:
 - `logs_table_name: zeek_ingest` — points to Null engine table
 - MVs transform and route to typed tables (`zeek_conn`, `zeek_dns`, etc.)
 
-### Router → ClickHouse (Suricata)
+### IDS Stack → ClickHouse (Suricata)
 
-Suricata EVE JSON is now routed to ClickHouse for fast dashboard queries:
+Suricata EVE JSON is routed to ClickHouse for fast dashboard queries. Since
+2026-12-05 Suricata runs on the IDS Stack VM (it ran on the router before;
+VyOS 2026.11 has no Suricata service), and the VM's OTel agent ships the
+events:
 
-```yaml
-# otel-collector-config.yml.j2 (router)
-receivers:
-  filelog/suricata:
-    include:
-      - /var/log/suricata/eve.json
-    operators:
-      - type: json_parser
-        timestamp:
-          parse_from: attributes.timestamp
-          layout: "%Y-%m-%dT%H:%M:%S.%f%z"
-      # Flatten nested objects for ClickHouse MV access
-      - type: move
-        from: attributes.alert.signature
-        to: attributes["alert.signature"]
-        if: attributes.alert != nil
-      # ... (additional field flattening)
-
-processors:
-  resource/suricata:
-    attributes:
-      - key: log.source
-        value: "suricata"
-        action: insert
-
-pipelines:
-  logs/suricata:
-    receivers: [filelog/suricata]
-    processors: [batch/suricata, resource/suricata]
-    exporters: [otlphttp]
+```nix
+# nix/hosts/oracle/ids-stack/suricata.nix
+aether.otel-agent.jsonFilelogs.suricata = {
+  include = [ "/var/log/suricata/eve-*.json" ];
+  timestampField = "timestamp";
+  timestampLayoutType = "gotime";
+  timestampLayout = "2006-01-02T15:04:05.000000-0700";
+  resourceAttributes."log.source" = "suricata";
+};
 ```
+
+`json_parser` puts the EVE fields into log attributes; nested objects (`alert`,
+`flow`, `dns`, `http`, `tls`) arrive as JSON strings and the materialized views
+read them with `JSONExtract*`.
 
 The monitoring stack routes based on `log.source` attribute:
 
@@ -891,7 +877,7 @@ Added Suricata to ClickHouse due to slow Loki queries causing CPU spikes on dash
    - `06-suricata-typed-tables.sql` — alert, flow, dns, http, tls, anomaly tables
    - `07-suricata-materialized-views.sql` — MVs to transform EVE JSON
    - `08-suricata-aggregations.sql` — Pre-aggregated hourly views
-2. ✅ Router OTEL config updated with Suricata-specific receiver and JSON parsing (`otel-collector-config.yml.j2`)
+2. ✅ Router OTEL config updated with Suricata-specific receiver and JSON parsing (`otel-collector-config.yml.j2`); moved to the IDS Stack VM's OTel agent on 2026-12-05
 3. ✅ Monitoring stack OTEL routing updated for Suricata → ClickHouse (`otel_config.yml.j2`)
 4. ✅ IDS dashboard Suricata panels converted from Loki to ClickHouse
 
@@ -916,8 +902,8 @@ Added Suricata to ClickHouse due to slow Loki queries causing CPU spikes on dash
 **Deployment:**
 
 ```bash
-# Deploy router with Suricata OTEL config
-task provision:router
+# Deploy the IDS Stack VM (Suricata + its OTel agent config)
+task configure:ids-stack
 
 # Deploy monitoring stack (creates Suricata tables on startup)
 task configure:monitoring

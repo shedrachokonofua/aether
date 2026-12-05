@@ -566,7 +566,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT sum(delta) AS value FROM (SELECT deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE MetricName = 'vyos_suricata_capture_drops_total' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) HAVING count() > 0
+                SELECT sum(delta) AS value FROM (SELECT deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE MetricName = 'suricata_capture_drops_total' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -593,7 +593,7 @@ groups:
           channel: digest
         annotations:
           summary: 'Suricata dropping capture packets ({{ $values.B.Value | printf "%.0f" }} in 15m) — IDS blind spots under load'
-          description: 'The IDS cannot keep up with traffic; alerts may be missed. Check router CPU and Suricata memory on the IDS dashboard.'
+          description: 'The IDS cannot keep up with traffic; alerts may be missed. Suricata runs on the IDS VM (ids-stack): check its CPU and memory.'
 
       - uid: network-dns-servfail
         title: DNS SERVFAIL Elevated

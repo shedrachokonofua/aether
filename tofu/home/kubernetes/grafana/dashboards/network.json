@@ -1298,7 +1298,7 @@
             "uid": "clickhouse"
           },
           "format": 0,
-          "rawSql": "SELECT time, series, sum(d) / any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, 'alerts/s' AS series, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(raw_d < 0, Value, raw_d) AS d0, if(row_number() OVER w = 1, 0, d0) AS d FROM otel.otel_metrics_sum WHERE MetricName = 'vyos_suricata_alerts_total' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) WHERE time >= $__fromTime GROUP BY time, series ORDER BY time, series",
+          "rawSql": "SELECT time, series, sum(d) / any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, 'alerts/s' AS series, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(raw_d < 0, Value, raw_d) AS d0, if(row_number() OVER w = 1, 0, d0) AS d FROM otel.otel_metrics_sum WHERE MetricName = 'suricata_alerts_total' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) WHERE time >= $__fromTime GROUP BY time, series ORDER BY time, series",
           "refId": "A",
           "queryType": "sql",
           "editorType": "sql"
