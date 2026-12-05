@@ -166,7 +166,11 @@ The tailnet is a cloud resource and survives infra loss. Rebuild sequence:
 
 ## Audit collection (vigil)
 
-Tailscale has no audit log, so **vigil** diffs state instead
+Tailscale keeps a configuration audit log on every plan (90 days, read
+through the API with `logs:configuration:read`), and since 2026-12-05 the
+tailnet is on Premium, which adds network flow logs (`logs:network:read`).
+Bringing both into ClickHouse through vigil is in progress. Until then
+**vigil** diffs state
 (`tailscale.state`, every 5 min): devices/keys/ACL snapshots from a
 read-only OAuth client (tofu/tailscale.tf `cloud_audit`, secret in Bao
 `kv/aether/cloud-audit`), emitting synthetic `device.added/removed/tagged`,
