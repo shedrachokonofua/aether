@@ -403,7 +403,7 @@ groups:
               rawSql: |
                 SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu, argMax(Value, TimeUnix) AS value
                 FROM otel.otel_metrics_gauge
-                WHERE MetricName = 'DCGM_FI_DEV_GPU_TEMP'
+                WHERE ServiceName = 'dcgm-exporter' AND MetricName = 'DCGM_FI_DEV_GPU_TEMP'
                   AND TimeUnix > now() - INTERVAL 5 MINUTE
 
                 GROUP BY Hostname, gpu
@@ -453,7 +453,7 @@ groups:
               maxDataPoints: 43200
               queryType: sql
               rawSql: |
-                SELECT used.Hostname AS Hostname, used.gpu AS gpu, u / (u + f) * 100 AS value FROM (SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu, argMax(Value, TimeUnix) AS u FROM otel.otel_metrics_gauge WHERE MetricName = 'DCGM_FI_DEV_FB_USED' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Hostname, gpu) AS used INNER JOIN (SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu, argMax(Value, TimeUnix) AS f FROM otel.otel_metrics_gauge WHERE MetricName = 'DCGM_FI_DEV_FB_FREE' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Hostname, gpu) AS free ON used.Hostname = free.Hostname AND used.gpu = free.gpu
+                SELECT used.Hostname AS Hostname, used.gpu AS gpu, u / (u + f) * 100 AS value FROM (SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu, argMax(Value, TimeUnix) AS u FROM otel.otel_metrics_gauge WHERE ServiceName = 'dcgm-exporter' AND MetricName = 'DCGM_FI_DEV_FB_USED' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Hostname, gpu) AS used INNER JOIN (SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu, argMax(Value, TimeUnix) AS f FROM otel.otel_metrics_gauge WHERE ServiceName = 'dcgm-exporter' AND MetricName = 'DCGM_FI_DEV_FB_FREE' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Hostname, gpu) AS free ON used.Hostname = free.Hostname AND used.gpu = free.gpu
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -795,7 +795,7 @@ groups:
                          argMaxIf(Value, TimeUnix, MetricName = 'x509_cert_not_before') AS nb,
                          argMaxIf(Value, TimeUnix, MetricName = 'x509_cert_expired') AS ex
                   FROM otel.otel_metrics_gauge
-                  WHERE MetricName IN ('x509_cert_not_after', 'x509_cert_not_before', 'x509_cert_expired')
+                  WHERE ServiceName = 'x509-certificate-exporter' AND MetricName IN ('x509_cert_not_after', 'x509_cert_not_before', 'x509_cert_expired')
                     AND TimeUnix > now() - INTERVAL 5 MINUTE
                   -- Match the certificate's full series, not other certificates in its file.
                   GROUP BY Attributes, ResourceAttributes, ServiceName
@@ -857,7 +857,7 @@ groups:
                        Attributes['serial_number'] AS serial_number, Attributes['subject_CN'] AS subject_CN,
                        argMax(Value, TimeUnix) AS value
                 FROM otel.otel_metrics_gauge
-                WHERE MetricName = 'x509_cert_expired'
+                WHERE ServiceName = 'x509-certificate-exporter' AND MetricName = 'x509_cert_expired'
                   AND TimeUnix > now() - INTERVAL 5 MINUTE
                 GROUP BY Attributes, ResourceAttributes, ServiceName
                 HAVING value = 1
@@ -1295,7 +1295,7 @@ groups:
               rawSql: |
                 SELECT argMax(Value, TimeUnix) AS value
                 FROM otel.otel_metrics_gauge
-                WHERE MetricName = 'jellyfin_up'
+                WHERE ServiceName = 'jellyfin-exporter' AND MetricName = 'jellyfin_up'
                   AND TimeUnix > now() - INTERVAL 5 MINUTE
                 HAVING count() > 0
               refId: A

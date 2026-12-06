@@ -26,7 +26,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT Attributes['source'] AS source, now() - toDateTime(argMax(Value, TimeUnix)) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'ojgf_last_success_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY source
+                SELECT Attributes['source'] AS source, now() - toDateTime(argMax(Value, TimeUnix)) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'otel-journal-forwarder' AND MetricName = 'ojgf_last_success_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY source
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -74,7 +74,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT source, sum(delta) AS value FROM (SELECT Attributes['source'] AS source, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE MetricName = 'ojgf_poll_errors_total' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY source, ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) GROUP BY source
+                SELECT source, sum(delta) AS value FROM (SELECT Attributes['source'] AS source, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'otel-journal-forwarder' AND MetricName = 'ojgf_poll_errors_total' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY source, ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) GROUP BY source
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -122,7 +122,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT if(count() = 0, 1, 0) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'ojgf_last_poll_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE
+                SELECT if(count() = 0, 1, 0) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'otel-journal-forwarder' AND MetricName = 'ojgf_last_poll_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE
               refId: A
           - refId: B
             datasourceUid: __expr__

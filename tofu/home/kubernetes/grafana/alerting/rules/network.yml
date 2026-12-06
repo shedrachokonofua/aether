@@ -340,7 +340,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT sum(v) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName = 'vyos_service_failed' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id']) HAVING count() > 0
+                SELECT sum(v) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'vyos-exporter' AND MetricName = 'vyos_service_failed' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id']) HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -385,7 +385,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT max(v) * 100 AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName = 'vyos_conntrack_utilization_ratio' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id']) HAVING count() > 0
+                SELECT max(v) * 100 AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'vyos-exporter' AND MetricName = 'vyos_conntrack_utilization_ratio' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id']) HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -430,7 +430,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT port, sum(delta) AS value FROM (SELECT Attributes['port'] AS port, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_gauge WHERE MetricName IN ('qss_port_fcs_errors','qss_port_receive_errors') AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY port, MetricName, ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) GROUP BY port ORDER BY port
+                SELECT port, sum(delta) AS value FROM (SELECT Attributes['port'] AS port, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName IN ('qss_port_fcs_errors','qss_port_receive_errors') AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY port, MetricName, ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) GROUP BY port ORDER BY port
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -476,7 +476,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT port, max(v) AS value FROM (SELECT Attributes['port'] AS port, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName = 'qss_sfp_temperature_celsius' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY port, Attributes, ResourceAttributes['service.instance.id']) GROUP BY port
+                SELECT port, max(v) AS value FROM (SELECT Attributes['port'] AS port, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_sfp_temperature_celsius' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY port, Attributes, ResourceAttributes['service.instance.id']) GROUP BY port
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -566,7 +566,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT sum(delta) AS value FROM (SELECT deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE MetricName = 'suricata_capture_drops_total' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) HAVING count() > 0
+                SELECT sum(delta) AS value FROM (SELECT deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'suricata' AND MetricName = 'suricata_capture_drops_total' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -922,7 +922,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT pool, max(v) * 100 AS value FROM (SELECT Attributes['pool'] AS pool, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName = 'vyos_dhcp_pool_utilization_ratio' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY pool, Attributes, ResourceAttributes['service.instance.id']) GROUP BY pool
+                SELECT pool, max(v) * 100 AS value FROM (SELECT Attributes['pool'] AS pool, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'vyos-exporter' AND MetricName = 'vyos_dhcp_pool_utilization_ratio' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY pool, Attributes, ResourceAttributes['service.instance.id']) GROUP BY pool
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -1178,7 +1178,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT expected.service_name AS service_name, count(q.Timestamp) AS value FROM (SELECT 'adguard' AS service_name UNION ALL SELECT 'adguard-secondary' UNION ALL SELECT 'rama') expected LEFT JOIN (SELECT ServiceName, Timestamp FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 HOUR AND ((ServiceName IN ('adguard','adguard-secondary') AND ResourceAttributes['log.source'] = 'technitium_querylog') OR (ServiceName = 'rama' AND positionCaseInsensitive(Body, 'questionName') > 0))) q ON q.ServiceName = expected.service_name GROUP BY expected.service_name
+                SELECT expected.service_name AS service_name, count(q.Timestamp) AS value FROM (SELECT 'adguard' AS service_name UNION ALL SELECT 'adguard-secondary' UNION ALL SELECT 'rama') expected LEFT JOIN (SELECT ServiceName, Timestamp FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 HOUR AND ServiceName IN ('adguard','adguard-secondary','rama') AND ((ServiceName IN ('adguard','adguard-secondary') AND ResourceAttributes['log.source'] = 'technitium_querylog') OR (ServiceName = 'rama' AND positionCaseInsensitive(Body, 'questionName') > 0))) q ON q.ServiceName = expected.service_name GROUP BY expected.service_name
               refId: A
           - refId: B
             datasourceUid: __expr__

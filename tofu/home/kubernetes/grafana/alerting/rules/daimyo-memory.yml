@@ -82,7 +82,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT sum(v) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName = 'daimyo_memory_eval_leaks' AND TimeUnix > now() - INTERVAL 26 HOUR GROUP BY Attributes) HAVING count() > 0
+                SELECT sum(v) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'daimyo-memory-eval' AND MetricName = 'daimyo_memory_eval_leaks' AND TimeUnix > now() - INTERVAL 26 HOUR GROUP BY Attributes) HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__

@@ -46,7 +46,7 @@ groups:
 
           FROM otel.otel_metrics_gauge
 
-          WHERE MetricName = ''vigil_collector_run_ok'' AND TimeUnix > now() - INTERVAL 5 MINUTE
+          WHERE ServiceName = ''vigil'' AND MetricName = ''vigil_collector_run_ok'' AND TimeUnix > now() - INTERVAL 5 MINUTE
 
           GROUP BY collector, provider
 
@@ -102,7 +102,7 @@ groups:
           SELECT Attributes['collector'] AS collector, Attributes['provider'] AS provider,
                  if(toUnixTimestamp(now()) - max(Value) > 1800, 1, 0) AS value
           FROM otel.otel_metrics_gauge
-          WHERE MetricName = 'vigil_collector_last_success_timestamp_seconds'
+          WHERE ServiceName = 'vigil' AND MetricName = 'vigil_collector_last_success_timestamp_seconds'
             AND Attributes['kind'] != 'snapshot'
             AND TimeUnix > now() - INTERVAL 2 HOUR
           GROUP BY collector, provider

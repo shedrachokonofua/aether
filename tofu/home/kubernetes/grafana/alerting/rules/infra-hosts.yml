@@ -159,7 +159,7 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT c.id AS id, g.name AS name, round(c.value * 100, 2) AS value FROM (SELECT Attributes['id'] AS id, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'pve_cpu_usage_ratio' AND startsWith(Attributes['id'], 'qemu/') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY id) AS c INNER JOIN (SELECT Attributes['id'] AS id, argMax(Attributes['name'], TimeUnix) AS name FROM otel.otel_metrics_gauge WHERE MetricName = 'pve_guest_info' AND Attributes['name'] != '' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY id) AS g ON c.id = g.id
+                SELECT c.id AS id, g.name AS name, round(c.value * 100, 2) AS value FROM (SELECT Attributes['id'] AS id, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'proxmox-cluster' AND MetricName = 'pve_cpu_usage_ratio' AND startsWith(Attributes['id'], 'qemu/') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY id) AS c INNER JOIN (SELECT Attributes['id'] AS id, argMax(Attributes['name'], TimeUnix) AS name FROM otel.otel_metrics_gauge WHERE ServiceName = 'proxmox-cluster' AND MetricName = 'pve_guest_info' AND Attributes['name'] != '' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY id) AS g ON c.id = g.id
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -933,7 +933,7 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT Attributes['id'] AS id, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'pve_up' AND startsWith(Attributes['id'], 'node/') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY id
+                SELECT Attributes['id'] AS id, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'proxmox-cluster' AND MetricName = 'pve_up' AND startsWith(Attributes['id'], 'node/') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY id
               refId: A
           - refId: B
             datasourceUid: __expr__

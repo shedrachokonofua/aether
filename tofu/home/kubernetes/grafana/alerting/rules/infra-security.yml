@@ -728,7 +728,9 @@ groups:
               rawSql: |
                 SELECT if(count() = 0 OR max(TimeUnix) < now() - INTERVAL 24 HOUR, 1, 0) AS value
                 FROM otel.otel_metrics_gauge
-                WHERE MetricName = 'trivy_image_vulnerabilities'
+                WHERE ServiceName = 'trivy-operator'
+                  AND MetricName = 'trivy_image_vulnerabilities'
+                  AND TimeUnix >= now() - INTERVAL 24 HOUR
               queryType: sql
               editorType: sql
               refId: A
