@@ -310,22 +310,6 @@ resource "keycloak_user" "shdrch_aether" {
   }
 }
 
-# Created by hand on 2026-04-15 and never used: no sign-in, still on its
-# temporary password, no roles beyond the realm default. Disabled on the
-# owner's word on 2026-12-06 (the sign-in page is public); kept, not deleted,
-# so it can be switched back on. Imported in ../main.tf.
-resource "keycloak_user" "noopur_aether" {
-  realm_id       = keycloak_realm.aether.id
-  username       = "noopur"
-  enabled        = false
-  email_verified = false
-  required_actions = [
-    "VERIFY_EMAIL",
-    "webauthn-register-passwordless",
-    "UPDATE_PASSWORD",
-  ]
-}
-
 # Realm built-in role; needed for refresh tokens that outlive the SSO session
 # (Colony MCP clients and headless agents request offline_access). This
 # resource is exhaustive, so default-roles-aether does not apply here.
