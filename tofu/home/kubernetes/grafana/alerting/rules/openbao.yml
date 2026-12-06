@@ -46,7 +46,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT count() AS value FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 15 MINUTE AND ResourceAttributes['log.source'] = 'openbao-audit' AND JSONExtractString(Body, 'type') = 'response' AND JSONExtractString(Body, 'error') = '' AND JSONExtractString(Body, 'request', 'operation') IN ('create', 'update', 'delete') AND (startsWith(JSONExtractString(Body, 'request', 'path'), 'sys/generate-root') OR (startsWith(JSONExtractString(Body, 'request', 'path'), 'auth/token/create') AND (has(JSONExtract(Body, 'response', 'auth', 'policies', 'Array(String)'), 'root') OR has(JSONExtract(Body, 'response', 'auth', 'token_policies', 'Array(String)'), 'root'))))
+                SELECT count() AS value FROM otel.openbao_audit WHERE Timestamp > now() - INTERVAL 15 MINUTE AND type = 'response' AND error = '' AND operation IN ('create', 'update', 'delete') AND (startsWith(path, 'sys/generate-root') OR (startsWith(path, 'auth/token/create') AND (has(policies, 'root') OR has(token_policies, 'root'))))
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -95,7 +95,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT count() AS value FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 15 MINUTE AND ResourceAttributes['log.source'] = 'openbao-audit' AND JSONExtractString(Body, 'type') = 'response' AND JSONExtractString(Body, 'error') = '' AND JSONExtractString(Body, 'request', 'operation') IN ('create', 'update', 'delete') AND (startsWith(JSONExtractString(Body, 'request', 'path'), 'sys/policies/acl/') OR startsWith(JSONExtractString(Body, 'request', 'path'), 'sys/policy/'))
+                SELECT count() AS value FROM otel.openbao_audit WHERE Timestamp > now() - INTERVAL 15 MINUTE AND type = 'response' AND error = '' AND operation IN ('create', 'update', 'delete') AND (startsWith(path, 'sys/policies/acl/') OR startsWith(path, 'sys/policy/'))
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -144,7 +144,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT count() AS value FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 15 MINUTE AND ResourceAttributes['log.source'] = 'openbao-audit' AND JSONExtractString(Body, 'type') = 'response' AND JSONExtractString(Body, 'error') = '' AND JSONExtractString(Body, 'request', 'operation') IN ('create', 'update', 'delete') AND startsWith(JSONExtractString(Body, 'request', 'path'), 'sys/auth/')
+                SELECT count() AS value FROM otel.openbao_audit WHERE Timestamp > now() - INTERVAL 15 MINUTE AND type = 'response' AND error = '' AND operation IN ('create', 'update', 'delete') AND startsWith(path, 'sys/auth/')
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -242,7 +242,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT count() AS value FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 15 MINUTE AND ResourceAttributes['log.source'] = 'openbao-audit'
+                SELECT count() AS value FROM otel.openbao_audit WHERE Timestamp > now() - INTERVAL 15 MINUTE
               refId: A
           - refId: B
             datasourceUid: __expr__
