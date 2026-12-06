@@ -35,9 +35,9 @@
 
 locals {
   meridian_namespace = module.namespace["meridian"].name
-  # e5daa9b1 (main pipeline 19277, 4/4 jobs green): MCP 2026-07-28 Tasks
-  # (SEP-2663), Events (SEP-3415 poll/stream/webhook), and unbuffered SSE.
-  meridian_release = "e5daa9b1a876b0b42d91bbf3020ad555e1d573aa"
+  # cbb95104 (main pipeline 20652): dynamically sync added/updated/removed
+  # upstream MCP tools (HTTP & SSE) without restarting Meridian.
+  meridian_release = "cbb9510471d5c5c82a0e9d34632b586136685289"
   meridian_labels = {
     "app.kubernetes.io/name"       = "meridian"
     "app.kubernetes.io/managed-by" = "opentofu"
