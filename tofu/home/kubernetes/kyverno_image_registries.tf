@@ -1,10 +1,10 @@
 # =============================================================================
-# Kyverno image registry allow-list (Audit)
+# Kyverno image registry allow-list (Deny since 2026-12-06)
 # =============================================================================
-# Reports every Pod whose image comes from a registry outside the allow-list.
-# Audit only: read `kubectl get polr -A` (source KyvernoValidatingPolicy,
-# policy image-registry-allowlist) until it is clean, then change
-# validationActions to ["Deny"].
+# Rejects every Pod whose image comes from a registry outside the allow-list.
+# Enforced 2026-12-06 after the policy reports were clean (0 failures; the two
+# scaled-to-0 karakeep-chrome ReplicaSets from gcr.io were deleted first). A
+# new registry has to be added here before a workload can pull from it.
 #
 # The list is the inventory of the live cluster on 2026-12-04 (every container
 # of every Pod, 431 Pods). A reference with no registry host is docker.io.
@@ -58,7 +58,7 @@ resource "kubectl_manifest" "kyverno_image_registry_allowlist" {
     }
     spec = {
       failurePolicy     = "Ignore"
-      validationActions = ["Audit"]
+      validationActions = ["Deny"]
       evaluation = {
         admission  = { enabled = true }
         background = { enabled = true }
