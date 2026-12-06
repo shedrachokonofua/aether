@@ -145,6 +145,13 @@ import {
   id = "aether/talos-k8s-fed"
 }
 
+# Hand-made account in realm aether (see home/keycloak.tf, noopur_aether),
+# brought under tofu to disable it.
+import {
+  to = module.home.keycloak_user.noopur_aether
+  id = "aether/ce8164ec-8477-4c8e-9444-086771a6c461"
+}
+
 provider "tailscale" {
   tailnet             = local.tailscale.tailnet_name
   oauth_client_id     = local.tailscale.oauth_client_id
