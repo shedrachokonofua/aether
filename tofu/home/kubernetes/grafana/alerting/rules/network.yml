@@ -701,6 +701,9 @@ groups:
       # the DNS VIP 192.168.2.238. Blind spot: a device on the GigaHub Wi-Fi
       # that only talks to the GigaHub never reaches the router's neighbour
       # table (that needs the GigaHub observations feed).
+      # Reads network.neighbor_sightings_hourly (33-neighbor-sightings.sql),
+      # not the raw observations: same MACs/IPs (checked over 7 days), 11 MB
+      # instead of 644 MB per evaluation.
       - uid: network-mgmt-new-device
         title: New Device on MGMT
         condition: C
@@ -718,7 +721,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT mac_address AS mac, argMin(ip_address, timestamp) AS ip, any(hostname) AS host, toUInt8(1) AS value FROM network.observations WHERE source_type = 'vyos_neighbor' AND interface = 'eth0' AND mac_address != '' AND timestamp > now() - INTERVAL 30 MINUTE AND mac_address NOT IN (SELECT DISTINCT mac_address FROM network.observations WHERE source_type = 'vyos_neighbor' AND interface = 'eth0' AND timestamp BETWEEN now() - INTERVAL 180 DAY AND now() - INTERVAL 30 MINUTE) GROUP BY mac
+                SELECT mac, argMinMerge(first_ip) AS ip, anyLast(hostname) AS host, toUInt8(1) AS value FROM network.neighbor_sightings_hourly WHERE interface = 'eth0' AND hour >= toStartOfHour(now() - INTERVAL 180 DAY) GROUP BY mac HAVING max(last_seen) > now() - INTERVAL 30 MINUTE AND countIf(first_seen < now() - INTERVAL 30 MINUTE AND last_seen >= now() - INTERVAL 180 DAY) = 0
               refId: A
           - refId: B
             datasourceUid: __expr__
