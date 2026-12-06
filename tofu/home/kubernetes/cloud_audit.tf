@@ -15,14 +15,14 @@ locals {
   # manifest; the registry garbage-collected it and the pod sat in
   # ImagePullBackOff from 2026-11-04. Pin only digests a tag still holds:
   # if CI moves `latest`, re-pin before the old index is collected.
-  vigil_image = "registry.gitlab.home.shdr.ch/so/vigil@sha256:4525ea6b9db94c65cee5c80259e53af3cb1d16ee5fe58cffb849ce0caefa5149"
+  vigil_image = "registry.gitlab.home.shdr.ch/so/vigil@sha256:1f183d7ce818c324e2bcd05a4c0dc8396f222862603f624ac4badce606c7f665" # main 6617a540 (2026-12-06): cargo-deny fix + tailscale.config_audit/flow_logs
   vigil_ns    = module.namespace["cloud-audit"].name
 
   # tailscale.config_audit and tailscale.flow_logs exist only in vigil builds
   # from branch prep/tailscale-logs onward (vigil 02994b0+). vigil rejects
   # unknown [collectors] keys at startup, so flip this to true in the same
   # change that re-pins vigil_image to such a build, never before.
-  vigil_tailscale_logs = false
+  vigil_tailscale_logs = true
   vigil_tailscale_logs_toml = local.vigil_tailscale_logs ? join("\n", [
     "",
     "# Configuration audit log -> otel.otel_logs (logs:configuration:read).",
