@@ -156,6 +156,16 @@
           - set nat source rule 105 translation address masquerade
         save: true
 
+    # 2026-12-05: the ARP check described below is replaced by a TCP check on
+    # port 5380 of the VIP. That day another VM was given the VIP's address and
+    # answered ARP for it, so the ARP check passed for two hours while part of
+    # the DNS traffic went to a machine with no DNS server. Port 5380 is
+    # Technitium's web service, the one port the nodes do serve on the VIP
+    # (nix/hosts/common/technitium-resolver.nix; Caddy proxies it as
+    # dns.home.shdr.ch). The check is now `nc -z VIP 5380` from the router: it
+    # passes only if the machine that answers for the VIP runs Technitium.
+    # tcp:53 is still not usable, for the reason given below.
+    #
     # Failover semantics: the VIP hop is checked by ARP, not tcp:53 - the VIP
     # is a routing next-hop only (nodes bind their own IP + 10.53.0.1, never
     # the VIP; a wildcard bind would answer UDP from the wrong source). ARP
@@ -173,11 +183,13 @@
       vyos.vyos.vyos_config:
         lines:
           - set protocols failover route 10.53.0.1/32 next-hop {{ vm.adguard_secondary.vip }} metric 10
-          - set protocols failover route 10.53.0.1/32 next-hop {{ vm.adguard_secondary.vip }} check type arp
+          - set protocols failover route 10.53.0.1/32 next-hop {{ vm.adguard_secondary.vip }} check type tcp
+          - set protocols failover route 10.53.0.1/32 next-hop {{ vm.adguard_secondary.vip }} check port 5380
           - set protocols failover route 10.53.0.1/32 next-hop {{ vm.adguard_secondary.vip }} check target {{ vm.adguard_secondary.vip }}
           - set protocols failover route 10.53.0.1/32 next-hop {{ vm.adguard_secondary.vip }} interface eth0
           - delete protocols failover route 10.53.0.1/32 next-hop 10.3.0.10
         save: true
+      tags: [dns-failover]
 
     # Per-VLAN DNS interception: clients keep asking 10.0.x.1 (stable service
     # address forever), and the router steers it to the DNS anycast service IP.
@@ -1196,3 +1208,23 @@
           - set firewall zone PERSONAL_WG from MEDIA firewall name ZONES-to-PERSONAL_WG-RETURN
           - set firewall zone PERSONAL_WG from UNTRUSTED firewall name ZONES-to-PERSONAL_WG-RETURN
       tags: [site-wireguard]
+
+    # Accepted connections from the cloud sites into the house: one log line
+    # per new connection. Rule 10 of each set takes established/related
+    # packets first, so only the first packet of a connection reaches these
+    # rules (about 40 an hour on 2026-12-05). The lines land in
+    # aether.router_fw_events with Action 'A' and InIf 'wg10'. CLOUD-to-LOCAL,
+    # -SERVICES and -MEDIA admit no new connections, so they have nothing to
+    # log. A new accept rule in a CLOUD-to-* set gets its `log` line here.
+    # Own task and tag so that it can be applied alone.
+    - name: Log accepted cloud-to-home connections
+      vyos.vyos.vyos_config:
+        save: true
+        lines:
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 log
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 log
+          - set firewall ipv4 name CLOUD-to-MGMT rule 20 log
+          - set firewall ipv4 name CLOUD-to-MGMT rule 21 log
+          - set firewall ipv4 name CLOUD-to-MGMT rule 22 log
+          - set firewall ipv4 name CLOUD-to-MGMT rule 23 log
+      tags: [cloud-accept-log]
