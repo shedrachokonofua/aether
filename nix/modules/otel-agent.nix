@@ -552,7 +552,15 @@ in
     systemd.services.opentelemetry-collector.after =
       optional config.services.cloud-init.enable "cloud-init-hostname.service";
 
+    # Bound the agent (2026-12-06): when ingest stalled for hours, every
+    # agent buffered its backlog in memory; on home-gateway-stack (4 GiB)
+    # that starved Caddy and froze the VM, taking every site down. At the
+    # cap systemd restarts the agent and the backlog is dropped instead.
+    # Hosts override as needed (bastion, openbao set their own).
+    systemd.services.opentelemetry-collector.environment.GOMEMLIMIT = mkDefault "512MiB";
+
     systemd.services.opentelemetry-collector.serviceConfig = mkMerge [
+      { MemoryMax = mkDefault "768M"; }
       # The module's own command line plus the feature gates, on the same
       # settings rendered the way the module renders them (gatedConfig).
       (mkIf (cfg.featureGates != []) {

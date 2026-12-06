@@ -677,6 +677,9 @@ groups:
                 SELECT if(count() = 0 OR max(TimeUnix) < now() - INTERVAL 15 MINUTE, 1, 0) AS value
                 FROM otel.otel_metrics_sum
                 WHERE MetricName = 'tetragon_events_total'
+                  -- Bounded (2026-12-06): unbounded, this read ~26 GB per
+                  -- evaluation (1.6 TB/h) and helped push ClickHouse over.
+                  AND TimeUnix > now() - INTERVAL 1 HOUR
               queryType: sql
               editorType: sql
               refId: A

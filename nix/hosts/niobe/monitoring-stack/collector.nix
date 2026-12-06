@@ -35,6 +35,12 @@ let
     fabric = "aether"; site = siteName; inherit host service; topology_role = role;
   };
 
+  # Exporter timeouts must exceed ClickHouse's async-insert flush window
+  # (async_insert_busy_timeout_max_ms = 30 s, aether-default-profile.xml):
+  # with wait_for_async_insert=1 an insert can wait that long for its flush.
+  # At 30 s every metrics batch timed out and was retried forever once the
+  # adaptive window grew to its max under load (2026-12-06), so no host
+  # metric landed for hours. Hence 90 s on every ClickHouse exporter.
   chExporter = database: extra: {
     endpoint = "tcp://localhost:9000";
     username = "aether";
@@ -174,8 +180,10 @@ let
     processors = {
       memory_limiter = {
         check_interval = "5s";
-        limit_mib = 4096;
-        spike_limit_mib = 896;
+        # 8 GiB since 2026-12-06: at 4 GiB a fleet-wide backlog replay held
+        # it at the limit, refusing all data while GC used ~5 cores.
+        limit_mib = 8192;
+        spike_limit_mib = 1536;
       };
       metric_start_time.strategy = "true_reset_point";
       batch = {
@@ -276,18 +284,18 @@ let
           summary.name = "otel_metrics_summary";
         };
         ttl = 0;
-        timeout = "30s";
+        timeout = "90s";
         sending_queue = { enabled = true; num_consumers = 1; queue_size = 5000; };
         retry_on_failure = retry "600s";
       };
       "clickhouse/zeek" = chExporter "zeek" {
         logs_table_name = "ingest";
-        timeout = "10s";
+        timeout = "90s";
         retry_on_failure = retry "300s";
       };
       "clickhouse/suricata" = chExporter "suricata" {
         logs_table_name = "ingest";
-        timeout = "30s";
+        timeout = "90s";
         sending_queue = { enabled = true; num_consumers = 1; queue_size = 5000; };
         retry_on_failure = retry "600s";
       };
@@ -295,19 +303,19 @@ let
       # the aggregating view has run.
       "clickhouse/k8s_flows" = chExporter "aether" {
         logs_table_name = "k8s_flow_ingest";
-        timeout = "30s";
+        timeout = "90s";
         sending_queue = { enabled = true; num_consumers = 1; queue_size = 5000; };
         retry_on_failure = retry "300s";
       };
       "clickhouse/tailnet_flows" = chExporter "aether" {
         logs_table_name = "tailnet_flow_ingest";
-        timeout = "30s";
+        timeout = "90s";
         sending_queue = { enabled = true; num_consumers = 1; queue_size = 1000; };
         retry_on_failure = retry "300s";
       };
       "clickhouse/network_observations" = chExporter "network" {
         logs_table_name = "ingest";
-        timeout = "30s";
+        timeout = "90s";
         retry_on_failure = retry "300s";
       };
     };
@@ -416,10 +424,10 @@ in
       inherit image;
       name = "otel_collector";
       environments = {
-        # GOMEMLIMIT stays below the memory_limiter soft limit (4096-896 MiB),
+        # GOMEMLIMIT stays below the memory_limiter soft limit (8192-1536 MiB),
         # see otel_config.yml.j2 (2026-07-11 incident).
         GOGC = "200";
-        GOMEMLIMIT = "3GiB";
+        GOMEMLIMIT = "6GiB";
       };
       environmentFiles = [ "/run/secrets/otel-central.env" ];
       volumes = [

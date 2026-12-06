@@ -114,7 +114,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'gigahub_optical_rx_power_dbm' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0
+                SELECT argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'gigahub-exporter' AND MetricName = 'gigahub_optical_rx_power_dbm' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -159,7 +159,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'gigahub_optical_rx_power_dbm' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0
+                SELECT argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'gigahub-exporter' AND MetricName = 'gigahub_optical_rx_power_dbm' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -204,7 +204,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT recent - baseline AS value FROM (SELECT argMax(Value, TimeUnix) AS recent FROM otel.otel_metrics_gauge WHERE MetricName = 'gigahub_optical_rx_power_dbm' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0) AS r CROSS JOIN (SELECT avg(Value) AS baseline FROM otel.otel_metrics_gauge WHERE MetricName = 'gigahub_optical_rx_power_dbm' AND TimeUnix > now() - INTERVAL 7 DAY HAVING count() > 0) AS b
+                SELECT recent - baseline AS value FROM (SELECT argMax(Value, TimeUnix) AS recent FROM otel.otel_metrics_gauge WHERE ServiceName = 'gigahub-exporter' AND MetricName = 'gigahub_optical_rx_power_dbm' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0) AS r CROSS JOIN (SELECT avg(Value) AS baseline FROM otel.otel_metrics_gauge WHERE ServiceName = 'gigahub-exporter' AND MetricName = 'gigahub_optical_rx_power_dbm' AND TimeUnix > now() - INTERVAL 7 DAY HAVING count() > 0) AS b
               refId: A
           - refId: B
             datasourceUid: __expr__

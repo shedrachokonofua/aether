@@ -795,7 +795,7 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT ServiceName AS host, toFloat64(1) AS value FROM otel.otel_logs WHERE ResourceAttributes['instance_type'] = 'proxmox_host' AND Timestamp BETWEEN $__fromTime AND $__toTime AND (position(Body, 'after FLR; giving up') > 0 OR position(Body, 'Unable to power on device, stuck in D3') > 0 OR position(Body, 'KVM internal error') > 0 OR startsWith(Body, 'Linux version ')) GROUP BY host HAVING maxIf(Timestamp, NOT startsWith(Body, 'Linux version ')) > maxIf(Timestamp, startsWith(Body, 'Linux version '))
+                SELECT ServiceName AS host, toFloat64(1) AS value FROM otel.otel_logs WHERE ServiceName IN ('oracle', 'niobe', 'trinity', 'smith', 'neo') AND ResourceAttributes['instance_type'] = 'proxmox_host' AND Timestamp BETWEEN $__fromTime AND $__toTime AND (position(Body, 'after FLR; giving up') > 0 OR position(Body, 'Unable to power on device, stuck in D3') > 0 OR position(Body, 'KVM internal error') > 0 OR startsWith(Body, 'Linux version ')) GROUP BY host HAVING maxIf(Timestamp, NOT startsWith(Body, 'Linux version ')) > maxIf(Timestamp, startsWith(Body, 'Linux version '))
               refId: A
           - refId: B
             datasourceUid: __expr__
