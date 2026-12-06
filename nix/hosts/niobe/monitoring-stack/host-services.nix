@@ -189,8 +189,12 @@ let
     [device]
     address = "192.168.2.1"
     ${lib.optionalString gigahubObs ''instance = "gigahub"''}
-    scheme = "https"
-    tls_accept_invalid_certs = true
+    # http since 2026-12-06: the GigaHub rejects the admin login over HTTPS
+    # (likely a Bell firmware change around 2026-10-03, when this exporter's
+    # logins started failing) while the same credentials work over HTTP. The
+    # login crosses the GigaHub LAN unencrypted; that LAN is MGMT, watched by
+    # the new-device alert.
+    scheme = "http"
 
     [auth]
     method = "sha512"
@@ -346,12 +350,14 @@ in
     };
   };
 
-  # Present but not started at boot. On VM 1003 it is enabled but was stopped
-  # by hand on 2026-12-03 after 16,582 authentication failures against the
-  # GigaHub (docs/todos.md); enabling it here would restart those failures at
-  # the switch. Start it by hand, or add multi-user.target, once fixed.
+  # Started at boot again since 2026-12-06: its logins failed from about
+  # 2026-10-03 because the GigaHub stopped accepting the admin login over
+  # HTTPS (device.scheme is now http, see gigahub-exporter.toml above); it was
+  # stopped by hand on 2026-12-03 after the failures piled up. `gigahub-exporter
+  # check` passed every step over HTTP before it was re-enabled.
   systemd.services.gigahub-exporter = {
     description = "Prometheus exporter for the Bell GigaHub (Sagemcom F@st 5690)";
+    wantedBy = [ "multi-user.target" ];
     documentation = [ "https://gitlab.home.shdr.ch/so/gigahub-exporter" ];
     after = [ "network-online.target" "vault-agent.service" ];
     wants = [ "network-online.target" "vault-agent.service" ];
