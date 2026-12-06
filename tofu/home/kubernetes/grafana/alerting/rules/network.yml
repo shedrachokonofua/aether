@@ -1068,8 +1068,8 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT ifNull(dateDiff('minute', max(timestamp), now()), 999) AS value
-                FROM network.observations
+                SELECT ifNull(dateDiff('minute', max(last_seen), now()), 999) AS value
+                FROM network.observation_last_seen
                 HAVING count() > 0
               refId: A
           - refId: B
@@ -1120,8 +1120,8 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT source_type, dateDiff('minute', max(timestamp), now()) AS value
-                FROM network.observations
+                SELECT source_type, dateDiff('minute', max(last_seen), now()) AS value
+                FROM network.observation_last_seen
                 WHERE source_type IN ('vyos_neighbor','vyos_dhcp','vyos_connectivity','qss_fdb','qss_lldp','qss_switch','gigahub_host')
                 GROUP BY source_type
               refId: A
