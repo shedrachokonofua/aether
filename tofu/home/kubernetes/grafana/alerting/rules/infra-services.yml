@@ -504,7 +504,9 @@ groups:
                 FROM (
                   SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu, toString(argMax(Value, TimeUnix)) AS err_code, '' AS err_msg, lagInFrame(Value) OVER (PARTITION BY Attributes['Hostname'], Attributes['gpu'], Attributes['pod'] ORDER BY TimeUnix) AS prev, Value
                   FROM otel.otel_metrics_gauge
-                  WHERE MetricName = 'DCGM_FI_DEV_XID_ERRORS' AND TimeUnix > now() - INTERVAL 15 MINUTE
+                  WHERE
+                    -- ServiceName scope: only the dcgm-exporter scrape job (otel_collector.tf) emits DCGM_*; lets the primary key skip.
+                    ServiceName = 'dcgm-exporter' AND MetricName = 'DCGM_FI_DEV_XID_ERRORS' AND TimeUnix > now() - INTERVAL 15 MINUTE
                   GROUP BY Hostname, gpu, Attributes['pod'], TimeUnix, Value
                 )
                 GROUP BY Hostname, gpu, err_code, err_msg

@@ -24,7 +24,9 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'gigahub_gpon_operational' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0
+                SELECT argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE
+                  -- ServiceName scope: only the gigahub-exporter scrape job emits gigahub_*; lets the primary key skip.
+                  ServiceName = 'gigahub-exporter' AND MetricName = 'gigahub_gpon_operational' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -69,7 +71,9 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'gigahub_ppp_up' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0
+                SELECT argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE
+                  -- ServiceName scope: only the gigahub-exporter scrape job emits gigahub_*; lets the primary key skip.
+                  ServiceName = 'gigahub-exporter' AND MetricName = 'gigahub_ppp_up' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -249,7 +253,9 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT Attributes['exported_job'] AS exported_job, Attributes['host_name'] AS host_name, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'up' AND Attributes['exported_job'] IN ('gigahub-exporter','qss-exporter','vyos-exporter','unifi') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY exported_job, host_name, ResourceAttributes['service.instance.id']
+                SELECT Attributes['exported_job'] AS exported_job, Attributes['host_name'] AS host_name, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE
+                  -- ServiceName scope: each exporter's up series carries ServiceName = its job name = exported_job; lets the primary key skip.
+                  ServiceName IN ('gigahub-exporter','qss-exporter','vyos-exporter','unifi') AND MetricName = 'up' AND Attributes['exported_job'] IN ('gigahub-exporter','qss-exporter','vyos-exporter','unifi') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY exported_job, host_name, ResourceAttributes['service.instance.id']
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -294,7 +300,9 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT 4 - uniqExactIf(Attributes['exported_job'], Attributes['exported_job'] != '') AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'up' AND Attributes['exported_job'] IN ('gigahub-exporter','qss-exporter','vyos-exporter','unifi') AND TimeUnix > now() - INTERVAL 15 MINUTE HAVING count() > 0
+                SELECT 4 - uniqExactIf(Attributes['exported_job'], Attributes['exported_job'] != '') AS value FROM otel.otel_metrics_gauge WHERE
+                  -- ServiceName scope: each exporter's up series carries ServiceName = its job name = exported_job; lets the primary key skip.
+                  ServiceName IN ('gigahub-exporter','qss-exporter','vyos-exporter','unifi') AND MetricName = 'up' AND Attributes['exported_job'] IN ('gigahub-exporter','qss-exporter','vyos-exporter','unifi') AND TimeUnix > now() - INTERVAL 15 MINUTE HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -968,7 +976,9 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT device, v AS value FROM (SELECT 'vyos' AS device, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName = 'vyos_uptime_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0 UNION ALL SELECT 'gigahub' AS device, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName = 'gigahub_device_uptime_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0) WHERE v < 600
+                SELECT device, v AS value FROM (SELECT 'vyos' AS device, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE
+                  -- ServiceName scope: vyos_* only from the vyos-exporter job, gigahub_* only from gigahub-exporter; lets the primary key skip.
+                  ServiceName = 'vyos-exporter' AND MetricName = 'vyos_uptime_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0 UNION ALL SELECT 'gigahub' AS device, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'gigahub-exporter' AND MetricName = 'gigahub_device_uptime_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0) WHERE v < 600
               refId: A
           - refId: B
             datasourceUid: __expr__

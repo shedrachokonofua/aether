@@ -620,7 +620,9 @@ groups:
                 FROM (
                   SELECT Attributes['policy'] AS policy, Attributes['namespace'] AS namespace, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta
                   FROM otel.otel_metrics_sum
-                  WHERE MetricName = 'tetragon_policy_events_total'
+                  WHERE
+                    -- ServiceName scope: only the tetragon scrape job (otel_collector.tf) emits tetragon_*; lets the primary key skip.
+                    ServiceName = 'tetragon' AND MetricName = 'tetragon_policy_events_total'
                     AND TimeUnix > now() - INTERVAL 12 HOUR
                     AND Attributes['policy'] IN ('tetragon-sensitive-file-access', 'tetragon-privilege-escalation', 'tetragon-mount-namespace-ops')
                   GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix
@@ -676,10 +678,14 @@ groups:
               rawSql: |
                 SELECT if(count() = 0 OR max(TimeUnix) < now() - INTERVAL 15 MINUTE, 1, 0) AS value
                 FROM otel.otel_metrics_sum
-                WHERE MetricName = 'tetragon_events_total'
+                WHERE
+                  -- ServiceName scope: only the tetragon scrape job (otel_collector.tf) emits tetragon_*; lets the primary key skip.
+                  ServiceName = 'tetragon' AND MetricName = 'tetragon_events_total'
                   -- Bounded (2026-12-06): unbounded, this read ~26 GB per
                   -- evaluation (1.6 TB/h) and helped push ClickHouse over.
-                  AND TimeUnix > now() - INTERVAL 1 HOUR
+                  -- 15 min window (was 1 h) is equivalent: value is 0 iff a row has
+                  -- TimeUnix >= now() - 15 min; older rows can only ever yield 1.
+                  AND TimeUnix >= now() - INTERVAL 15 MINUTE
               queryType: sql
               editorType: sql
               refId: A
@@ -781,7 +787,9 @@ groups:
                 FROM (
                   SELECT Attributes['namespace'] AS namespace, Attributes['image_repository'] AS image_repository, Attributes['resource_kind'] AS resource_kind, Attributes['resource_name'] AS resource_name
                   FROM otel.otel_metrics_gauge
-                  WHERE MetricName = 'trivy_vulnerability_id'
+                  WHERE
+                    -- ServiceName scope: trivy_* only from the trivy-operator job, kube_* only from kube-state-metrics (otel_collector.tf); lets the primary key skip.
+                    ServiceName = 'trivy-operator' AND MetricName = 'trivy_vulnerability_id'
                     AND Attributes['severity'] = 'Critical'
                     AND Attributes['fixed_version'] != ''
                     AND TimeUnix > now() - INTERVAL 5 MINUTE
@@ -791,7 +799,7 @@ groups:
                 LEFT JOIN (
                   SELECT Attributes['namespace'] AS namespace, Attributes['replicaset'] AS resource_name
                   FROM otel.otel_metrics_gauge
-                  WHERE MetricName = 'kube_replicaset_spec_replicas'
+                  WHERE ServiceName = 'kube-state-metrics' AND MetricName = 'kube_replicaset_spec_replicas'
                     AND TimeUnix > now() - INTERVAL 5 MINUTE
                   GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName
                   HAVING argMax(Value, TimeUnix) > 0

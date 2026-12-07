@@ -251,7 +251,9 @@ groups:
               editorType: sql
               rawSql: |
                 SELECT Attributes['node'] AS node, toFloat64(argMax(Value, TimeUnix) / 1073741824) AS value
-                FROM otel.otel_metrics_gauge WHERE MetricName = 'node_memory_MemAvailable_bytes' AND Attributes['node'] = 'talos-neo'
+                FROM otel.otel_metrics_gauge WHERE
+                  -- ServiceName scope: node-labelled node_* rows come only from the in-cluster node-exporter job (otel_collector.tf); lets the primary key skip.
+                  ServiceName = 'node-exporter' AND MetricName = 'node_memory_MemAvailable_bytes' AND Attributes['node'] = 'talos-neo'
                   AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY node LIMIT 1
               refId: A
           - refId: B

@@ -166,7 +166,9 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT sum(delta) AS value FROM (SELECT deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE MetricName = 'mnemo_matrix_appservice_auth_failures_total' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) HAVING count() > 0
+                SELECT sum(delta) AS value FROM (SELECT deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE
+                  -- ServiceName scope: only the mnemo scrape job (otel_collector.tf) emits mnemo_*; lets the primary key skip.
+                  ServiceName = 'mnemo' AND MetricName = 'mnemo_matrix_appservice_auth_failures_total' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -213,7 +215,9 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT sum(v) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_sum WHERE MetricName = 'mnemo_matrix_appservice_transactions_total' AND Attributes['result'] = 'conflict' AND TimeUnix > now() - INTERVAL 1 HOUR GROUP BY ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) HAVING count() > 0
+                SELECT sum(v) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_sum WHERE
+                  -- ServiceName scope: only the mnemo scrape job (otel_collector.tf) emits mnemo_*; lets the primary key skip.
+                  ServiceName = 'mnemo' AND MetricName = 'mnemo_matrix_appservice_transactions_total' AND Attributes['result'] = 'conflict' AND TimeUnix > now() - INTERVAL 1 HOUR GROUP BY ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__

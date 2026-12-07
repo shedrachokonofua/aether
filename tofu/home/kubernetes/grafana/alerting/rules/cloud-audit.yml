@@ -490,7 +490,7 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT Attributes['analyzer'] AS analyzer, sum(inc) AS value\nFROM (\n  SELECT Attributes, ResourceAttributes, ServiceName, StartTimeUnix,\n         deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS inc\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'vigil.aws.access_analyzer.findings'\n    AND Attributes['status'] = 'active'\n    AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY Attributes, ResourceAttributes, ServiceName, StartTimeUnix\n)\nGROUP BY analyzer\nHAVING value > 0"
+        rawSql: "SELECT Attributes['analyzer'] AS analyzer, sum(inc) AS value\nFROM (\n  SELECT Attributes, ResourceAttributes, ServiceName, StartTimeUnix,\n         deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS inc\n  FROM otel.otel_metrics_sum\n  WHERE\n    -- ServiceName scope: vigil pushes all vigil metrics with service.name vigil; lets the primary key skip.\n    ServiceName = 'vigil' AND MetricName = 'vigil.aws.access_analyzer.findings'\n    AND Attributes['status'] = 'active'\n    AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY Attributes, ResourceAttributes, ServiceName, StartTimeUnix\n)\nGROUP BY analyzer\nHAVING value > 0"
         queryType: sql
         editorType: sql
         refId: A
@@ -537,7 +537,7 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT metric, value FROM (\n  SELECT 'bounce_rate' AS metric, argMax(Value, TimeUnix) AS value\n  FROM otel.otel_metrics_gauge\n  WHERE MetricName = 'vigil.aws.ses.bounce_rate' AND TimeUnix > now() - INTERVAL 5 MINUTE\n  UNION ALL\n  SELECT 'complaint_rate' AS metric, argMax(Value, TimeUnix) AS value\n  FROM otel.otel_metrics_gauge\n  WHERE MetricName = 'vigil.aws.ses.complaint_rate' AND TimeUnix > now() - INTERVAL 5 MINUTE\n)\nWHERE (metric = 'bounce_rate' AND value > 0.05) OR (metric = 'complaint_rate' AND value > 0.001)"
+        rawSql: "SELECT metric, value FROM (\n  SELECT 'bounce_rate' AS metric, argMax(Value, TimeUnix) AS value\n  FROM otel.otel_metrics_gauge\n  WHERE\n    -- ServiceName scope: vigil pushes all vigil metrics with service.name vigil; lets the primary key skip.\n    ServiceName = 'vigil' AND MetricName = 'vigil.aws.ses.bounce_rate' AND TimeUnix > now() - INTERVAL 5 MINUTE\n  UNION ALL\n  SELECT 'complaint_rate' AS metric, argMax(Value, TimeUnix) AS value\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'vigil' AND MetricName = 'vigil.aws.ses.complaint_rate' AND TimeUnix > now() - INTERVAL 5 MINUTE\n)\nWHERE (metric = 'bounce_rate' AND value > 0.05) OR (metric = 'complaint_rate' AND value > 0.001)"
         queryType: sql
         editorType: sql
         refId: A

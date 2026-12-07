@@ -232,7 +232,9 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT w.namespace AS namespace, w.pod AS pod, w.reason AS reason, nc.tier AS tier, nc.owner AS owner, nc.criticality AS criticality, toFloat64(w.v) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, Attributes['reason'] AS reason, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='kube_pod_container_status_waiting_reason' AND Attributes['reason'] IN ('CreateContainerConfigError','CreateContainerError','InvalidImageName','ErrImagePull','ImagePullBackOff') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, pod, reason HAVING v > 0) AS w INNER JOIN aether.namespace_contract AS nc ON nc.namespace = w.namespace
+                SELECT w.namespace AS namespace, w.pod AS pod, w.reason AS reason, nc.tier AS tier, nc.owner AS owner, nc.criticality AS criticality, toFloat64(w.v) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, Attributes['reason'] AS reason, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE
+                  -- ServiceName scope: only kube-state-metrics (otel_collector.tf) emits kube_*; lets the primary key skip.
+                  ServiceName = 'kube-state-metrics' AND MetricName='kube_pod_container_status_waiting_reason' AND Attributes['reason'] IN ('CreateContainerConfigError','CreateContainerError','InvalidImageName','ErrImagePull','ImagePullBackOff') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, pod, reason HAVING v > 0) AS w INNER JOIN aether.namespace_contract AS nc ON nc.namespace = w.namespace
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -327,7 +329,9 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT node, toFloat64(100 * inc / 120) AS value FROM (SELECT Attributes['node'] AS node, sum(delta) AS inc FROM (SELECT Attributes, StartTimeUnix, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='node_pressure_memory_stalled_seconds_total' AND Attributes['exported_job']='node-exporter' AND TimeUnix > now() - INTERVAL 120 SECOND GROUP BY Attributes, StartTimeUnix) GROUP BY node) WHERE node != ''
+                SELECT node, toFloat64(100 * inc / 120) AS value FROM (SELECT Attributes['node'] AS node, sum(delta) AS inc FROM (SELECT Attributes, StartTimeUnix, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE
+                  -- ServiceName scope: exported_job='node-exporter' rows all come from the in-cluster node-exporter job (otel_collector.tf); lets the primary key skip.
+                  ServiceName = 'node-exporter' AND MetricName='node_pressure_memory_stalled_seconds_total' AND Attributes['exported_job']='node-exporter' AND TimeUnix > now() - INTERVAL 120 SECOND GROUP BY Attributes, StartTimeUnix) GROUP BY node) WHERE node != ''
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -382,7 +386,9 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT node, toFloat64(sys / usr) AS value FROM (SELECT Attributes['node'] AS node, sumIf(delta, Attributes['mode']='system') AS sys, sumIf(delta, Attributes['mode']='user') AS usr FROM (SELECT Attributes, StartTimeUnix, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='node_cpu_seconds_total' AND Attributes['exported_job']='node-exporter' AND Attributes['mode'] IN ('system','user') AND TimeUnix > now() - INTERVAL 1 HOUR GROUP BY Attributes, StartTimeUnix) GROUP BY node) WHERE node != '' AND usr > 0
+                SELECT node, toFloat64(sys / usr) AS value FROM (SELECT Attributes['node'] AS node, sumIf(delta, Attributes['mode']='system') AS sys, sumIf(delta, Attributes['mode']='user') AS usr FROM (SELECT Attributes, StartTimeUnix, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE
+                  -- ServiceName scope: exported_job='node-exporter' rows all come from the in-cluster node-exporter job (otel_collector.tf); lets the primary key skip.
+                  ServiceName = 'node-exporter' AND MetricName='node_cpu_seconds_total' AND Attributes['exported_job']='node-exporter' AND Attributes['mode'] IN ('system','user') AND TimeUnix > now() - INTERVAL 1 HOUR GROUP BY Attributes, StartTimeUnix) GROUP BY node) WHERE node != '' AND usr > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -482,7 +488,9 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT namespace, pod, toFloat64(inc) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, sum(delta) AS inc FROM (SELECT Attributes, StartTimeUnix, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='container_oom_events_total' AND TimeUnix > now() - INTERVAL 1800 SECOND GROUP BY Attributes, StartTimeUnix) GROUP BY namespace, pod HAVING inc > 2) WHERE namespace != ''
+                SELECT namespace, pod, toFloat64(inc) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, sum(delta) AS inc FROM (SELECT Attributes, StartTimeUnix, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE
+                  -- ServiceName scope: only the kubelet-cadvisor scrape job (otel_collector.tf) emits container_*; lets the primary key skip.
+                  ServiceName = 'kubelet-cadvisor' AND MetricName='container_oom_events_total' AND TimeUnix > now() - INTERVAL 1800 SECOND GROUP BY Attributes, StartTimeUnix) GROUP BY namespace, pod HAVING inc > 2) WHERE namespace != ''
               refId: A
           - refId: B
             datasourceUid: __expr__
