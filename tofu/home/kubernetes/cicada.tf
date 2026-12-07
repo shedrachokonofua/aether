@@ -132,7 +132,13 @@ locals {
   # active browser-qa lenses, Daimyo mcp.files rules (cicada-proof +
   # deskplane-files internal HTTP grants), operator GET /v1/items/{id}/proof/*,
   # and VisualProofPanel authenticated gallery + empty-body fix.
-  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:32a70040a0b1f70d0b2b182e26bac2e3c6445b4b74471df2e5997aba61dc48af"
+  # ae5fc4b (main pipeline 20726, every job green): empty upfront planner turn
+  # recovery (decision 127) — automatically nudges an active goal's planner
+  # session when a turn ends with 0 items and 0 open operator questions, bounded
+  # by max_replans and escalating cleanly to an operator Question at the cap;
+  # waits quietly if an operator Question is open and never mixes the nudge into
+  # turns carrying other facts. No migration.
+  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:2066e5177e839aa75ab5a800e6d4e9c7a2b41f0139120d74a36b4767ce2b324e"
 
   cicada_ns            = module.namespace["cicada"].name
   cicada_host          = "cicada.home.shdr.ch"
