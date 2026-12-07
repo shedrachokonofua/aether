@@ -19,9 +19,9 @@ locals {
     ? "${path.module}/../../../../metatron/deploy/helm/metatron"
     : "${path.module}/../../../../../metatron/deploy/helm/metatron"
   )
-  # Pinned to verified green so/metatron main pipeline #20482 (commit c51ad0ea).
+  # Pinned to verified green so/metatron main pipeline #20701 (commit a6180b14).
   metatron_image_repo    = "registry.gitlab.home.shdr.ch/so/metatron"
-  metatron_image_digest  = "sha256:7152e4c2d60a827286f15a9fa0288db05c759834908915735d0efc92b495d455"
+  metatron_image_digest  = "sha256:a42facd7a8f881aad0abf66b21d36cd5d7f7c0315b5c842709a3e69a12211f69"
   metatron_ns            = module.namespace["metatron"].name
   metatron_host          = "metatron.home.shdr.ch"
   metatron_port          = 8080
@@ -359,7 +359,7 @@ resource "helm_release" "metatron" {
       }
       clickhouse = {
         enabled      = true
-        url          = "http://10.0.2.3:8123"
+        url          = "https://clickhouse.home.shdr.ch"
         database     = "metatron"
         username     = "metatron"
         passwordFile = "/var/run/secrets/metatron/clickhouse_password"
@@ -451,6 +451,16 @@ resource "kubernetes_manifest" "metatron_network_policy" {
           # Cilium Gateway API for https://metatron.home.shdr.ch
           fromEntities = ["ingress"]
           toPorts      = [{ ports = [{ port = tostring(local.metatron_port), protocol = "TCP" }] }]
+        },
+        {
+          # Meridian MCP gateway proxying Metatron's 20-tool /mcp endpoint
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.meridian_namespace
+              "app.kubernetes.io/name"      = "meridian"
+            }
+          }]
+          toPorts = [{ ports = [{ port = tostring(local.metatron_port), protocol = "TCP" }] }]
         },
         {
           # Daimyo task namespaces reaching Metatron's narrow MCP endpoint

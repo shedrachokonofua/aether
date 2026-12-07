@@ -225,6 +225,11 @@ locals {
         mcp   = "http://instacart-mcp.instacart-mcp.svc.cluster.local:8080/mcp"
         tools = { "instacart_*" = { name = "*" } }
       }
+      metatron = {
+        about = "Metatron security control plane: live ClickHouse telemetry pulse, Post-Quantum CBOM & active sweeps, OpenGraph chokepoints & Change Simulator, NDR alerts & 90-day Temporal Rewind, autonomous pentests, Patch Management, Tracker remediations, and operator approvals."
+        mcp   = "http://metatron.${local.metatron_ns}.svc.cluster.local:${local.metatron_port}/mcp"
+        tools = { "metatron_*" = { name = "*" } }
+      }
       siren = {
         about = "The music library and its ratings: albums, artists, similar albums, recommendations."
         mcp   = "http://siren-mcp.siren.svc.cluster.local:8082/mcp"

@@ -150,7 +150,7 @@ let
 
     ${lib.concatMapStrings (t: ''
     CREATE ROW POLICY OR REPLACE staff_rows ON otel.${t}
-    FOR SELECT USING 1 TO staff_reader_role, grafana_readonly, hyperdx_reader, agent_reader, aether__DEFAULT_GRANTEE__;
+    FOR SELECT USING 1 TO staff_reader_role, metatron_service_role, grafana_readonly, hyperdx_reader, agent_reader, aether__DEFAULT_GRANTEE__;
     '') otelTables}
 
     ${lib.concatMapStrings (tenant: let name = tenant.name; in ''
@@ -252,7 +252,7 @@ let
     GRANT CREATE TEMPORARY TABLE ON *.* TO metatron_service_role;
     CREATE USER OR REPLACE metatron
       IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "metatron_clickhouse_password"}'
-      HOST IP '127.0.0.1', '::1', '${vm.monitoring_stack.ip}', '10.0.3.0/24', '10.244.0.0/16' GRANTEES NONE;
+      HOST IP '127.0.0.1', '::1', '10.0.2.2', '${vm.monitoring_stack.ip}', '10.0.3.0/24', '10.244.0.0/16' GRANTEES NONE;
     GRANT metatron_service_role TO metatron;
     ALTER USER metatron DEFAULT ROLE metatron_service_role;
   '';
