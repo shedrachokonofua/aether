@@ -25,8 +25,14 @@ locals {
   matrix_postgres_image   = "postgres:17-alpine"
   synapse_image           = "docker.io/matrixdotorg/synapse:latest@sha256:1909bcc07d4180945464712a7f4d4bb6f644c4c1774d026d77cdadc196b91eb8" # digest of the running pod, pinned 2026-12-04; move tag and digest together
   element_image           = "docker.io/vectorim/element-web:latest@sha256:b0aa4b5a4fc1afaaff62e2dbd0c92d57e2b20724f3ccb2fef53aae949088c3d2" # digest of the running pod, pinned 2026-12-04; move tag and digest together
-  mautrix_whatsapp_image  = "dock.mau.dev/mautrix/whatsapp:latest" # not digest-pinned: dock.mau.dev deletes the digest when :latest moves (pull failed 2026-12-04)
-  mautrix_gmessages_image = "dock.mau.dev/mautrix/gmessages:latest" # not digest-pinned: dock.mau.dev deletes the digest when :latest moves (pull failed 2026-12-04)
+  # dock.mau.dev deletes a digest when :latest moves (a restart failed to pull on
+  # 2026-12-04), so the bridges run byte-identical copies from so/image-mirror
+  # (public; images.txt there). To upgrade: add the new upstream digest to that
+  # repo's images.txt, let its CI copy it, then change the digest here.
+  # Upstream :latest builds as of 2026-12-07 (newer than the 12-03 dev builds
+  # these databases were last migrated by, so never a schema downgrade).
+  mautrix_whatsapp_image  = "registry.gitlab.home.shdr.ch/so/image-mirror/mautrix-whatsapp@sha256:885b01a7e2fe90c70488d11b97a3433481645f9c096579da8c3b1afea149163b"
+  mautrix_gmessages_image = "registry.gitlab.home.shdr.ch/so/image-mirror/mautrix-gmessages@sha256:438159e2dd883d6fe142f66e201351897cc287a9ecbbf39c9f86ae3fa1c67c28"
 
   matrix_ns        = module.namespace["matrix"].name
   matrix_labels    = { app = "matrix" }
