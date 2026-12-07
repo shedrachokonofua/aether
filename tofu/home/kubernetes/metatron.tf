@@ -19,9 +19,9 @@ locals {
     ? "${path.module}/../../../../metatron/deploy/helm/metatron"
     : "${path.module}/../../../../../metatron/deploy/helm/metatron"
   )
-  # Pinned to verified green so/metatron main pipeline #20705 (commit acae86cd).
+  # Pinned to verified green so/metatron main pipeline #20741 (commit 6280005f).
   metatron_image_repo    = "registry.gitlab.home.shdr.ch/so/metatron"
-  metatron_image_digest  = "sha256:6ae128b188e24a1191b985934e3cdf027fa281bd1df75fad1ce2781c9c240be7"
+  metatron_image_digest  = "sha256:cb0bc8afbcdf58e0bcb8e5fcf0093437c35443f0de27dcf2a4154eac105c4f9f"
   metatron_ns            = module.namespace["metatron"].name
   metatron_host          = "metatron.home.shdr.ch"
   metatron_port          = 8080
@@ -73,6 +73,12 @@ resource "random_password" "metatron_session_secret" {
   special = false
 }
 
+# Random ntfy topic acts as the bearer secret for https://ntfy.home.shdr.ch (matches orion.tf).
+resource "random_password" "metatron_core_ntfy_topic" {
+  length  = 32
+  special = false
+}
+
 # Seed non-K8s operator retrieval path in OpenBao (matches pharos.tf).
 resource "vault_kv_secret_v2" "metatron_runtime" {
   mount = "kv"
@@ -84,6 +90,8 @@ resource "vault_kv_secret_v2" "metatron_runtime" {
     s3_access_key  = random_password.metatron_s3_access_key.result
     s3_secret_key  = random_password.metatron_s3_secret_key.result
     oidc_client_id = "metatron"
+    ntfy_url       = "https://ntfy.home.shdr.ch"
+    ntfy_topic     = random_password.metatron_core_ntfy_topic.result
   })
 }
 
@@ -279,6 +287,12 @@ resource "kubernetes_cluster_role_v1" "metatron_readonly" {
     resources  = ["clusterpolicies", "policies"]
     verbs      = ["get", "list", "watch"]
   }
+
+  rule {
+    api_groups = ["policies.kyverno.io"]
+    resources  = ["validatingpolicies"]
+    verbs      = ["get", "list", "watch"]
+  }
 }
 
 resource "kubernetes_cluster_role_binding_v1" "metatron_readonly" {
@@ -349,7 +363,8 @@ resource "helm_release" "metatron" {
       port = local.metatron_port
     }
     listen           = "0.0.0.0:${local.metatron_port}"
-    demoFallback     = true
+    demoFallback     = false
+    publicBaseUrl    = "https://${local.metatron_host}"
     secretVolumeName = kubernetes_secret_v1.metatron_secrets.metadata[0].name
     config = {
       postgres = {
@@ -369,7 +384,18 @@ resource "helm_release" "metatron" {
         maxTokenTtlSecs = 600
       }
       ntfy = {
-        enabled = false
+        enabled   = true
+        baseUrl   = "https://ntfy.home.shdr.ch"
+        topic     = nonsensitive(random_password.metatron_core_ntfy_topic.result)
+        tokenFile = ""
+      }
+      cicada = {
+        enabled          = true
+        baseUrl          = "http://cicada.cicada.svc.cluster.local:8080"
+        tokenUrl         = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+        clientId         = ""
+        clientSecretFile = ""
+        defaultHomeRepo  = "so/aether/aether"
       }
       otel = {
         enabled         = true
@@ -556,6 +582,15 @@ resource "kubernetes_manifest" "metatron_network_policy" {
           # ntfy lock-screen notifications & 3s HITL approvals (10.0.2.6:8082)
           toCIDR  = ["10.0.2.6/32"]
           toPorts = [{ ports = [{ port = "8082", protocol = "TCP" }] }]
+        },
+        {
+          # Self-hosted Interactsh OAST probe readiness check in metatron-probes
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = "metatron-probes"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
         },
       ]
     }
