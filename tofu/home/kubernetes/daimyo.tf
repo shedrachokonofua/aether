@@ -448,7 +448,8 @@ locals {
   # POST /v1/sessions/{id}/tool-approvals, with 413 in the OpenAPI spec.
   # aedbaaf0 (main pipeline 20304): mid-turn steering and memory recall.
   # 52405827 (main pipeline 20374): maintain session grants during active turns (>8h).
-  daimyo_server_tag = "sha256:1f83fcea9c78a5af3cb3ce9d8028f10971997d58177e68dd80fecced4a428778"
+  # 5e925572 (main pipeline 20686): explicit steer=false queue mode, TurnDoc.steer metadata, SessionDoc.steer capability, and steer_delivered/steer_fallback events.
+  daimyo_server_tag = "sha256:7d6a153ca88c6bdde8da1a8c9c19bb14501e5f2193d20f452c06919c0a3359f3"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
