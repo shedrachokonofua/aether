@@ -15,7 +15,7 @@ locals {
   # manifest; the registry garbage-collected it and the pod sat in
   # ImagePullBackOff from 2026-11-04. Pin only digests a tag still holds:
   # if CI moves `latest`, re-pin before the old index is collected.
-  vigil_image = "registry.gitlab.home.shdr.ch/so/vigil@sha256:1f183d7ce818c324e2bcd05a4c0dc8396f222862603f624ac4badce606c7f665" # main 6617a540 (2026-12-06): cargo-deny fix + tailscale.config_audit/flow_logs
+  vigil_image = "registry.gitlab.home.shdr.ch/so/vigil@sha256:9abbc14df103cfefb9166143ad3b700db735c7730beb4972fc3ec2ced46e89cd" # main 05d0fd7e (2026-12-06): chrono -> jiff; includes cargo-deny fix + tailscale collectors
   vigil_ns    = module.namespace["cloud-audit"].name
 
   # tailscale.config_audit and tailscale.flow_logs exist only in vigil builds
