@@ -250,6 +250,10 @@ let
     GRANT INSERT ON metatron.* TO metatron_service_role;
     GRANT INSERT ON estate_updates.* TO metatron_service_role;
     GRANT CREATE TEMPORARY TABLE ON *.* TO metatron_service_role;
+    ${lib.concatMapStrings (t: ''
+    CREATE ROW POLICY OR REPLACE metatron_rows ON otel.${t}
+    FOR SELECT USING 1 TO metatron_service_role;
+    '') otelTables}
     CREATE USER OR REPLACE metatron
       IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "metatron_clickhouse_password"}'
       HOST IP '127.0.0.1', '::1', '10.0.2.2', '${vm.monitoring_stack.ip}', '10.0.3.0/24', '10.244.0.0/16' GRANTEES NONE;
