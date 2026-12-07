@@ -19,9 +19,9 @@ locals {
     ? "${path.module}/../../../../metatron/deploy/helm/metatron"
     : "${path.module}/../../../../../metatron/deploy/helm/metatron"
   )
-  # Pinned to verified green so/metatron main pipeline #20701 (commit a6180b14).
+  # Pinned to verified green so/metatron main pipeline #20705 (commit acae86cd).
   metatron_image_repo    = "registry.gitlab.home.shdr.ch/so/metatron"
-  metatron_image_digest  = "sha256:a42facd7a8f881aad0abf66b21d36cd5d7f7c0315b5c842709a3e69a12211f69"
+  metatron_image_digest  = "sha256:6ae128b188e24a1191b985934e3cdf027fa281bd1df75fad1ce2781c9c240be7"
   metatron_ns            = module.namespace["metatron"].name
   metatron_host          = "metatron.home.shdr.ch"
   metatron_port          = 8080
