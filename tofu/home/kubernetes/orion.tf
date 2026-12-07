@@ -140,14 +140,6 @@ locals {
     NTFY_TOPIC        = var.orion_ntfy_topic
     # Web Push to the installed app beside ntfy (tls_private_key.orion_vapid).
     VAPID_PRIVATE_KEY_PEM = tls_private_key.orion_vapid.private_key_pem
-    # GitLab for the gitlab feed topic's home-MCP `gitlab` tool: a read_api
-    # token of the `orion-feed` GitLab user (reporter on so, seven30, lute and
-    # shdrch's projects; expires 2027-10-15).
-    GITLAB_URL   = "https://gitlab.home.shdr.ch"
-    GITLAB_TOKEN = var.secrets["gitlab.orion_feed_token"]
-    # Whose reviews and assignments count as "needs Shedrach" (the token is
-    # the bot's, so GitLab's `me` would be the bot).
-    GITLAB_REVIEWER = "shdrch"
     # News widget → self-hosted Miniflux (API key minted in Miniflux, stored in SOPS).
     MINIFLUX_URL     = "https://miniflux.home.shdr.ch"
     MINIFLUX_API_KEY = var.secrets["miniflux.orion_api_key"]

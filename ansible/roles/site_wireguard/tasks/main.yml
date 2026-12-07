@@ -162,8 +162,63 @@
 - name: Flush WireGuard handlers before verification
   ansible.builtin.meta: flush_handlers
 
+# The direct home tunnel comes after the firewall reload above, so its input
+# rules are in place before the interface exists (see site_wireguard_home).
+- name: Validate the direct home tunnel variables
+  ansible.builtin.assert:
+    that:
+      - site_wireguard_home.interface is match('^[A-Za-z0-9_.-]{1,15}$')
+      - site_wireguard_home.interface != site_wireguard_interface
+      - site_wireguard_home.listen_port | int > 0
+      - site_wireguard_home.peer.site is match('^[a-z0-9][a-z0-9-]{0,62}$')
+      - site_wireguard_home.peer.host is match('^[a-z0-9][a-z0-9-]{0,62}$')
+      - site_wireguard_home.peer.public_key | length > 0
+      - site_wireguard_home.peer.preshared_key | length > 0
+      - site_wireguard_home.peer.allowed_ips | length > 0
+      - site_wireguard_source_address | length > 0
+    quiet: true
+  when: site_wireguard_home | length > 0
+  no_log: true
+
+- name: Configure the direct home tunnel
+  ansible.builtin.template:
+    src: wg-home.conf.j2
+    dest: "/etc/wireguard/{{ site_wireguard_home.interface }}.conf"
+    owner: root
+    group: root
+    mode: "0600"
+  become: true
+  no_log: true
+  register: site_wireguard_home_config
+  when: site_wireguard_home | length > 0
+
+# Restarting this interface never touches the hub tunnel or its routes.
+- name: Restart the direct home tunnel after configuration changes
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ site_wireguard_home.interface }}"
+    state: restarted
+    enabled: true
+    daemon_reload: true
+  become: true
+  when: site_wireguard_home | length > 0 and site_wireguard_home_config.changed
+
+- name: Enable and start the direct home tunnel
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ site_wireguard_home.interface }}"
+    enabled: true
+    state: started
+  become: true
+  when: site_wireguard_home | length > 0
+
 - name: Verify the WireGuard configuration is active
   ansible.builtin.command: "wg show {{ site_wireguard_interface }}"
   become: true
   changed_when: false
   no_log: true
+
+- name: Verify the direct home tunnel is active
+  ansible.builtin.command: "wg show {{ site_wireguard_home.interface }}"
+  become: true
+  changed_when: false
+  no_log: true
+  when: site_wireguard_home | length > 0

@@ -81,6 +81,51 @@
       no_log: true
       tags: [site-wireguard]
 
+    # Direct tunnels to vigilant (wg11) and rama (wg12), flattening the hub
+    # and spoke fabric so that their traffic to home no longer passes through
+    # link (owner approval 2026-11-27, asked again 2026-12-07).
+    # One interface per site: during the move both paths accept a site's
+    # traffic (WireGuard checks sources per interface), so routes move from
+    # wg10 with no gap. The router dials both (they listen on UDP 51820; home
+    # opens no port). Transit addresses 10.254.0.5 (wg11) and 10.254.0.6 (wg12)
+    # carry the router's own traffic. Members of zone CLOUD like wg10, so the
+    # CLOUD rule sets apply unchanged. Stage 1: tunnels up, no route moved
+    # (the 10.2/16, 10.3/16 and 10.53.0.1 routes still use wg10). Own task and
+    # tag so that it applies without the rest of the site-wireguard tag.
+    - name: Configure direct WireGuard tunnels to vigilant and rama
+      vyos.vyos.vyos_config:
+        lines:
+          - set interfaces wireguard wg11 address 10.254.0.5/32
+          - set interfaces wireguard wg11 description 'Fabric {{ aether_identity.fabric }}; site {{ aether_identity.site }}; host {{ aether_identity.host }}; direct to gcp/vigilant'
+          - set interfaces wireguard wg11 mtu 1380
+          - set interfaces wireguard wg11 private-key {{ secrets.wireguard.vyos_private_key }}
+          - set interfaces wireguard wg11 peer gcp address {{ tf_outputs.google_uptime_monitor_ip.value }}
+          - set interfaces wireguard wg11 peer gcp description 'Fabric {{ aether_identity.fabric }}; site gcp; host vigilant'
+          - set interfaces wireguard wg11 peer gcp port 51820
+          - set interfaces wireguard wg11 peer gcp public-key {{ secrets.wireguard.gcp_public_key }}
+          - set interfaces wireguard wg11 peer gcp preshared-key {{ secrets.wireguard.psk_vyos_gcp }}
+          - set interfaces wireguard wg11 peer gcp persistent-keepalive 25
+          - set interfaces wireguard wg11 peer gcp allowed-ips 10.2.0.0/16
+          - set interfaces wireguard wg11 peer gcp allowed-ips 10.254.0.3/32
+          - set interfaces wireguard wg12 address 10.254.0.6/32
+          - set interfaces wireguard wg12 description 'Fabric {{ aether_identity.fabric }}; site {{ aether_identity.site }}; host {{ aether_identity.host }}; direct to oci/rama'
+          - set interfaces wireguard wg12 mtu 1380
+          - set interfaces wireguard wg12 private-key {{ secrets.wireguard.vyos_private_key }}
+          - set interfaces wireguard wg12 peer oci address {{ tf_outputs.oci_a1_ip.value }}
+          - set interfaces wireguard wg12 peer oci description 'Fabric {{ aether_identity.fabric }}; site oci; host rama'
+          - set interfaces wireguard wg12 peer oci port 51820
+          - set interfaces wireguard wg12 peer oci public-key {{ secrets.wireguard.oci_public_key }}
+          - set interfaces wireguard wg12 peer oci preshared-key {{ secrets.wireguard.psk_vyos_oci }}
+          - set interfaces wireguard wg12 peer oci persistent-keepalive 25
+          - set interfaces wireguard wg12 peer oci allowed-ips 10.3.0.0/16
+          - set interfaces wireguard wg12 peer oci allowed-ips 10.254.0.4/32
+          - set interfaces wireguard wg12 peer oci allowed-ips 10.53.0.1/32
+          - set firewall zone CLOUD member interface wg11
+          - set firewall zone CLOUD member interface wg12
+        save: true
+      no_log: true
+      tags: [site-wireguard-direct]
+
     # Dedicated inner WireGuard leg (`wg20`) carrying roaming personal devices
     # (`10.250.0.0/24`, phone via RethinkDNS + laptop via WG+Rosenpass) from
     # `link` (UDP 51820 already open -> zero Bell WAN open ports!) into the
@@ -479,6 +524,8 @@
           # retain least privilege and preserve source addresses without NAT.
           - set firewall zone CLOUD description 'AWS, GCP, and OCI routed WireGuard sites'
           - set firewall zone CLOUD member interface wg10
+          - set firewall zone CLOUD member interface wg11
+          - set firewall zone CLOUD member interface wg12
           - set firewall zone CLOUD default-action drop
 
           # Define MGMT zone for Gigahub network

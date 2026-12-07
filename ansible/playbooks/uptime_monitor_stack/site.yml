@@ -35,6 +35,24 @@
           - 10.1.0.0/16
           - 10.254.0.1/32
           - 10.254.0.2/32
+    # Direct tunnel to home: the router dials vigilant on UDP 51820 (its wg11,
+    # transit 10.254.0.5), next to the hub tunnel through link, so that
+    # vigilant's traffic to home no longer passes through link. Stage 1
+    # of flattening the fabric (2026-12-07): the tunnel is up, only the
+    # router's transit address is routed through it.
+    site_wireguard_home:
+      interface: wg-home
+      listen_port: 51820
+      peer:
+        site: home
+        host: router
+        public_key: "{{ secrets.wireguard.vyos_public_key }}"
+        preshared_key: "{{ secrets.wireguard.psk_vyos_gcp }}"
+        allowed_ips:
+          - 10.0.0.0/16
+          - 10.254.0.5/32
+      routes:
+        - 10.254.0.5/32
   roles:
     - common
     - role: site_wireguard

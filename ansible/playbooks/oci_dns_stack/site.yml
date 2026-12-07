@@ -38,19 +38,19 @@
     site_wireguard_service_allow:
       - proto: udp
         port: 53
-        cidrs: [10.0.0.0/16, 10.1.0.0/16, 10.254.0.2/32]
+        cidrs: [10.0.0.0/16, 10.1.0.0/16, 10.254.0.2/32, 10.254.0.6/32]
       - proto: tcp
         port: 53
-        cidrs: [10.0.0.0/16, 10.1.0.0/16, 10.254.0.2/32]
+        cidrs: [10.0.0.0/16, 10.1.0.0/16, 10.254.0.2/32, 10.254.0.6/32]
       # Anycast DNS fallback address on rama when the home VRRP pair is down.
       - proto: udp
         port: 53
         daddr: 10.53.0.1
-        cidrs: [10.0.0.0/16, 10.254.0.2/32]
+        cidrs: [10.0.0.0/16, 10.254.0.2/32, 10.254.0.6/32]
       - proto: tcp
         port: 53
         daddr: 10.53.0.1
-        cidrs: [10.0.0.0/16, 10.254.0.2/32]
+        cidrs: [10.0.0.0/16, 10.254.0.2/32, 10.254.0.6/32]
       # Technitium admin UI (dns.oci.shdr.ch), reached only via the home gateway Caddy.
       - proto: tcp
         port: 5380
@@ -82,6 +82,28 @@
           # Cluster home nodes (ns1/ns2) on the mgmt net (via hub -> VyOS).
           - 192.168.2.236/32
           - 192.168.2.237/32
+    # Direct tunnel to home: the router dials rama on UDP 51820 (its wg12,
+    # transit 10.254.0.6), next to the hub tunnel through link, so that
+    # rama's traffic to home no longer passes through link. Stage 1 of
+    # flattening the fabric (2026-12-07): the tunnel is up, only the router's
+    # transit address is routed through it. rama is managed over WireGuard
+    # only (no public SSH), so home traffic moves here only after this tunnel
+    # is proven, and the hub path stays until then.
+    site_wireguard_home:
+      interface: wg-home
+      listen_port: 51820
+      peer:
+        site: home
+        host: router
+        public_key: "{{ secrets.wireguard.vyos_public_key }}"
+        preshared_key: "{{ secrets.wireguard.psk_vyos_oci }}"
+        allowed_ips:
+          - 10.0.0.0/16
+          - 192.168.2.236/32
+          - 192.168.2.237/32
+          - 10.254.0.6/32
+      routes:
+        - 10.254.0.6/32
   pre_tasks:
     # The OCI Ubuntu cloud image ships a default iptables INPUT chain that
     # REJECTs all non-SSH/ICMP input (icmp-host-prohibited), clobbering fabric
@@ -89,12 +111,23 @@
     # filtering to the aether_wireguard nft table (priority -5, evaluated first)
     # by trusting the interface in the base filter; the image's public-interface
     # reject stays intact for defense-in-depth.
-    - name: Trust the WireGuard fabric interface in the base firewall
+    # The direct home tunnel needs the same trust for wg-home, and UDP 51820
+    # in on the public interface: the router dials rama (the OCI security
+    # list admits it too, tofu/oci/main.tf).
+    - name: Trust the WireGuard fabric interfaces in the base firewall
       ansible.builtin.iptables:
         chain: INPUT
-        in_interface: wg-site
+        in_interface: "{{ item.in_interface | default(omit) }}"
+        protocol: "{{ item.protocol | default(omit) }}"
+        destination_port: "{{ item.port | default(omit) }}"
         jump: ACCEPT
         action: insert
+      loop:
+        - { in_interface: wg-site }
+        - { in_interface: wg-home }
+        - { protocol: udp, port: "51820" }
+      loop_control:
+        label: "{{ item.in_interface if 'in_interface' in item else item.protocol ~ '/' ~ item.port }}"
       become: true
       register: oci_base_fw_input
       tags: [always]

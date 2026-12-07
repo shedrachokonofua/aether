@@ -61,8 +61,9 @@ resource "google_project_default_service_accounts" "deprivilege" {
 # 10.128.0.0/9. These two rules outrank them (default rules are 65534) for the
 # `uptime-monitor` tag only: SSH stays open (Ansible reaches the host on its
 # public address), everything else inbound is dropped. Nothing else needs to
-# come in: vigilant dials out to link for WireGuard and to Cloudflare for the
-# status-page tunnel, and replies to those are tracked connections.
+# come in but WireGuard from home (rule below): vigilant dials out to link and
+# to Cloudflare for the status-page tunnel, and replies to those are tracked
+# connections.
 resource "google_compute_firewall" "uptime_monitor_ssh" {
   name          = "aether-uptime-monitor-allow-ssh"
   network       = "default"
@@ -74,6 +75,23 @@ resource "google_compute_firewall" "uptime_monitor_ssh" {
   allow {
     protocol = "tcp"
     ports    = ["22"]
+  }
+}
+
+# The home router dials vigilant's direct WireGuard tunnel (wg-home, UDP
+# 51820; ansible/playbooks/uptime_monitor_stack/site.yml). Home's address
+# changes, so any source: WireGuard answers nothing without a valid key.
+resource "google_compute_firewall" "uptime_monitor_wireguard" {
+  name          = "aether-uptime-monitor-allow-wireguard"
+  network       = "default"
+  direction     = "INGRESS"
+  priority      = 900
+  source_ranges = ["0.0.0.0/0"]
+  target_tags   = ["uptime-monitor"]
+
+  allow {
+    protocol = "udp"
+    ports    = ["51820"]
   }
 }
 

@@ -16,8 +16,9 @@
 #                             policy cap (4 GB spare) and the 4/24 ratecard on PAYG subscription
 #                             77150195 (B93297 = 3,000 OCPU-hr, B93298 = 18,000 GB-hr, B88327 = 10 TB).
 #
-# Network exposure: the security list has no ingress rules (SSH runs over WireGuard since
-# 2026-12-07). There is no UDP/51820 rule: rama dials out to link. :53 and
+# Network exposure: the security list admits only UDP/51820, the home router's direct
+# WireGuard tunnel (2026-12-07); SSH runs over WireGuard since 2026-12-07, and rama dials
+# out to link for the hub tunnel. :53 and
 # service ports are filtered at the host firewall on the wg interface, NOT here — an OCI
 # security list only sees the outer VCN packet, never the tunneled inner traffic.
 
@@ -94,7 +95,21 @@ resource "oci_core_security_list" "public" {
     protocol    = "all"
   }
 
-  # No ingress rules. rama dials out to link for WireGuard (stateful egress
+  # The home router dials rama's direct WireGuard tunnel (wg-home,
+  # ansible/playbooks/oci_dns_stack/site.yml). Home's address changes, so any
+  # source: WireGuard answers nothing without a valid key.
+  ingress_security_rules {
+    source      = "0.0.0.0/0"
+    protocol    = "17"
+    stateless   = false
+    description = "Home router WireGuard (direct tunnel)"
+    udp_options {
+      min = 51820
+      max = 51820
+    }
+  }
+
+  # No other ingress. rama dials out to link for WireGuard (stateful egress
   # lets the replies in) and is managed over it: ssh ubuntu@10.3.0.10 from the
   # Personal VLAN. Break-glass when WireGuard is down: add a TCP/22 ingress
   # rule for your /32 to this list in the OCI console or CLI, SSH to the

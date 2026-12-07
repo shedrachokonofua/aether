@@ -1,17 +1,21 @@
 #!/usr/sbin/nft -f
+{# Input is filtered on the hub tunnel and, when declared, the direct home
+   tunnel. A single interface renders exactly as before. #}
+{% set input_ifs = [site_wireguard_interface] + ([site_wireguard_home.interface] if site_wireguard_home | length > 0 else []) %}
+{% set input_iif = ('"' ~ input_ifs[0] ~ '"') if input_ifs | length == 1 else ('{ ' ~ (input_ifs | map('regex_replace', '^(.*)$', '"\\1"') | join(', ')) ~ ' }') %}
 
 table inet aether_wireguard {
   chain input {
     type filter hook input priority -5; policy accept;
-    iifname "{{ site_wireguard_interface }}" ct state established,related accept
-    iifname "{{ site_wireguard_interface }}" ip protocol icmp accept
+    iifname {{ input_iif }} ct state established,related accept
+    iifname {{ input_iif }} ip protocol icmp accept
 {% for cidr in site_wireguard_input_allow_cidrs %}
-    iifname "{{ site_wireguard_interface }}" ip saddr {{ cidr }} accept
+    iifname {{ input_iif }} ip saddr {{ cidr }} accept
 {% endfor %}
-    iifname "{{ site_wireguard_interface }}" ip saddr {{ site_wireguard_monitoring_source }} ip daddr {{ site_wireguard_source_address }} tcp dport { {{ site_wireguard_monitoring_ports | join(', ') }} } accept
+    iifname {{ input_iif }} ip saddr {{ site_wireguard_monitoring_source }} ip daddr {{ site_wireguard_source_address }} tcp dport { {{ site_wireguard_monitoring_ports | join(', ') }} } accept
 {% for svc in site_wireguard_service_allow %}
 {% for cidr in svc.cidrs %}
-    iifname "{{ site_wireguard_interface }}" ip saddr {{ cidr }} ip daddr {{ svc.daddr | default(site_wireguard_source_address) }} {{ svc.proto }} dport {{ svc.port }} accept
+    iifname {{ input_iif }} ip saddr {{ cidr }} ip daddr {{ svc.daddr | default(site_wireguard_source_address) }} {{ svc.proto }} dport {{ svc.port }} accept
 {% endfor %}
 {% endfor %}
 {% if site_wireguard_personal_enabled | default(false) %}
@@ -19,7 +23,7 @@ table inet aether_wireguard {
     iifname "{{ site_wireguard_interface }}" ip saddr {{ site_wireguard_personal_vyos_transit_ip }} ip daddr {{ site_wireguard_source_address }} udp dport { {{ site_wireguard_personal_listen_port }}, {{ site_wireguard_rosenpass_port }} } accept
     iifname "{{ site_wireguard_interface }}" ip saddr {{ site_wireguard_personal_subnet }} ip daddr {{ site_wireguard_source_address }} udp dport {{ site_wireguard_rosenpass_port }} accept
 {% endif %}
-    iifname "{{ site_wireguard_interface }}" counter drop
+    iifname {{ input_iif }} counter drop
   }
 
 {% if site_wireguard_topology_role == 'hub' %}

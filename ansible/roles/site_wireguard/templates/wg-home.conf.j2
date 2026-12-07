@@ -1,0 +1,20 @@
+# Managed Aether site-fabric configuration: direct tunnel to home
+# Fabric = {{ aether_identity.fabric }}
+# Site = {{ aether_identity.site }}
+# Host = {{ aether_identity.host }}
+# The home router dials this interface; see site_wireguard_home in the role
+# defaults. Table = off: routes come only from the PostUp lines below.
+[Interface]
+PrivateKey = {{ site_wireguard_private_key }}
+ListenPort = {{ site_wireguard_home.listen_port }}
+MTU = {{ site_wireguard_mtu }}
+Table = off
+{% for prefix in site_wireguard_home.routes | default([]) %}
+PostUp = ip route replace {{ prefix }} dev %i src {{ site_wireguard_source_address }}
+{% endfor %}
+
+[Peer]
+# Peer = {{ site_wireguard_home.peer.site }}/{{ site_wireguard_home.peer.host }}
+PublicKey = {{ site_wireguard_home.peer.public_key }}
+PresharedKey = {{ site_wireguard_home.peer.preshared_key }}
+AllowedIPs = {{ site_wireguard_home.peer.allowed_ips | join(', ') }}

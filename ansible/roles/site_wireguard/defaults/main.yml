@@ -9,6 +9,21 @@ site_wireguard_mtu: 1380
 site_wireguard_listen_port: null
 site_wireguard_addresses: []
 site_wireguard_peers: []
+# Optional direct tunnel to home, next to the hub tunnel: the router dials
+# this host on `listen_port`, so this host needs that UDP port open to the
+# internet (home's address changes; WireGuard answers nothing without a valid
+# key). Its own interface so that home traffic is accepted on both paths
+# while routes move from the hub to the direct tunnel (make before break).
+# `routes` are the prefixes this host sends through it (`ip route replace`
+# at PostUp); the interface adds no routes of its own (Table = off), so it
+# never conflicts with the hub tunnel's routes. {} disables it.
+#   site_wireguard_home:
+#     interface: wg-home
+#     listen_port: 51820
+#     peer: { site: home, host: router, public_key: ..., preshared_key: ...,
+#             allowed_ips: [10.0.0.0/16, <router transit>/32] }
+#     routes: [<router transit>/32]
+site_wireguard_home: {}
 site_wireguard_source_address: null
 site_wireguard_remote_prefixes: []
 site_wireguard_policy_rules: []
