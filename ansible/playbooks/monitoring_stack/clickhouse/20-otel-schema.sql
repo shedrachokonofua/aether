@@ -159,7 +159,10 @@ CREATE TABLE IF NOT EXISTS otel.otel_metrics_gauge (
     ) ENGINE = MergeTree()
     TTL toDateTime(TimeUnix) + INTERVAL 30 DAY
     PARTITION BY toDate(TimeUnix)
-    ORDER BY (ServiceName, MetricName, Attributes, toUnixTimestamp64Nano(TimeUnix))
+    -- ClickStack's current metrics key (live since the 2026-12-07 14:45Z table swap):
+    -- an hour bucket before the attributes, so recent-window queries for one
+    -- ServiceName + MetricName read only the recent hours.
+    ORDER BY (ServiceName, MetricName, toStartOfHour(TimeUnix), cityHash64(Attributes), TimeUnix)
     SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1, storage_policy = 'telemetry';
 
 -- https://raw.githubusercontent.com/open-telemetry/opentelemetry-collector-contrib/v0.156.0/exporter/clickhouseexporter/internal/sqltemplates/metrics_sum_table.sql
@@ -198,7 +201,10 @@ CREATE TABLE IF NOT EXISTS otel.otel_metrics_sum (
     ) ENGINE = MergeTree()
     TTL toDateTime(TimeUnix) + INTERVAL 30 DAY
     PARTITION BY toDate(TimeUnix)
-    ORDER BY (ServiceName, MetricName, Attributes, toUnixTimestamp64Nano(TimeUnix))
+    -- ClickStack's current metrics key (live since the 2026-12-07 14:45Z table swap):
+    -- an hour bucket before the attributes, so recent-window queries for one
+    -- ServiceName + MetricName read only the recent hours.
+    ORDER BY (ServiceName, MetricName, toStartOfHour(TimeUnix), cityHash64(Attributes), TimeUnix)
     SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1, storage_policy = 'telemetry';
 
 -- https://raw.githubusercontent.com/open-telemetry/opentelemetry-collector-contrib/v0.156.0/exporter/clickhouseexporter/internal/sqltemplates/metrics_histogram_table.sql
@@ -241,7 +247,10 @@ CREATE TABLE IF NOT EXISTS otel.otel_metrics_histogram (
     ) ENGINE = MergeTree()
     TTL toDateTime(TimeUnix) + INTERVAL 30 DAY
     PARTITION BY toDate(TimeUnix)
-    ORDER BY (ServiceName, MetricName, Attributes, toUnixTimestamp64Nano(TimeUnix))
+    -- ClickStack's current metrics key (live since the 2026-12-07 14:45Z table swap):
+    -- an hour bucket before the attributes, so recent-window queries for one
+    -- ServiceName + MetricName read only the recent hours.
+    ORDER BY (ServiceName, MetricName, toStartOfHour(TimeUnix), cityHash64(Attributes), TimeUnix)
     SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1, storage_policy = 'telemetry';
 
 -- https://raw.githubusercontent.com/open-telemetry/opentelemetry-collector-contrib/v0.156.0/exporter/clickhouseexporter/internal/sqltemplates/metrics_exp_histogram_table.sql
@@ -288,7 +297,10 @@ CREATE TABLE IF NOT EXISTS otel.otel_metrics_exponential_histogram (
     ) ENGINE = MergeTree()
     TTL toDateTime(TimeUnix) + INTERVAL 30 DAY
     PARTITION BY toDate(TimeUnix)
-    ORDER BY (ServiceName, MetricName, Attributes, toUnixTimestamp64Nano(TimeUnix))
+    -- ClickStack's current metrics key (live since the 2026-12-07 14:45Z table swap):
+    -- an hour bucket before the attributes, so recent-window queries for one
+    -- ServiceName + MetricName read only the recent hours.
+    ORDER BY (ServiceName, MetricName, toStartOfHour(TimeUnix), cityHash64(Attributes), TimeUnix)
     SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1, storage_policy = 'telemetry';
 
 -- https://raw.githubusercontent.com/open-telemetry/opentelemetry-collector-contrib/v0.156.0/exporter/clickhouseexporter/internal/sqltemplates/metrics_summary_table.sql
@@ -323,7 +335,10 @@ CREATE TABLE IF NOT EXISTS otel.otel_metrics_summary (
     ) ENGINE = MergeTree()
     TTL toDateTime(TimeUnix) + INTERVAL 30 DAY
     PARTITION BY toDate(TimeUnix)
-    ORDER BY (ServiceName, MetricName, Attributes, toUnixTimestamp64Nano(TimeUnix))
+    -- ClickStack's current metrics key (live since the 2026-12-07 14:45Z table swap):
+    -- an hour bucket before the attributes, so recent-window queries for one
+    -- ServiceName + MetricName read only the recent hours.
+    ORDER BY (ServiceName, MetricName, toStartOfHour(TimeUnix), cityHash64(Attributes), TimeUnix)
     SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1, storage_policy = 'telemetry';
 
 -- Metrics keep Prometheus' 30-day retention: measured ingest is ~1B metric
