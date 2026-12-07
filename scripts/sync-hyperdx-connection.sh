@@ -70,9 +70,11 @@ if [[ -z "$HYPERDX_API_KEY" || -z "$HYPERDX_CH_PASSWORD" ]]; then
 fi
 
 # List existing HyperDX connections via API v2 (Bearer header passed via stdin config).
+# Next.js proxies /api/:path* -> Express /:path*, and Express mounts v2 at /api/v2,
+# so the external URL through the UI proxy is /api/api/v2/connections.
 CONNECTIONS_JSON="$(
   printf 'header = "Authorization: Bearer %s"\n' "$HYPERDX_API_KEY" \
-    | curl -fsS --max-time 15 -K - "${HYPERDX_URL}/api/v2/connections"
+    | curl -fsS --max-time 15 -K - "${HYPERDX_URL}/api/api/v2/connections"
 )"
 
 CONN_ID="$(
@@ -113,7 +115,7 @@ HTTP_CODE="$(
     -K <(printf 'header = "Authorization: Bearer %s"\n' "$HYPERDX_API_KEY") \
     -H "Content-Type: application/json" \
     --data-binary @- \
-    "${HYPERDX_URL}/api/v2/connections/${CONN_ID}"
+    "${HYPERDX_URL}/api/api/v2/connections/${CONN_ID}"
 )"
 unset PAYLOAD HYPERDX_API_KEY
 

@@ -2287,8 +2287,38 @@ resource "kubernetes_cluster_role_v1" "mcp_k8s_ro" {
   }
 
   rule {
+    api_groups = ["metrics.k8s.io"]
+    resources  = ["nodes", "pods"]
+    verbs      = ["get", "list"]
+  }
+
+  rule {
+    api_groups = ["storage.k8s.io"]
+    resources  = ["storageclasses", "volumeattachments"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["policy"]
+    resources  = ["poddisruptionbudgets"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["autoscaling"]
+    resources  = ["horizontalpodautoscalers"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
     api_groups = ["postgresql.cnpg.io"]
-    resources  = ["clusters"]
+    resources  = ["clusters", "backups", "scheduledbackups"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["ceph.rook.io"]
+    resources  = ["cephclusters", "cephblockpools", "cephfilesystems", "cephobjectstores"]
     verbs      = ["get", "list", "watch"]
   }
 
