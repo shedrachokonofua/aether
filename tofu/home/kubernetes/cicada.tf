@@ -746,6 +746,18 @@ resource "kubernetes_manifest" "cicada_ingress" {
           }]
           toPorts = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
         },
+        {
+          # Daimyo workflow engine (`StepKind::Call` HTTP grants such as Inquest v2
+          # dispatching POST /v1/goals with Keycloak cicada-automation client_credentials).
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.daimyo_ns
+              "app.kubernetes.io/name"      = "daimyo"
+              "app.kubernetes.io/component" = "server"
+            }
+          }]
+          toPorts = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
+        },
       ]
     }
   }

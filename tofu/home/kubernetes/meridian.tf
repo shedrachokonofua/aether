@@ -59,6 +59,7 @@ locals {
     google-maps   = "Places, directions, travel times and weather."
     homeassistant = "The house: lights, climate, devices, automations and their state."
     jellyfin      = "The home media server: films, shows and music to find and play."
+    k8s-ro        = "Read-only Kubernetes cluster state: pods, logs, events, workloads, Cilium policies, CNPG clusters and Daimyo CRs (no Secrets, no exec, no writes)."
     karakeep      = "Saved bookmarks and reading lists."
     nextcloud     = "Personal files, notes, calendar, contacts and tasks."
     openalex      = "Scholarly works, authors and citations."
@@ -355,8 +356,11 @@ locals {
       "daimyo/dev"   = ["clickstack", "turmeric"]
       "daimyo/rogue" = ["qbittorrent"]
       # so/topaz: CI job records and runner placement via clickstack_sql.
-      "daimyo/topaz"    = ["clickstack"]
-      "keycloak/shdrch" = ["*"]
+      "daimyo/topaz" = ["clickstack"]
+      # so/inquest v2: incident planner reads telemetry, code, product analytics,
+      # security posture, and read-only Kubernetes state through Meridian.
+      "daimyo/inquest-planner" = ["clickstack", "sourcegull", "turmeric", "metatron", "k8s-ro"]
+      "keycloak/shdrch"        = ["*"]
     }
     # Whoever may sign in to OpenWebUI (OAUTH_ALLOWED_ROLES, openwebui.tf)
     # gets, as themselves, the sources that only read public information:

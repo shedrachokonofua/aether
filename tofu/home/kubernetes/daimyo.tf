@@ -828,6 +828,12 @@ locals {
   # live resources pulls their dependency chains into every targeted plan.
   daimyo_litellm_upstream = "http://litellm.litellm.svc.cluster.local:4000"
   daimyo_svc_name         = "daimyo-api"
+  # Inquest v2 webhook ingress on org `personal`: flip to true after deploying
+  # the Daimyo workflow-primitives release (which adds parameterized hmacSha256
+  # fields to Org.spec.webhooks in daimyo-orgs.yaml) + adding the SOPS/OpenBao
+  # webhook secrets (`kv/orgs/personal/webhooks/signal-{grafana,turmeric,metatron}`
+  # at key `token`). Keeping false keeps existing `tofu plan` diffs zero-risk.
+  inquest_v2_daimyo_webhooks = false
 }
 
 # --- Sibling-checkout precondition ------------------------------------------------
@@ -2182,24 +2188,62 @@ resource "kubectl_manifest" "daimyo_org" {
       # a bare conditional would need null placeholders for the other orgs,
       # and an unflattened map would add a "personal" attribute to the spec.
       values({ for name, extra in {
-        personal = {
-          git = {
-            identity     = "perAgent"
-            allowedRepos = ["so/*", "seven30/*"]
-          }
-          kubernetes = { serviceAccounts = ["dev"] }
-          # Meridian (meridian.tf) calls Deskplane and pop as the agent that
-          # called it: it exchanges the agent's `meridian` token here, at the
-          # org's token endpoint, for one addressed to the server. No other
-          # audience is exchanged.
-          tokenExchange = [{ from = "meridian", to = ["deskplane", "pop", "turmeric"] }]
-          # Rogue keeps external trust: public web tools through Deskplane and
-          # its qbittorrent grant through Meridian (orion.tf). LiteLLM stays
-          # for its models.
-          externalAgents = {
-            allowedHosts = ["deskplane-mcp.deskplane.svc", "litellm.litellm.svc.cluster.local", "meridian.${local.meridian_namespace}.svc.cluster.local"]
-          }
-        }
+        personal = merge(
+          {
+            git = {
+              identity     = "perAgent"
+              allowedRepos = ["so/*", "seven30/*"]
+            }
+            kubernetes = { serviceAccounts = ["dev"] }
+            # Meridian (meridian.tf) calls Deskplane, pop and Turmeric as the
+            # agent that called it (including `dev` and `inquest-planner`): it
+            # exchanges the agent's `meridian` token here, at the org's token
+            # endpoint, for one addressed to the target server. No other
+            # audience is exchanged.
+            tokenExchange = [{ from = "meridian", to = ["deskplane", "pop", "turmeric"] }]
+            # Rogue keeps external trust: public web tools through Deskplane and
+            # its qbittorrent grant through Meridian (orion.tf). LiteLLM stays
+            # for its models.
+            externalAgents = {
+              allowedHosts = ["deskplane-mcp.deskplane.svc", "litellm.litellm.svc.cluster.local", "meridian.${local.meridian_namespace}.svc.cluster.local"]
+            }
+          },
+          local.inquest_v2_daimyo_webhooks ? {
+            webhooks = [
+              {
+                # Grafana 13.2 native webhook HMAC-SHA256: signs
+                # `<unix-seconds>:<raw-body>` as hex into
+                # `X-Grafana-Alerting-Signature` (no `sha256=` prefix).
+                name = "signal-grafana"
+                verify = {
+                  hmacSha256 = {
+                    secret          = "orgs/personal/webhooks/signal-grafana"
+                    header          = "X-Grafana-Alerting-Signature"
+                    timestampHeader = "X-Grafana-Alerting-Signature-Timestamp"
+                    separator       = ":"
+                    prefix          = ""
+                  }
+                }
+              },
+              {
+                name = "signal-turmeric"
+                verify = {
+                  hmacSha256 = {
+                    secret = "orgs/personal/webhooks/signal-turmeric"
+                  }
+                }
+              },
+              {
+                name = "signal-metatron"
+                verify = {
+                  hmacSha256 = {
+                    secret = "orgs/personal/webhooks/signal-metatron"
+                  }
+                }
+              },
+            ]
+          } : {},
+        )
         # seven30: per-agent GitLab users limited to seven30's repositories
         # (Cicada decision 126), so no seven30 agent can push to so/*. A
         # Cicada agent's commits still read as Cicada: Cicada sets the Agent's

@@ -19,9 +19,15 @@ contactPoints:
       # Inquest mirrors every actionable aether alert into the incident workflow.
       - uid: inquest-standard
         type: webhook
-        settings:
-          url: "https://kestra.home.shdr.ch/api/v1/main/executions/webhook/aether.inquest/alert-intake/${inquest_webhook_key}"
+        settings:%{ if inquest_v2_webhook_enabled }
+          url: "${inquest_v2_webhook_url}"
           httpMethod: POST
+          hmacConfig:
+            secret: ${jsonencode(inquest_grafana_hmac_secret)}
+            header: X-Grafana-Alerting-Signature
+            timestampHeader: X-Grafana-Alerting-Signature-Timestamp%{ else }
+          url: "https://kestra.home.shdr.ch/api/v1/main/executions/webhook/aether.inquest/alert-intake/${inquest_webhook_key}"
+          httpMethod: POST%{ endif }
         disableResolveMessage: false
 
   - orgId: 1
@@ -37,9 +43,15 @@ contactPoints:
       # URL path key is the Kestra webhook trigger secret (SOPS inquest.webhook_key).
       - uid: inquest-webhook
         type: webhook
-        settings:
-          url: "https://kestra.home.shdr.ch/api/v1/main/executions/webhook/aether.inquest/alert-intake/${inquest_webhook_key}"
+        settings:%{ if inquest_v2_webhook_enabled }
+          url: "${inquest_v2_webhook_url}"
           httpMethod: POST
+          hmacConfig:
+            secret: ${jsonencode(inquest_grafana_hmac_secret)}
+            header: X-Grafana-Alerting-Signature
+            timestampHeader: X-Grafana-Alerting-Signature-Timestamp%{ else }
+          url: "https://kestra.home.shdr.ch/api/v1/main/executions/webhook/aether.inquest/alert-intake/${inquest_webhook_key}"
+          httpMethod: POST%{ endif }
         disableResolveMessage: false
 
   - orgId: 1
@@ -60,9 +72,15 @@ contactPoints:
         disableResolveMessage: false
       - uid: inquest-digest
         type: webhook
-        settings:
-          url: "https://kestra.home.shdr.ch/api/v1/main/executions/webhook/aether.inquest/alert-intake/${inquest_webhook_key}"
+        settings:%{ if inquest_v2_webhook_enabled }
+          url: "${inquest_v2_webhook_url}"
           httpMethod: POST
+          hmacConfig:
+            secret: ${jsonencode(inquest_grafana_hmac_secret)}
+            header: X-Grafana-Alerting-Signature
+            timestampHeader: X-Grafana-Alerting-Signature-Timestamp%{ else }
+          url: "https://kestra.home.shdr.ch/api/v1/main/executions/webhook/aether.inquest/alert-intake/${inquest_webhook_key}"
+          httpMethod: POST%{ endif }
         disableResolveMessage: false
 
   - orgId: 1
@@ -83,9 +101,15 @@ contactPoints:
         disableResolveMessage: false
       - uid: inquest-security
         type: webhook
-        settings:
-          url: "https://kestra.home.shdr.ch/api/v1/main/executions/webhook/aether.inquest/alert-intake/${inquest_webhook_key}"
+        settings:%{ if inquest_v2_webhook_enabled }
+          url: "${inquest_v2_webhook_url}"
           httpMethod: POST
+          hmacConfig:
+            secret: ${jsonencode(inquest_grafana_hmac_secret)}
+            header: X-Grafana-Alerting-Signature
+            timestampHeader: X-Grafana-Alerting-Signature-Timestamp%{ else }
+          url: "https://kestra.home.shdr.ch/api/v1/main/executions/webhook/aether.inquest/alert-intake/${inquest_webhook_key}"
+          httpMethod: POST%{ endif }
         disableResolveMessage: false
 
   - orgId: 1

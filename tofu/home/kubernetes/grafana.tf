@@ -6,6 +6,17 @@ locals {
   grafana_tenants      = { for tenant in yamldecode(file("${path.module}/../../../config/tenants.yml")).tenants : tenant.name => tenant }
   grafana_dashboards   = fileset("${path.module}/grafana/dashboards", "*.json")
   grafana_alert_rules  = fileset("${path.module}/grafana/alerting/rules", "*.yml")
+  # Inquest v2 cutover toggle: flip to true AFTER (1) deploying the Daimyo
+  # workflow-primitives release, (2) seeding SOPS `inquest.grafana_hmac_secret`
+  # and OpenBao `kv/orgs/personal/webhooks/signal-grafana` (key `token`) with
+  # the same secret, and (3) enabling `inquest_v2_daimyo_webhooks` in daimyo.tf.
+  # Switches all `inquest-*` contact points from Kestra URL-path keys to
+  # Daimyo's in-cluster webhook endpoint with Grafana 13.2 native `hmacConfig`
+  # and opens the additive CiliumNetworkPolicy egress rule to `daimyo-api`.
+  inquest_v2_webhook_enabled = false
+  # Note: the Daimyo Helm chart names the in-cluster HTTP Service `daimyo-api`
+  # (`local.daimyo_svc_name`, port 80 -> targetPort 8080), not `daimyo-server`.
+  inquest_v2_webhook_url = "http://${local.daimyo_svc_name}.${local.daimyo_ns}.svc.cluster.local/v1/orgs/personal/webhooks/signal-grafana"
   grafana_clickhouse_json = {
     host            = "clickhouse.home.shdr.ch", port = 443, protocol = "http", secure = true
     defaultDatabase = "otel"
@@ -89,6 +100,12 @@ resource "kubernetes_secret_v1" "grafana_provisioning" {
   }
   data = {
     "contact-points.yml" = templatefile("${path.module}/grafana/alerting/contact-points.yml.tftpl", {
+      inquest_v2_webhook_enabled = local.inquest_v2_webhook_enabled
+      inquest_v2_webhook_url     = local.inquest_v2_webhook_url
+      # Only read `inquest.grafana_hmac_secret` once cutover is enabled so
+      # plans stay green before the SOPS key exists. Escape `$` as `$$`
+      # because Grafana's provisioning file reader expands `$VAR` in YAML.
+      inquest_grafana_hmac_secret    = local.inquest_v2_webhook_enabled ? replace(var.secrets["inquest.grafana_hmac_secret"], "$", "$$") : ""
       inquest_webhook_key            = var.secrets["inquest.webhook_key"]
       uptime_kuma_deadman_push_token = var.secrets["uptime_kuma_deadman_push_token"]
     })
@@ -236,6 +253,50 @@ resource "kubernetes_manifest" "grafana_network" {
         # Plugin ZIPs and public auth/status HTTPS endpoints need internet.
         { toEntities = ["world"], toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }] }
       ]
+    }
+  }
+}
+
+# Additive egress allowing Grafana to POST signed `signal-grafana` alerts to
+# Daimyo's in-cluster API Service (`daimyo-api` :80 -> pod :8080) once Inquest
+# v2 webhook delivery is enabled. Kept separate from `grafana_network` so
+# `inquest_v2_webhook_enabled = false` produces zero diff.
+resource "kubernetes_manifest" "grafana_daimyo_egress" {
+  count      = local.inquest_v2_webhook_enabled ? 1 : 0
+  depends_on = [kubernetes_manifest.grafana_network]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "grafana-daimyo-webhook-egress"
+      namespace = local.grafana_namespace
+    }
+    spec = {
+      endpointSelector = { matchLabels = { "app.kubernetes.io/name" = "grafana" } }
+      enableDefaultDeny = {
+        ingress = false
+        egress  = false
+      }
+      egress = [{
+        toEndpoints = [{
+          matchLabels = {
+            "app.kubernetes.io/name"      = "daimyo"
+            "app.kubernetes.io/component" = "server"
+            "io.kubernetes.pod.namespace" = local.daimyo_ns
+          }
+        }]
+        toPorts = [{
+          ports = [
+            { port = "80", protocol = "TCP" },
+            { port = "8080", protocol = "TCP" },
+          ]
+        }]
+      }]
     }
   }
 }

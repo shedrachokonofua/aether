@@ -9,9 +9,11 @@
 #
 # None of them asks its caller to sign in (qbittorrent takes a bearer token),
 # so the namespace admits only Meridian, and LiteLLM to the servers it still
-# routes to (mcp_cilium_network). A
-# server holds its own upstream credential and nothing else: one Secret each,
-# no Kubernetes API token.
+# routes to (mcp_cilium_network). Each third-party server holds its own
+# upstream credential and nothing else: one Secret each, no Kubernetes API
+# token. The sole exception is `k8s-ro`, which mounts a dedicated read-only
+# ServiceAccount (`k8s-ro-mcp`, zero Secrets, zero exec/portforward, zero
+# writes) and enforces strict egress to kube-apiserver + kube-dns only.
 #
 # A server that only speaks stdio is put on HTTP inside its container by
 # supergateway (Node) or mcp-proxy (Python).
@@ -32,6 +34,7 @@ locals {
       finviz        = 8000
       homeassistant = 8009
       jellyfin      = 8007
+      k8s-ro        = 8018
       karakeep      = 8010
       nextcloud     = 8017
       openalex      = 8014
@@ -158,6 +161,12 @@ locals {
   mcp_comfyui_packages = "comfy-mcp==0.10.0 comfy-cli==1.22.0"
   mcp_proxy_package    = "mcp-proxy==0.13.0"
   mcp_espn_host        = "espn-mcp.home.shdr.ch"
+  # containers/kubernetes-mcp-server v0.1.3 (multi-arch index digest: amd64 +
+  # arm64): native Go streamable HTTP MCP server for read-only cluster
+  # inspection. Runs non-root (65532:65532) with read_only = true and
+  # v1/Secret denied in TOML, enforced at the API boundary by a dedicated
+  # get/list/watch-only ClusterRole (k8s-ro-mcp).
+  mcp_k8s_ro_image = "quay.io/containers/kubernetes_mcp_server:v0.1.3@sha256:6347155616c49c78512114500688b50d275ddde7597b6a38cefe6f40a8c42c16"
 }
 
 resource "kubernetes_secret_v1" "mcp" {
@@ -2175,6 +2184,346 @@ resource "kubernetes_deployment_v1" "mcp_comfyui" {
               cpu    = "1"
               memory = "1Gi"
             }
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      # Kyverno sets priorityClassName from the namespace's tier.
+      spec[0].template[0].spec[0].priority_class_name,
+    ]
+  }
+}
+
+# =============================================================================
+# k8s-ro — read-only Kubernetes MCP server (containers/kubernetes-mcp-server)
+# =============================================================================
+# Gives authorized Meridian callers (e.g. daimyo/inquest-planner) read-only
+# cluster visibility over pods, logs, events, workloads, Cilium policies, CNPG
+# clusters, and Daimyo CRs. Defense-in-depth across three layers:
+#   1. TOML config: `read_only = true` + `[[denied_resources]]` denying v1/Secret
+#   2. Dedicated ClusterRole `k8s-ro-mcp`: get/list/watch ONLY on an explicit
+#      safe resource list — zero secrets, zero pods/exec, zero pods/portforward,
+#      zero write verbs (note: the `helm` toolset is enabled, while secret-backed
+#      Helm releases remain unreadable by design because `secrets` is withheld)
+#   3. Pod-scoped CiliumNetworkPolicy: ingress ONLY from Meridian, egress ONLY
+#      to kube-apiserver + kube-dns.
+
+resource "kubernetes_service_account_v1" "mcp_k8s_ro" {
+  metadata {
+    name      = "k8s-ro-mcp"
+    namespace = local.mcp_namespace
+    labels    = { app = "k8s-ro" }
+  }
+
+  automount_service_account_token = true
+}
+
+resource "kubernetes_cluster_role_v1" "mcp_k8s_ro" {
+  metadata {
+    name   = "k8s-ro-mcp"
+    labels = { app = "k8s-ro" }
+    annotations = {
+      "aether.shdr.ch/guardrail" = "read-only cluster observation: zero secrets, zero pods/exec or portforward, zero write verbs"
+    }
+  }
+
+  # Core objects: explicitly OMITS secrets, pods/exec, pods/portforward,
+  # pods/attach, pods/proxy, and serviceaccounts/token.
+  rule {
+    api_groups = [""]
+    resources = [
+      "pods",
+      "pods/log",
+      "events",
+      "nodes",
+      "namespaces",
+      "services",
+      "endpoints",
+      "configmaps",
+      "persistentvolumeclaims",
+      "persistentvolumes",
+    ]
+    verbs = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["events.k8s.io"]
+    resources  = ["events"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["apps"]
+    resources  = ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["batch"]
+    resources  = ["jobs", "cronjobs"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["networking.k8s.io"]
+    resources  = ["ingresses"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["gateway.networking.k8s.io"]
+    resources  = ["httproutes"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["cilium.io"]
+    resources  = ["ciliumnetworkpolicies"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["postgresql.cnpg.io"]
+    resources  = ["clusters"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["daimyo.shdr.ch"]
+    resources  = ["agents", "workflows", "schedules"]
+    verbs      = ["get", "list", "watch"]
+  }
+}
+
+resource "kubernetes_cluster_role_binding_v1" "mcp_k8s_ro" {
+  metadata {
+    name   = "k8s-ro-mcp"
+    labels = { app = "k8s-ro" }
+  }
+
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "ClusterRole"
+    name      = kubernetes_cluster_role_v1.mcp_k8s_ro.metadata[0].name
+  }
+
+  subject {
+    kind      = "ServiceAccount"
+    name      = kubernetes_service_account_v1.mcp_k8s_ro.metadata[0].name
+    namespace = local.mcp_namespace
+  }
+}
+
+resource "kubernetes_config_map_v1" "mcp_k8s_ro_config" {
+  metadata {
+    name      = "k8s-ro-config"
+    namespace = local.mcp_namespace
+    labels    = { app = "k8s-ro" }
+  }
+
+  data = {
+    "config.toml" = <<-TOML
+      port = "${local.mcp_port["k8s-ro"]}"
+      bind_address = "0.0.0.0"
+      stateless = true
+      read_only = true
+      toolsets = ["core", "helm"]
+
+      [[denied_resources]]
+      group = ""
+      version = "v1"
+      kind = "Secret"
+    TOML
+  }
+}
+
+# Pod-scoped default-deny policy for k8s-ro: ingress ONLY from Meridian pods
+# on its MCP port, and egress ONLY to kube-apiserver and kube-dns (no LAN,
+# no internet, no lateral cluster pod access).
+resource "kubernetes_manifest" "mcp_k8s_ro_cilium_network" {
+  depends_on = [kubernetes_manifest.cilium_cluster_baseline_network]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "k8s-ro"
+      namespace = local.mcp_namespace
+      labels    = { app = "k8s-ro" }
+    }
+    spec = {
+      endpointSelector = { matchLabels = { app = "k8s-ro" } }
+      enableDefaultDeny = {
+        ingress = true
+        egress  = true
+      }
+      ingress = [{
+        fromEndpoints = [{
+          matchLabels = {
+            "io.kubernetes.pod.namespace" = local.meridian_namespace
+            "app.kubernetes.io/name"      = "meridian"
+          }
+        }]
+        toPorts = [{
+          ports = [{ port = tostring(local.mcp_port["k8s-ro"]), protocol = "TCP" }]
+        }]
+      }]
+      egress = [
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = "kube-system"
+              "k8s-app"                     = "kube-dns"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "UDP" },
+              { port = "53", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          toEntities = ["kube-apiserver"]
+          toPorts = [{
+            ports = [
+              { port = "443", protocol = "TCP" },
+              { port = "6443", protocol = "TCP" },
+            ]
+          }]
+        },
+      ]
+    }
+  }
+}
+
+resource "kubernetes_deployment_v1" "mcp_k8s_ro" {
+  depends_on = [
+    kubernetes_cluster_role_binding_v1.mcp_k8s_ro,
+    kubernetes_manifest.mcp_k8s_ro_cilium_network,
+  ]
+
+  metadata {
+    name      = "k8s-ro"
+    namespace = local.mcp_namespace
+    labels    = { app = "k8s-ro" }
+  }
+
+  spec {
+    replicas = 1
+
+    selector {
+      match_labels = { app = "k8s-ro" }
+    }
+
+    template {
+      metadata {
+        labels = { app = "k8s-ro" }
+        annotations = {
+          "aether.shdr.ch/config-sha" = sha256(jsonencode(kubernetes_config_map_v1.mcp_k8s_ro_config.data))
+        }
+      }
+
+      spec {
+        service_account_name            = kubernetes_service_account_v1.mcp_k8s_ro.metadata[0].name
+        automount_service_account_token = true
+        enable_service_links            = false
+
+        security_context {
+          run_as_non_root = true
+          run_as_user     = 65532
+          run_as_group    = 65532
+          seccomp_profile {
+            type = "RuntimeDefault"
+          }
+        }
+
+        container {
+          name  = "k8s-ro"
+          image = local.mcp_k8s_ro_image
+          args  = ["--config", "/etc/kubernetes-mcp-server/config.toml"]
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            run_as_non_root            = true
+            run_as_user                = 65532
+            run_as_group               = 65532
+            capabilities { drop = ["ALL"] }
+          }
+
+          port {
+            container_port = local.mcp_port["k8s-ro"]
+            name           = "k8s-ro-mcp"
+          }
+
+          env {
+            name  = "TMPDIR"
+            value = "/tmp"
+          }
+
+          volume_mount {
+            name       = "config"
+            mount_path = "/etc/kubernetes-mcp-server"
+            read_only  = true
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+
+          readiness_probe {
+            http_get {
+              path = "/healthz"
+              port = local.mcp_port["k8s-ro"]
+            }
+            initial_delay_seconds = 5
+            period_seconds        = 10
+            failure_threshold     = 6
+          }
+
+          liveness_probe {
+            http_get {
+              path = "/healthz"
+              port = local.mcp_port["k8s-ro"]
+            }
+            initial_delay_seconds = 15
+            period_seconds        = 30
+            failure_threshold     = 5
+          }
+
+          resources {
+            requests = {
+              cpu    = "25m"
+              memory = "64Mi"
+            }
+            limits = {
+              cpu    = "500m"
+              memory = "256Mi"
+            }
+          }
+        }
+
+        volume {
+          name = "config"
+          config_map {
+            name = kubernetes_config_map_v1.mcp_k8s_ro_config.metadata[0].name
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "32Mi"
           }
         }
       }
