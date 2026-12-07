@@ -31,16 +31,17 @@ resource "vault_kv_secret_v2" "home_gateway_stack" {
   data_json = jsonencode(merge(
     {
       cloudflare_dns_token        = var.home_gateway_cloudflare_dns_token
-      turmeric_orion_project      = var.secrets["turmeric.edge.orion.project"]
-      turmeric_orion_credential   = var.secrets["turmeric.edge.orion.credential"]
-      turmeric_cicada_project     = var.secrets["turmeric.edge.cicada.project"]
-      turmeric_cicada_credential  = var.secrets["turmeric.edge.cicada.credential"]
       oauth2_proxy_client_secret  = keycloak_openid_client.oauth2_proxy.client_secret
       oauth2_proxy_cookie_secret  = var.secrets["oauth2_proxy.cookie_secret"]
       unifi_telemetry_user        = var.secrets["unifi.telemetry_user"]
       unifi_telemetry_password    = var.secrets["unifi.telemetry_password"]
       protonvpn_interface_address = var.secrets["protonvpn.interface_address"]
       protonvpn_dns               = var.secrets["protonvpn.dns"]
+    },
+    {
+      for k, v in var.secrets :
+      "turmeric_${replace(trimprefix(k, "turmeric.edge."), ".", "_")}" => v
+      if startswith(k, "turmeric.edge.")
     },
     {
       for k, v in var.secrets :

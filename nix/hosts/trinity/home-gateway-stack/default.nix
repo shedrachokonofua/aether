@@ -82,6 +82,19 @@ let
   noStartLimit = { StartLimitIntervalSec = 0; };
 
   # --- Caddy ------------------------------------------------------------------
+  turmericApps = [
+    "orion"
+    "cicada"
+    "pharos"
+    "deskplane"
+    "helios"
+    "metatron"
+    "assay"
+    "meridian"
+    "minos"
+    "mnemo"
+  ];
+
   caddyfile = pkgs.runCommand "home-gateway-Caddyfile"
     {
       nativeBuildInputs = [ (pkgs.python3.withPackages (p: [ p.jinja2 ])) ];
@@ -94,10 +107,12 @@ let
           home_gateway_tailscale_ip.value = tsIp;
           cloudflare_caddy_home_token.value = "{$CADDY_CLOUDFLARE_TOKEN}";
         };
-        secrets.turmeric.edge = {
-          orion = { project = "{$TURMERIC_ORION_PROJECT}"; credential = "{$TURMERIC_ORION_CREDENTIAL}"; };
-          cicada = { project = "{$TURMERIC_CICADA_PROJECT}"; credential = "{$TURMERIC_CICADA_CREDENTIAL}"; };
-        };
+        secrets.turmeric.edge = lib.genAttrs turmericApps (app:
+          let upper = lib.toUpper app; in {
+            project = "{$TURMERIC_${upper}_PROJECT}";
+            credential = "{$TURMERIC_${upper}_CREDENTIAL}";
+          }
+        );
       };
       passAsFile = [ "vars" ];
     }
@@ -422,10 +437,10 @@ in
     templates."caddy.env" = {
       contents = ''
         CADDY_CLOUDFLARE_TOKEN=${secret "cloudflare_dns_token"}
-        TURMERIC_ORION_PROJECT=${secret "turmeric_orion_project"}
-        TURMERIC_ORION_CREDENTIAL=${secret "turmeric_orion_credential"}
-        TURMERIC_CICADA_PROJECT=${secret "turmeric_cicada_project"}
-        TURMERIC_CICADA_CREDENTIAL=${secret "turmeric_cicada_credential"}
+        ${lib.concatMapStringsSep "\n" (app:
+          let upper = lib.toUpper app; in
+          "TURMERIC_${upper}_PROJECT=${secret "turmeric_${app}_project"}\nTURMERIC_${upper}_CREDENTIAL=${secret "turmeric_${app}_credential"}"
+        ) turmericApps}
       '';
       perms = "0400";
       restartServices = [ "caddy.service" ];
