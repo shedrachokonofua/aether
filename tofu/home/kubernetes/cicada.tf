@@ -138,7 +138,14 @@ locals {
   # by max_replans and escalating cleanly to an operator Question at the cap;
   # waits quietly if an operator Question is open and never mixes the nudge into
   # turns carrying other facts. No migration.
-  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:2066e5177e839aa75ab5a800e6d4e9c7a2b41f0139120d74a36b4767ce2b324e"
+  # b41cb3d (main pipeline 20796, every job green): decision 128 — retire
+  # writer/planner sessions whose saved workspace fails to restore cleanly
+  # (e.g. escaping symlinks) up to 2 resets before escalating to planner;
+  # harden proof.ts to ignore prompt/spec events and *-design.pop.home.shdr.ch
+  # Ivy mockups; forbid writers/planners from fabricating missing design/spec
+  # kits. Also includes 7909640 + b33cbb8 (locked_paths auto-land gate and
+  # repo-qualified safe_paths). No migration.
+  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:e1c79cd560fa0699a3afe1af43845bc418cefbacd53e823f7a7c7b591a70b9b5"
 
   cicada_ns            = module.namespace["cicada"].name
   cicada_host          = "cicada.home.shdr.ch"
