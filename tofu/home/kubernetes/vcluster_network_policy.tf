@@ -91,6 +91,7 @@ resource "kubernetes_manifest" "seven30_egress_external" {
               "grafana.home.shdr.ch",
               "daimyo.home.shdr.ch",
               "pop.home.shdr.ch",
+              "cicada.home.shdr.ch",
               "**.seven30.xyz",
             ]
             ports = [
