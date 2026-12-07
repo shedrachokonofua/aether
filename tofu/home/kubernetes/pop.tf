@@ -54,13 +54,10 @@ locals {
       role_map           = { "pop:deploy" = "pop:deploy", "pop:create" = "pop:create", "pop:admin" = "pop:admin" }
       clients            = { cli = "pop-cli", mcp = "pop-mcp", visitor = "pop-visitor", agent = "pop-agent" }
       visitor_secret_ref = { file = "/var/run/pop/visitor/aether" }
-      # shdr.ch belongs to this org: keycloak.tf registers
-      # https://shdr.ch/_pop/callback on the aether realm's pop-visitor, so
-      # the site's CI id_tokens must be trusted here, not under seven30.
-      # TODO(operator): add the shdr.ch site repo's GitLab project_path once
-      # the repo exists; until then shdr.ch keeps serving from RGW (the
-      # Caddyfile cutover is a separate change).
-      ci_project_paths = []
+      # Metatron frontend (`so/metatron`) deploys declaratively from GitLab CI
+      # via zero-secret `id_tokens` (`aud: pop`) to `metatron.pop.home.shdr.ch`
+      # (served same-origin at https://metatron.home.shdr.ch/ via metatron.tf).
+      ci_project_paths = ["so/metatron"]
       # Daimyo task tokens from org `personal` (daimyo.tf `pop` grant,
       # auth.taskToken audience pop): pop:deploy and pop:create, never admin;
       # pop's audit records the task as actor and the delegating person from

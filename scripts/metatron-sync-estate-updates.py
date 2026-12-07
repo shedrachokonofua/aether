@@ -80,9 +80,16 @@ ENDOFLIFE_TRACKS = [
     ("debian:13", "debian", "13"),
     ("debian:12", "debian", "12"),
     ("ubuntu:24.04", "ubuntu", "24.04"),
+    ("al2023", "amazon-linux", "2023"),
     ("k8s:1.36", "kubernetes", "1.36"),
     ("macos:15", "macos", "15"),
 ]
+
+CLOUD_VPS_META: dict[str, dict[str, str]] = {
+    "link": {"site": "aws", "wg_ip": "10.1.0.10", "platform": "al2023"},
+    "vigilant": {"site": "gcp", "wg_ip": "10.2.0.10", "platform": "debian"},
+    "rama": {"site": "oci", "wg_ip": "10.3.0.10", "platform": "ubuntu"},
+}
 
 
 def now_ch() -> str:
@@ -211,6 +218,7 @@ def sync_policy_and_declared(
     cfg: dict[str, Any],
     nixpkgs_rev: str,
     ts: str,
+    force: bool = False,
 ) -> tuple[int, int]:
     targets = cfg.get("targets") or {}
     classes = cfg.get("classes") or {}
@@ -219,13 +227,15 @@ def sync_policy_and_declared(
     default_interval = int((cfg.get("target_defaults") or {}).get("expected_interval_hours", 2))
 
     # Avoid re-inserting identical policy/declared rows every 15 minutes: refresh at most every 6h
-    try:
-        recent_pol = ch.query_rows(
-            "SELECT count() AS cnt FROM estate_updates.policy WHERE loaded_at >= now() - INTERVAL 6 HOUR"
-        )
-        pol_fresh = int(recent_pol[0].get("cnt", 0)) > 0 if recent_pol else False
-    except Exception:
-        pol_fresh = False
+    pol_fresh = False
+    if not force:
+        try:
+            recent_pol = ch.query_rows(
+                "SELECT count() AS cnt FROM estate_updates.policy WHERE loaded_at >= now() - INTERVAL 6 HOUR"
+            )
+            pol_fresh = int(recent_pol[0].get("cnt", 0)) > 0 if recent_pol else False
+        except Exception:
+            pol_fresh = False
 
     if pol_fresh or not targets:
         return (0, 0)
@@ -245,7 +255,7 @@ def sync_policy_and_declared(
         if apply_path not in ("pull", "pipeline", "policy", "fleet", "manual"):
             apply_path = "pipeline"
         is_lxc = 1 if spec.get("is_lxc") else 0
-        is_intermittent = 1 if spec.get("intermittent") else 0
+        is_intermittent = 1 if (spec.get("is_intermittent") or spec.get("intermittent")) else 0
         is_canary = 1 if spec.get("is_canary") else 0
         spof = 1 if spec.get("spof") else 0
         eol_warn = int(cls_cfg.get("eol_warning_days") or 60)
@@ -298,10 +308,14 @@ def sync_policy_and_declared(
             decl_ver = "PVE 9.1.4"
         elif platform == "debian" and name == "backup-stack":
             decl_ver = "PBS 3.4-1"
+        elif platform == "debian":
+            decl_ver = "Debian GNU/Linux 12 (bookworm)"
         elif platform == "fedora":
             decl_ver = "Fedora Linux 43 (Cloud Edition)"
         elif platform == "ubuntu":
-            decl_ver = "Ubuntu 24.04"
+            decl_ver = "Ubuntu 24.04.5 LTS"
+        elif platform == "al2023":
+            decl_ver = "Amazon Linux 2023"
         elif platform == "vyos":
             decl_ver = "VyOS rolling"
         elif platform == "talos":
@@ -654,7 +668,7 @@ def poll_otel_and_vyos(ch: ClickHouseClient, cfg: dict[str, Any], ts: str) -> li
             target_key = "ids-stack" if host == "intrusion-detection-stack" else host
             tcfg = targets_cfg.get(target_key) or {}
             is_lxc = 1 if tcfg.get("is_lxc") else 0
-            is_intermittent = 1 if tcfg.get("intermittent") else 0
+            is_intermittent = 1 if (tcfg.get("is_intermittent") or tcfg.get("intermittent")) else 0
             nix_ver = str(r.get("nix_ver") or "")
             nix_label = str(r.get("nix_label") or "")
             nix_rev = str(r.get("nix_rev") or "")
@@ -700,15 +714,135 @@ def poll_otel_and_vyos(ch: ClickHouseClient, cfg: dict[str, Any], ts: str) -> li
     return rows
 
 
-def sync_upstream_eol(ch: ClickHouseClient, ts: str) -> int:
+def poll_cloud_vps_metrics(ch: ClickHouseClient, cfg: dict[str, Any], ts: str) -> list[dict[str, Any]]:
+    """Agentless continuous OS & kernel observation for cloud VPS hosts (link/vigilant/rama)
+    via existing WireGuard node_exporter metrics already scraped into ClickHouse.
+    Preserves recent SSH-swept pending package lists (within 48h) if OS & kernel match.
+    """
+    rows: list[dict[str, Any]] = []
+    targets_cfg = cfg.get("targets") or {}
     try:
-        fresh = ch.query_rows(
-            "SELECT count() AS cnt FROM estate_updates.upstream WHERE observed_at >= now() - INTERVAL 12 HOUR"
+        os_rows = ch.query_rows(
+            "SELECT Attributes['host'] AS host, "
+            "anyLast(Attributes['pretty_name']) AS pretty_name, "
+            "anyLast(Attributes['id']) AS os_id, "
+            "anyLast(Attributes['version_id']) AS version_id, "
+            "anyLast(Attributes['site']) AS site "
+            "FROM otel.otel_metrics_gauge "
+            "WHERE TimeUnix >= now() - INTERVAL 2 HOUR "
+            "  AND MetricName = 'node_os_info' "
+            "  AND Attributes['host'] IN ('link', 'vigilant', 'rama') "
+            "GROUP BY host"
         )
-        if fresh and int(fresh[0].get("cnt", 0)) > 0:
-            return 0
-    except Exception:
-        pass
+        kern_rows = ch.query_rows(
+            "SELECT Attributes['host'] AS host, "
+            "anyLast(Attributes['release']) AS kern, "
+            "anyLast(Attributes['machine']) AS arch "
+            "FROM otel.otel_metrics_gauge "
+            "WHERE TimeUnix >= now() - INTERVAL 2 HOUR "
+            "  AND MetricName = 'node_uname_info' "
+            "  AND Attributes['host'] IN ('link', 'vigilant', 'rama') "
+            "GROUP BY host"
+        )
+        prev_ssh_rows = ch.query_rows(
+            "SELECT subject_name, "
+            "argMax(running_version, observed_at) AS running_version, "
+            "argMax(running_kernel, observed_at) AS running_kernel, "
+            "argMax(installed_kernel, observed_at) AS installed_kernel, "
+            "argMax(pending_count, observed_at) AS pending_count, "
+            "argMax(pending_security_count, observed_at) AS pending_security_count, "
+            "argMax(reboot_required, observed_at) AS reboot_required, "
+            "argMax(attributes, observed_at) AS attributes "
+            "FROM estate_updates.observations "
+            "WHERE observed_at >= now() - INTERVAL 48 HOUR "
+            "  AND probe_version = 'agentless-ssh-sweep' "
+            "  AND subject_name IN ('link', 'vigilant', 'rama') "
+            "GROUP BY subject_name"
+        )
+    except Exception as exc:
+        LOG.warning("Cloud VPS node_exporter query failed: %s", exc)
+        return []
+
+    kern_by_host = {str(r.get("host") or ""): r for r in kern_rows}
+    prev_by_host = {str(r.get("subject_name") or ""): r for r in prev_ssh_rows}
+
+    for r in os_rows:
+        host = str(r.get("host") or "").strip()
+        if host not in CLOUD_VPS_META:
+            continue
+        meta = CLOUD_VPS_META[host]
+        tcfg = targets_cfg.get(host) or {}
+        platform = str(tcfg.get("platform") or meta["platform"])
+        pretty = str(r.get("pretty_name") or "").strip() or platform
+        kinfo = kern_by_host.get(host) or {}
+        running_kern = str(kinfo.get("kern") or "").strip()
+        arch = str(kinfo.get("arch") or "").strip()
+        site = str(r.get("site") or meta["site"]).strip()
+
+        installed_kern = running_kern
+        pending_count = 0
+        pending_sec = 0
+        reboot_req = 0
+        attrs: dict[str, Any] = {
+            "site": site,
+            "wg_ip": meta["wg_ip"],
+            "arch": arch,
+            "os_id": str(r.get("os_id") or ""),
+            "version_id": str(r.get("version_id") or ""),
+        }
+
+        prev = prev_by_host.get(host)
+        if prev and str(prev.get("running_kernel") or "") == running_kern:
+            pending_count = int(prev.get("pending_count") or 0)
+            pending_sec = int(prev.get("pending_security_count") or 0)
+            reboot_req = int(prev.get("reboot_required") or 0)
+            if prev.get("installed_kernel"):
+                installed_kern = str(prev["installed_kernel"])
+            try:
+                prev_attrs = json.loads(str(prev.get("attributes") or "{}"))
+                if isinstance(prev_attrs, dict):
+                    for k in ("ip", "pending_packages", "ssh_kex", "rosenpass_active"):
+                        if k in prev_attrs:
+                            attrs[k] = prev_attrs[k]
+            except Exception:
+                pass
+
+        rows.append(
+            {
+                "subject_name": host,
+                "target_name": host,
+                "kind": "os",
+                "platform": platform,
+                "is_lxc": 0,
+                "running_version": pretty,
+                "installed_version": pretty,
+                "nixpkgs_rev": "",
+                "store_path": "",
+                "running_kernel": running_kern,
+                "installed_kernel": installed_kern,
+                "pending_count": pending_count,
+                "pending_security_count": pending_sec,
+                "reboot_required": reboot_req,
+                "is_intermittent": 0,
+                "probe_source": "otel-metric",
+                "probe_version": "wg-node-exporter",
+                "attributes": json.dumps(attrs, separators=(",", ":")),
+                "observed_at": ts,
+            }
+        )
+    return rows
+
+
+def sync_upstream_eol(ch: ClickHouseClient, ts: str, force: bool = False) -> int:
+    if not force:
+        try:
+            fresh = ch.query_rows(
+                "SELECT count() AS cnt FROM estate_updates.upstream WHERE observed_at >= now() - INTERVAL 12 HOUR"
+            )
+            if fresh and int(fresh[0].get("cnt", 0)) > 0:
+                return 0
+        except Exception:
+            pass
 
     cache: dict[str, list[dict[str, Any]]] = {}
     rows: list[dict[str, Any]] = []
@@ -849,6 +983,7 @@ def main() -> int:
     ap.add_argument("--fleet-url", default="http://127.0.0.1:8084")
     ap.add_argument("--updates-config", default="")
     ap.add_argument("--flake-lock", default="")
+    ap.add_argument("--force-policy", action="store_true")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
 
@@ -872,15 +1007,18 @@ def main() -> int:
     updates_cfg = load_updates_config(args.updates_config)
     nixpkgs_rev = load_flake_nixpkgs_rev(args.flake_lock)
 
-    pol_cnt, decl_cnt = sync_policy_and_declared(ch, updates_cfg, nixpkgs_rev, ts)
+    pol_cnt, decl_cnt = sync_policy_and_declared(
+        ch, updates_cfg, nixpkgs_rev, ts, force=args.force_policy
+    )
     pve_rows = poll_proxmox_nodes(parse_env_file(args.pve_env_file), ts)
     pbs_rows = poll_pbs(parse_env_file(args.pbs_env_file), ts)
     fleet_rows = poll_fleet_online(parse_env_file(args.fleet_env_file), args.fleet_url, ts)
     otel_vyos_rows = poll_otel_and_vyos(ch, updates_cfg, ts)
+    cloud_vps_rows = poll_cloud_vps_metrics(ch, updates_cfg, ts)
 
-    all_obs = pve_rows + pbs_rows + fleet_rows + otel_vyos_rows
+    all_obs = pve_rows + pbs_rows + fleet_rows + otel_vyos_rows + cloud_vps_rows
     obs_cnt = ch.insert_rows("estate_updates.observations", all_obs)
-    up_cnt = sync_upstream_eol(ch, ts)
+    up_cnt = sync_upstream_eol(ch, ts, force=args.force_policy)
     id_cnt = sync_identity_history(ch, ts)
 
     summary = {
@@ -892,6 +1030,7 @@ def main() -> int:
         "pbs_hosts": len(pbs_rows),
         "fleet_online_hosts": len(fleet_rows),
         "otel_and_vyos_hosts": len(otel_vyos_rows),
+        "cloud_vps_hosts": len(cloud_vps_rows),
         "upstream_rows": up_cnt,
         "identity_history_rows": id_cnt,
     }

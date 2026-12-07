@@ -160,6 +160,13 @@ classes:
     security_pending_max_age_days: 7
     pending_activation_max_age_days: 14
 
+  debian-patch:
+    track_id: "debian:12"
+    apply: policy
+    advisory_source: "apt list --upgradable"
+    security_pending_max_age_days: 7
+    pending_activation_max_age_days: 14
+
   ubuntu-patch:
     track_id: "ubuntu:24.04"
     apply: policy
@@ -419,7 +426,7 @@ targets:
   vigilant:
     platform: debian
     platform_target: debian
-    update_class: debian-pve-patch
+    update_class: debian-patch
     spof: false
     is_lxc: false
     ram_mib: 969
@@ -467,7 +474,7 @@ declared_extractors:
     hcl_local: kubernetes_version
   "*/nixos-generation":
     file: flake.lock
-    json_path: .nodes.nixpkgs.locked.rev
+    json_path: .nodes.nixos.locked.rev
   "*/fedora-releasever":
     file: ansible/roles/dnf/defaults/main.yml
     yaml_path: .dnf_system_upgrade_releasever

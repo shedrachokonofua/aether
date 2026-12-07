@@ -19,9 +19,9 @@ locals {
     ? "${path.module}/../../../../metatron/deploy/helm/metatron"
     : "${path.module}/../../../../../metatron/deploy/helm/metatron"
   )
-  # Pinned to verified green so/metatron main pipeline #20758 (commit a6886fe).
+  # Pinned to verified green so/metatron main job #75354 (commit d7b338a).
   metatron_image_repo    = "registry.gitlab.home.shdr.ch/so/metatron"
-  metatron_image_digest  = "sha256:6feb8d75c8e2c956c0f65bbe78915a31d35598cb2071ba2ac11fb08f0995705c"
+  metatron_image_digest  = "sha256:6dcb063f56aaafe9a30a49245c175d7b99efe5bd899cd748c96021dd8482a7a7"
   metatron_ns            = module.namespace["metatron"].name
   metatron_host          = "metatron.home.shdr.ch"
   metatron_port          = 8080
@@ -413,8 +413,45 @@ resource "helm_release" "metatron" {
 
 # --- HTTPRoute (https://metatron.home.shdr.ch) --------------------------------
 
+# Allow Metatron's HTTPRoute in namespace `metatron` to route frontend traffic
+# to Pop's `pop-origin` Service in namespace `pop` (Option A: same-origin UI
+# at https://metatron.home.shdr.ch/ backed by https://metatron.pop.home.shdr.ch/).
+resource "kubernetes_manifest" "metatron_pop_reference_grant" {
+  depends_on = [module.namespace["pop"], module.namespace["metatron"]]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "gateway.networking.k8s.io/v1beta1"
+    kind       = "ReferenceGrant"
+    metadata = {
+      name      = "metatron-to-pop-origin"
+      namespace = local.pop_namespace
+      labels    = local.metatron_labels
+    }
+    spec = {
+      from = [{
+        group     = "gateway.networking.k8s.io"
+        kind      = "HTTPRoute"
+        namespace = local.metatron_ns
+      }]
+      to = [{
+        group = ""
+        kind  = "Service"
+        name  = "pop-origin"
+      }]
+    }
+  }
+}
+
 resource "kubernetes_manifest" "metatron_route" {
-  depends_on = [kubernetes_manifest.main_gateway, helm_release.metatron]
+  depends_on = [
+    kubernetes_manifest.main_gateway,
+    helm_release.metatron,
+    kubernetes_manifest.metatron_pop_reference_grant,
+  ]
 
   field_manager {
     force_conflicts = true
@@ -435,18 +472,50 @@ resource "kubernetes_manifest" "metatron_route" {
         sectionName = "http"
       }]
       hostnames = [local.metatron_host]
-      rules = [{
-        filters = [{
-          type = "RequestHeaderModifier"
-          requestHeaderModifier = {
-            set = [{ name = "X-Forwarded-Proto", value = "https" }]
-          }
-        }]
-        backendRefs = [{
-          name = "metatron"
-          port = local.metatron_port
-        }]
-      }]
+      rules = [
+        {
+          # Backend Rust API, MCP endpoint, health & metrics stay on the Metatron pod.
+          matches = [
+            { path = { type = "PathPrefix", value = "/api" } },
+            { path = { type = "Exact", value = "/healthz" } },
+            { path = { type = "PathPrefix", value = "/mcp" } },
+            { path = { type = "Exact", value = "/metrics" } },
+            { path = { type = "Exact", value = "/ui/config.json" } },
+          ]
+          filters = [{
+            type = "RequestHeaderModifier"
+            requestHeaderModifier = {
+              set = [{ name = "X-Forwarded-Proto", value = "https" }]
+            }
+          }]
+          backendRefs = [{
+            name = "metatron"
+            port = local.metatron_port
+          }]
+        },
+        {
+          # Static SPA frontend served from Pop (https://metatron.pop.home.shdr.ch/)
+          # for instant UI deploys with zero Rust/container rebuilds.
+          matches = [{ path = { type = "PathPrefix", value = "/" } }]
+          filters = [
+            {
+              type       = "URLRewrite"
+              urlRewrite = { hostname = "metatron.pop.home.shdr.ch" }
+            },
+            {
+              type = "RequestHeaderModifier"
+              requestHeaderModifier = {
+                set = [{ name = "X-Forwarded-Proto", value = "https" }]
+              }
+            },
+          ]
+          backendRefs = [{
+            name      = "pop-origin"
+            namespace = local.pop_namespace
+            port      = 8080
+          }]
+        },
+      ]
     }
   }
 }
