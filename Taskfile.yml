@@ -659,6 +659,9 @@ tasks:
           rsync -aH --delete --delete-excluded \
             -e "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" \
             --exclude=.git \
+            --exclude=.claude \
+            --exclude=.direnv \
+            --exclude=.worktrees \
             --exclude=.terraform \
             --exclude=secrets/ \
             --exclude=tofu/.terraform \
@@ -684,6 +687,9 @@ tasks:
           rsync -aH --delete --delete-excluded \
             -e "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" \
             --exclude=.git \
+            --exclude=.claude \
+            --exclude=.direnv \
+            --exclude=.worktrees \
             --exclude=.terraform \
             --exclude=secrets/ \
             --exclude=tofu/.terraform \
