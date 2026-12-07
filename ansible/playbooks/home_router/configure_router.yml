@@ -666,6 +666,8 @@
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 destination address {{ vm.home_gateway_stack.ip }}
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 destination port {{ vm.home_gateway_stack.ports.caddy_public }}
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 description 'GCP uptime monitor to home Caddy public listener'
+          # Rule 21 (link to the TLS listener) is its own task: "Allow link to
+          # the home Caddy TLS listener", tag link-tls-upstream.
           - set firewall ipv4 name TRUSTED-to-CLOUD default-action drop
           - set firewall ipv4 name TRUSTED-to-CLOUD rule 10 action accept
           - set firewall ipv4 name TRUSTED-to-CLOUD rule 10 state established
@@ -1209,6 +1211,24 @@
           - set firewall zone PERSONAL_WG from UNTRUSTED firewall name ZONES-to-PERSONAL_WG-RETURN
       tags: [site-wireguard]
 
+    # link (AWS public gateway, 10.1.0.10) reaches home Caddy over TLS on
+    # caddy_public_tls, next to the plain caddy_public listener of rule 20.
+    # Added 2026-12-07 for the link window (owner decision link-window on the
+    # aether-remaining page): link switches its upstream to the TLS port with
+    # no downtime, and rule 20 goes in a later cleanup. Own task and tag so
+    # that it can be applied alone, without the rest of the firewall set.
+    - name: Allow link to the home Caddy TLS listener
+      vyos.vyos.vyos_config:
+        save: true
+        lines:
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 21 action accept
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 21 protocol tcp
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 21 source address 10.1.0.10/32
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 21 destination address {{ vm.home_gateway_stack.ip }}
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 21 destination port {{ vm.home_gateway_stack.ports.caddy_public_tls }}
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 21 description 'AWS public gateway to home Caddy TLS listener'
+      tags: [link-tls-upstream]
+
     # Accepted connections from the cloud sites into the house: one log line
     # per new connection. Rule 10 of each set takes established/related
     # packets first, so only the first packet of a connection reaches these
@@ -1222,6 +1242,7 @@
         save: true
         lines:
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 log
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 21 log
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 log
           - set firewall ipv4 name CLOUD-to-MGMT rule 20 log
           - set firewall ipv4 name CLOUD-to-MGMT rule 21 log
