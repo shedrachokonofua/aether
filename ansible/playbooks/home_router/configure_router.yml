@@ -56,13 +56,11 @@
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} public-key {{ secrets.wireguard.aws_public_key }}
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} preshared-key {{ secrets.wireguard.psk_vyos_aws }}
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} persistent-keepalive 25
+          # link's own range only: vigilant (10.2.0.0/16) and rama (10.3.0.0/16,
+          # 10.53.0.1) have their own tunnels (wg11, wg12), so their addresses
+          # are not accepted from link (removed in the route task below).
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.1.0.0/16
-          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.2.0.0/16
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.254.0.1/32
-          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.254.0.3/32
-          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.3.0.0/16
-          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.254.0.4/32
-          - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.53.0.1/32
           - set protocols static route 10.1.0.0/16 interface wg10
           # 10.2.0.0/16, 10.3.0.0/16 and the 10.53.0.1 fallback are routed over
           # the direct tunnels (next task), no longer through link.
@@ -120,11 +118,19 @@
       tags: [site-wireguard-direct]
 
     # vigilant's and rama's ranges route over their direct tunnels (moved from
-    # wg10 on 2026-12-07, after both hosts route home over them). The deletes
-    # remove the old wg10 routes in the same commit and are no-ops once gone.
-    - name: Route vigilant and rama over their direct tunnels
+    # wg10 on 2026-12-07, after both hosts route home over them), and link's
+    # peer no longer accepts their addresses, so link cannot relay or send
+    # traffic as them. The deletes remove the old wg10 routes and allowed-ips
+    # and are no-ops once gone. VyOS replaces a kept peer's allowed-ips in
+    # place (wg set), so wg10's session is not reset.
+    - name: Route vigilant and rama over their direct tunnels only
       vyos.vyos.vyos_config:
         lines:
+          - delete interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.2.0.0/16
+          - delete interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.254.0.3/32
+          - delete interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.3.0.0/16
+          - delete interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.254.0.4/32
+          - delete interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.53.0.1/32
           - set protocols static route 10.2.0.0/16 interface wg11
           - delete protocols static route 10.2.0.0/16 interface wg10
           - set protocols static route 10.3.0.0/16 interface wg12

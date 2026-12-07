@@ -12,8 +12,8 @@
       - 10.254.0.3/32
     site_wireguard_private_key: "{{ secrets.wireguard.gcp_private_key }}"
     site_wireguard_source_address: 10.2.0.10
+    # Home (10.0.0.0/16) is reached over the direct tunnel (site_wireguard_home).
     site_wireguard_remote_prefixes:
-      - 10.0.0.0/16
       - 10.1.0.0/16
     site_wireguard_topology_role: spoke
     site_wireguard_input_allow_cidrs:
@@ -30,16 +30,14 @@
         preshared_key: "{{ secrets.wireguard.psk_gcp_aws }}"
         endpoint: "{{ tf_outputs.aws_public_gateway_ip.value }}:51820"
         persistent_keepalive: 25
+        # link only: home's addresses are accepted on wg-home alone.
         allowed_ips:
-          - 10.0.0.0/16
           - 10.1.0.0/16
           - 10.254.0.1/32
-          - 10.254.0.2/32
     # Direct tunnel to home: the router dials vigilant on UDP 51820 (its wg11,
     # transit 10.254.0.5), next to the hub tunnel through link, so that
-    # vigilant's traffic to home no longer passes through link. Home's range
-    # is routed here (replacing the hub tunnel's route) since 2026-12-07; the
-    # hub peer still allows it until the router stops sending through link.
+    # vigilant's traffic to home no longer passes through link (since
+    # 2026-12-07), and link's peer no longer accepts home's addresses.
     site_wireguard_home:
       interface: wg-home
       listen_port: 51820

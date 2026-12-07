@@ -57,21 +57,6 @@
   no_log: true
   register: site_wireguard_config
 
-- name: Stop the previous site WireGuard unit
-  ansible.builtin.systemd:
-    name: "wg-quick@{{ site_wireguard_interface }}"
-    state: stopped
-  become: true
-  when: site_wireguard_config.changed
-  failed_when: false
-
-- name: Remove any orphaned site WireGuard interface
-  ansible.builtin.command: "wg-quick down {{ site_wireguard_interface }}"
-  become: true
-  when: site_wireguard_config.changed
-  changed_when: true
-  failed_when: false
-
 - name: Stop retired site WireGuard units
   ansible.builtin.systemd:
     name: "wg-quick@{{ item }}"
@@ -91,12 +76,50 @@
   loop: "{{ site_wireguard_retired_interfaces }}"
   when: item != site_wireguard_interface
 
-- name: Start site WireGuard after configuration changes
-  ansible.builtin.systemd:
-    name: "wg-quick@{{ site_wireguard_interface }}"
-    state: started
-    daemon_reload: true
+# One detached step on the host. The site address lives on this interface, so
+# while it is down a host managed over WireGuard drops the connection (rama,
+# 2026-12-07: the play lost it after "stop" and never ran "start"). Taking the
+# address away also deletes every route that uses it as its source, so the
+# direct home tunnel's routes are put back afterwards (without restarting
+# that tunnel, which would wait for home's next handshake).
+- name: Restart site WireGuard after configuration changes
+  ansible.builtin.shell: |
+    set -u
+    systemctl stop wg-quick@{{ site_wireguard_interface }} || true
+    wg-quick down {{ site_wireguard_interface }} 2>/dev/null || true
+    systemctl daemon-reload
+    systemctl start wg-quick@{{ site_wireguard_interface }}
+    rc=$?
+    {% if site_wireguard_home | length > 0 %}
+    if systemctl is-active --quiet wg-quick@{{ site_wireguard_home.interface }}; then
+    {% for prefix in site_wireguard_home.routes | default([]) %}
+      ip route replace {{ prefix }} dev {{ site_wireguard_home.interface }} src {{ site_wireguard_source_address }} || rc=1
+    {% endfor %}
+    fi
+    {% endif %}
+    exit $rc
+  args:
+    executable: /bin/bash
   become: true
+  async: 120
+  poll: 0
+  register: site_wireguard_restart
+  when: site_wireguard_config.changed
+
+- name: Wait for the host after the site WireGuard restart
+  ansible.builtin.wait_for_connection:
+    delay: 5
+    timeout: 300
+  when: site_wireguard_config.changed
+
+- name: Check the site WireGuard restart succeeded
+  ansible.builtin.async_status:
+    jid: "{{ site_wireguard_restart.ansible_job_id }}"
+  become: true
+  register: site_wireguard_restart_result
+  until: site_wireguard_restart_result.finished
+  retries: 24
+  delay: 5
   when: site_wireguard_config.changed
 
 - name: Configure routed-network sysctls
@@ -225,14 +248,37 @@
   become: true
   when: site_wireguard_home | length > 0 and site_wireguard_home_dropin.changed
 
-# Restarting this interface never touches the hub tunnel or its routes.
+# Restarting this interface never touches the hub tunnel or its routes. It
+# has no endpoint for home (home dials it), so after a restart it sends
+# nothing until home's next handshake (up to about two minutes): one detached
+# step, then wait, as a host managed over this tunnel is cut off meanwhile.
 - name: Restart the direct home tunnel after configuration changes
-  ansible.builtin.systemd:
-    name: "wg-quick@{{ site_wireguard_home.interface }}"
-    state: restarted
-    enabled: true
-    daemon_reload: true
+  ansible.builtin.shell: |
+    systemctl daemon-reload
+    systemctl enable wg-quick@{{ site_wireguard_home.interface }}
+    systemctl restart wg-quick@{{ site_wireguard_home.interface }}
+  args:
+    executable: /bin/bash
   become: true
+  async: 60
+  poll: 0
+  register: site_wireguard_home_restart
+  when: site_wireguard_home | length > 0 and site_wireguard_home_config.changed
+
+- name: Wait for the host after the direct home tunnel restart
+  ansible.builtin.wait_for_connection:
+    delay: 5
+    timeout: 300
+  when: site_wireguard_home | length > 0 and site_wireguard_home_config.changed
+
+- name: Check the direct home tunnel restart succeeded
+  ansible.builtin.async_status:
+    jid: "{{ site_wireguard_home_restart.ansible_job_id }}"
+  become: true
+  register: site_wireguard_home_restart_result
+  until: site_wireguard_home_restart_result.finished
+  retries: 12
+  delay: 5
   when: site_wireguard_home | length > 0 and site_wireguard_home_config.changed
 
 - name: Enable and start the direct home tunnel

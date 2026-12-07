@@ -16,16 +16,10 @@
       - 10.254.0.4/32
     site_wireguard_private_key: "{{ secrets.wireguard.oci_private_key }}"
     site_wireguard_source_address: 10.3.0.10
+    # Home (10.0.0.0/16, ns1/ns2) is reached over the direct tunnel
+    # (site_wireguard_home).
     site_wireguard_remote_prefixes:
-      - 10.0.0.0/16
       - 10.1.0.0/16
-      # Technitium cluster home nodes (ns2 primary, ns1 secondary) on the mgmt
-      # net, via hub -> VyOS. Cluster sync needs rama to reach both: catalog +
-      # member-zone AXFR/IXFR on TCP :53 (with TSIG), and the HTTPS cluster
-      # API/heartbeat on :53443. Missing the :53 leg was why the offsite
-      # secondary never provisioned dns.home.shdr.ch -> DANE TLSA unresolvable.
-      - 192.168.2.236/32
-      - 192.168.2.237/32
     site_wireguard_topology_role: spoke
     site_wireguard_input_allow_cidrs:
       - 10.0.4.0/24
@@ -38,19 +32,19 @@
     site_wireguard_service_allow:
       - proto: udp
         port: 53
-        cidrs: [10.0.0.0/16, 10.1.0.0/16, 10.254.0.2/32, 10.254.0.6/32]
+        cidrs: [10.0.0.0/16, 10.1.0.0/16, 10.254.0.6/32]
       - proto: tcp
         port: 53
-        cidrs: [10.0.0.0/16, 10.1.0.0/16, 10.254.0.2/32, 10.254.0.6/32]
+        cidrs: [10.0.0.0/16, 10.1.0.0/16, 10.254.0.6/32]
       # Anycast DNS fallback address on rama when the home VRRP pair is down.
       - proto: udp
         port: 53
         daddr: 10.53.0.1
-        cidrs: [10.0.0.0/16, 10.254.0.2/32, 10.254.0.6/32]
+        cidrs: [10.0.0.0/16, 10.254.0.6/32]
       - proto: tcp
         port: 53
         daddr: 10.53.0.1
-        cidrs: [10.0.0.0/16, 10.254.0.2/32, 10.254.0.6/32]
+        cidrs: [10.0.0.0/16, 10.254.0.6/32]
       # Technitium admin UI (dns.oci.shdr.ch), reached only via the home gateway Caddy.
       - proto: tcp
         port: 5380
@@ -74,21 +68,15 @@
         preshared_key: "{{ secrets.wireguard.psk_oci_aws }}"
         endpoint: "{{ tf_outputs.aws_public_gateway_ip.value }}:51820"
         persistent_keepalive: 25
+        # link only: home's addresses are accepted on wg-home alone.
         allowed_ips:
-          - 10.0.0.0/16
           - 10.1.0.0/16
           - 10.254.0.1/32
-          - 10.254.0.2/32
-          # Cluster home nodes (ns1/ns2) on the mgmt net (via hub -> VyOS).
-          - 192.168.2.236/32
-          - 192.168.2.237/32
     # Direct tunnel to home: the router dials rama on UDP 51820 (its wg12,
     # transit 10.254.0.6), next to the hub tunnel through link, so that
-    # rama's traffic to home no longer passes through link. Home's range and
-    # the home DNS nodes are routed here (replacing the hub tunnel's routes)
-    # since 2026-12-07; the hub peer still allows them until the router stops
-    # sending through link. rama is managed over WireGuard only (no public
-    # SSH): the hub peer is narrowed only after SSH over this tunnel is proven.
+    # rama's traffic to home no longer passes through link (since 2026-12-07),
+    # and link's peer no longer accepts home's addresses. rama is managed over
+    # WireGuard only (no public SSH), over this tunnel.
     site_wireguard_home:
       interface: wg-home
       listen_port: 51820
@@ -105,6 +93,12 @@
       routes:
         - 10.254.0.6/32
         - 10.0.0.0/16
+        # Technitium cluster home nodes (ns2 primary, ns1 secondary) on the
+        # mgmt net. Cluster sync needs rama to reach both: catalog +
+        # member-zone AXFR/IXFR on TCP :53 (with TSIG), and the HTTPS cluster
+        # API/heartbeat on :53443. Missing the :53 leg was why the offsite
+        # secondary never provisioned dns.home.shdr.ch -> DANE TLSA
+        # unresolvable.
         - 192.168.2.236/32
         - 192.168.2.237/32
   pre_tasks:
