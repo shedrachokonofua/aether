@@ -25,28 +25,31 @@ with its host.
 
 ## Identity is not topology
 
-`home`, `aws`, and `gcp` are equal sites in `aether`. The current WireGuard
-adjacency happens to be hub-and-spoke:
+`home`, `aws`, and `gcp` are equal sites in `aether`. Since 2026-12-07 home
+has its own tunnel to each cloud site, and link's tunnels to vigilant and rama
+carry only link's own traffic; vigilant and rama have no path to each other:
 
 ```text
-                       home/router
-                           │
-gcp/vigilant ─── aws/link ─── oci/rama
+          ┌────────────── home/router ──────────────┐
+          │ wg11               │ wg10          wg12 │
+          │                    │                    │
+    gcp/vigilant ─────── aws/link ─────── oci/rama
                        (topology_role=hub)
 ```
 
-The AWS site forwarding traffic does not make `aws` a parent of the other
-sites. `hub` and `spoke` are values of `topology_role`; they are never site or
+Before that date the adjacency was hub-and-spoke through `aws/link`. The AWS
+site forwarding traffic (now only for roaming personal devices) does not make
+`aws` a parent of the other sites. `hub` and `spoke` are values of `topology_role`; they are never site or
 peer identifiers. A future routing change must not rename a site or host.
 
 ## Current site map
 
 | Fabric | Site | Host | Topology role | Direct WireGuard peer sites |
 | --- | --- | --- | --- | --- |
-| `aether` | `home` | `router` | `spoke` | `aws` |
+| `aether` | `home` | `router` | `spoke` | `aws`, `gcp`, `oci` |
 | `aether` | `aws` | `link` | `hub` | `home`, `gcp`, `oci` |
-| `aether` | `gcp` | `vigilant` | `spoke` | `aws` |
-| `aether` | `oci` | `rama` | `spoke` | `aws` |
+| `aether` | `gcp` | `vigilant` | `spoke` | `home`, `aws` |
+| `aether` | `oci` | `rama` | `spoke` | `home`, `aws` |
 
 WireGuard peer declarations use the remote `site` and `host` fields. Runtime
 peer metrics retain the public key as the immutable protocol identity and add
@@ -55,9 +58,11 @@ peer metrics retain the public key as the immutable protocol identity and add
 ## Protocol locators
 
 Stable identity is independent of platform-specific interface names. The Linux
-site hosts use `wg-site`; the VyOS router uses its native `wg10` interface
-identifier. Both represent the same `aether` fabric, and neither is a site,
-host, or peer identity.
+site hosts use `wg-site` (their tunnels with link) and, on vigilant and rama,
+`wg-home` (their direct tunnel to home); the VyOS router uses its native
+`wg10` (link), `wg11` (vigilant) and `wg12` (rama) interface identifiers. All
+represent the same `aether` fabric, and none is a site, host, or peer
+identity.
 
 ## Metrics naming
 

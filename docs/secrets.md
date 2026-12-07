@@ -145,19 +145,21 @@ a new name.
 
 ## WireGuard site keys
 
-The site fabric has four key pairs and three pre-shared keys, all under
+The site fabric has four key pairs and five pre-shared keys, all under
 `wireguard` in `secrets/secrets.yml`:
 
 | Key | Used by |
 | --- | --- |
-| `vyos_private_key` / `vyos_public_key` | home router, interface `wg10` |
+| `vyos_private_key` / `vyos_public_key` | home router, interfaces `wg10` (link), `wg11` (vigilant) and `wg12` (rama) |
 | `aws_private_key` / `aws_public_key` | `link`, the hub |
-| `gcp_private_key` / `gcp_public_key` | `vigilant` |
-| `oci_private_key` / `oci_public_key` | `rama` |
-| `psk_vyos_aws`, `psk_gcp_aws`, `psk_oci_aws` | one pre-shared key per tunnel, set on both ends |
+| `gcp_private_key` / `gcp_public_key` | `vigilant`, interfaces `wg-site` and `wg-home` |
+| `oci_private_key` / `oci_public_key` | `rama`, interfaces `wg-site` and `wg-home` |
+| `psk_vyos_aws`, `psk_gcp_aws`, `psk_oci_aws` | the tunnels with link, one per tunnel, set on both ends |
+| `psk_vyos_gcp`, `psk_vyos_oci` | the router's direct tunnels to vigilant and rama, set on both ends |
 
-All of them were replaced on 2026-12-04; before that the tunnels had no
-pre-shared key.
+The key pairs and the three link pre-shared keys were replaced on 2026-12-04;
+before that the tunnels had no pre-shared key. `psk_vyos_gcp` and
+`psk_vyos_oci` were created with the direct tunnels on 2026-12-07.
 
 Replacing them:
 
@@ -168,7 +170,10 @@ Replacing them:
 3. Run the four plays at the same time, not one after the other. Every tunnel
    is down from the moment the first end changes until its other end has
    changed, and public traffic reaches the house through the `link` to router
-   tunnel. On 2026-12-04 the four plays took 22 seconds.
+   tunnel. On 2026-12-04 the four plays took 22 seconds. vigilant's and
+   rama's direct tunnels (`wg-home`) have no endpoint for home, so after
+   their change they carry traffic only once the router next handshakes
+   (up to about two minutes).
 4. Check on each host that the handshake is recent and that a pre-shared key
    is set, then run `task publish:router-declared` so the drift comparison
    knows the new declared configuration.

@@ -141,12 +141,13 @@ health-driven, three layers deep:
 2. **VyOS preferred route + kernel-native backup**: `protocols failover` owns
    only the preferred `10.53.0.1/32` route via the home VIP (metric 10, ARP
    check — VIP presence == some home node passed its dig). An ordinary static
-   interface route to the same prefix over `wg10` remains in the RIB at
+   interface route to the same prefix over `wg12` (the router's direct tunnel
+   to rama; `wg10` through link until 2026-12-07) remains in the RIB at
    distance 20. When the tracked home route disappears, FRR promotes that
    always-present route and WireGuard selects rama through its
    `10.53.0.1/32` AllowedIPs entry. `CLOUD-to-MEDIA` admits only established
    and related return traffic; without that reverse zone binding, OCI answered
-   on `wg10` but VyOS dropped the replies before VLAN delivery.
+   over the tunnel but VyOS dropped the replies before VLAN delivery.
 3. **Rama health gate**: a systemd timer digs localhost; 3 consecutive
    failures insert an nft reject on `:53` (loopback exempted so the gate can
    observe recovery), making a failed resolver explicit.
@@ -168,16 +169,17 @@ the central OTel Collector scrapes its exporters (`site-node-exporter`,
 `site-wireguard-exporter`) into ClickHouse; its journal — including per-client
 query logs (Log Exporter → journal) — is pulled into ClickHouse by the monitoring-stack forwarder, and
 it is covered by the `Site Exporter Down` and `DNS Query Log Stream Stale`
-alerts. The `:53`/`:53443` cluster mesh is gated across the VyOS
-`MGMT-to-CLOUD`/`CLOUD-to-MGMT` zones, the hub `site_wireguard_service_forwards`,
-and rama's `site_wireguard_service_allow`.
+alerts. The `:53`/`:53443` cluster mesh runs over the router's direct tunnel
+to rama (`wg12`, rama's `wg-home`; through link until 2026-12-07) and is gated
+across the VyOS `MGMT-to-CLOUD`/`CLOUD-to-MGMT` zones and rama's
+`site_wireguard_service_allow`.
 
 Its admin UI is published at **`https://dns.oci.shdr.ch`** — the home gateway
 Caddy reverse-proxies to `10.3.0.10:5380` over the fabric (mirrors the home
 nodes' `dns.home.shdr.ch`). Reachability is gated end-to-end: the
 `dns.oci.shdr.ch → 10.0.2.2` rewrite, a Caddy vhost, and a
-`10.0.2.2 → 10.3.0.10:5380/tcp` allow across the VyOS `TRUSTED-to-CLOUD`, hub
-`site_wireguard_service_forwards`, and OCI `site_wireguard_service_allow`.
+`10.0.2.2 → 10.3.0.10:5380/tcp` allow across the VyOS `TRUSTED-to-CLOUD` zone
+and OCI `site_wireguard_service_allow`.
 
 Console login on all nodes is **native Technitium OIDC SSO** (>= 15.0) against
 Keycloak (`technitium-dns` client in `tofu/home/keycloak.tf`; realm role
@@ -372,6 +374,8 @@ The OTel Collector on `monitoring-stack` scrapes services attached to the
 
 Every target is labeled by `fabric`, `site`, `host`, `service`, and
 `topology_role`. WireGuard peer series also expose `peer_site` and `peer_host`.
+On vigilant and rama the WireGuard exporter reports `wg-site` only; their
+direct tunnels to home (`wg-home`) are not exported.
 See [Infrastructure Naming Ontology](naming.md) for the identity contract.
 
 The exporters bind their site-fabric addresses rather than public interfaces.

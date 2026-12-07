@@ -81,8 +81,9 @@
     # wg10 with no gap. The router dials both (they listen on UDP 51820; home
     # opens no port). Transit addresses 10.254.0.5 (wg11) and 10.254.0.6 (wg12)
     # carry the router's own traffic. Members of zone CLOUD like wg10, so the
-    # CLOUD rule sets apply unchanged. Own tag so that it applies without the
-    # rest of the site-wireguard tag; the routes are in the next task.
+    # CLOUD rule sets apply unchanged. Part of the fabric (site-wireguard, so
+    # task configure:site-fabric covers it), with its own tag to apply it
+    # without the rest of that tag; the routes are in the next task.
     - name: Configure direct WireGuard tunnels to vigilant and rama
       vyos.vyos.vyos_config:
         lines:
@@ -115,7 +116,7 @@
           - set firewall zone CLOUD member interface wg12
         save: true
       no_log: true
-      tags: [site-wireguard-direct]
+      tags: [site-wireguard, site-wireguard-direct]
 
     # vigilant's and rama's ranges route over their direct tunnels (moved from
     # wg10 on 2026-12-07, after both hosts route home over them), and link's
@@ -144,7 +145,7 @@
           - set protocols static route 10.53.0.1/32 interface wg12 distance 20
           - delete protocols static route 10.53.0.1/32 interface wg10
         save: true
-      tags: [site-wireguard-direct]
+      tags: [site-wireguard, site-wireguard-direct]
 
     # Dedicated inner WireGuard leg (`wg20`) carrying roaming personal devices
     # (`10.250.0.0/24`, phone via RethinkDNS + laptop via WG+Rosenpass) from
