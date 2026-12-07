@@ -150,7 +150,11 @@ locals {
   # unfinished items and withdrawing open questions via Close Goal dialog
   # confirmation) and close finished goals' planner sessions in Daimyo. No
   # migration.
-  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:bcd677131b687ae4ca5b5dd604bedf88f5305c5808719e704592147d2851489e"
+  # a97837d (main pipeline 20868, every job green): make .cicada/workflow.toml
+  # optional when [orgs.<org>] server defaults supply a valid workflow, checking
+  # repository visibility + real default_branch via GET /api/v4/projects/:id so
+  # only truly unreachable repos raise an onboarding Question. No migration.
+  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:4ea129c5ffcc2151c344f3863fafd0c336801e30993ca04b1a1bdbd445ef4b92"
 
   cicada_ns            = module.namespace["cicada"].name
   cicada_host          = "cicada.home.shdr.ch"
