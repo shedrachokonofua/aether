@@ -6,14 +6,14 @@ locals {
   grafana_tenants      = { for tenant in yamldecode(file("${path.module}/../../../config/tenants.yml")).tenants : tenant.name => tenant }
   grafana_dashboards   = fileset("${path.module}/grafana/dashboards", "*.json")
   grafana_alert_rules  = fileset("${path.module}/grafana/alerting/rules", "*.yml")
-  # Inquest v2 cutover toggle: flip to true AFTER (1) deploying the Daimyo
-  # workflow-primitives release, (2) seeding SOPS `inquest.grafana_hmac_secret`
-  # and OpenBao `kv/orgs/personal/webhooks/signal-grafana` (key `token`) with
-  # the same secret, and (3) enabling `inquest_v2_daimyo_webhooks` in daimyo.tf.
+  # Inquest v2 cutover toggle: enabled after deploying Daimyo workflow
+  # primitives (0c3b1bda), seeding SOPS `inquest.grafana_hmac_secret` and
+  # OpenBao `kv/orgs/personal/webhooks/signal-grafana` (key `token`), enabling
+  # `inquest_v2_daimyo_webhooks`, deploying Inquest v2, and upgrading Orion.
   # Switches all `inquest-*` contact points from Kestra URL-path keys to
   # Daimyo's in-cluster webhook endpoint with Grafana 13.2 native `hmacConfig`
   # and opens the additive CiliumNetworkPolicy egress rule to `daimyo-api`.
-  inquest_v2_webhook_enabled = false
+  inquest_v2_webhook_enabled = true
   # Note: the Daimyo Helm chart names the in-cluster HTTP Service `daimyo-api`
   # (`local.daimyo_svc_name`, port 80 -> targetPort 8080), not `daimyo-server`.
   inquest_v2_webhook_url = "http://${local.daimyo_svc_name}.${local.daimyo_ns}.svc.cluster.local/v1/orgs/personal/webhooks/signal-grafana"

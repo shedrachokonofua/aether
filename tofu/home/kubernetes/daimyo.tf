@@ -449,7 +449,12 @@ locals {
   # aedbaaf0 (main pipeline 20304): mid-turn steering and memory recall.
   # 52405827 (main pipeline 20374): maintain session grants during active turns (>8h).
   # 5e925572 (main pipeline 20686): explicit steer=false queue mode, TurnDoc.steer metadata, SessionDoc.steer capability, and steer_delivered/steer_fallback events.
-  daimyo_server_tag = "sha256:7d6a153ca88c6bdde8da1a8c9c19bb14501e5f2193d20f452c06919c0a3359f3"
+  # 0c3b1bda (main pipeline 20778: fmt/clippy/build/helm-test/scripts-test/rust-test/rust-test-engine/python-test/ts-test/build:daimyo-server green):
+  # workflow primitives for Inquest v2 — parameterized WebhookVerify::HmacSha256 (Grafana 13.2 native),
+  # per-key trigger lock/cooldown + Postgres-durable batchWindow/batchMaxEvents (migrations 0075/0076),
+  # 0-LLM StepKind::Call (http/mcp) with GrantAuth::OAuth2ClientCredentials, and sanitize_markdown CEL helper.
+  # CRDs (Org, Agent, Workflow) applied server-side first. Server only; sidecar and molecule unchanged.
+  daimyo_server_tag = "sha256:11c529ce4c4c3c9cf0da97a935927b2c25832124254d087f3fb3111f5b9d6f72"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -828,12 +833,10 @@ locals {
   # live resources pulls their dependency chains into every targeted plan.
   daimyo_litellm_upstream = "http://litellm.litellm.svc.cluster.local:4000"
   daimyo_svc_name         = "daimyo-api"
-  # Inquest v2 webhook ingress on org `personal`: flip to true after deploying
-  # the Daimyo workflow-primitives release (which adds parameterized hmacSha256
-  # fields to Org.spec.webhooks in daimyo-orgs.yaml) + adding the SOPS/OpenBao
-  # webhook secrets (`kv/orgs/personal/webhooks/signal-{grafana,turmeric,metatron}`
-  # at key `token`). Keeping false keeps existing `tofu plan` diffs zero-risk.
-  inquest_v2_daimyo_webhooks = false
+  # Inquest v2 webhook ingress on org `personal`: enabled after deploying
+  # the Daimyo workflow-primitives release (0c3b1bda) + seeding OpenBao
+  # `kv/orgs/personal/webhooks/signal-{grafana,turmeric,metatron}` (key `token`).
+  inquest_v2_daimyo_webhooks = true
 }
 
 # --- Sibling-checkout precondition ------------------------------------------------
