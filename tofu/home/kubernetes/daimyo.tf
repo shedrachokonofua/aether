@@ -2139,6 +2139,12 @@ resource "kubectl_manifest" "daimyo_org" {
             groups         = { claim = "groups" }
             requiredClaims = { preferred_username = "shdrch" }
           },
+          {
+            issuer         = "https://auth.shdr.ch/realms/aether"
+            audiences      = ["daimyo"]
+            principal      = { claim = "azp", prefix = "svc:" }
+            requiredClaims = { azp = "foundry-cicada", preferred_username = "service-account-foundry-cicada" }
+          },
         ], local.daimyo_cicada_issuers)
       } : {},
       # personal: the operator, Orion's service account, Meridian's token-exchange

@@ -2173,6 +2173,50 @@ resource "keycloak_openid_audience_protocol_mapper" "cicada_automation_daimyo_au
   add_to_access_token      = true
 }
 
+# Least-privilege Cicada API client for Seven30 Foundry (`foundry-web`):
+# client credentials in realm aether (required by Cicada OperatorAuth) with
+# aud=cicada and aud=daimyo. Admitted ONLY to Daimyo org `seven30` (daimyo.tf),
+# never `personal`, so Foundry can open goals strictly for seven30/* repos.
+resource "keycloak_openid_client" "foundry_cicada" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = "foundry-cicada"
+  name      = "Seven30 Foundry (Cicada handoff)"
+  enabled   = true
+
+  access_type                  = "CONFIDENTIAL"
+  service_accounts_enabled     = true
+  standard_flow_enabled        = false
+  implicit_flow_enabled        = false
+  direct_access_grants_enabled = false
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "foundry_cicada_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.foundry_cicada.id
+  name      = "cicada-audience"
+
+  included_client_audience = keycloak_openid_client.cicada.client_id
+  add_to_access_token      = true
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "foundry_cicada_daimyo_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.foundry_cicada.id
+  name      = "daimyo-audience"
+
+  included_client_audience = keycloak_openid_client.daimyo.client_id
+  add_to_access_token      = true
+}
+
+resource "vault_kv_secret_v2" "seven30_foundry_cicada" {
+  mount = vault_mount.kv.path
+  name  = "seven30/foundry-cicada"
+  data_json = jsonencode({
+    client_id     = keycloak_openid_client.foundry_cicada.client_id
+    client_secret = keycloak_openid_client.foundry_cicada.client_secret
+  })
+}
+
 # Open WebUI forwards the signed-in user's access token through LiteLLM's MCP
 # gateway to pop (litellm_config.yaml.tftpl `pop`, auth_type oauth_delegate;
 # kubernetes/openwebui.tf LiteLLM connection is system_oauth). pop's aether
