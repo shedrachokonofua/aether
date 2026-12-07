@@ -145,7 +145,12 @@ locals {
   # Ivy mockups; forbid writers/planners from fabricating missing design/spec
   # kits. Also includes 7909640 + b33cbb8 (locked_paths auto-land gate and
   # repo-qualified safe_paths). No migration.
-  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:e1c79cd560fa0699a3afe1af43845bc418cefbacd53e823f7a7c7b591a70b9b5"
+  # dcfd542 (main pipeline 20817, every job green): decision 129 — support
+  # opt-in drop_unfinished on POST /v1/goals/{id}/close (atomically dropping
+  # unfinished items and withdrawing open questions via Close Goal dialog
+  # confirmation) and close finished goals' planner sessions in Daimyo. No
+  # migration.
+  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:bcd677131b687ae4ca5b5dd604bedf88f5305c5808719e704592147d2851489e"
 
   cicada_ns            = module.namespace["cicada"].name
   cicada_host          = "cicada.home.shdr.ch"
