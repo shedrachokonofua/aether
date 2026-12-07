@@ -2445,6 +2445,7 @@ resource "keycloak_openid_client_default_scopes" "meridian_exchange_default_scop
   default_scopes = [
     "basic",
     "profile",
+    "email",
   ]
 }
 
@@ -2483,6 +2484,15 @@ resource "keycloak_openid_audience_protocol_mapper" "meridian_exchange_daimyo_au
   name      = "daimyo-audience"
 
   included_client_audience = keycloak_openid_client.daimyo.client_id
+  add_to_access_token      = true
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "meridian_exchange_turmeric_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.meridian_exchange.id
+  name      = "turmeric-audience"
+
+  included_client_audience = keycloak_openid_client.turmeric.client_id
   add_to_access_token      = true
 }
 

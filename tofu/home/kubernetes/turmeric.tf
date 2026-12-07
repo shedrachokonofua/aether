@@ -35,7 +35,7 @@ locals {
   }
 
   turmeric_image_repo   = "${local.gitlab_registry_host}/so/turmeric/turmeric"
-  turmeric_image_digest = "sha256:09bc77f5d419ef7bda32926ab62f0cccabb8d5686bd09a721e9d793c6177d7e9"
+  turmeric_image_digest = "sha256:8dd8cf8189d02b2b3c9d63a5ec876cc7a5d6e6c1c3412a021ae12c6542b462ce"
 
   turmeric_cnpg          = "turmeric-cnpg"
   turmeric_database      = "turmeric"
@@ -404,6 +404,48 @@ resource "helm_release" "turmeric" {
       clickhouse = {
         url  = local.turmeric_clickhouse_url
         user = local.turmeric_clickhouse_user
+      }
+      api = {
+        jwtIssuers = [
+          {
+            issuer                 = "https://auth.shdr.ch/realms/aether"
+            audience               = "turmeric"
+            kind                   = "oidc_user"
+            clients                = ["meridian-exchange", "turmeric"]
+            catalogServiceAccounts = ["service-account-meridian-exchange"]
+          },
+          {
+            issuer        = "https://daimyo.home.shdr.ch/orgs/personal"
+            audience      = "turmeric"
+            kind          = "workload"
+            orgs          = ["*"]
+            defaultRole   = "viewer"
+            defaultScopes = [
+              "projects:read", "events:read", "replay:read",
+              "query:read", "definition:read", "sql:read", "metering:read",
+            ]
+            agentGrants = {
+              orion = {
+                role = "member"
+                scopes = [
+                  "projects:read", "events:read", "replay:read",
+                  "query:read", "query:write",
+                  "definition:read", "definition:write",
+                  "sql:read", "metering:read",
+                ]
+              }
+              "orion-molecule" = {
+                role = "member"
+                scopes = [
+                  "projects:read", "events:read", "replay:read",
+                  "query:read", "query:write",
+                  "definition:read", "definition:write",
+                  "sql:read", "metering:read",
+                ]
+              }
+            }
+          },
+        ]
       }
     }
     turmeric = {

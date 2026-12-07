@@ -268,6 +268,12 @@ locals {
         exchange = "daimyo"
         timeout  = "30m"
       }
+      turmeric = {
+        about    = "Product analytics, session replay inspection, frontend error/root-cause debugging, web vitals, heatmaps, AI scanners, alerts and SQL."
+        mcp      = "http://turmeric-turmeric-api.${local.turmeric_namespace}.svc.cluster.local:8082/mcp"
+        exchange = "turmeric"
+        timeout  = "2m"
+      }
       # Hardcover has no MCP server or OpenAPI spec, only GraphQL: served as
       # hardcover_search, _describe, _query and _mutate.
       hardcover = {
@@ -346,7 +352,7 @@ locals {
       "daimyo/orion-molecule" = local.meridian_orion_sources
       # orion.tf: dev reads the homelab's telemetry, rogue runs on an external
       # model and gets the home qBittorrent and nothing else.
-      "daimyo/dev"   = ["clickstack"]
+      "daimyo/dev"   = ["clickstack", "turmeric"]
       "daimyo/rogue" = ["qbittorrent"]
       # so/topaz: CI job records and runner placement via clickstack_sql.
       "daimyo/topaz"    = ["clickstack"]
