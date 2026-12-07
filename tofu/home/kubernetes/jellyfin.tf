@@ -618,3 +618,117 @@ resource "kubernetes_manifest" "jellyfin_route" {
     }
   }
 }
+
+# =============================================================================
+# CiliumNetworkPolicy — default-deny for the Jellyfin pod
+# =============================================================================
+# Derived from aether.k8s_flows (Hubble export, 2026-12-05 14:13Z to
+# 2026-12-07 14:10Z) plus the peers Jellyfin's own config names but the
+# recording could not show: the pod started at 12:26Z, before recording, so
+# keep-alive connections opened at startup (the collector scrape) never
+# produced a SYN, and the jellyfin-mcp bridge made no call in the window.
+#
+# Ingress: every client (TVs, phones, browsers, tv.shdr.ch through either
+# Caddy) reaches the pod through the Cilium gateway, seen as the `ingress`
+# entity. Kubelet probes come from the host, which Cilium always allows.
+#
+# Egress: media (NFS) and the config/cache volumes (Ceph RBD) are mounted by
+# the node, not the pod, so they are outside this policy. Everything Jellyfin
+# itself fetches is HTTPS: metadata (TMDB, OMDb, MusicBrainz, AudioDb, studio
+# images), plugin repositories (repo.jellyfin.org and its mirrors, GitHub,
+# intro-skipper.org), Gelato's IntroDB and RemuxDB, and the debrid CDNs that
+# Gelato streams play from, whose host names vary per file. The world rule is
+# therefore TCP 443 to anywhere rather than an FQDN list; the DNS rule sends
+# lookups through Cilium's DNS proxy so Hubble records the name behind every
+# connection, which is the evidence needed to narrow it to toFQDNs later.
+# The home gateway rule covers the *.home.shdr.ch hairpins (aiostreams for
+# Gelato, tuliprox for Live TV, auth.shdr.ch for the SSO plugin); it is also
+# inside `world`, and is listed so it survives that narrowing.
+# Not allowed on purpose: the HDHomeRun tuner discovery broadcast
+# (255.255.255.255 UDP 65001) Live TV sends; no tuner is reachable from a pod.
+
+resource "kubernetes_manifest" "jellyfin_network" {
+  depends_on = [
+    helm_release.cilium,
+    kubernetes_manifest.cilium_cluster_baseline_network,
+    kubernetes_deployment_v1.jellyfin,
+  ]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "jellyfin"
+      namespace = local.jellyfin_ns
+    }
+    spec = {
+      endpointSelector = { matchLabels = local.jellyfin_labels }
+      enableDefaultDeny = {
+        ingress = true
+        egress  = true
+      }
+      ingress = [
+        # Web UI, API and streams via the gateway (HTTPRoute above).
+        {
+          fromEntities = ["ingress"]
+          toPorts      = [{ ports = [{ port = tostring(local.jellyfin_port), protocol = "TCP" }] }]
+        },
+        # jellyfin-mcp (mcp.tf), the Meridian `jellyfin` source, calls the
+        # Service directly.
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "k8s:io.kubernetes.pod.namespace" = local.mcp_namespace
+              app                               = "jellyfin"
+            }
+          }]
+          toPorts = [{ ports = [{ port = tostring(local.jellyfin_port), protocol = "TCP" }] }]
+        },
+        # Exporter scrape (otel_collector.tf job `jellyfin-exporter`).
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "k8s:io.kubernetes.pod.namespace" = module.namespace["observability"].name
+              "app.kubernetes.io/name"          = "opentelemetry-collector"
+              "app.kubernetes.io/instance"      = "otel-cluster"
+              "component"                       = "standalone-collector"
+            }
+          }]
+          toPorts = [{ ports = [{ port = tostring(local.jellyfin_exporter_port), protocol = "TCP" }] }]
+        },
+      ]
+      egress = [
+        # kube-dns, through the DNS proxy so flows carry the looked-up name.
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "k8s-app"                     = "kube-dns"
+              "io.kubernetes.pod.namespace" = "kube-system"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "UDP" },
+              { port = "53", protocol = "TCP" },
+            ]
+            rules = { dns = [{ matchPattern = "*" }] }
+          }]
+        },
+        # Home gateway Caddy: aiostreams, tuliprox, auth.shdr.ch.
+        {
+          toCIDR  = [local.home_gateway_cidr]
+          toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
+        },
+        # Metadata, plugin repositories and debrid stream CDNs.
+        {
+          toEntities = ["world"]
+          toPorts    = [{ ports = [{ port = "443", protocol = "TCP" }] }]
+        },
+      ]
+    }
+  }
+}

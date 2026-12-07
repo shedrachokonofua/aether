@@ -906,7 +906,10 @@ locals {
       exposure                = "public",
       create_s3_backup_secret = false,
       source_file             = "tofu/home/kubernetes/jellyfin.tf",
-      registry_access         = "dockerhub",
+      # Enforced by the jellyfin CiliumNetworkPolicy: home gateway and the
+      # internet on TCP 443 only.
+      egress          = "internet",
+      registry_access = "dockerhub",
       hostnames = [
         "jellyfin.home.shdr.ch",
         "tv.shdr.ch",
