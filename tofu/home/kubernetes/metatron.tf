@@ -19,9 +19,9 @@ locals {
     ? "${path.module}/../../../../metatron/deploy/helm/metatron"
     : "${path.module}/../../../../../metatron/deploy/helm/metatron"
   )
-  # Pinned to verified green so/metatron main pipeline #20741 (commit 6280005f).
+  # Pinned to verified green so/metatron main pipeline #20758 (commit a6886fe).
   metatron_image_repo    = "registry.gitlab.home.shdr.ch/so/metatron"
-  metatron_image_digest  = "sha256:cb0bc8afbcdf58e0bcb8e5fcf0093437c35443f0de27dcf2a4154eac105c4f9f"
+  metatron_image_digest  = "sha256:6feb8d75c8e2c956c0f65bbe78915a31d35598cb2071ba2ac11fb08f0995705c"
   metatron_ns            = module.namespace["metatron"].name
   metatron_host          = "metatron.home.shdr.ch"
   metatron_port          = 8080
@@ -393,8 +393,8 @@ resource "helm_release" "metatron" {
         enabled          = true
         baseUrl          = "http://cicada.cicada.svc.cluster.local:8080"
         tokenUrl         = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
-        clientId         = ""
-        clientSecretFile = ""
+        clientId         = "metatron"
+        clientSecretFile = "/var/run/secrets/metatron/oidc_client_secret"
         defaultHomeRepo  = "so/aether/aether"
       }
       otel = {

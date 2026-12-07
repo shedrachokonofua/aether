@@ -459,6 +459,7 @@ in
               resource_attributes = {
                 "host.name".enabled = true;
                 "os.type".enabled = true;
+                "os.description".enabled = true;
               };
             };
           };
@@ -477,10 +478,15 @@ in
               ];
             }];
           };
-          # Add static attributes
+          # Add static attributes (also gives Metatron Hygiene zero-daemon NixOS
+          # version, revision, and kernel visibility via the existing OTel pipeline)
           resource = {
             attributes = [
               { key = "os.type"; value = "NixOS"; action = "insert"; }
+              { key = "nixos.version"; value = config.system.nixos.version; action = "upsert"; }
+              { key = "nixos.label"; value = config.system.nixos.label; action = "upsert"; }
+              { key = "nixos.revision"; value = (config.system.nixos.revision or ""); action = "upsert"; }
+              { key = "nixos.kernel"; value = (lib.attrByPath [ "boot" "kernelPackages" "kernel" "version" ] "" config); action = "upsert"; }
             ];
           };
         } // mapAttrs' (name: p: nameValuePair "resource/${name}" {

@@ -51,10 +51,13 @@ URLS = {
     "ieee_oui": "https://standards-oui.ieee.org/oui/oui.csv",
     "dibdot_doh_domains": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-domains.txt",
     "dibdot_doh_ipv4": "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-ipv4.txt",
-    "hagezi_doh": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/doh.txt",
-    "threatfox_recent": "https://threatfox.abuse.ch/export/csv/recent/",
-    "urlhaus_recent": "https://urlhaus.abuse.ch/downloads/csv_recent/",
-    "feodo_ips": "https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt",
+    "hagezi_doh": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/doh-onlydomains.txt",
+    "feodo_ips": "https://feodotracker.abuse.ch/downloads/ipblocklist.csv",
+    "sslbl_ips": "https://sslbl.abuse.ch/blacklist/sslipblacklist.txt",
+    "et_compromised_ips": "https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
+    "cins_badguys": "https://cinsscore.com/list/ci-badguys.txt",
+    "cisa_kev": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+    "first_epss_gz": "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz",
     "tor_exits": "https://check.torproject.org/torbulkexitlist",
     "spamhaus_drop": "https://www.spamhaus.org/drop/drop.txt",
     "spamhaus_edrop": "https://www.spamhaus.org/drop/edrop.txt",
@@ -267,90 +270,154 @@ def load_doh_providers(loaded_at: str, timeout: int, **_: Any) -> list[dict[str,
 def load_abusech_ioc(loaded_at: str, timeout: int, **_: Any) -> list[dict[str, Any]]:
     rows: dict[str, dict[str, Any]] = {}
 
-    # 1. ThreatFox recent CSV
-    try:
-        tf_text = fetch_bytes(URLS["threatfox_recent"], timeout=timeout).decode("utf-8", errors="replace")
-        lines = [ln for ln in tf_text.splitlines() if ln and not ln.startswith("#")]
-        for rec in csv.reader(lines):
-            if len(rec) < 9:
-                continue
-            ioc_val = rec[2].strip().strip('"')
-            ioc_type = rec[3].strip().strip('"')
-            threat_type = rec[4].strip().strip('"')
-            malware = rec[5].strip().strip('"')
-            try:
-                conf = int(rec[8].strip().strip('"'))
-            except ValueError:
-                conf = 50
-            if ioc_type == "ip:port":
-                ioc_val = ioc_val.split(":", 1)[0]
-                ioc_type = "ipv4"
-            elif ioc_type == "domain":
-                ioc_val = ioc_val.lower().rstrip(".")
-            if ioc_val:
-                rows[ioc_val] = {
-                    "indicator": ioc_val,
-                    "indicator_type": ioc_type,
-                    "feed": "threatfox",
-                    "malware_family": malware,
-                    "threat_type": threat_type,
-                    "confidence": max(0, min(100, conf)),
-                    "loaded_at": loaded_at,
-                }
-    except Exception as exc:
-        LOG.warning("ThreatFox fetch failed: %s", exc)
-
-    # 2. URLhaus recent CSV (extract host/domain/IP)
-    try:
-        uh_text = fetch_bytes(URLS["urlhaus_recent"], timeout=timeout).decode("utf-8", errors="replace")
-        lines = [ln for ln in uh_text.splitlines() if ln and not ln.startswith("#")]
-        for rec in csv.reader(lines):
-            if len(rec) < 7:
-                continue
-            url_str = rec[2].strip()
-            status = rec[3].strip().lower()
-            threat = rec[5].strip()
-            tags = rec[6].strip()
-            if status not in ("online", ""):
-                continue
-            parsed = urllib.parse.urlparse(url_str)
-            host = (parsed.hostname or "").lower().rstrip(".")
-            if not host:
-                continue
-            ind_type = "ipv4" if normalize_ipv4(host) else "domain"
-            rows.setdefault(
-                host,
-                {
-                    "indicator": host,
-                    "indicator_type": ind_type,
-                    "feed": "urlhaus",
-                    "malware_family": tags[:128],
-                    "threat_type": threat or "malware_download",
-                    "confidence": 75,
-                    "loaded_at": loaded_at,
-                },
-            )
-    except Exception as exc:
-        LOG.warning("URLhaus fetch failed: %s", exc)
-
-    # 3. Feodo Tracker C2 IP blocklist
+    # 1. abuse.ch Feodo Tracker C2 IP blocklist (CSV)
     try:
         feodo_text = fetch_bytes(URLS["feodo_ips"], timeout=timeout).decode("utf-8", errors="replace")
-        for line in feodo_text.splitlines():
+        lines = [ln for ln in feodo_text.splitlines() if ln and not ln.startswith("#")]
+        for rec in csv.reader(lines):
+            if len(rec) >= 2:
+                ip = normalize_ipv4(rec[1])
+                malware = rec[5].strip() if len(rec) > 5 and rec[5].strip() else "feodo_botnet_c2"
+                if ip:
+                    rows[ip] = {
+                        "indicator": ip,
+                        "indicator_type": "ipv4",
+                        "feed": "feodo",
+                        "malware_family": malware[:128],
+                        "threat_type": "botnet_cc",
+                        "confidence": 95,
+                        "loaded_at": loaded_at,
+                    }
+    except Exception as exc:
+        LOG.warning("Feodo fetch failed: %s", exc)
+
+    # 2. abuse.ch SSLBL malicious C2 IP list
+    try:
+        sslbl_text = fetch_bytes(URLS["sslbl_ips"], timeout=timeout).decode("utf-8", errors="replace")
+        for line in sslbl_text.splitlines():
             ip = normalize_ipv4(line.split("#", 1)[0])
-            if not ip:
+            if ip:
+                rows.setdefault(
+                    ip,
+                    {
+                        "indicator": ip,
+                        "indicator_type": "ipv4",
+                        "feed": "sslbl",
+                        "malware_family": "malicious_ssl_c2",
+                        "threat_type": "botnet_cc",
+                        "confidence": 90,
+                        "loaded_at": loaded_at,
+                    },
+                )
+    except Exception as exc:
+        LOG.warning("SSLBL fetch failed: %s", exc)
+
+    # 3. Emerging Threats Compromised IPs
+    try:
+        et_text = fetch_bytes(URLS["et_compromised_ips"], timeout=timeout).decode("utf-8", errors="replace")
+        for line in et_text.splitlines():
+            ip = normalize_ipv4(line.split("#", 1)[0])
+            if ip:
+                rows.setdefault(
+                    ip,
+                    {
+                        "indicator": ip,
+                        "indicator_type": "ipv4",
+                        "feed": "et_compromised",
+                        "malware_family": "compromised_host",
+                        "threat_type": "malicious_ip",
+                        "confidence": 85,
+                        "loaded_at": loaded_at,
+                    },
+                )
+    except Exception as exc:
+        LOG.warning("Emerging Threats compromised IPs fetch failed: %s", exc)
+
+    # 4. CINS Army active malicious IPs
+    try:
+        cins_text = fetch_bytes(URLS["cins_badguys"], timeout=timeout).decode("utf-8", errors="replace")
+        for line in cins_text.splitlines():
+            ip = normalize_ipv4(line.split("#", 1)[0])
+            if ip:
+                rows.setdefault(
+                    ip,
+                    {
+                        "indicator": ip,
+                        "indicator_type": "ipv4",
+                        "feed": "cins_army",
+                        "malware_family": "cins_attacker",
+                        "threat_type": "malicious_ip",
+                        "confidence": 80,
+                        "loaded_at": loaded_at,
+                    },
+                )
+    except Exception as exc:
+        LOG.warning("CINS Army fetch failed: %s", exc)
+
+    return list(rows.values())
+
+
+def load_kev_epss(loaded_at: str, timeout: int, **_: Any) -> list[dict[str, Any]]:
+    rows: dict[str, dict[str, Any]] = {}
+
+    # 1. CISA Known Exploited Vulnerabilities (authoritative catalog)
+    try:
+        kev_doc = json.loads(fetch_bytes(URLS["cisa_kev"], timeout=timeout).decode("utf-8", errors="replace"))
+        for v in kev_doc.get("vulnerabilities", []):
+            cve = str(v.get("cveID") or "").strip().upper()
+            if not cve.startswith("CVE-"):
                 continue
-            rows[ip] = {
-                "indicator": ip,
-                "indicator_type": "ipv4",
-                "feed": "feodo",
-                "malware_family": "feodo_botnet_c2",
-                "threat_type": "botnet_cc",
-                "confidence": 95,
+            rows[cve] = {
+                "cve_id": cve,
+                "in_cisa_kev": 1,
+                "date_added": str(v.get("dateAdded") or "1970-01-01")[:10],
+                "due_date": str(v.get("dueDate") or "1970-01-01")[:10],
+                "ransomware_use": str(v.get("knownRansomwareCampaignUse") or "Unknown")[:32],
+                "vendor_project": str(v.get("vendorProject") or "")[:128],
+                "product": str(v.get("product") or "")[:128],
+                "epss_v4": 0.0,
+                "epss_percentile": 0.0,
                 "loaded_at": loaded_at,
             }
     except Exception as exc:
-        LOG.warning("Feodo fetch failed: %s", exc)
+        LOG.warning("CISA KEV fetch failed: %s", exc)
+
+    # 2. FIRST.org EPSS v4 daily scores (full gzip CSV; keep all KEV CVEs + all CVEs >= 0.005)
+    try:
+        raw_gz = fetch_bytes(URLS["first_epss_gz"], timeout=max(timeout, 90))
+        with gzip.GzipFile(fileobj=io.BytesIO(raw_gz)) as gz:
+            for raw_line in io.TextIOWrapper(gz, encoding="utf-8", errors="replace"):
+                if not raw_line or raw_line.startswith("#") or raw_line.startswith("cve,"):
+                    continue
+                parts = raw_line.strip().split(",")
+                if len(parts) < 3:
+                    continue
+                cve = parts[0].strip().upper()
+                if not cve.startswith("CVE-"):
+                    continue
+                try:
+                    epss = float(parts[1])
+                    pct = float(parts[2])
+                except ValueError:
+                    continue
+                if cve in rows:
+                    rows[cve]["epss_v4"] = round(epss, 5)
+                    rows[cve]["epss_percentile"] = round(pct, 5)
+                elif epss >= 0.005:
+                    rows[cve] = {
+                        "cve_id": cve,
+                        "in_cisa_kev": 0,
+                        "date_added": "1970-01-01",
+                        "due_date": "1970-01-01",
+                        "ransomware_use": "",
+                        "vendor_project": "",
+                        "product": "",
+                        "epss_v4": round(epss, 5),
+                        "epss_percentile": round(pct, 5),
+                        "loaded_at": loaded_at,
+                    }
+    except Exception as exc:
+        LOG.warning("FIRST.org EPSS v4 fetch failed: %s", exc)
 
     return list(rows.values())
 
@@ -525,6 +592,7 @@ SOURCES: dict[str, tuple[str, str, Callable[..., list[dict[str, Any]]]]] = {
     "firehol": ("metatron.dict_firehol", "metatron.firehol_dict", load_firehol),
     "tranco_top1m": ("metatron.dict_tranco_top1m", "metatron.tranco_top1m_dict", load_tranco_top1m),
     "cloud_ip_ranges": ("metatron.dict_cloud_ip_ranges", "metatron.cloud_ip_ranges_dict", load_cloud_ip_ranges),
+    "kev_epss": ("metatron.dict_kev_epss", "metatron.kev_epss_dict", load_kev_epss),
 }
 
 

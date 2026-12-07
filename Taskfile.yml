@@ -999,6 +999,10 @@ tasks:
         sh: echo "${TARGET_IP:-$(yq '.monitoring_stack.ip' config/vm.yml)}"
     cmds:
       - ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.TARGET_IP}} "systemctl start clickhouse-reconcile.service && journalctl -u clickhouse-reconcile.service -n 40 --no-pager"
+  metatron:sweep-hosts:
+    desc: Agentless read-only SSH sweep of NixOS VMs/LXCs and Fedora into ClickHouse estate_updates.observations
+    cmds:
+      - python3 scripts/metatron-sweep-hosts.py {{.CLI_ARGS}}
   configure:monitoring-stack-cert:
     desc: Reissue and install the NixOS monitoring stack's step-ca machine certificate (restores vault-agent secrets)
     cmds:

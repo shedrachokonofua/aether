@@ -836,3 +836,38 @@ SELECT
     LogAttributes
 FROM otel.otel_logs
 WHERE ResourceAttributes['log.source'] IN ('macos_santa', 'macos_lulu');
+
+-- =============================================================================
+-- 8. Authoritative CISA KEV + FIRST.org EPSS v4 Vulnerability Intelligence
+-- Populated by scripts/metatron-refresh-dicts.py (source: kev_epss) so the
+-- air-gapped Metatron pod can enrich Trivy & host CVEs with zero internet egress.
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS metatron.dict_kev_epss (
+    cve_id String,
+    in_cisa_kev UInt8 DEFAULT 0,
+    date_added Date DEFAULT toDate('1970-01-01'),
+    due_date Date DEFAULT toDate('1970-01-01'),
+    ransomware_use LowCardinality(String) DEFAULT '',
+    vendor_project String DEFAULT '',
+    product String DEFAULT '',
+    epss_v4 Float32 DEFAULT 0.0,
+    epss_percentile Float32 DEFAULT 0.0,
+    loaded_at DateTime64(3, 'UTC') DEFAULT now64(3)
+) ENGINE = ReplacingMergeTree(loaded_at)
+ORDER BY cve_id;
+
+CREATE OR REPLACE DICTIONARY metatron.kev_epss_dict (
+    cve_id String,
+    in_cisa_kev UInt8 DEFAULT 0,
+    date_added Date DEFAULT '1970-01-01',
+    due_date Date DEFAULT '1970-01-01',
+    ransomware_use String DEFAULT '',
+    epss_v4 Float32 DEFAULT 0.0,
+    epss_percentile Float32 DEFAULT 0.0
+)
+PRIMARY KEY cve_id
+SOURCE(CLICKHOUSE(
+    USER 'metatron_dictionary' PASSWORD ''
+    QUERY 'SELECT cve_id, argMax(in_cisa_kev, loaded_at) AS in_cisa_kev, argMax(date_added, loaded_at) AS date_added, argMax(due_date, loaded_at) AS due_date, argMax(ransomware_use, loaded_at) AS ransomware_use, argMax(epss_v4, loaded_at) AS epss_v4, argMax(epss_percentile, loaded_at) AS epss_percentile FROM metatron.dict_kev_epss GROUP BY cve_id'))
+LIFETIME(MIN 300 MAX 600)
+LAYOUT(COMPLEX_KEY_HASHED());

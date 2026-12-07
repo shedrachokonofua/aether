@@ -234,7 +234,7 @@ let
       max_execution_time = 60,
       max_memory_usage = 2000000000,
       max_threads = 4,
-      max_concurrent_queries_for_user = 8,
+      max_concurrent_queries_for_user = 24,
       max_rows_to_read = 2000000000,
       max_bytes_to_read = 50000000000,
       max_result_rows = 200000,

@@ -337,51 +337,53 @@ targets:
     spof: true
     is_lxc: true # C4: Proxmox Backup Server / restic LXC on smith (192.168.2.233)
 
-  # --- Fedora / NixOS-migration guests ---------------------------------------
+  # --- Recently migrated NixOS 26.11 guests ----------------------------------
   network-file-server:
-    platform: fedora
+    platform: nixos
     platform_target: nixos
-    update_class: fedora-patch
+    update_class: nixos-lock
     spof: true
     is_lxc: true # C4
   iot-management-stack:
-    platform: fedora
+    platform: nixos
     platform_target: nixos
-    update_class: fedora-patch
+    update_class: nixos-lock
     spof: false
     is_lxc: false
   step-ca:
-    platform: fedora
+    platform: nixos
     platform_target: nixos
-    update_class: fedora-patch
+    update_class: nixos-lock
     spof: true
     is_lxc: true # C4
     ram_mib: 512 # R6: metatron-probe pilot host
   openbao:
-    platform: fedora
+    platform: nixos
     platform_target: nixos
-    update_class: fedora-patch
+    update_class: nixos-lock
     spof: true
     is_lxc: true # C4
     ram_mib: 1024
   keycloak:
-    platform: fedora
+    platform: nixos
     platform_target: nixos
-    update_class: fedora-patch
+    update_class: nixos-lock
     spof: true
     is_lxc: true # C4
   home-gateway-stack:
-    platform: fedora
+    platform: nixos
     platform_target: nixos
-    update_class: fedora-patch
+    update_class: nixos-lock
     spof: true
     is_lxc: false
   monitoring-stack:
-    platform: fedora
+    platform: nixos
     platform_target: nixos
-    update_class: fedora-patch
+    update_class: nixos-lock
     spof: true
     is_lxc: false
+
+  # --- Remaining Fedora guest ------------------------------------------------
   gitlab:
     platform: fedora
     platform_target: nixos
