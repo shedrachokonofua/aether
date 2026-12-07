@@ -28,12 +28,12 @@ locals {
     } }))}&orgId=1",
   "PROJECT", "{project}"), "DEPLOY", "{deploy}")
   # Immutable digests emitted by the pop CI images job (image-digests.env).
-  # pop-api and pop-origin: so/pop main 3e9d11b (creator-only default access,
-  # per-user allowlist, live GET/PATCH /v1/projects/{p}/access + migration 12).
+  # pop-api and pop-origin: so/pop main 1d57f3a (CHIPS partitioned cookies for
+  # cross-site iframe logins such as Foundry embedded previews).
   # The precondition on helm_release.pop keeps refusing to apply if either tag
   # is ever reset to null.
-  pop_api_image_tag    = "sha256:3e0d7caaacf493ac535fd46d091ee9fd311f66a9bba605b9cbf6e8362e91bc59"
-  pop_origin_image_tag = "sha256:f5dd9dffc1b19916acab670e62ccb09b6010fe203fc787f0640f94c7746db6ff"
+  pop_api_image_tag    = "sha256:ff682665c27deab68c56117ec985ae78835cf8e49db42dcf3353eccd766a65da"
+  pop_origin_image_tag = "sha256:35347866f51464baff5b93866c47ae95911be3adaee1eec6674cf0b3a657669c"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
