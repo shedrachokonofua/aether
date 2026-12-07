@@ -36,7 +36,9 @@
       request>headers>X-Litellm-Api-Key delete
       request>headers>X-Supervisor-Token delete
       request>headers>X-Registry-Auth delete
+{% if metatron_pqc_guard_enabled | default(false) | bool %}
       request>headers>X-Metatron-Auth delete
+{% endif %}
       request>headers>Sec-Websocket-Protocol delete
       # A key in the path (Kestra webhook triggers), then secrets in the query.
       request>uri multi_regexp {
@@ -97,6 +99,26 @@
   }
 }
 
+# The hop to home Caddy (10.0.2.2, port caddy_public_tls) is TLS. WireGuard
+# already encrypts link -> VyOS; TLS also covers VyOS -> home gateway on the
+# home LAN, where the hop was plain HTTP (the IDS saw Basic auth, Keycloak
+# sign-ins and Nextcloud sync in the clear). Home Caddy serves its managed
+# *.home.shdr.ch certificate on that port, so the name below is checked
+# against the public CA roots; it needs no DNS record. HTTP/1.1 as before,
+# so WebSocket upgrades and tv streaming behave exactly as on the plain hop.
+# Home Caddy now advertises HTTP/3 on its TLS port (Alt-Svc h3=":<port>");
+# drop that so clients are not told to try QUIC on that port at link.
+(home_origin_tls) {
+  header_down -Alt-Svc
+  transport http {
+    tls_server_name public-edge.home.shdr.ch
+    versions 1.1
+  }
+}
+
+{# metatron_pqc_guard_enabled: off until metatron's approved link rollout
+   (caddy/site.yml). Off renders the pre-guard crowdsec + appsec calls. #}
+{% if metatron_pqc_guard_enabled | default(false) | bool %}
 # Post-quantum L7 scan authentication guard (Metatron morpheus -> link).
 #
 # Requires Caddy >= 2.11.2 (CVE-2026-30851 fix) plus explicit defense-in-depth
@@ -141,13 +163,24 @@
   }
 }
 
+{% endif %}
 # tv.shdr.ch - Direct access (bypasses Cloudflare proxy)
+{% if metatron_pqc_guard_enabled | default(false) | bool %}
 # Protected by CrowdSec bouncer + AppSec WAF (bypassed only by PQC-verified Metatron scans)
+{% else %}
+# Protected by CrowdSec bouncer + AppSec WAF
+{% endif %}
 tv.shdr.ch {
   import access_logs
   route {
+{% if metatron_pqc_guard_enabled | default(false) | bool %}
     import metatron_pqc_guard
-    reverse_proxy 10.0.2.2:9443 {
+{% else %}
+    crowdsec
+    appsec
+{% endif %}
+    reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+      import home_origin_tls
       header_up Host {host}
       header_up X-Real-IP {remote_host}
       header_up X-Forwarded-For {remote_host}
@@ -162,8 +195,14 @@ nextcloud.shdr.ch {
   header Strict-Transport-Security "max-age=15552000; includeSubDomains"
 
   route {
+{% if metatron_pqc_guard_enabled | default(false) | bool %}
     import metatron_pqc_guard
-    reverse_proxy 10.0.2.2:9443 {
+{% else %}
+    crowdsec
+    appsec
+{% endif %}
+    reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+      import home_origin_tls
       header_up Host {host}
       header_up X-Real-IP {remote_host}
       header_up X-Forwarded-For {remote_host}
@@ -184,8 +223,14 @@ seven30.xyz, *.seven30.xyz {
     # route, Caddy orders route ahead of respond, so the proxy below
     # answered before the guard was ever evaluated.
     respond @direct_access "Access denied" 403
+{% if metatron_pqc_guard_enabled | default(false) | bool %}
     import metatron_pqc_guard
-    reverse_proxy 10.0.2.2:9443 {
+{% else %}
+    crowdsec
+    appsec
+{% endif %}
+    reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+      import home_origin_tls
       header_up Host {host}
       header_up X-Real-IP {client_ip}
       header_up X-Forwarded-For {client_ip}
@@ -206,8 +251,14 @@ attain.ing, *.attain.ing {
     # route, Caddy orders route ahead of respond, so the proxy below
     # answered before the guard was ever evaluated.
     respond @direct_access "Access denied" 403
+{% if metatron_pqc_guard_enabled | default(false) | bool %}
     import metatron_pqc_guard
-    reverse_proxy 10.0.2.2:9443 {
+{% else %}
+    crowdsec
+    appsec
+{% endif %}
+    reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+      import home_origin_tls
       header_up Host {host}
       header_up X-Real-IP {client_ip}
       header_up X-Forwarded-For {client_ip}
@@ -229,8 +280,14 @@ shdr.ch, *.shdr.ch {
     # route, Caddy orders route ahead of respond, so the proxy below
     # answered before the guard was ever evaluated.
     respond @direct_access "Access denied" 403
+{% if metatron_pqc_guard_enabled | default(false) | bool %}
     import metatron_pqc_guard
-    reverse_proxy 10.0.2.2:9443 {
+{% else %}
+    crowdsec
+    appsec
+{% endif %}
+    reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+      import home_origin_tls
       header_up Host {host}
       header_up X-Real-IP {client_ip}
       header_up X-Forwarded-For {client_ip}

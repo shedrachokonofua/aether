@@ -15,6 +15,13 @@
   hosts: link
   gather_facts: true
   become: true
+  vars:
+    # Metatron's PQC L7 guard (Caddyfile.j2 metatron_pqc_guard) stays off
+    # until its link rollout is approved; it needs metatron-pqc-auth on
+    # 127.0.0.1:9455 (public_gateway_stack/metatron/site.yml). Off renders the
+    # plain crowdsec + appsec calls the gateway ran before the guard existed.
+    # Turn on with -e metatron_pqc_guard_enabled=true or by changing this.
+    metatron_pqc_guard_enabled: false
   roles:
     - common
   tasks:
@@ -51,6 +58,7 @@
       command: /usr/local/bin/caddy version
       register: caddy_version_cmd
       changed_when: false
+      check_mode: false # read-only; without it --check sees '' and the CVE guard below fails
 
     - name: Enforce Caddy >= 2.11.2 (CVE-2026-30851 forward_auth copy_headers fix)
       ansible.builtin.assert:

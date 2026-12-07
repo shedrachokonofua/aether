@@ -891,7 +891,11 @@ api.siren.home.shdr.ch {
   }
 }
 
-:9443 {
+# Public edge handlers: the host-matched routes link (and vigilant) reach.
+# Defined once and imported by both public listeners below, so the plain
+# :{{ vm.home_gateway_stack.ports.caddy_public }} listener and the TLS
+# :{{ vm.home_gateway_stack.ports.caddy_public_tls }} listener cannot drift.
+(public_edge_handlers) {
   import access_logs
   @shdrch host shdr.ch
   @auth host auth.shdr.ch
@@ -1121,4 +1125,23 @@ api.siren.home.shdr.ch {
   handle {
     respond "Not Found" 404
   }
+}
+
+# Plain-HTTP public listener (caddy_public). VyOS CLOUD-to-TRUSTED rule 20
+# (link) and 30 (vigilant). Kept while link moves to the TLS listener below;
+# removed in a follow-up once nothing reaches it.
+:{{ vm.home_gateway_stack.ports.caddy_public }} {
+  import public_edge_handlers
+}
+
+# TLS public listener (caddy_public_tls): the same handlers over TLS, so the
+# VyOS -> home gateway segment of link's hop is encrypted too. No hostname in
+# the address on purpose: requests carry the public Host (shdr.ch,
+# nextcloud.shdr.ch, ...) and the handlers match on it, so a host-bound
+# address would refuse them. link connects with SNI public-edge.home.shdr.ch
+# (public_gateway_stack/caddy/Caddyfile.j2, home_origin_tls) and gets the
+# managed *.home.shdr.ch certificate from Caddy's shared cache; no other SNI
+# gets a certificate. VyOS admits only link to this port.
+https://:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+  import public_edge_handlers
 }
