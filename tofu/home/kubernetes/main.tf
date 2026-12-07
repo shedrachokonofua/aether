@@ -173,6 +173,12 @@ variable "orion_ntfy_topic" {
   description = "Random ntfy topic Orion publishes needsYou feed cards to (openbao_daimyo.tf)"
 }
 
+variable "orion_feed_ingest_token" {
+  type        = string
+  sensitive   = true
+  description = "Bearer token authorizing Daimyo workflows (e.g. Inquest v2) to POST /api/feed/cards on Orion (openbao_daimyo.tf)"
+}
+
 variable "openwebui_oauth_client_secret" {
   type        = string
   sensitive   = true

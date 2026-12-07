@@ -42,9 +42,8 @@ Daimyo's `daimyo-server` OpenBao policy (`tofu/home/openbao_daimyo.tf`) already 
   - Grafana shared secret -> add `inquest.grafana_hmac_secret` to `secrets/secrets.yml` via `sops` **and** write the exact same value to OpenBao `kv/orgs/personal/webhooks/signal-grafana` (`token=<secret>`).
   - Turmeric shared secret -> write to OpenBao `kv/orgs/personal/webhooks/signal-turmeric` (`token=<secret>`) and configure Turmeric's webhook sender with the matching secret.
   - Metatron shared secret -> write to OpenBao `kv/orgs/personal/webhooks/signal-metatron` (`token=<secret>`) and configure Metatron's webhook sender with the matching secret.
-- [ ] Provision the two OpenBao secrets used by Inquest v2's 0-LLM workflow `call` grants:
+- [ ] Provision the remaining OpenBao secret used by Inquest v2's `record` grant (note: `kv/orgs/personal/cicada-automation` and `kv/orgs/personal/orion-feed-ingest` are auto-provisioned by `tofu/home/openbao_daimyo.tf`, and `FEED_INGEST_TOKEN` is wired into Orion via `orion.tf`):
   - GitLab incident-recording PAT (project access token on `so/aether/incidents` with `api` scope) -> `kv/orgs/personal/inquest-gitlab-incidents` (`token=<pat>`).
-  - Cicada OAuth2 automation client secret (`tofu -chdir=tofu/home output -raw keycloak_cicada_automation_client_secret`) -> `kv/orgs/personal/cicada-automation` (`client_secret=<secret>`).
 
 ### 4. Flip `inquest_v2_*` flags and cut over
 - [ ] Set `inquest_v2_chart_enabled = true` in `tofu/home/kubernetes/inquest.tf` (after `so/inquest` main CI publishes `0.1.0-g<sha>`), plan and apply `helm_release.inquest`. Verify `kubectl -n org-personal get project,configbundle,agent,workflow -l app.kubernetes.io/part-of=inquest` shows all 4 CRs Ready.

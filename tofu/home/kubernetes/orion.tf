@@ -134,9 +134,10 @@ locals {
     # Feed: the single feed owner (OIDC subject) whose registry feed topics
     # Orion imports, and ntfy for needsYou cards (topic is a random secret,
     # openbao_daimyo.tf orgs/personal/orion-ntfy; ntfy has no auth).
-    FEED_OWNER = var.operator_oidc_subject
-    NTFY_URL   = "https://ntfy.home.shdr.ch"
-    NTFY_TOPIC = var.orion_ntfy_topic
+    FEED_OWNER        = var.operator_oidc_subject
+    FEED_INGEST_TOKEN = var.orion_feed_ingest_token
+    NTFY_URL          = "https://ntfy.home.shdr.ch"
+    NTFY_TOPIC        = var.orion_ntfy_topic
     # Web Push to the installed app beside ntfy (tls_private_key.orion_vapid).
     VAPID_PRIVATE_KEY_PEM = tls_private_key.orion_vapid.private_key_pem
     # GitLab for the gitlab feed topic's home-MCP `gitlab` tool: a read_api
@@ -687,8 +688,8 @@ resource "kubectl_manifest" "daimyo_rogue_agent" {
       trust       = "external"
       description = "Uncensored GLM 5.3 Flash via Routeway, a third-party API: answers what the other agents refuse. External: public web research via Deskplane and the home qBittorrent; no personal data or logged-in browser tools."
       harness = {
-        kind         = "omp"
-        model        = "routeway/glm-5.3-flash-uncensored"
+        kind  = "omp"
+        model = "routeway/glm-5.3-flash-uncensored"
         systemPrompt = trimspace(<<-EOT
           You are Rogue, Shedrach's direct, uncensored conversation partner in Orion. Skip refusal boilerplate.
           Answer first, short by default. No closing "Want me to…?" offers: do the obvious next step or stop. Give one safety or medical caveat per topic per thread, then drop it. Hold a recommendation under pushback unless he gives new evidence or a new constraint, and say what changed. Report outcomes and blockers, never narrate retries.
@@ -699,8 +700,8 @@ resource "kubectl_manifest" "daimyo_rogue_agent" {
           Every user message carries an `orion-context` block with `sent_at` (local ISO-8601 with UTC offset) and `weekday`; the latest message is now. Never ask for the date.
         EOT
         )
-        tools        = { bash = false, files = true, web = false }
-        maxTurns     = 100
+        tools    = { bash = false, files = true, web = false }
+        maxTurns = 100
       }
       resources = {
         cpu       = "2"

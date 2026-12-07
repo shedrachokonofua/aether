@@ -159,6 +159,34 @@ resource "vault_kv_secret_v2" "daimyo_orion_ntfy" {
   })
 }
 
+# Bearer secret for Orion's POST /api/feed/cards ingest endpoint (used by
+# Inquest v2's 0-LLM `publish_orion` step to post actionable investigation cards).
+resource "random_password" "orion_feed_ingest_token" {
+  length  = 40
+  special = false
+}
+
+resource "vault_kv_secret_v2" "daimyo_orion_feed_ingest" {
+  mount = local.daimyo_kv_mount
+  name  = "orgs/personal/orion-feed-ingest"
+
+  data_json = jsonencode({
+    token = random_password.orion_feed_ingest_token.result
+  })
+}
+
+# OAuth2 client_credentials secret for Daimyo workflow `call` steps targeting
+# Cicada POST /v1/goals (e.g. Inquest v2 `dispatch_cicada` grant).
+resource "vault_kv_secret_v2" "daimyo_cicada_automation" {
+  mount = local.daimyo_kv_mount
+  name  = "orgs/personal/cicada-automation"
+
+  data_json = jsonencode({
+    client_id     = keycloak_openid_client.cicada_automation.client_id
+    client_secret = keycloak_openid_client.cicada_automation.client_secret
+  })
+}
+
 # The server presents its ServiceAccount token (created by the chart's rbac)
 # to the shared `kubernetes-aether` backend — the claude_bridge pattern.
 resource "vault_kubernetes_auth_backend_role" "daimyo_server" {
