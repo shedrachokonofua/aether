@@ -62,9 +62,6 @@
       - "{{ vm.talos_dozer.ip }}/32"
       - "{{ vm.talos_mouse.ip }}/32"
       - "{{ vm.talos_sparks.ip }}/32"
-    site_wireguard_forward_allow_cidrs:
-      - 10.0.4.0/24
-      - "{{ vm.estate_scanner.ip }}/32"
     # Ephemeral Metatron L4 nftables lease & L7 scan-grant API on internal WG
     # (10.1.0.10:9456 ONLY — unreachable from the internet or morpheus).
     # Held with metatron's other link changes (owner, 2026-12-07): off until
@@ -85,64 +82,11 @@
           - "{{ vm.talos_mouse.ip }}/32"
           - "{{ vm.talos_sparks.ip }}/32"
           - "{{ vm.estate_scanner.ip }}/32"
-    # Spokes the home monitoring source scrapes through the hub (forwarded).
-    site_wireguard_monitoring_targets:
-      - 10.2.0.10
-      - 10.3.0.10
-    # Forwarded service flows (wg->wg): GCP uptime -> Grafana push, and home
-    # DNS clients -> the OCI AdGuard resolver.
-    site_wireguard_service_forwards:
-      - saddr: [10.2.0.10]
-        daddr: 10.0.2.2
-        proto: tcp
-        ports: [9443] # matches VyOS CLOUD-to-TRUSTED rule 30
-      - saddr: [10.0.0.0/16, 10.1.0.0/16, 10.254.0.2/32]
-        daddr: 10.3.0.10
-        proto: udp
-        ports: [53]
-      - saddr: [10.0.0.0/16, 10.1.0.0/16, 10.254.0.2/32]
-        daddr: 10.3.0.10
-        proto: tcp
-        ports: [53]
-      # Anycast DNS fallback on rama when the home VRRP pair is down.
-      - saddr: [10.0.0.0/16, 10.254.0.2/32]
-        daddr: 10.53.0.1
-        proto: udp
-        ports: [53]
-      - saddr: [10.0.0.0/16, 10.254.0.2/32]
-        daddr: 10.53.0.1
-        proto: tcp
-        ports: [53]
-      - saddr: [10.0.2.2/32] # home gateway Caddy -> OCI Technitium admin UI (dns.oci.shdr.ch)
-        daddr: 10.3.0.10
-        proto: tcp
-        ports: [5380]
-      # Technitium cluster mesh (rama ns3 <-> home ns1/ns2): catalog + member
-      # AXFR/IXFR on :53 and the HTTPS cluster API on :53443, both directions.
-      - saddr: [192.168.2.236/32, 192.168.2.237/32]
-        daddr: 10.3.0.10
-        proto: tcp
-        ports: [53, 53443]
-      - saddr: [192.168.2.236/32, 192.168.2.237/32]
-        daddr: 10.3.0.10
-        proto: udp
-        ports: [53]
-      - saddr: [10.3.0.10/32]
-        daddr: 192.168.2.236
-        proto: tcp
-        ports: [53, 53443]
-      - saddr: [10.3.0.10/32]
-        daddr: 192.168.2.236
-        proto: udp
-        ports: [53]
-      - saddr: [10.3.0.10/32]
-        daddr: 192.168.2.237
-        proto: tcp
-        ports: [53, 53443]
-      - saddr: [10.3.0.10/32]
-        daddr: 192.168.2.237
-        proto: udp
-        ports: [53]
+    # Home <-> vigilant and home <-> rama run over their own tunnels since
+    # 2026-12-07 (the router's wg11/wg12), and the router's and the spokes'
+    # link peers no longer accept each other's addresses, so link forwards
+    # nothing between its site peers (no forward allows, monitoring targets
+    # or service forwards); only the wg-personal relay forwards.
     site_wireguard_site_peers:
       - site: home
         host: router
