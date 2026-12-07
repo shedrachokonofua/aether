@@ -47,7 +47,7 @@ Trust anchor for step-ca certificates, enabling certificate-based AWS authentica
 Lightsail instance in us-east-1b running Amazon Linux 2023 on nano bundle, serving as a public entry point to expose internal home network applications. Acts as a DMZ, bridging the public internet with the home network over routed WireGuard via the Caddy reverse proxy.
 
 - Static IP address
-- SSH (port 22) and HTTPS (port 443) exposed
+- Only HTTPS (TCP 443) and WireGuard (UDP 51820) are open to the internet. SSH is closed since 2026-12-07: manage it over WireGuard (`ssh ec2-user@10.1.0.10` from the Personal VLAN; Ansible uses that address). Break-glass: open 22 for your /32 in the Lightsail firewall (command in `tofu/aws/public-gateway.tf`); the next tofu apply closes it again.
 - Dedicated key pair for access
 - CrowdSec IDS/IPS (see Networking)
 - Home WAN CrowdSec allowlist reconciled by Kestra over a forced-command WireGuard SSH path

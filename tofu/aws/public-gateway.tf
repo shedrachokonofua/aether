@@ -16,16 +16,17 @@ resource "aws_lightsail_instance" "public_gateway" {
   key_pair_name     = aws_lightsail_key_pair.public_gateway_key_pair.id
 }
 
+# No public SSH. link is managed over the routed WireGuard fabric
+# (ssh ec2-user@10.1.0.10 from the Personal VLAN; the hub's input chain admits
+# 10.0.4.0/24). Break-glass when WireGuard is down: open 22 in the Lightsail
+# firewall, which sits outside the instance, then SSH to the static IP with
+# secrets/public_gateway_private_key.pem (AETHER_LINK_HOST=<static IP> for
+# Ansible):
+#   aws lightsail open-instance-public-ports --instance-name aether-public-gateway \
+#     --port-info fromPort=22,toPort=22,protocol=tcp,cidrs=<your IPv4>/32
+# The next tofu apply closes it again.
 resource "aws_lightsail_instance_public_ports" "public_gateway_public_ports" {
   instance_name = aws_lightsail_instance.public_gateway.id
-
-  port_info {
-    protocol   = "tcp"
-    from_port  = 22
-    to_port    = 22
-    cidrs      = ["0.0.0.0/0"]
-    ipv6_cidrs = ["::/0"]
-  }
 
   port_info {
     protocol   = "tcp"

@@ -295,7 +295,7 @@ Foundry / Kestra fail once the seven30 names expire.
 Alternate Caddy port `caddy_iot` (**10443**, alongside `caddy_public` 9443)
 exposing a curated vhost set to the IoT VLAN. VyOS admits `10.0.6.0/24` to
 this port only (`UNTRUSTED-to-TRUSTED` rule 20); the `:443` vhost surface
-stays unreachable from VLAN 6. Unlike `:9443` it terminates TLS itself
+stays unreachable from VLAN 6. Like the public-edge `:9444` listener it terminates TLS itself
 (hostnames in the site address; LE certs). Current tenants:
 
 | Hostname | Consumer |
@@ -305,6 +305,8 @@ stays unreachable from VLAN 6. Unlike `:9443` it terminates TLS itself
 ### Public Access
 
 Public traffic flows: Cloudflare → AWS Public Gateway (CrowdSec + Caddy) → routed WireGuard → Home Gateway → Caddy → Service
+
+The hop from the public gateway to home Caddy is TLS (since 2026-12-07): link proxies to `https://10.0.2.2:9444` (`caddy_public_tls`), checking home Caddy's `*.home.shdr.ch` certificate as `public-edge.home.shdr.ch`; VyOS `CLOUD-to-TRUSTED` rule 21 admits only link to that port. Before, the stretch from VyOS to home Caddy (`:9443`) was plain HTTP on the home LAN. Plain `:9443` (rules 20/30) is kept briefly while old connections drain, then removed.
 
 ```mermaid
 graph TB
