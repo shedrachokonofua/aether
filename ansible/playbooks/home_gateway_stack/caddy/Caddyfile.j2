@@ -745,10 +745,13 @@ arpa.attain.ing, *.arpa.attain.ing {
   }
 }
 
-# Pop edge. Preserve the client address without its source port for per-client
-# rate limits; the Kubernetes Gateway handles path routing. Strip the X-Pop-*
-# trust headers LAN clients could set — only the public edge (:9443) may
-# declare itself.
+# Pop edge. Bound to LAN + shared Tailscale listener so seven30 co-founders can
+# open seven30 Pop previews (e.g. *.pop.home.shdr.ch). Pop defaults to
+# creator-only OIDC access (`AccessMode::Creator`), so personal `aether` sites
+# stay locked to their creator / org `pop:admin`. Preserve the client address
+# without its source port for per-client rate limits; the Kubernetes Gateway
+# handles path routing. Strip the X-Pop-* trust headers LAN/Tailscale clients
+# could set — only the public edge (:9443) may declare itself.
 #
 # The public custom domains (shdr.ch, attain.ing) are still served from RGW
 # by the :9443 handlers below. Their cutover to pop is a separate change,
@@ -756,6 +759,7 @@ arpa.attain.ing, *.arpa.attain.ing {
 # customDomains already renders the POP_CUSTOM_DOMAINS allowlist for it).
 pop.home.shdr.ch, *.pop.home.shdr.ch {
   import access_logs
+  bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
   reverse_proxy 10.0.3.19 {
     header_up Host {http.request.host}
     header_up -X-Pop-Edge
