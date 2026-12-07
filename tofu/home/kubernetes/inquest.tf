@@ -61,3 +61,67 @@ resource "helm_release" "inquest" {
     }
   })]
 }
+
+# Org `personal`: Daimyo's baseline permits `workflow::start` for Users and
+# Schedules (`schedule:<org>/workflow/<wf>/<name>`), intentionally requiring an
+# org Policy for event-triggered workflows (`Service::"trigger:<subject>"`).
+# Scope strictly to Inquest's three webhook subjects and `Workflow::"inquest-triage"`,
+# and allow org users (`user:shdrch`) to read and cancel runs started by those
+# triggers (since triggered runs are owned by `trigger:...`, not the user).
+resource "kubectl_manifest" "daimyo_inquest_triage_policy" {
+  count = local.inquest_v2_chart_enabled ? 1 : 0
+
+  depends_on = [
+    kubectl_manifest.daimyo_org,
+    helm_release.inquest,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "daimyo.shdr.ch/v1alpha1"
+    kind       = "Policy"
+    metadata = {
+      name      = "inquest-triage-triggers"
+      namespace = "org-personal"
+      labels    = local.daimyo_cr_labels
+    }
+    spec = {
+      text = <<-CEDAR
+        permit (
+          principal is Service,
+          action in [Action::"workflow::start", Action::"workflow::read"],
+          resource == Workflow::"inquest-triage"
+        )
+        when {
+          resource.org == "personal" &&
+          resource in Project::"inquest" &&
+          [
+            "trigger:daimyo.personal.ext.signal-grafana",
+            "trigger:daimyo.personal.ext.signal-turmeric",
+            "trigger:daimyo.personal.ext.signal-metatron"
+          ].contains(principal.sub)
+        };
+
+        permit (
+          principal is Service,
+          action == Action::"workflow::read",
+          resource is WorkflowRun
+        )
+        when {
+          resource.org == "personal" &&
+          resource in Workflow::"inquest-triage" &&
+          resource.owner == principal.sub
+        };
+
+        permit (
+          principal is User,
+          action in [Action::"workflow::read", Action::"workflow::cancel"],
+          resource is WorkflowRun
+        )
+        when {
+          resource.org == "personal" &&
+          resource in Workflow::"inquest-triage"
+        };
+      CEDAR
+    }
+  })
+}
