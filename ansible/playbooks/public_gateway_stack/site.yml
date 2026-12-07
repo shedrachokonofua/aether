@@ -67,7 +67,11 @@
       - "{{ vm.estate_scanner.ip }}/32"
     # Ephemeral Metatron L4 nftables lease & L7 scan-grant API on internal WG
     # (10.1.0.10:9456 ONLY — unreachable from the internet or morpheus).
-    site_wireguard_service_allow:
+    # Held with metatron's other link changes (owner, 2026-12-07): off until
+    # metatron's approved link rollout sets metatron_l4_lease_enabled, so the
+    # fabric role renders what is live on link meanwhile.
+    site_wireguard_service_allow: "{{ metatron_l4_lease_service_allow if (metatron_l4_lease_enabled | default(false) | bool) else [] }}"
+    metatron_l4_lease_service_allow:
       - proto: tcp
         port: 9456
         daddr: 10.1.0.10
