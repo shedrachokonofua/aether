@@ -64,14 +64,8 @@
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.254.0.4/32
           - set interfaces wireguard wg10 peer {{ site_wireguard_peer.site }} allowed-ips 10.53.0.1/32
           - set protocols static route 10.1.0.0/16 interface wg10
-          - set protocols static route 10.2.0.0/16 interface wg10
-          - set protocols static route 10.3.0.0/16 interface wg10
-          # Keep the OCI anycast leg in the kernel independently of
-          # vyos-failover. During the 2026-08-09 home DNS outage the tracked
-          # wg10 next-hop never carried client traffic, while the resolver and
-          # tunnel were healthy. The primary tracked route below has metric 10;
-          # this interface route is the always-present distance-20 fallback.
-          - set protocols static route 10.53.0.1/32 interface wg10 distance 20
+          # 10.2.0.0/16, 10.3.0.0/16 and the 10.53.0.1 fallback are routed over
+          # the direct tunnels (next task), no longer through link.
           # Tailscale admin subnet router (`tsadmin0`) runs with
           # `--snat-subnet-routes=false` (Metatron Track C). Route return
           # traffic for 100.64.0.0/10 back to home-gateway-stack so VyOS,
@@ -89,9 +83,8 @@
     # wg10 with no gap. The router dials both (they listen on UDP 51820; home
     # opens no port). Transit addresses 10.254.0.5 (wg11) and 10.254.0.6 (wg12)
     # carry the router's own traffic. Members of zone CLOUD like wg10, so the
-    # CLOUD rule sets apply unchanged. Stage 1: tunnels up, no route moved
-    # (the 10.2/16, 10.3/16 and 10.53.0.1 routes still use wg10). Own task and
-    # tag so that it applies without the rest of the site-wireguard tag.
+    # CLOUD rule sets apply unchanged. Own tag so that it applies without the
+    # rest of the site-wireguard tag; the routes are in the next task.
     - name: Configure direct WireGuard tunnels to vigilant and rama
       vyos.vyos.vyos_config:
         lines:
@@ -124,6 +117,27 @@
           - set firewall zone CLOUD member interface wg12
         save: true
       no_log: true
+      tags: [site-wireguard-direct]
+
+    # vigilant's and rama's ranges route over their direct tunnels (moved from
+    # wg10 on 2026-12-07, after both hosts route home over them). The deletes
+    # remove the old wg10 routes in the same commit and are no-ops once gone.
+    - name: Route vigilant and rama over their direct tunnels
+      vyos.vyos.vyos_config:
+        lines:
+          - set protocols static route 10.2.0.0/16 interface wg11
+          - delete protocols static route 10.2.0.0/16 interface wg10
+          - set protocols static route 10.3.0.0/16 interface wg12
+          - delete protocols static route 10.3.0.0/16 interface wg10
+          # Keep the OCI anycast leg in the kernel independently of
+          # vyos-failover. During the 2026-08-09 home DNS outage the tracked
+          # next-hop never carried client traffic, while the resolver and
+          # tunnel were healthy. The primary tracked route (home, below) has
+          # metric 10; this interface route is the always-present distance-20
+          # fallback.
+          - set protocols static route 10.53.0.1/32 interface wg12 distance 20
+          - delete protocols static route 10.53.0.1/32 interface wg10
+        save: true
       tags: [site-wireguard-direct]
 
     # Dedicated inner WireGuard leg (`wg20`) carrying roaming personal devices

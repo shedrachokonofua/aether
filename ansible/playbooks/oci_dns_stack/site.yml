@@ -84,11 +84,11 @@
           - 192.168.2.237/32
     # Direct tunnel to home: the router dials rama on UDP 51820 (its wg12,
     # transit 10.254.0.6), next to the hub tunnel through link, so that
-    # rama's traffic to home no longer passes through link. Stage 1 of
-    # flattening the fabric (2026-12-07): the tunnel is up, only the router's
-    # transit address is routed through it. rama is managed over WireGuard
-    # only (no public SSH), so home traffic moves here only after this tunnel
-    # is proven, and the hub path stays until then.
+    # rama's traffic to home no longer passes through link. Home's range and
+    # the home DNS nodes are routed here (replacing the hub tunnel's routes)
+    # since 2026-12-07; the hub peer still allows them until the router stops
+    # sending through link. rama is managed over WireGuard only (no public
+    # SSH): the hub peer is narrowed only after SSH over this tunnel is proven.
     site_wireguard_home:
       interface: wg-home
       listen_port: 51820
@@ -104,6 +104,9 @@
           - 10.254.0.6/32
       routes:
         - 10.254.0.6/32
+        - 10.0.0.0/16
+        - 192.168.2.236/32
+        - 192.168.2.237/32
   pre_tasks:
     # The OCI Ubuntu cloud image ships a default iptables INPUT chain that
     # REJECTs all non-SSH/ICMP input (icmp-host-prohibited), clobbering fabric

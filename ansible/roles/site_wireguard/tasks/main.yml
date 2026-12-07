@@ -192,6 +192,39 @@
   register: site_wireguard_home_config
   when: site_wireguard_home | length > 0
 
+# Its PostUp routes replace the hub tunnel's routes for the same prefixes, so
+# at boot it must come up after the hub tunnel, or the hub's routes would win.
+- name: Create the direct home tunnel unit drop-in directory
+  ansible.builtin.file:
+    path: "/etc/systemd/system/wg-quick@{{ site_wireguard_home.interface }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  when: site_wireguard_home | length > 0
+
+- name: Start the direct home tunnel after the hub tunnel
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/wg-quick@{{ site_wireguard_home.interface }}.service.d/10-after-hub.conf"
+    content: |
+      # Managed by Ansible (site_wireguard): this tunnel's routes replace the
+      # hub tunnel's for the same prefixes, so it comes up second.
+      [Unit]
+      After=wg-quick@{{ site_wireguard_interface }}.service
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  register: site_wireguard_home_dropin
+  when: site_wireguard_home | length > 0
+
+- name: Reload systemd after the direct home tunnel drop-in changes
+  ansible.builtin.systemd:
+    daemon_reload: true
+  become: true
+  when: site_wireguard_home | length > 0 and site_wireguard_home_dropin.changed
+
 # Restarting this interface never touches the hub tunnel or its routes.
 - name: Restart the direct home tunnel after configuration changes
   ansible.builtin.systemd:

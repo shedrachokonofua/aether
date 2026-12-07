@@ -37,9 +37,9 @@
           - 10.254.0.2/32
     # Direct tunnel to home: the router dials vigilant on UDP 51820 (its wg11,
     # transit 10.254.0.5), next to the hub tunnel through link, so that
-    # vigilant's traffic to home no longer passes through link. Stage 1
-    # of flattening the fabric (2026-12-07): the tunnel is up, only the
-    # router's transit address is routed through it.
+    # vigilant's traffic to home no longer passes through link. Home's range
+    # is routed here (replacing the hub tunnel's route) since 2026-12-07; the
+    # hub peer still allows it until the router stops sending through link.
     site_wireguard_home:
       interface: wg-home
       listen_port: 51820
@@ -53,6 +53,7 @@
           - 10.254.0.5/32
       routes:
         - 10.254.0.5/32
+        - 10.0.0.0/16
   roles:
     - common
     - role: site_wireguard
