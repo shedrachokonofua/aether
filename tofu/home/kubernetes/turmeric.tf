@@ -35,7 +35,7 @@ locals {
   }
 
   turmeric_image_repo   = "${local.gitlab_registry_host}/so/turmeric/turmeric"
-  turmeric_image_digest = "sha256:a2a5e5c9e692d293a1201485391f3cbd5a984c1f879cd6ee56aa92fee361758c"
+  turmeric_image_digest = "sha256:dfe49a8d80f9c0c05e78204fe8809b9da5adde197b871a4e9ef6b7614dd63703"
 
   turmeric_cnpg          = "turmeric-cnpg"
   turmeric_database      = "turmeric"
