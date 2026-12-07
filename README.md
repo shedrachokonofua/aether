@@ -60,7 +60,7 @@ DNS cluster, and Cilium Gateway API.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/architecture-dark.png">
-    <img src="docs/diagrams/architecture.png" alt="Aether multi-site topology across Cloudflare, AWS DMZ hub, GCP, Oracle Cloud, and the nine-node home rack behind a 7-VLAN VyOS firewall" width="900">
+    <img src="docs/diagrams/architecture.png" alt="Aether multi-site topology across Cloudflare, the AWS DMZ, GCP, Oracle Cloud, and the nine-node home rack behind a 7-VLAN VyOS firewall" width="900">
   </picture>
 </p>
 
@@ -138,7 +138,7 @@ operations.
   `ns3` offsite on `oci/rama`, synced via TSIG AXFR/IXFR) fails over across
   three layers: home VRRP (`keepalived` live `dig` checks, 3–6 s) → VyOS FRR
   route promotion (metric-10 home route withdrawn in favor of the distance-20
-  `wg10` route to `oci/rama`, verified live during the 2026-08-09 home-pair
+  `wg12` route over the direct tunnel to `oci/rama`, verified live during the 2026-08-09 home-pair
   outage) → local health gate on `rama`.
 
 **VyOS 7-VLAN stateful zone policy** *(initiator → destination, sorted most dangerous to most trusted; `·` = `DROP`, `↩` = `ESTABLISHED/RELATED` return only)*:
@@ -146,13 +146,13 @@ operations.
 | Source Zone · VLAN | Subnet | WAN | VLAN 7 Guest | VLAN 6 IoT | VLAN 5 Media | VLAN 3 Services | VLAN 2 Infra | VLAN 4 Personal | VLAN 1 Gigahub | VyOS Router |
 | --- | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **UNTRUSTED** · VLAN 7 Guest | `10.0.7.0/24` | Allow | Self | · | · | · | · | · | · | DNS · DHCP |
-| **UNTRUSTED** · VLAN 6 IoT | `10.0.6.0/24` | Allow | · | Self | · | `:10443` / `↩` | `↩` | `↩` | · | DNS · DHCP |
+| **UNTRUSTED** · VLAN 6 IoT | `10.0.6.0/24` | Allow | · | Self | · | `↩` | `:10443` / `↩` | `↩` | · | DNS · DHCP |
 | **MEDIA** · VLAN 5 Media | `10.0.5.0/24` | Allow | · | · | Self | Media | `↩` | `↩` | · | DNS · mDNS |
-| **SERVICES** · VLAN 3 Services | `10.0.3.0/24` | Allow | · | Auto | Serve | Self | DNS · NFS · OTel | · | · | DNS · DHCP |
-| **CLOUD** · WireGuard (`aws`/`gcp`/`oci`) | `wg10` | — | · | · | `↩` DNS | · | Scoped | · | · | WG · DNS |
+| **SERVICES** · VLAN 3 Services | `10.0.3.0/24` | Allow | · | Auto | Serve | Self | DNS · NFS · OTel | · | CA · Ceph · UPS · DNS | DNS · DHCP |
+| **CLOUD** · WireGuard (`aws`/`gcp`/`oci`) | `wg10`–`wg12` | — | · | · | `↩` DNS | · | Scoped | · | DNS (`ns1`/`ns2`) | WG · DNS |
 | **TRUSTED** · VLAN 2 Infra, VLAN 4 Personal, Admin GW | `10.0.2/4.0/24` | Allow | Full | Full | Full | Full | Full | Full | Full | Full |
 
-<sub><code>VLAN 1</code> (<code>192.168.2.0/24</code>) is the Bell Gigahub underlay and Proxmox management network, reachable only from <code>TRUSTED</code>.</sub>
+<sub><code>VLAN 1</code> (<code>192.168.2.0/24</code>) is the Bell Gigahub underlay and Proxmox management network: fully open to <code>TRUSTED</code>, scoped from <code>SERVICES</code> (step-ca, Ceph, UPS, DNS) and <code>CLOUD</code> (zone transfers to <code>ns1</code>/<code>ns2</code>).</sub>
 
 <p align="center">
   <picture>
@@ -315,10 +315,13 @@ writes.
   disks to avoid host kernel `io_uring` memory leaks) hosts control-plane VMs,
   Talos roots/`etcd`, CI scratch, and GPU model weights. 3× replicated **Ceph
   NVMe** (6× 4 TB across `trinity`, `neo`, `smith` — 24 TB raw, ~8 TB usable)
-  provides HA VM disks (RBD), Kubernetes PVCs, and CephFS. **ZFS RAID10** on
-  `smith` (4× 14 TB HDD — 56 TB raw, 28 TB usable) backs NFS/SMB, **SeaweedFS
-  S3** (OIDC/STS, ARM-hosted `ncps` and `Attic` Nix caches, DB dump mirror),
-  and local **Proxmox Backup Server**.
+  provides HA VM disks (RBD), Kubernetes PVCs, and CephFS. The **ZFS RAID10
+  `hdd` pool** on `smith` (4× 14 TB HDD — 56 TB raw, 28 TB usable) holds a
+  dataset per role: `hdd/data` (NFS/SMB, `talos-etcd` snapshots),
+  `hdd/seaweedfs` (**SeaweedFS S3** with OIDC/STS, ARM-hosted `ncps` and
+  `Attic` Nix caches, the `aether-db-dumps` bucket), `hdd/db-dumps` (daily
+  mirror of that bucket, no snapshots), and `hdd/backups-vm` (the local
+  **Proxmox Backup Server** datastore).
 - **Battle-tested 3-2-1 backups:** Talos system disks exclude `vzdump`
   (`backup=0`, `freeze-fs-on-backup=0` — eliminating a 47-minute
   copy-before-write `etcd` stall) in favor of daily `talosctl etcd` snapshots;
@@ -414,7 +417,7 @@ every other host survives an outage with bounded degradation:
 | Component Lost | What Degrades or Stops | What Survives & Measured Failover |
 | --- | --- | --- |
 | **`oracle`** *(SPOF)* | VyOS router (WAN/VLAN routing), home gateway (Caddy + Tailscale), Keycloak, `step-ca`, OpenBao, bastion, Suricata/Zeek IDS, `ns1` DNS | `etcd` (3/3 on `trinity`/`neo`/`niobe`), Ceph (3/3), `ns2` DNS on `trinity`, SOPS via AWS KMS fallback, existing 24 h machine certs until expiry |
-| **`aws/link`** *(SPOF)* | Public `*.shdr.ch` DMZ ingress, `home ↔ gcp/oci` WireGuard transit, offsite DNS failover | Local LAN/VLAN routing, home VRRP DNS (`ns1`/`ns2`), roaming Tailscale (independent of WG hub), `aether-k8s`, storage, local telemetry |
+| **`aws/link`** *(SPOF)* | Public `*.shdr.ch` DMZ ingress | Local LAN/VLAN routing, home VRRP DNS (`ns1`/`ns2`), roaming Tailscale (independent of WG hub), `aether-k8s`, storage, local telemetry |
 | **`smith`** | 56 TB ZFS HDD shares, SeaweedFS S3 (Nix caches, DB dump mirror), local PBS/Backrest, `talos-smith` (GTX 1660 Super) | Ceph (`min_size=2` on `trinity` + `neo`), `etcd` (3/3), 96 GB GPU inference (`talos-neo`), offsite AWS S3/Glacier backups |
 | **`neo`** | 96 GB RTX Pro 6000 inference, `nix-builder`, `estate-scanner`, 1/3 `etcd` & Ceph | `aether-k8s` control plane (2/3 quorum), Ceph (`min_size=2`), networking, identity, telemetry |
 | **`niobe`** | `monitoring-stack` (ClickHouse + OTel Collector), Home Assistant, notifications, 1/3 `etcd` | External GCP Uptime Kuma dead-man alert fires; `aether-k8s` (2/3 quorum), Ceph (3/3), routing, DNS, identity |

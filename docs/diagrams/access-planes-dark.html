@@ -444,7 +444,7 @@ svg.wire-layer {
             <div class="icon-badge amber"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
             <div>
               <div class="node-title">AWS DMZ (aws/link)</div>
-              <div class="node-sub">CrowdSec · Caddy · WG Hub</div>
+              <div class="node-sub">CrowdSec · Caddy · WG edge</div>
             </div>
           </div>
         </div>
@@ -455,8 +455,8 @@ svg.wire-layer {
         <div class="ext-tile blue" id="n-guest-ts">
           <div class="icon-badge blue"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
           <div>
-            <div class="node-title">Guest Tailnet</div>
-            <div class="node-sub">Shared users · split DNS</div>
+            <div class="node-title">Shared Tailnets</div>
+            <div class="node-sub">Cofounder tailnets · split DNS</div>
           </div>
         </div>
       </div>
@@ -531,7 +531,7 @@ svg.wire-layer {
           </div>
           <div class="vyos-ports">
             <span class="port-chip">pppoe0 · 3G</span>
-            <span class="port-chip">wg10 · Cloud</span>
+            <span class="port-chip">wg10–12 · Cloud</span>
             <span class="port-chip">VLAN 2–7</span>
             <span class="port-chip">VLAN 1</span>
           </div>
@@ -557,7 +557,7 @@ svg.wire-layer {
         <div class="zone-room untrusted" id="z-untrusted">
           <div class="zone-hd">
             <div class="zone-name" style="color:var(--red)"><span class="dot" style="background:var(--red)"></span>UNTRUSTED ZONE</div>
-            <div class="zone-rule" style="background:var(--red-badge);color:var(--red)">NO LAN INITIATION · WAN + DNS/DHCP</div>
+            <div class="zone-rule" style="background:var(--red-badge);color:var(--red)">LAN: IoT → :10443 ONLY · WAN + DNS/DHCP</div>
           </div>
           <div class="vlan-row">
             <div class="vlan-card" id="v-7">
@@ -578,7 +578,7 @@ svg.wire-layer {
                   <div class="vlan-sub">10.0.6.0/24</div>
                 </div>
               </div>
-              <div class="vlan-policy" style="color:var(--blue)">:10443 → VLAN 3</div>
+              <div class="vlan-policy" style="color:var(--blue)">:10443 → VLAN 2</div>
             </div>
           </div>
         </div>
@@ -607,7 +607,7 @@ svg.wire-layer {
         <div class="zone-room services" id="z-services">
           <div class="zone-hd">
             <div class="zone-name" style="color:var(--blue)"><span class="dot" style="background:var(--blue)"></span>SERVICES ZONE</div>
-            <div class="zone-rule" style="background:var(--blue-badge);color:var(--blue)">SCOPED → VLAN 2 · ✕ VLAN 4 &amp; VLAN 1</div>
+            <div class="zone-rule" style="background:var(--blue-badge);color:var(--blue)">SCOPED → VLAN 1 &amp; 2 · ✕ VLAN 4</div>
           </div>
           <div class="vlan-row single">
             <div class="vlan-card" id="v-3">
@@ -655,7 +655,7 @@ svg.wire-layer {
         <div class="zone-room underlay" id="z-underlay">
           <div class="zone-hd" style="margin-bottom:6px">
             <div class="zone-name" style="color:var(--ink)"><span class="dot" style="background:var(--ink)"></span>UNDERLAY / RACK HARDWARE</div>
-            <div class="zone-rule" style="background:#1E293B;color:var(--ink)">TRUSTED ZONE ONLY</div>
+            <div class="zone-rule" style="background:#1E293B;color:var(--ink)">TRUSTED · SCOPED DNS/CA/CEPH</div>
           </div>
           <div class="vlan-row single">
             <div class="vlan-card" id="v-1">
@@ -676,7 +676,7 @@ svg.wire-layer {
 
   <div class="legend">
     <span class="legend-title">LEGEND</span>
-    <span class="leg-item"><span class="leg-conduit" style="border-color:var(--amber)"></span>WireGuard DMZ tunnel (:9443)</span>
+    <span class="leg-item"><span class="leg-conduit" style="border-color:var(--amber)"></span>WireGuard DMZ tunnel (wg10)</span>
     <span class="leg-item"><span class="leg-conduit" style="border-color:var(--blue)"></span>Tailscale / Cloud WG tunnel</span>
     <span class="leg-item"><span class="leg-conduit" style="border-color:var(--teal)"></span>Admin Tailnet subnet route</span>
     <span class="leg-item"><span class="leg-swatch" style="background:#111723;border-color:var(--red-bd);border-style:dashed"></span>Untrusted / DROP wall</span>
@@ -758,8 +758,8 @@ function draw() {
 
   // 1. AWS DMZ -> Public Caddy :9443
   conduit(`M ${aws.r} ${aws.cy} L ${xPub} ${aws.cy} L ${xPub} ${caddy.cy} L ${caddy.l - 5} ${caddy.cy}`,
-          C.amber, C.amberBg, 'arr-amber', 'WG :9443 ONLY', gxCenter, caddy.cy - 20);
-  // 2. Guest Tailnet -> Guest Tailscale Gateway
+          C.amber, C.amberBg, 'arr-amber', 'VIA wg10 · :9443 ONLY', gxCenter, caddy.cy - 20);
+  // 2. Shared Tailnets -> Guest Tailscale Gateway
   conduit(`M ${gts.r} ${gts.cy} L ${xGuest} ${gts.cy} L ${xGuest} ${ggw.cy} L ${ggw.l - 5} ${ggw.cy}`,
           C.blue, C.blueBg, 'arr-blue', 'ACL :443 :53 :2222', gxCenter - 12, gts.cy - 20);
   // 3. Admin Tailnet -> Admin Tailscale Gateway (strictly ABOVE Cloud WG — zero crossing!)
@@ -768,7 +768,7 @@ function draw() {
   // 4. Cloud Sites WG -> VyOS Firewall wg10 directly (zero crossings, never touches Tailscale gateways!)
   const xWg = (cwg.r + vyos.l) / 2;
   conduit(`M ${cwg.r} ${cwg.cy} L ${xWg} ${cwg.cy} L ${xWg} ${vyos.cy + 10} L ${vyos.l - 5} ${vyos.cy + 10}`,
-          C.blue, C.blueBg, 'arr-blue', 'WG FABRIC (wg10)', gxCenter - 6, cwg.cy - 20);
+          C.blue, C.blueBg, 'arr-blue', 'WG wg10–12', gxCenter - 6, cwg.cy - 20);
 
   const igLeft = caddy.r + 18;
   const igMid  = (caddy.r + zsvc.l) / 2;
@@ -778,7 +778,7 @@ function draw() {
   wire(`M ${ggw.r} ${ggw.cy} L ${igMid - 12} ${ggw.cy} L ${igMid - 12} ${zsvc.cy + 14} L ${zsvc.l - 5} ${zsvc.cy + 14}`,
        C.blue, true, 'arr-blue', 'ALLOWLISTED ENDPOINTS', igMid + 2, zsvc.cy - 34, C.blueBg);
   wire(`M ${agw.cx} ${agw.b} L ${agw.cx} ${vyos.t - 5}`,
-       C.teal, false, 'arr-teal', '10.0.0.0/8', agw.cx + 48, (agw.b + vyos.t)/2, C.tealBg);
+       C.teal, false, 'arr-teal', '10/8 · 192.168/16', agw.cx + 48, (agw.b + vyos.t)/2, C.tealBg);
   // VyOS -> Trusted Zone: split cleanly into Scoped WG (blue dashed -> VLAN 2) and Trusted (teal solid)
   wire(`M ${vyos.r} ${vyos.cy - 14} L ${igMid - 10} ${vyos.cy - 14} L ${igMid - 10} ${ztru.t + 22} L ${ztru.l - 5} ${ztru.t + 22}`,
        C.blue, true, 'arr-blue', 'SCOPED WG → VLAN 2', igMid + 2, ztru.t + 2, C.blueBg);
