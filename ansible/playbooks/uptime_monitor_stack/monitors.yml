@@ -47,23 +47,10 @@ monitors:
     interval: 600
     push_token: "{{ secrets.uptime_kuma_deadman_push_token }}"
 
-  # Internal monitoring-stack health probes. Probed by direct IP:port over the
-  # WireGuard link because *.home.shdr.ch resolves to the public gateway from the
-  # GCP vigilant, not home Caddy. ClickHouse is the only telemetry store left
-  # on the VM; Grafana now runs in k8s, so it is probed via its public
-  # https://grafana.home.shdr.ch URL instead of the VM port.
-  - name: "ClickHouse (home)"
-    url: "http://{{ vm.monitoring_stack.ip }}:{{ vm.monitoring_stack.ports.clickhouse }}/ping"
-    type: "http"
-    interval: 60
-    maxretries: 3
-    retry_interval: 60
-    public: false
-
-  - name: "Grafana (home)"
-    url: "https://grafana.home.shdr.ch/api/health"
-    type: "http"
-    interval: 60
-    maxretries: 3
-    retry_interval: 60
-    public: false
+  # No probes of home's internals from here (removed 2026-12-07; they never
+  # got through). Grafana and its alerting are covered by the heartbeat above:
+  # Grafana's DeadMansSwitch pushes it every minute. A ClickHouse outage makes
+  # most Grafana rules raise datasource-error alerts at home. Probing either
+  # from vigilant would open home ports to a cloud host: grafana.home.shdr.ch
+  # is home-only (public DNS points at Cloudflare, whose certificate does not
+  # cover *.home.shdr.ch), and ClickHouse would need its query port opened.

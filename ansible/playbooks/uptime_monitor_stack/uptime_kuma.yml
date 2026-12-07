@@ -129,8 +129,11 @@
         state: started
         enabled: yes
 
-    # Declarative GitOps Monitors Seeding
+    # Declarative GitOps Monitors Seeding. Tagged kuma-monitors so the monitor
+    # list syncs alone (--tags kuma-monitors), without the clone of Kuma's
+    # master branch and the npm build above.
     - name: Write monitors configuration JSON file
+      tags: [kuma-monitors]
       copy:
         content: "{{ monitors | to_json }}"
         dest: /opt/uptime-kuma/data/monitors.json
@@ -139,6 +142,7 @@
         mode: '0644'
 
     - name: Write notification configuration JSON file
+      tags: [kuma-monitors]
       copy:
         content: |
           {{
@@ -164,6 +168,7 @@
       no_log: true
 
     - name: Write monitors sync python script
+      tags: [kuma-monitors]
       copy:
         content: |
           import json
@@ -391,6 +396,7 @@
         mode: '0755'
 
     - name: Run monitors sync script
+      tags: [kuma-monitors]
       command: python3 /opt/uptime-kuma/sync_monitors.py
       register: sync_output
       changed_when: "'Added' in sync_output.stdout or 'Updated' in sync_output.stdout or 'Deleted' in sync_output.stdout or 'Created' in sync_output.stdout"
