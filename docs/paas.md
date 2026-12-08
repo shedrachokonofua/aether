@@ -32,6 +32,7 @@ Talos-based Kubernetes cluster with Cilium networking, Gateway API ingress, and 
 | HolmesGPT      | Read-only Kubernetes/ClickHouse investigation agent |
 | Keel           | Auto-updates our GitLab `:latest` app images on new digests |
 | wasmCloud      | WebAssembly component runtime (WorkloadDeployment CRs on shared hosts) |
+| Seshi          | Coding-agent session store (`seshi.home.shdr.ch`, SeaweedFS bucket `seshi`, Keycloak device-flow sign-in; `tofu/home/kubernetes/seshi.tf`) |
 
 Goldilocks is advisory only: it creates VPA objects with `updateMode: Off` in
 namespaces labeled `goldilocks.fairwinds.com/enabled=true`. Resource changes

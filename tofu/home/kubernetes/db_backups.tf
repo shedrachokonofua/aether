@@ -339,6 +339,23 @@ resource "local_sensitive_file" "seaweedfs_s3_config" {
       ],
       [
         {
+          name = "seshi"
+          credentials = [{
+            accessKey = random_password.seshi_s3_access_key.result
+            secretKey = random_password.seshi_s3_secret_key.result
+          }]
+          actions = [
+            "Read:${local.seshi_bucket}",
+            "Write:${local.seshi_bucket}",
+            "List:${local.seshi_bucket}",
+            "Read:${local.seshi_bucket}/*",
+            "Write:${local.seshi_bucket}/*",
+            "List:${local.seshi_bucket}/*",
+          ]
+        }
+      ],
+      [
+        {
           name = "helios"
           credentials = [{
             accessKey = random_password.helios_s3_access_key.result

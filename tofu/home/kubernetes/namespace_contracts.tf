@@ -982,6 +982,18 @@ locals {
         "pod-security.kubernetes.io/enforce" = "privileged"
       }
     }
+    "seshi" = {
+      tier                    = "app"
+      owner                   = "aether"
+      backup                  = "none"
+      exposure                = "internal"
+      create_s3_backup_secret = false
+      description             = "Seshi coding-agent session store (sessions in SeaweedFS bucket seshi)"
+      source_file             = "tofu/home/kubernetes/seshi.tf"
+      egress                  = "internet"
+      registry_access         = "none"
+      hostnames               = ["seshi.home.shdr.ch"]
+    }
     "siren" = {
       tier                    = "app"
       owner                   = "siren"
