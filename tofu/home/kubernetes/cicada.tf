@@ -154,11 +154,13 @@ locals {
   # optional when [orgs.<org>] server defaults supply a valid workflow, checking
   # repository visibility + real default_branch via GET /api/v4/projects/:id so
   # only truly unreachable repos raise an onboarding Question. No migration.
-  # 8b6c893 (main pipeline 20892, every job green): instruct agents with local
-  # ConfigBundle skills and/or Meridian grants to load relevant `skill://<name>`
-  # and Meridian framework/engineering skills before planning, writing, or
-  # reviewing; pair with role-scoped `[orgs.seven30.skills]` below. No migration.
-  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:7ab1a09a0d52c9cc3ed05c9b1bcc51152f66bf84626b236feb4b9b5e207dbabc"
+  # 8b6c893 + f2fe2bc (main pipelines 20892 / 20903, every job green): instruct
+  # agents with local ConfigBundle skills and/or Meridian grants to load
+  # relevant pre-loaded skills and Meridian framework/engineering skills before
+  # planning, writing, or reviewing (harness-agnostic wording, compatible with
+  # omp, claude-code, and molecule); paired with role-scoped `[orgs.seven30.skills]`
+  # below. No migration.
+  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:ec831c25c8365cba79da4d7283f7a003e2a776bb5bc1a536d200e37e43dad242"
 
   cicada_ns            = module.namespace["cicada"].name
   cicada_host          = "cicada.home.shdr.ch"
