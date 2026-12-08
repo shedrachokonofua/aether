@@ -438,7 +438,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT port, sum(delta) AS value FROM (SELECT Attributes['port'] AS port, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName IN ('qss_port_fcs_errors','qss_port_receive_errors') AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY port, MetricName, ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) GROUP BY port ORDER BY port
+                SELECT port, sum(delta) AS value FROM (SELECT Attributes['port'] AS port, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM aether.alert_counters_gauge WHERE ServiceName = 'qss-exporter' AND MetricName IN ('qss_port_fcs_errors','qss_port_receive_errors') AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY port, MetricName, ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) GROUP BY port ORDER BY port
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -834,7 +834,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT toFloat64(sumIf(inc, m = 'haproxy_backend_sessions_total') >= 3 AND sumIf(inc, m = 'haproxy_backend_bytes_out_total') < 10000) AS value FROM (SELECT MetricName AS m, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS inc FROM otel.otel_metrics_sum WHERE ServiceName = 'rotating-proxy' AND MetricName IN ('haproxy_backend_sessions_total', 'haproxy_backend_bytes_out_total') AND Attributes['proxy'] = 'wireproxy_backends' AND TimeUnix > now() - INTERVAL 6 HOUR GROUP BY m, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix)
+                SELECT toFloat64(sumIf(inc, m = 'haproxy_backend_sessions_total') >= 3 AND sumIf(inc, m = 'haproxy_backend_bytes_out_total') < 10000) AS value FROM (SELECT MetricName AS m, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS inc FROM aether.alert_counters_sum WHERE ServiceName = 'rotating-proxy' AND MetricName IN ('haproxy_backend_sessions_total', 'haproxy_backend_bytes_out_total') AND Attributes['proxy'] = 'wireproxy_backends' AND TimeUnix > now() - INTERVAL 6 HOUR GROUP BY m, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix)
               refId: A
           - refId: B
             datasourceUid: __expr__

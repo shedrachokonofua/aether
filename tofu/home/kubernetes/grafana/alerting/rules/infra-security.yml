@@ -619,7 +619,7 @@ groups:
                 SELECT policy, namespace, sum(delta) AS value
                 FROM (
                   SELECT Attributes['policy'] AS policy, Attributes['namespace'] AS namespace, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
-                  FROM otel.otel_metrics_sum
+                  FROM aether.alert_counters_sum
                   WHERE
                     -- ServiceName scope: only the tetragon scrape job (otel_collector.tf) emits tetragon_*; lets the primary key skip.
                     ServiceName = 'tetragon' AND MetricName = 'tetragon_policy_events_total'
@@ -676,8 +676,9 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT if(count() = 0 OR max(TimeUnix) < now() - INTERVAL 15 MINUTE, 1, 0) AS value
-                FROM otel.otel_metrics_sum
+                SELECT if(count() = 0 OR max(MaxTimeUnix) < now() - INTERVAL 15 MINUTE, 1, 0) AS value
+                -- Newest sample per minute (39-alert-counter-slices.sql): same answer as the raw rows.
+                FROM aether.alert_metric_heartbeat
                 WHERE
                   -- ServiceName scope: only the tetragon scrape job (otel_collector.tf) emits tetragon_*; lets the primary key skip.
                   ServiceName = 'tetragon' AND MetricName = 'tetragon_events_total'
@@ -685,7 +686,7 @@ groups:
                   -- evaluation (1.6 TB/h) and helped push ClickHouse over.
                   -- 15 min window (was 1 h) is equivalent: value is 0 iff a row has
                   -- TimeUnix >= now() - 15 min; older rows can only ever yield 1.
-                  AND TimeUnix >= now() - INTERVAL 15 MINUTE
+                  AND MaxTimeUnix >= now() - INTERVAL 15 MINUTE
               queryType: sql
               editorType: sql
               refId: A
@@ -732,11 +733,12 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT if(count() = 0 OR max(TimeUnix) < now() - INTERVAL 24 HOUR, 1, 0) AS value
-                FROM otel.otel_metrics_gauge
+                SELECT if(count() = 0 OR max(MaxTimeUnix) < now() - INTERVAL 24 HOUR, 1, 0) AS value
+                -- Newest sample per minute (39-alert-counter-slices.sql): same answer as the raw rows.
+                FROM aether.alert_metric_heartbeat
                 WHERE ServiceName = 'trivy-operator'
                   AND MetricName = 'trivy_image_vulnerabilities'
-                  AND TimeUnix >= now() - INTERVAL 24 HOUR
+                  AND MaxTimeUnix >= now() - INTERVAL 24 HOUR
               queryType: sql
               editorType: sql
               refId: A
@@ -914,7 +916,7 @@ groups:
                   SELECT d.source_namespace AS source_namespace, '' AS destination_namespace, c.tier AS tier, c.criticality AS criticality, c.owner AS owner, sum(d.delta) / 900 AS value
                   FROM (
                     SELECT Attributes['source_namespace'] AS source_namespace, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
-                    FROM otel.otel_metrics_sum
+                    FROM aether.alert_counters_sum
                     WHERE MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED' AND Attributes['source_namespace'] != '' AND TimeUnix > now() - INTERVAL 15 MINUTE
                     GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix
                   ) AS d
@@ -925,7 +927,7 @@ groups:
                   SELECT d.source_namespace AS source_namespace, '' AS destination_namespace, '' AS tier, '' AS criticality, '' AS owner, sum(d.delta) / 900 AS value
                   FROM (
                     SELECT Attributes['source_namespace'] AS source_namespace, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
-                    FROM otel.otel_metrics_sum
+                    FROM aether.alert_counters_sum
                     WHERE MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED' AND Attributes['source_namespace'] != '' AND TimeUnix > now() - INTERVAL 15 MINUTE
                     GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix
                   ) AS d
@@ -936,7 +938,7 @@ groups:
                   SELECT '' AS source_namespace, d.destination_namespace AS destination_namespace, '' AS tier, '' AS criticality, '' AS owner, sum(d.delta) / 900 AS value
                   FROM (
                     SELECT Attributes['destination_namespace'] AS destination_namespace, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
-                    FROM otel.otel_metrics_sum
+                    FROM aether.alert_counters_sum
                     WHERE MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED' AND Attributes['source_namespace'] = '' AND Attributes['destination_namespace'] != '' AND TimeUnix > now() - INTERVAL 15 MINUTE
                     GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix
                   ) AS d
@@ -946,7 +948,7 @@ groups:
                   SELECT '' AS source_namespace, '' AS destination_namespace, '' AS tier, '' AS criticality, '' AS owner, sum(delta) / 900 AS value
                   FROM (
                     SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
-                    FROM otel.otel_metrics_sum
+                    FROM aether.alert_counters_sum
                     WHERE MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED' AND Attributes['source_namespace'] = '' AND Attributes['destination_namespace'] = '' AND TimeUnix > now() - INTERVAL 15 MINUTE
                     GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix
                   )
@@ -955,7 +957,7 @@ groups:
                   SELECT '' AS source_namespace, '' AS destination_namespace, '' AS tier, '' AS criticality, '' AS owner, sum(delta) / 900 AS value
                   FROM (
                     SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
-                    FROM otel.otel_metrics_sum
+                    FROM aether.alert_counters_sum
                     WHERE MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED' AND TimeUnix > now() - INTERVAL 15 MINUTE
                     GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix
                   )
@@ -965,7 +967,7 @@ groups:
                       SELECT sum(delta) / 900 AS rate
                       FROM (
                         SELECT Attributes['source_namespace'] AS source_namespace, Attributes['destination_namespace'] AS destination_namespace, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
-                        FROM otel.otel_metrics_sum
+                        FROM aether.alert_counters_sum
                         WHERE MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED' AND TimeUnix > now() - INTERVAL 15 MINUTE
                         GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix
                       )
@@ -1127,10 +1129,11 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT if(count() = 0, 999999, dateDiff('minute', max(Timestamp), now())) AS value
-                FROM otel.otel_logs
+                SELECT if(count() = 0, 999999, dateDiff('minute', max(MaxTimestamp), now())) AS value
+                -- Newest line per minute (39-alert-counter-slices.sql): same answer as the raw lines.
+                FROM aether.alert_log_heartbeat
                 WHERE ServiceName = 'home-gateway-stack'
-                  AND Timestamp > now() - INTERVAL 6 HOUR
+                  AND MaxTimestamp > now() - INTERVAL 6 HOUR
               queryType: sql
               editorType: sql
               refId: A
