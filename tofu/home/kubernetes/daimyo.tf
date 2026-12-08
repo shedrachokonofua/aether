@@ -472,7 +472,10 @@ locals {
   # warm-pool claims, forward-only migration 0082_session_workspace_volumes.sql) and Molecule
   # hardening (scoped delivery_id dedup, runner-wide 429 retry/cooldowns, schema MaxTurns
   # recovery, single-fence JSON extraction, OTel/metrics, HA StatefulSet + PDB + warm cache).
-  daimyo_server_tag = "sha256:fdc98036926927c52d7b52e1aaa7972449196b6f9142bf4f6e6ab38fe3ee1080"
+  # d4bd34e1 (main pipeline 21178: all checks/tests + build:daimyo-server job 76788 green):
+  # lifts legacy tools.bash=false compiler refusal for Molecule agents (enforced natively via
+  # shell_enabled in so/molecule 4eed94ae). Zero DB migrations; paired with molecule below.
+  daimyo_server_tag = "sha256:bd655c2edc58de7cc71b74ec3a53c4c64b5e732436026a6f188ddf3d1e444dd0"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -1240,8 +1243,16 @@ locals {
   # Active, Retiring}, durable host JobReporter, full host-FS confinement, SIGTERM drain,
   # runner-wide 429 retry + scoped model cooldowns, OTel spans + private :9090/metrics,
   # precompiled `.cwasm` stage). Component pin unchanged (`8415dd79`, verified in job 76606).
-  daimyo_molecule_tag             = "sha256:1c378ffb84ea47f7993fd93cfdcc563b88677773d41aafc7665ce8376c65e428"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:8415dd792a8bf363581b6038121d55df8674115ddbd2d3973923dcfd4d39fbaa"
+  # d4bd34e1 (main pipeline 21178 build:daimyo-molecule job 76790, molecule pin 4eed94ae):
+  # upstream so/molecule hardening (single-use policy_hook permits in tools/call, SSRF-pooled
+  # .no_proxy() HTTP, SSE terminal framing, 10%-hysteresis Pressure::Stub, transactional
+  # overflow #2, 4k summary + ReadLedger persistence, post-loop answer_repair_attempts,
+  # Component::deserialize_file mmap with 0644 .cwasm permissions, runner+workload
+  # SharedMemoryBudget, zero-FS host timeout, MCP pooling/per-server locks/no transient
+  # cache eviction, Code Mode /skills, bash streaming/flags, independent shell_enabled).
+  # Component pin updated to `7aa2af49` (verified in job 76790 precompile log).
+  daimyo_molecule_tag             = "sha256:4bc8e78ab358389eca2176bf9d6ab38b086f9d42f6e03e934f2cde5a89a783e7"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:7aa2af49c5af01827bc52053743fed8a25c3a3c17c606d589b7f5fd63ed93182"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
