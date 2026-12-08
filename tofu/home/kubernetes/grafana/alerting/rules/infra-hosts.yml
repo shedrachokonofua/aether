@@ -295,7 +295,25 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT host_name, toFloat64(count) AS value FROM (SELECT Attributes['host_name'] AS host_name, count() AS count, max(TimeUnix) AS last_seen FROM otel.otel_metrics_sum WHERE MetricName = 'system.filesystem.usage' AND Attributes['state'] = 'free' AND Attributes['host_name'] != '' AND Attributes['mountpoint'] = '/' AND Attributes['type'] NOT IN ('tmpfs', 'overlay', 'squashfs') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY host_name HAVING last_seen < now() - INTERVAL 15 MINUTE)
+                WITH (
+                  SELECT toUInt8(uniqExactIf(ResourceAttributes['service.instance.id'], ResourceAttributes['service.instance.id'] != '') >= 3 AND countIf(Value != 0) = 0)
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'proxmox-cluster' AND MetricName = 'pve_up' AND Attributes['id'] = 'qemu/1033'
+                    AND TimeUnix BETWEEN ($__toTime - INTERVAL 2 MINUTE) AND $__toTime
+                  LIMIT 1
+                ) AS builder_confirmed_stopped
+                SELECT host_name, toFloat64(sample_count) AS value
+                FROM (
+                  SELECT Attributes['host_name'] AS host_name, count() AS sample_count, max(TimeUnix) AS last_seen
+                  FROM otel.otel_metrics_sum
+                  WHERE MetricName = 'system.filesystem.usage' AND Attributes['state'] = 'free'
+                    AND Attributes['host_name'] != '' AND Attributes['mountpoint'] = '/'
+                    AND Attributes['type'] NOT IN ('tmpfs', 'overlay', 'squashfs')
+                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                  GROUP BY host_name
+                  HAVING last_seen < ($__toTime - INTERVAL 15 MINUTE)
+                )
+                WHERE host_name != 'nix-builder' OR builder_confirmed_stopped = 0
               refId: A
           - refId: B
             datasourceUid: __expr__
