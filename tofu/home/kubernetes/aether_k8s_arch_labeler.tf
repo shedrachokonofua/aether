@@ -358,17 +358,6 @@ resource "kubectl_manifest" "aether_k8s_arch_labeler_webhook" {
             operator = "NotIn"
             values   = ["system"]
           },
-          # metatron: its image index lists linux/arm64 but that image's
-          # /metatron-server is an amd64 binary (2026-12-08: sync-tailscale
-          # pods marked arm-ok landed on Pi workers and died with "exec format
-          # error"). Unlabelled pods stay off the ARM pool, so skipping the
-          # namespace keeps metatron on amd64. Remove once metatron publishes a
-          # working arm64 build.
-          {
-            key      = "kubernetes.io/metadata.name"
-            operator = "NotIn"
-            values   = ["metatron"]
-          },
         ]
       }
       objectSelector = {
