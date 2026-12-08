@@ -167,7 +167,13 @@ locals {
   # bloated `/readyz` restore timeouts, attribute mid-turn sidecar fallback
   # 429s cleanly, and surface missing `[ci].sandbox_class` / CI image acceptance
   # holds as auto-withdrawing operator Questions. No migration.
-  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:45b5968571079e8d8ef8d5d29870247ad8469873117f6b0af83e6bdd3356d96c"
+  # 4dc0a87 (main pipeline 21024, every job green): Decision 133 — ignore
+  # orphaned `created` (>=120s) and `skipped`/`manual` GitLab pipelines that
+  # shadow an effective run on the same SHA, suppress stale `has_conflicts`
+  # while GitLab is recalculating mergeability, and immediately send
+  # `RebaseConflict` on `open_conflicted` MRs (with liveness no longer hidden
+  # behind CI once conflicted). No migration.
+  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:e58ebd2ed7eb7740963f8fd10b8fd8356738f8f7b7d143b3abb658b48ba1e099"
 
   cicada_ns            = module.namespace["cicada"].name
   cicada_host          = "cicada.home.shdr.ch"
