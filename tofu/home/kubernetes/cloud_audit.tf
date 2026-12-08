@@ -15,7 +15,7 @@ locals {
   # manifest; the registry garbage-collected it and the pod sat in
   # ImagePullBackOff from 2026-11-04. Pin only digests a tag still holds:
   # if CI moves `latest`, re-pin before the old index is collected.
-  vigil_image = "registry.gitlab.home.shdr.ch/so/vigil@sha256:9abbc14df103cfefb9166143ad3b700db735c7730beb4972fc3ec2ced46e89cd" # main 05d0fd7e (2026-12-06): chrono -> jiff; includes cargo-deny fix + tailscale collectors
+  vigil_image = "registry.gitlab.home.shdr.ch/so/vigil@sha256:b3581a83776cc338a4adbd6482a211a7a0a7a36b9a8fb3232c7baf7a53a97346" # main 90847d4a (2026-12-08): cloudflare.waf collector + oci.audit timeout/cursor fix + serde_json 1.0.157
   vigil_ns    = module.namespace["cloud-audit"].name
 
   # tailscale.config_audit and tailscale.flow_logs exist only in vigil builds
@@ -74,8 +74,10 @@ locals {
 
     [cloudflare]
     account_id = "${var.cloud_audit.cloudflare_account_id}"
+    zones = ["shdr.ch", "attain.ing"]
 
-    # cloudflare.audit token: Audit-Logs-Read, created by tofu
+    # cloudflare.audit + cloudflare.waf token: Audit-Logs-Read (account) plus
+    # Analytics-Read + Zone-Read (shdr.ch, attain.ing), created by tofu
     # (tofu/cloudflare_cloud_audit.tf) and synced to Bao
     # (kv/data/aether/cloud-audit:cloudflare_api_token) by openbao_cloud_audit.tf.
 
@@ -98,6 +100,9 @@ locals {
     enabled = true${local.vigil_tailscale_logs_toml}
 
     [collectors."cloudflare.audit"]
+    enabled = true
+
+    [collectors."cloudflare.waf"]
     enabled = true
   EOT
 }
