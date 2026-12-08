@@ -8,8 +8,11 @@ Before=caddy.service
 Type=simple
 User=metatron-auth
 Group=metatron-auth
-RuntimeDirectory=metatron
-RuntimeDirectoryPreserve=yes
+# /run/metatron and /run/metatron/active-scans are managed as root:metatron-auth
+# (0750) by /etc/tmpfiles.d/metatron.conf and Ansible; do not set
+# RuntimeDirectory=metatron here or systemd recursively chowns the directory to
+# metatron-auth:metatron-auth and locks out metatron-l4-lease (which runs
+# without CAP_DAC_OVERRIDE).
 ExecStart=/usr/local/libexec/metatron/metatron-edge pqc-auth --bind 127.0.0.1 --port 9455 --grants-dir /run/metatron/active-scans
 Restart=on-failure
 RestartSec=2s

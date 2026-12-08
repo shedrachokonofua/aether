@@ -809,6 +809,17 @@ resource "kubernetes_manifest" "cicada_ingress" {
           }]
           toPorts = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
         },
+        {
+          # Metatron control plane dispatching human-approved IaC remediation
+          # via POST /v1/goals and probing /ui/config.json health.
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.metatron_ns
+              "app.kubernetes.io/name"      = "metatron"
+            }
+          }]
+          toPorts = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
+        },
       ]
     }
   }

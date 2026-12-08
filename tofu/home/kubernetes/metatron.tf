@@ -162,6 +162,24 @@ resource "kubernetes_secret_v1" "metatron_secrets" {
   }
 }
 
+# Scoped Postgres-only secret for metatron-recording-proxy in metatron-probes
+# (zero other Metatron secrets exposed to the probes namespace).
+resource "kubernetes_secret_v1" "metatron_recording_proxy_pg" {
+  depends_on = [module.namespace["metatron-probes"], kubectl_manifest.metatron_db]
+  metadata {
+    name      = "metatron-recording-proxy-pg"
+    namespace = local.metatron_probes_ns
+    labels = merge(local.metatron_labels, {
+      "app.kubernetes.io/name"      = "metatron-recording-proxy"
+      "app.kubernetes.io/component" = "recording-proxy"
+    })
+  }
+  type = "Opaque"
+  data = {
+    "postgres_url" = "postgres://metatron:${random_password.metatron_db_password.result}@${local.metatron_db_host}:5432/metatron?sslmode=disable"
+  }
+}
+
 resource "kubernetes_secret_v1" "metatron_enrichment_secrets" {
   depends_on = [module.namespace["metatron"]]
   metadata {

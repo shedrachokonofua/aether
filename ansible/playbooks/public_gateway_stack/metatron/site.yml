@@ -22,8 +22,6 @@
     metatron_edge_download_url: >-
       https://gitlab.home.shdr.ch/api/v4/projects/so%2Fmetatron/packages/generic/metatron-edge/{{ metatron_edge_version }}/metatron-edge-linux-amd64
     metatron_edge_local_download_dir: "{{ lookup('env', 'HOME') }}/.aether-toolbox/cache/metatron-edge"
-  roles:
-    - common
   tasks:
     - name: Assert immutable metatron-edge release inputs
       ansible.builtin.assert:
