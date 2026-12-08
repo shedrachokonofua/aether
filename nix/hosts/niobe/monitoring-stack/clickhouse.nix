@@ -251,6 +251,8 @@ let
     GRANT dictGet ON network.identity TO metatron_service_role;
     GRANT dictGet ON metatron.* TO metatron_service_role;
     GRANT INSERT ON metatron.* TO metatron_service_role;
+    GRANT TRUNCATE ON metatron.* TO metatron_service_role;
+    GRANT SYSTEM RELOAD DICTIONARY ON *.* TO metatron_service_role;
     GRANT INSERT ON estate_updates.* TO metatron_service_role;
     GRANT CREATE TEMPORARY TABLE ON *.* TO metatron_service_role;
     ${lib.concatMapStrings (t: ''

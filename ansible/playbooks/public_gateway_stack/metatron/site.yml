@@ -1,7 +1,8 @@
 ---
 # Metatron Post-Quantum L7 Auth Verifier & Internal WG L4 Lease on `link`
 # ========================================================================
-# Installs:
+# Installs the pinned static-pie Rust `metatron-edge` binary (downloaded &
+# SHA-256 verified on the Ansible controller so `link` never talks to GitLab):
 #   - metatron-pqc-auth.service     (127.0.0.1:9455, BLAKE3-MAC-256 / ML-DSA-87/65, ZERO ES256)
 #   - metatron-l4-lease-nft.service (kernel-expiring nftables timeout sets, timeout 15m)
 #   - metatron-l4-lease.service     (10.1.0.10:9456 WG ONLY, max_ttl=900s)
@@ -13,9 +14,47 @@
   gather_facts: true
   become: true
   tags: [metatron-pqc]
+  vars:
+    # Immutable GitLab Generic Package release pin (`so/metatron` CI #21038).
+    # `latest` is intentionally forbidden by the assertion below.
+    metatron_edge_version: "c7a849cf756c59ebd5e21de3bce2c58662be5c4d"
+    metatron_edge_sha256: "d8bfbca2f3e5a659d3d92e75d3d87652c36e569ac978496fee6a2429ac97e484"
+    metatron_edge_download_url: >-
+      https://gitlab.home.shdr.ch/api/v4/projects/so%2Fmetatron/packages/generic/metatron-edge/{{ metatron_edge_version }}/metatron-edge-linux-amd64
+    metatron_edge_local_download_dir: "{{ lookup('env', 'HOME') }}/.aether-toolbox/cache/metatron-edge"
   roles:
     - common
   tasks:
+    - name: Assert immutable metatron-edge release inputs
+      ansible.builtin.assert:
+        that:
+          - metatron_edge_version is match('^[0-9a-f]{40}$')
+          - metatron_edge_version != 'latest'
+          - metatron_edge_sha256 is match('^[0-9a-f]{64}$')
+        fail_msg: >-
+          metatron-edge requires an immutable 40-hex commit version and 64-hex
+          SHA-256 pin; link must never consume a mutable package.
+        quiet: true
+
+    - name: Create local metatron-edge download cache on controller
+      ansible.builtin.file:
+        path: "{{ metatron_edge_local_download_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+      check_mode: false
+
+    - name: Download pinned metatron-edge binary on controller (SHA-256 verified)
+      ansible.builtin.get_url:
+        url: "{{ metatron_edge_download_url }}"
+        dest: "{{ metatron_edge_local_download_dir }}/metatron-edge-{{ metatron_edge_version }}"
+        checksum: "sha256:{{ metatron_edge_sha256 }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      check_mode: false
+
     - name: Create metatron-auth system group
       ansible.builtin.group:
         name: metatron-auth
@@ -71,31 +110,36 @@
         owner: root
         group: root
         mode: "0600"
+      when: not ansible_check_mode
 
-    - name: Install Metatron PQC L7 verifier and WG L4 lease daemons
+    - name: Install pinned metatron-edge binary on link
       ansible.builtin.copy:
-        src: "{{ item }}"
-        dest: "/usr/local/libexec/metatron/{{ item }}"
+        src: "{{ metatron_edge_local_download_dir }}/metatron-edge-{{ metatron_edge_version }}"
+        dest: /usr/local/libexec/metatron/metatron-edge
         owner: root
         group: root
         mode: "0755"
-      loop:
-        - metatron-pqc-auth.py
-        - metatron-l4-lease.py
       notify:
         - Restart metatron-pqc-auth
         - Restart metatron-l4-lease
 
-    - name: Install Metatron unexempt canary check config and runner
+    - name: Install Metatron unexempt canary check config
       ansible.builtin.copy:
-        src: "{{ item.src }}"
-        dest: "{{ item.dest }}"
+        src: canary-check.json
+        dest: /etc/metatron/canary-check.json
         owner: root
         group: root
-        mode: "{{ item.mode }}"
-      loop:
-        - { src: canary-check.json, dest: /etc/metatron/canary-check.json, mode: "0644" }
-        - { src: metatron-canary-verify.py, dest: /usr/local/bin/metatron-canary-verify, mode: "0755" }
+        mode: "0644"
+
+    - name: Install POSIX wrapper for /usr/local/bin/metatron-canary-verify
+      ansible.builtin.copy:
+        dest: /usr/local/bin/metatron-canary-verify
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          exec /usr/local/libexec/metatron/metatron-edge canary-verify "$@"
 
     - name: Install kernel-expiring L4 lease nftables rules
       ansible.builtin.copy:
@@ -127,10 +171,21 @@
         - metatron-l4-lease-nft.service
         - metatron-pqc-auth.service
         - metatron-l4-lease.service
-      notify: Reload systemd
+      notify:
+        - Reload systemd
+        - Restart metatron-pqc-auth
+        - Restart metatron-l4-lease
 
     - name: Flush handlers before enabling services
       ansible.builtin.meta: flush_handlers
+
+    - name: Remove retired Python Metatron edge daemons from link
+      ansible.builtin.file:
+        path: "/usr/local/libexec/metatron/{{ item }}"
+        state: absent
+      loop:
+        - metatron-pqc-auth.py
+        - metatron-l4-lease.py
 
     - name: Enable and start Metatron L4 nftables table, PQC verifier, and WG lease daemon
       ansible.builtin.systemd:
@@ -157,16 +212,19 @@
       ansible.builtin.systemd:
         name: metatron-l4-lease-nft.service
         state: restarted
+        daemon_reload: true
 
     - name: Restart metatron-pqc-auth
       ansible.builtin.systemd:
         name: metatron-pqc-auth.service
         state: restarted
+        daemon_reload: true
 
     - name: Restart metatron-l4-lease
       ansible.builtin.systemd:
         name: metatron-l4-lease.service
         state: restarted
+        daemon_reload: true
 
     - name: Restart CrowdSec
       ansible.builtin.systemd:

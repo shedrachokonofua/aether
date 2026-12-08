@@ -1,27 +1,33 @@
-# Metatron enrichment timers on monitoring-stack (NixOS):
-#   1. metatron-refresh-dicts.{service,timer}: daily refresh of the free
-#      ClickHouse threat/context enrichment dictionaries + CISA KEV & FIRST EPSS v4.
-#   2. metatron-sync-tailscale.{service,timer}: 5-minute sync of Tailscale peer
-#      inventory and ML-KEM-768 hybrid-pq posture into
-#      metatron.tailscale_devices_history + metatron.tailscale_devices_dict.
-#   3. metatron-sync-estate-updates.{service,timer}: 15-minute 100% agentless
-#      patch & identity sync (PVE API, PBS API, Fleet API, VyOS/OTel NixOS attrs,
-#      config/updates.yml policy, flake.lock pins, endoflife.date, identity_history).
+# Metatron estate updates sync timer on monitoring-stack (NixOS):
+#   - metatron-sync-estate-updates.{service,timer}: 15-minute 100% agentless
+#     patch & identity sync (PVE API, PBS API, Fleet API, VyOS/OTel NixOS attrs,
+#     config/updates.yml policy, flake.lock pins, endoflife.date, identity_history)
+#     powered by the pinned static-pie Rust `metatron-edge` binary.
 #
-# All scripts use Python 3 stdlib only and read credentials rendered by
-# vault-agent from kv/aether/monitoring-stack under /run/secrets/.
+# Note: `metatron-refresh-dicts` and `metatron-sync-tailscale` migrated to
+# first-class Kubernetes CronJobs in `helm_release.metatron` (`enrichment.*`).
 { config, lib, pkgs, facts, ... }:
 
 let
   rehearsal = config.aether.monitoring-stack.rehearsal;
   ports = facts.vm.monitoring_stack.ports;
-  scriptsDir = ../../../../scripts;
   updatesJson = pkgs.runCommand "metatron-updates-policy.json" {
     nativeBuildInputs = [ pkgs.yq-go ];
   } ''
     yq -o=json ${../../../../config/updates.yml} > "$out"
   '';
   flakeLockFile = ../../../../flake.lock;
+
+  metatronEdge = pkgs.stdenvNoCC.mkDerivation {
+    pname = "metatron-edge";
+    version = "c7a849cf756c59ebd5e21de3bce2c58662be5c4d";
+    src = pkgs.fetchurl {
+      url = "https://gitlab.home.shdr.ch/api/v4/projects/so%2Fmetatron/packages/generic/metatron-edge/c7a849cf756c59ebd5e21de3bce2c58662be5c4d/metatron-edge-linux-amd64";
+      sha256 = "d8bfbca2f3e5a659d3d92e75d3d87652c36e569ac978496fee6a2429ac97e484";
+    };
+    dontUnpack = true;
+    installPhase = "install -Dm0755 $src $out/bin/metatron-edge";
+  };
 
   kv = path: field: ''{{ with secret "kv/data/aether/${path}" }}{{ .Data.data.${field} }}{{ end }}'';
 in
@@ -30,93 +36,6 @@ in
     "metatron-clickhouse-admin.pw" = {
       contents = kv "monitoring-stack" "clickhouse_password";
       perms = "0400";
-    };
-    "metatron-tailscale-oauth.id" = {
-      contents = kv "monitoring-stack" "tailscale_cloud_audit_client_id";
-      perms = "0400";
-    };
-    "metatron-tailscale-oauth.secret" = {
-      contents = kv "monitoring-stack" "tailscale_cloud_audit_client_secret";
-      perms = "0400";
-    };
-    "metatron-ipinfo.token" = {
-      contents = kv "monitoring-stack" "ipinfo_lite_token";
-      perms = "0400";
-    };
-  };
-
-  systemd.services.metatron-refresh-dicts = {
-    description = "Metatron 10-dictionary ClickHouse threat/context refresh";
-    after = [ "network-online.target" "clickhouse.service" "vault-agent.service" ];
-    wants = [ "network-online.target" "clickhouse.service" "vault-agent.service" ];
-    unitConfig.ConditionPathExists = "/run/secrets/metatron-clickhouse-admin.pw";
-    serviceConfig = {
-      Type = "oneshot";
-      ExecStart = lib.concatStringsSep " " [
-        "${pkgs.python3}/bin/python3"
-        "${scriptsDir}/metatron-refresh-dicts.py"
-        "--clickhouse-url" "http://127.0.0.1:${toString ports.clickhouse}"
-        "--clickhouse-user" "aether"
-        "--clickhouse-password-file" "/run/secrets/metatron-clickhouse-admin.pw"
-        "--ipinfo-token-file" "/run/secrets/metatron-ipinfo.token"
-      ];
-      NoNewPrivileges = true;
-      PrivateTmp = true;
-      ProtectSystem = "strict";
-      ProtectHome = true;
-      MemoryMax = "768M";
-      CPUQuota = "50%";
-      Nice = 15;
-    };
-  };
-
-  systemd.timers.metatron-refresh-dicts = lib.mkIf (!rehearsal) {
-    description = "Daily refresh of Metatron 10 free ClickHouse enrichment dictionaries";
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "*-*-* 04:15:00";
-      RandomizedDelaySec = "15m";
-      Persistent = true;
-    };
-  };
-
-  systemd.services.metatron-sync-tailscale = {
-    description = "Metatron Tailscale peer & hybrid-pq status sync to ClickHouse";
-    after = [ "network-online.target" "clickhouse.service" "vault-agent.service" ];
-    wants = [ "network-online.target" "clickhouse.service" "vault-agent.service" ];
-    unitConfig.ConditionPathExists = [
-      "/run/secrets/metatron-clickhouse-admin.pw"
-      "/run/secrets/metatron-tailscale-oauth.id"
-      "/run/secrets/metatron-tailscale-oauth.secret"
-    ];
-    serviceConfig = {
-      Type = "oneshot";
-      ExecStart = lib.concatStringsSep " " [
-        "${pkgs.python3}/bin/python3"
-        "${scriptsDir}/metatron-sync-tailscale.py"
-        "--oauth-client-id-file" "/run/secrets/metatron-tailscale-oauth.id"
-        "--oauth-client-secret-file" "/run/secrets/metatron-tailscale-oauth.secret"
-        "--clickhouse-url" "http://127.0.0.1:${toString ports.clickhouse}"
-        "--clickhouse-user" "aether"
-        "--clickhouse-password-file" "/run/secrets/metatron-clickhouse-admin.pw"
-      ];
-      NoNewPrivileges = true;
-      PrivateTmp = true;
-      ProtectSystem = "strict";
-      ProtectHome = true;
-      MemoryMax = "128M";
-      CPUQuota = "20%";
-      Nice = 15;
-    };
-  };
-
-  systemd.timers.metatron-sync-tailscale = lib.mkIf (!rehearsal) {
-    description = "5-minute sync of Tailscale peers & hybrid-pq status to ClickHouse";
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnBootSec = "2min";
-      OnUnitActiveSec = "5min";
-      AccuracySec = "15s";
     };
   };
 
@@ -128,8 +47,8 @@ in
     serviceConfig = {
       Type = "oneshot";
       ExecStart = lib.concatStringsSep " " [
-        "${pkgs.python3}/bin/python3"
-        "${scriptsDir}/metatron-sync-estate-updates.py"
+        "${metatronEdge}/bin/metatron-edge"
+        "sync-estate-updates"
         "--clickhouse-url" "http://127.0.0.1:${toString ports.clickhouse}"
         "--clickhouse-user" "aether"
         "--clickhouse-password-file" "/run/secrets/metatron-clickhouse-admin.pw"

@@ -1002,7 +1002,7 @@ tasks:
   metatron:sweep-hosts:
     desc: Agentless read-only SSH sweep of home LAN (NixOS/Fedora) and cloud VPS (link/vigilant/rama) into ClickHouse estate_updates.observations
     cmds:
-      - python3 scripts/metatron-sweep-hosts.py {{.CLI_ARGS}}
+      - bb scripts/metatron-sweep-hosts.bb {{.CLI_ARGS}}
   configure:monitoring-stack-cert:
     desc: Reissue and install the NixOS monitoring stack's step-ca machine certificate (restores vault-agent secrets)
     cmds:

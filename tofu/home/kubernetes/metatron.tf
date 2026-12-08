@@ -9,9 +9,9 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release           = "f3583a116d62fc3e5b60516e2eca108359649077"
+  metatron_release           = "c7a849cf756c59ebd5e21de3bce2c58662be5c4d"
   metatron_image_repo        = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest      = "sha256:98cc08960cb9b04aa72031170a96b97e9a136779a70b03f1d31b3df52c48c19d"
+  metatron_image_digest      = "sha256:706391fd4525eb3103b3be5d11ba3506b19eaa3d50f52fb6a8ac6360b75348ed"
   metatron_kali_image_digest = "sha256:4a1a3c42aa3a8ae7226537d748cfedc62d092e2be4a087f16da0d2fc365b3c76"
   metatron_ns                = module.namespace["metatron"].name
   metatron_probes_ns         = module.namespace["metatron-probes"].name
@@ -162,6 +162,21 @@ resource "kubernetes_secret_v1" "metatron_secrets" {
   }
 }
 
+resource "kubernetes_secret_v1" "metatron_enrichment_secrets" {
+  depends_on = [module.namespace["metatron"]]
+  metadata {
+    name      = "metatron-enrichment-secrets"
+    namespace = local.metatron_ns
+    labels    = local.metatron_labels
+  }
+  type = "Opaque"
+  data = {
+    "tailscale_oauth_client_id"     = var.cloud_audit_tailscale_client_id
+    "tailscale_oauth_client_secret" = var.cloud_audit_tailscale_client_secret
+    "ipinfo_lite_token"             = lookup(var.secrets, "metatron.ipinfo_lite_token", "")
+  }
+}
+
 # --- OCI Helm Release (`so/metatron` charts/metatron) -------------------------
 
 resource "helm_release" "metatron" {
@@ -173,6 +188,7 @@ resource "helm_release" "metatron" {
     helm_release.kyverno,
     kubernetes_manifest.main_gateway,
     kubernetes_secret_v1.metatron_secrets,
+    kubernetes_secret_v1.metatron_enrichment_secrets,
     kubernetes_secret_v1.metatron_registry,
     kubernetes_secret_v1.metatron_probes_registry,
     kubernetes_secret_v1.metatron_interactsh_auth,
@@ -266,6 +282,12 @@ resource "helm_release" "metatron" {
       kyvernoRegression = { enabled = true }
       assumedBreach     = { enabled = local.metatron_enable_active_probes, image = { tag = local.metatron_kali_image_digest } }
       tailscaleGuest    = { enabled = local.metatron_enable_active_probes }
+    }
+    enrichment = {
+      enabled            = true
+      existingSecretName = kubernetes_secret_v1.metatron_enrichment_secrets.metadata[0].name
+      clickhouse         = { url = "https://clickhouse.home.shdr.ch", user = "metatron" }
+      networkPolicy      = { enabled = true, clickhouseCidr = "10.0.2.2/32", clickhousePort = "443" }
     }
   })]
 }

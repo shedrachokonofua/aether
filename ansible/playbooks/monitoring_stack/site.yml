@@ -883,10 +883,6 @@
           - /docker-entrypoint-initdb.d/28-metatron-zeek-pqc-enrichment.sql
       tags: [clickhouse, clickhouse-otel, metatron, metatron-enrichment]
 
-    - name: Deploy Metatron dictionary refresh & Tailscale PQ sync timers
-      ansible.builtin.import_tasks: metatron_enrichment.yml
-      tags: [metatron, metatron-enrichment]
-
     # Init scripts run only on an empty ClickHouse volume. Reapply this
     # idempotent DDL after readiness so existing monitoring-stack deployments
     # gain the VyOS observation schema too.
