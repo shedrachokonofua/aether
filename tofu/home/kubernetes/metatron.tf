@@ -1,49 +1,39 @@
 # =============================================================================
 # Metatron — Unified Post-Quantum Security, CBOM, NDR & Patching Control Plane
 # =============================================================================
-# Mirrors tofu/home/kubernetes/daimyo.tf:
+# Mirrors tofu/home/kubernetes/{inquest,meridian}.tf:
 #   - `so/metatron` owns its container image (`registry.gitlab.home.shdr.ch/so/metatron`,
-#     pinned by digest from CI) AND its Helm chart (`../metatron/deploy/helm/metatron`).
-#   - `aether` owns every cluster boundary object: namespace contract, registry pull
-#     secret, CNPG `metatron` DB on `daimyo-pg`, SeaweedFS `metatron-artifacts` bucket,
-#     Keycloak OIDC clients, mounted secret files, `C1` read-only ClusterRole (ZERO Secret
-#     reads), CiliumNetworkPolicy, HTTPRoute (`metatron.home.shdr.ch`), and `helm_release.metatron`.
+#     pinned by digest from CI) AND its OCI Helm chart
+#     (`oci://registry.gitlab.home.shdr.ch/so/metatron/charts/metatron`), which
+#     templates the core Deployment/Service/ConfigMap, C1 read-only RBAC,
+#     CiliumNetworkPolicy, self-hosted Interactsh OAST, Recording Proxy, and
+#     continuous verification probes.
+#   - `aether` owns every cluster boundary object: namespace contracts, registry
+#     pull secrets, CNPG `metatron` DB on `daimyo-pg`, SeaweedFS
+#     `metatron-artifacts` bucket, mounted runtime secrets, HTTPRoutes
+#     (`metatron.home.shdr.ch`, `oast.home.shdr.ch`), and `helm_release.metatron`.
 #   - After first apply, push SeaweedFS identities with:
 #       task seaweedfs:s3-identities:deploy
 
 locals {
-  # Resolves sibling ~/projects/metatron/deploy/helm/metatron from both the main
-  # aether checkout (4 levels up) and any aether-wt/<branch> worktree (5 levels up).
-  metatron_chart_path = (
-    fileexists("${path.module}/../../../../metatron/deploy/helm/metatron/Chart.yaml")
-    ? "${path.module}/../../../../metatron/deploy/helm/metatron"
-    : "${path.module}/../../../../../metatron/deploy/helm/metatron"
-  )
+  # Pinned to so/metatron main CI chart:publish commit (OCI chart 0.1.0-g<sha>):
+  metatron_release = "0dec19549e0f2355083c4c06ae94b635b0de0011"
   # Pinned to verified green so/metatron main job #75554 (commit e1f03b1).
-  metatron_image_repo    = "registry.gitlab.home.shdr.ch/so/metatron"
-  metatron_image_digest  = "sha256:af7f077e93efe325ba478bffd9d0daf50bee0e1ac70c752610dd1d931f0f202b"
-  metatron_ns            = module.namespace["metatron"].name
-  metatron_host          = "metatron.home.shdr.ch"
-  metatron_port          = 8080
-  metatron_db_host       = "daimyo-pg-rw.daimyo-system.svc.cluster.local"
-  metatron_registry_host = "registry.gitlab.home.shdr.ch"
-  metatron_s3_endpoint   = "https://s3.seaweed.home.shdr.ch"
-  metatron_s3_region     = "us-east-1"
-  metatron_s3_bucket     = "metatron-artifacts"
+  metatron_image_repo   = "${local.gitlab_registry_host}/so/metatron"
+  metatron_image_digest = "sha256:af7f077e93efe325ba478bffd9d0daf50bee0e1ac70c752610dd1d931f0f202b"
+  metatron_ns           = module.namespace["metatron"].name
+  metatron_probes_ns    = module.namespace["metatron-probes"].name
+  metatron_host         = "metatron.home.shdr.ch"
+  metatron_port         = 8080
+  metatron_db_host      = "daimyo-pg-rw.daimyo-system.svc.cluster.local"
+  metatron_s3_endpoint  = "https://s3.seaweed.home.shdr.ch"
+  metatron_s3_region    = "us-east-1"
+  metatron_s3_bucket    = "metatron-artifacts"
 
   metatron_labels = {
     "app.kubernetes.io/name"       = "metatron"
     "app.kubernetes.io/part-of"    = "metatron"
     "app.kubernetes.io/managed-by" = "opentofu"
-  }
-}
-
-resource "terraform_data" "metatron_chart_present" {
-  lifecycle {
-    precondition {
-      condition     = fileexists("${local.metatron_chart_path}/Chart.yaml")
-      error_message = "Missing sibling metatron Helm chart at ${local.metatron_chart_path}/Chart.yaml (clone so/metatron beside aether)."
-    }
   }
 }
 
@@ -132,7 +122,7 @@ resource "kubernetes_secret_v1" "metatron_registry" {
   data = {
     ".dockerconfigjson" = jsonencode({
       auths = {
-        (local.metatron_registry_host) = {
+        (local.gitlab_registry_host) = {
           username = var.secrets["gitlab.registry_pull_user"]
           password = var.secrets["gitlab.registry_pull_token"]
           auth     = base64encode("${var.secrets["gitlab.registry_pull_user"]}:${var.secrets["gitlab.registry_pull_token"]}")
@@ -161,15 +151,6 @@ resource "kubernetes_secret_v1" "metatron_db_credentials" {
   }
 }
 
-# Same bootstrap pattern as cicada-db (daimyo-pg's chart owns managed.roles):
-# Create/rotate the `metatron` Postgres login once on the primary over the local
-# socket from Secret daimyo-system/metatron-db-credentials:
-#   P=$(kubectl get pods -n daimyo-system -l cnpg.io/cluster=daimyo-pg,cnpg.io/instanceRole=primary -o name)
-#   PW=$(kubectl get secret -n daimyo-system metatron-db-credentials -o jsonpath='{.data.password}' | base64 -d)
-#   kubectl exec -i -n daimyo-system "$P" -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -v pw="$PW" <<'SQL'
-#   SELECT format('CREATE ROLE metatron LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'metatron') \gexec
-#   SELECT format('ALTER ROLE metatron LOGIN PASSWORD %L', :'pw') \gexec
-#   SQL
 resource "kubectl_manifest" "metatron_db" {
   depends_on = [kubernetes_secret_v1.metatron_db_credentials]
 
@@ -188,7 +169,7 @@ resource "kubectl_manifest" "metatron_db" {
   })
 }
 
-# --- Runtime config & mounted secret files ------------------------------------
+# --- Runtime mounted secret files ---------------------------------------------
 
 resource "kubernetes_secret_v1" "metatron_secrets" {
   depends_on = [module.namespace["metatron"]]
@@ -205,140 +186,49 @@ resource "kubernetes_secret_v1" "metatron_secrets" {
     "postgres_url"        = "postgres://metatron:${random_password.metatron_db_password.result}@${local.metatron_db_host}:5432/metatron?sslmode=disable"
     "clickhouse_password" = var.metatron_clickhouse_password
     "scan_mac_key"        = random_id.metatron_scan_mac_key.hex
-    "oidc_client_secret" = var.metatron_oauth_client_secret
-    "s3_access_key"      = random_password.metatron_s3_access_key.result
-    "s3_secret_key"      = random_password.metatron_s3_secret_key.result
-    "session_secret"     = random_password.metatron_session_secret.result
+    "oidc_client_secret"  = var.metatron_oauth_client_secret
+    "s3_access_key"       = random_password.metatron_s3_access_key.result
+    "s3_secret_key"       = random_password.metatron_s3_secret_key.result
+    "session_secret"      = random_password.metatron_session_secret.result
   }
 }
 
-# --- Read-only workload-label Kubernetes RBAC — ZERO Secret reads (C1) --------
-
-resource "kubernetes_cluster_role_v1" "metatron_readonly" {
-  metadata {
-    name   = "metatron-readonly"
-    labels = local.metatron_labels
-    annotations = {
-      "aether.shdr.ch/guardrail" = "C1: read-only workload-label & posture observation with ZERO Secret reads"
-    }
-  }
-
-  # Core objects: explicitly OMITS "secrets" (C1). Chart versions and images
-  # are read strictly from workload labels/specs.
-  rule {
-    api_groups = [""]
-    resources  = ["namespaces", "nodes", "pods", "services", "serviceaccounts", "configmaps"]
-    verbs      = ["get", "list", "watch"]
-  }
-
-  rule {
-    api_groups = ["apps"]
-    resources  = ["deployments", "daemonsets", "statefulsets", "replicasets"]
-    verbs      = ["get", "list", "watch"]
-  }
-
-  rule {
-    api_groups = ["batch"]
-    resources  = ["jobs", "cronjobs"]
-    verbs      = ["get", "list", "watch"]
-  }
-
-  rule {
-    api_groups = ["networking.k8s.io"]
-    resources  = ["networkpolicies", "ingresses"]
-    verbs      = ["get", "list", "watch"]
-  }
-
-  rule {
-    api_groups = ["gateway.networking.k8s.io"]
-    resources  = ["gateways", "httproutes"]
-    verbs      = ["get", "list", "watch"]
-  }
-
-  # Read-only RBAC metadata for bloodhound-kube OpenGraph ingestion.
-  rule {
-    api_groups = ["rbac.authorization.k8s.io"]
-    resources  = ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
-    verbs      = ["get", "list", "watch"]
-  }
-
-  # Read-only Cilium policies for CiliumHound & Estate Flight Simulator.
-  rule {
-    api_groups = ["cilium.io"]
-    resources  = ["ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies", "tracingpolicies"]
-    verbs      = ["get", "list", "watch"]
-  }
-
-  # Read-only Trivy Operator, Kubescape OpenVEX, and Kyverno posture objects.
-  rule {
-    api_groups = ["aquasecurity.github.io"]
-    resources  = ["vulnerabilityreports", "configauditreports", "sbomreports"]
-    verbs      = ["get", "list", "watch"]
-  }
-
-  rule {
-    api_groups = ["spdx.softwarecomposition.kubescape.io"]
-    resources  = ["applicationprofiles", "openvexes", "sbomsyft", "vulnerabilitymanifests"]
-    verbs      = ["get", "list", "watch"]
-  }
-
-  rule {
-    api_groups = ["kyverno.io"]
-    resources  = ["clusterpolicies", "policies"]
-    verbs      = ["get", "list", "watch"]
-  }
-
-  rule {
-    api_groups = ["policies.kyverno.io"]
-    resources  = ["validatingpolicies"]
-    verbs      = ["get", "list", "watch"]
-  }
-}
-
-resource "kubernetes_cluster_role_binding_v1" "metatron_readonly" {
-  depends_on = [
-    helm_release.metatron,
-    kubernetes_cluster_role_v1.metatron_readonly,
-  ]
-
-  metadata {
-    name   = "metatron-readonly"
-    labels = local.metatron_labels
-  }
-
-  subject {
-    kind      = "ServiceAccount"
-    name      = "metatron"
-    namespace = local.metatron_ns
-  }
-
-  role_ref {
-    api_group = "rbac.authorization.k8s.io"
-    kind      = "ClusterRole"
-    name      = kubernetes_cluster_role_v1.metatron_readonly.metadata[0].name
-  }
-}
-
-# --- Helm Release (sibling chart ../metatron/deploy/helm/metatron) ------------
+# --- OCI Helm Release (`so/metatron` charts/metatron) -------------------------
 
 resource "helm_release" "metatron" {
   depends_on = [
-    terraform_data.metatron_chart_present,
     module.namespace["metatron"],
+    module.namespace["metatron-probes"],
+    helm_release.cilium,
+    helm_release.kyverno,
     kubernetes_secret_v1.metatron_secrets,
     kubernetes_secret_v1.metatron_registry,
+    kubernetes_secret_v1.metatron_interactsh_auth,
+    kubernetes_secret_v1.metatron_assumed_breach_registry,
+    kubectl_manifest.metatron_tailscale_guest_probe_secret,
     kubectl_manifest.metatron_db,
+    kubectl_manifest.kyverno_kata_cve_2026_50540_guard,
     terraform_data.metatron_bucket,
-    kubernetes_cluster_role_v1.metatron_readonly,
   ]
 
-  name             = "metatron"
-  namespace        = local.metatron_ns
-  chart            = local.metatron_chart_path
-  create_namespace = false
-  atomic           = false
-  wait             = false
-  timeout          = 300
+  name                = "metatron"
+  namespace           = local.metatron_ns
+  repository          = "oci://${local.gitlab_registry_host}/so/metatron/charts"
+  chart               = "metatron"
+  version             = "0.1.0-g${local.metatron_release}"
+  repository_username = var.secrets["gitlab.registry_pull_user"]
+  repository_password = var.secrets["gitlab.registry_pull_token"]
+  create_namespace    = false
+  atomic              = true
+  wait                = true
+  timeout             = 300
+
+  lifecycle {
+    precondition {
+      condition     = can(regex("^[0-9a-f]{40}$", local.metatron_release))
+      error_message = "metatron_release must be the full commit sha so/metatron CI published an OCI chart for."
+    }
+  }
 
   values = [yamlencode({
     replicaCount = 1
@@ -354,6 +244,9 @@ resource "helm_release" "metatron" {
       create                       = true
       name                         = "metatron"
       automountServiceAccountToken = true
+    }
+    rbac = {
+      create = true
     }
     podAnnotations = {
       "aether.shdr.ch/secrets-sha" = nonsensitive(sha256(jsonencode(kubernetes_secret_v1.metatron_secrets.data)))
@@ -408,14 +301,48 @@ resource "helm_release" "metatron" {
       requests = { cpu = "100m", memory = "256Mi" }
       limits   = { cpu = "2", memory = "2Gi" }
     }
+    networkPolicy = {
+      enabled                = true
+      meridianNamespace      = local.meridian_namespace
+      daimyoNamespace        = local.daimyo_ns
+      cicadaNamespace        = local.cicada_ns
+      cicadaPort             = local.cicada_port
+      observabilityNamespace = "observability"
+      allowedTaskNamespaces  = [for org in local.daimyo_cicada_orgs : "${org}-tasks"]
+      interactshNamespace    = local.metatron_probes_ns
+    }
+    interactsh = {
+      enabled        = true
+      namespace      = local.metatron_probes_ns
+      domain         = local.metatron_oast_host
+      existingSecret = kubernetes_secret_v1.metatron_interactsh_auth.metadata[0].name
+      networkPolicy  = { enabled = true }
+    }
+    recordingProxy = {
+      enabled   = false
+      namespace = local.metatron_probes_ns
+    }
+    probes = {
+      namespace   = local.metatron_probes_ns
+      otlpLogsUrl = local.metatron_otlp_logs_url
+      kyvernoRegression = {
+        enabled = true
+      }
+      assumedBreach = {
+        enabled = local.metatron_enable_active_probes
+      }
+      tailscaleGuest = {
+        enabled = local.metatron_enable_active_probes
+      }
+    }
   })]
 }
 
 # --- HTTPRoute (https://metatron.home.shdr.ch) --------------------------------
 
 # Allow Metatron's HTTPRoute in namespace `metatron` to route frontend traffic
-# to Pop's `pop-origin` Service in namespace `pop` (Option A: same-origin UI
-# at https://metatron.home.shdr.ch/ backed by https://metatron.pop.home.shdr.ch/).
+# to Pop's `pop-origin` Service in namespace `pop` (same-origin UI at
+# https://metatron.home.shdr.ch/ backed by https://metatron.pop.home.shdr.ch/).
 resource "kubernetes_manifest" "metatron_pop_reference_grant" {
   depends_on = [module.namespace["pop"], module.namespace["metatron"]]
 
@@ -514,152 +441,6 @@ resource "kubernetes_manifest" "metatron_route" {
             namespace = local.pop_namespace
             port      = 8080
           }]
-        },
-      ]
-    }
-  }
-}
-
-# --- CiliumNetworkPolicy (least-privilege ingress & explicit egress allowlist)
-
-resource "kubernetes_manifest" "metatron_network_policy" {
-  depends_on = [helm_release.cilium, helm_release.metatron]
-
-  field_manager {
-    force_conflicts = true
-  }
-
-  manifest = {
-    apiVersion = "cilium.io/v2"
-    kind       = "CiliumNetworkPolicy"
-    metadata = {
-      name      = "metatron-policy"
-      namespace = local.metatron_ns
-      labels    = local.metatron_labels
-    }
-    spec = {
-      endpointSelector = {
-        matchLabels = { "app.kubernetes.io/name" = "metatron" }
-      }
-      ingress = [
-        {
-          # Cilium Gateway API for https://metatron.home.shdr.ch
-          fromEntities = ["ingress"]
-          toPorts      = [{ ports = [{ port = tostring(local.metatron_port), protocol = "TCP" }] }]
-        },
-        {
-          # Meridian MCP gateway proxying Metatron's 20-tool /mcp endpoint
-          fromEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = local.meridian_namespace
-              "app.kubernetes.io/name"      = "meridian"
-            }
-          }]
-          toPorts = [{ ports = [{ port = tostring(local.metatron_port), protocol = "TCP" }] }]
-        },
-        {
-          # Daimyo task namespaces reaching Metatron's narrow MCP endpoint
-          fromEndpoints = [for org in local.daimyo_cicada_orgs : {
-            matchLabels = { "io.kubernetes.pod.namespace" = "${org}-tasks" }
-          }]
-          toPorts = [{ ports = [{ port = tostring(local.metatron_port), protocol = "TCP" }] }]
-        },
-        {
-          # Cluster OTel collector scraping /metrics
-          fromEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = "observability"
-              "app.kubernetes.io/name"      = "opentelemetry-collector"
-              "app.kubernetes.io/instance"  = "otel-cluster"
-              "component"                   = "standalone-collector"
-            }
-          }]
-          toPorts = [{ ports = [{ port = tostring(local.metatron_port), protocol = "TCP" }] }]
-        },
-      ]
-      egress = [
-        {
-          # Cluster DNS
-          toEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = "kube-system"
-              "k8s-app"                     = "kube-dns"
-            }
-          }]
-          toPorts = [{
-            ports = [
-              { port = "53", protocol = "UDP" },
-              { port = "53", protocol = "TCP" },
-            ]
-          }]
-        },
-        {
-          # Read-only Kubernetes API access (workload labels / posture CRDs only, C1)
-          toEntities = ["kube-apiserver"]
-          toPorts    = [{ ports = [{ port = "6443", protocol = "TCP" }] }]
-        },
-        {
-          # Shared CNPG Postgres (`daimyo-pg`) & Daimyo Control Plane API
-          toEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = local.daimyo_ns
-            }
-          }]
-          toPorts = [{
-            ports = [
-              { port = "5432", protocol = "TCP" },
-              { port = "80", protocol = "TCP" },
-              { port = "8080", protocol = "TCP" },
-            ]
-          }]
-        },
-        {
-          # Cicada automated MR remediation loop
-          toEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = local.cicada_ns
-              "app.kubernetes.io/name"      = "cicada"
-            }
-          }]
-          toPorts = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
-        },
-        {
-          # Cluster OTel collector traces/metrics
-          toEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = "observability"
-            }
-          }]
-          toPorts = [{ ports = [{ port = "4318", protocol = "TCP" }] }]
-        },
-        {
-          # ClickHouse on monitoring-stack (10.0.2.3:8123)
-          toCIDR  = ["10.0.2.3/32"]
-          toPorts = [{ ports = [{ port = "8123", protocol = "TCP" }] }]
-        },
-        {
-          # Home gateway Caddy (auth.shdr.ch, gitlab.home.shdr.ch, s3.seaweed.home.shdr.ch)
-          toCIDR  = ["10.0.2.2/32"]
-          toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
-        },
-        {
-          # SeaweedFS S3 direct (10.0.2.11:8333)
-          toCIDR  = ["10.0.2.11/32"]
-          toPorts = [{ ports = [{ port = "8333", protocol = "TCP" }] }]
-        },
-        {
-          # ntfy lock-screen notifications & 3s HITL approvals (10.0.2.6:8082)
-          toCIDR  = ["10.0.2.6/32"]
-          toPorts = [{ ports = [{ port = "8082", protocol = "TCP" }] }]
-        },
-        {
-          # Self-hosted Interactsh OAST probe readiness check in metatron-probes
-          toEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = "metatron-probes"
-            }
-          }]
-          toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
         },
       ]
     }

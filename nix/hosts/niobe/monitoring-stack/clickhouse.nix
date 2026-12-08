@@ -220,6 +220,7 @@ let
     ${lib.concatMapStrings (t: ''
     GRANT INSERT ON estate_scan.${t} TO estate_scan_writer_role;
     '') [ "scan_runs" "assets" "service_observations" "findings" "stage_artifacts" "probe_aggregates" "inventory_observations" "inventory_names" ]}
+    GRANT INSERT ON metatron.crypto_posture TO estate_scan_writer_role;
     ${lib.concatMapStrings (t: ''
     GRANT SELECT ON estate_scan.${t} TO estate_scan_writer_role;
     '') [ "schema_migrations" "scan_runs" "assets" "service_observations" "findings" "stage_artifacts" "inventory_observations" "inventory_names" ]}
