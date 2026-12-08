@@ -9,9 +9,9 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release           = "c7a849cf756c59ebd5e21de3bce2c58662be5c4d"
+  metatron_release           = "ed276565af5ed744a34047c93d0d163d09adc26a"
   metatron_image_repo        = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest      = "sha256:706391fd4525eb3103b3be5d11ba3506b19eaa3d50f52fb6a8ac6360b75348ed"
+  metatron_image_digest      = "sha256:a8aac778dacf0076658e4121f437c5fe87338b0fa8ee1f2bcfa6688516f27d15"
   metatron_kali_image_digest = "sha256:4a1a3c42aa3a8ae7226537d748cfedc62d092e2be4a087f16da0d2fc365b3c76"
   metatron_ns                = module.namespace["metatron"].name
   metatron_probes_ns         = module.namespace["metatron-probes"].name
@@ -206,6 +206,7 @@ resource "helm_release" "metatron" {
     helm_release.kyverno,
     kubernetes_manifest.main_gateway,
     kubernetes_secret_v1.metatron_secrets,
+    kubernetes_secret_v1.metatron_recording_proxy_pg,
     kubernetes_secret_v1.metatron_enrichment_secrets,
     kubernetes_secret_v1.metatron_registry,
     kubernetes_secret_v1.metatron_probes_registry,
@@ -293,6 +294,13 @@ resource "helm_release" "metatron" {
       enabled          = true
       namespace        = local.metatron_probes_ns
       imagePullSecrets = [{ name = kubernetes_secret_v1.metatron_probes_registry.metadata[0].name }]
+      postgres = {
+        secretName   = kubernetes_secret_v1.metatron_recording_proxy_pg.metadata[0].name
+        secretKey    = "postgres_url"
+        namespace    = local.daimyo_ns
+        clusterLabel = "daimyo-pg"
+        port         = 5432
+      }
     }
     probes = {
       namespace         = local.metatron_probes_ns

@@ -596,7 +596,9 @@ locals {
   # started after the release.
   # 603e7ade (main pipeline 19513): memory blocks show each attachment's
   # instructions (SPEC-0004); includes every harness change on main before it.
-  daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@sha256:6d986ed20962616882feb1fa451fd9b82c8a03e7e08c8eda9e907049e37a78e9"
+  # 8bbc9771 (main pipeline 21076): accept swarm_message, swarm_item and
+  # session_alarm job kinds in daimyo-agent-sdk.
+  daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@sha256:548bd8e8334889abd6875c220fe89835967ba390390a67436f73d39e7b4ff35d"
   # omp b78f555 (MR !22, main pipeline 11821 build:harness-omp): a structured
   # answer that misses its output schema gets one repair turn before the
   # engine fails it with `schema` (Cicada G25: 13 lens tasks in 14 h ended in
@@ -663,7 +665,9 @@ locals {
   # --to PATH). omp-dev is not moved: its image needs an attestation.
   # 603e7ade (main pipeline 19513): memory blocks show each attachment's
   # instructions (SPEC-0004); includes every harness change on main before it.
-  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:45fef6039863fe428df5a566cc58622a0aff8445f7c0865a35e0d39b8e7a89f4"
+  # 8bbc9771 (main pipeline 21076): accept swarm_message, swarm_item and
+  # session_alarm job kinds in daimyo-agent-sdk. omp-dev is not moved.
+  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:8a7998b7f2f9ee77619a30a1c3b97e38f20293a2d7aa82feb02c044daee152d8"
   # strands 18b774bf (main pipeline 19269 build:harness-strands; verify stage ran
   # 13/13 tests on Bun + @strands-agents/harness@0.6.0 + @strands-agents/sdk@1.27.0):
   # parallel MCP discovery with listMaxPages=256, bounded direct MCP tool budget
@@ -684,7 +688,9 @@ locals {
   # fecfbbf5 (main pipeline 20256 build:harness-strands; verify stage ran 25/25
   # tests): classify mid-stream LiteLLM socket timeouts and late content_filter
   # aborts as ModelNetworkError so DefaultModelRetryStrategy retries cleanly.
-  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:b8c445da2da0cf2c3613a59aa829028488efc2b7f6926f6ad5c332505e0abfea"
+  # 8bbc9771 (main pipeline 21076): accept swarm_message, swarm_item and
+  # session_alarm job kinds in daimyo-agent-sdk.
+  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:0b7439819d6ed7b635f4bd40ef60b18e5526390361fa84a8b3a4eb531239ed4d"
   daimyo_harness_workflow_runner_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-workflow-runner@sha256:0fb31496641d294a7542699c44842834417e400f84ad52e2a399b2ea5327a7da"
   # omp-dev 2849969 (main pipeline 14169 build:harness-omp-dev): the dev
   # toolchains layered on the omp harness above, so `dev` gets omp 18.22.2,
