@@ -178,4 +178,10 @@ in
     { job_name = "ntfy"; targets = [ "localhost:${toString ports.ntfy_metrics}" ]; }
     { job_name = "postfix"; targets = [ "localhost:${toString ports.postfix_metrics}" ]; }
   ];
+
+  # Container CPU, memory, block and network I/O for the apprise container
+  # (container.* in the VM Monitoring dashboard), as the Fedora agent shipped
+  # until 2026-12-04. The collector joins group podman, which is root-equivalent
+  # here, as on home-gateway-stack.
+  aether.otel-agent.podmanStats.endpoint = "unix:///run/podman/podman.sock";
 }
