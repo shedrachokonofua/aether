@@ -21,6 +21,77 @@
 let
   # config/vm.yml: ids_stack.ports.suricata_metrics
   metricsPort = 9917;
+
+  # Host- and subnet-scoped suppressions calibrated against live ClickHouse
+  # suricata.alert + suricata.http evidence on 2026-12-08 (14d / 24h windows).
+  # Rules stay globally enabled so WAN and out-of-scope LAN traffic still
+  # alerts; suricata-exporter tracks suppressed hits via
+  # suricata_alerts_suppressed_total. Never suppress estate_scanner (10.0.2.13).
+  #
+  # Intentionally NOT suppressed here:
+  # - SID 2100498 (GPL ATTACK_RESPONSE id check returned root; 1,881/1,891
+  #   hits/14d on TCP 6802/6810 between Proxmox Ceph OSDs 192.168.2.{202,204,205}
+  #   and Talos nodes 10.0.3.{16,17,22}) and Heartbleed 2018377/2018378/2018373
+  #   on the same ports: unencrypted Ceph OSD storage blocks (msgr2 crc mode).
+  #   threshold.conf cannot filter by TCP port, so IP-level suppression would
+  #   blind real HTTP/management responses on those hosts.
+  thresholdFile = pkgs.writeText "suricata-threshold.conf" ''
+    # 1. RFC1918 UPnP/SSDP discovery (UDP :1900 to VLAN gateways: home-gateway-stack
+    #    10.0.2.2 Tailscale port-mapping discovery, 10.0.4.2, 10.0.4.52;
+    #    measured 2026-12-08: 5,418 hits/14d, 1,834/24h, 0 WAN hits).
+    #    SID 2019102 stays active for external/WAN sources.
+    suppress gen_id 1, sig_id 2019102, track by_src, ip 10.0.0.0/8
+    suppress gen_id 1, sig_id 2019102, track by_src, ip 192.168.0.0/16
+
+    # 2. Apache 2.4.0 -> 2.4.55 HTTP Smuggling M1-M5 (CVE-2023-25690) on
+    #    Caddy (10.0.2.2) -> GitLab (config/vm.yml gitlab.ip: 10.0.3.7:{80,5050})
+    #    CI job trace streams (PATCH /api/v4/jobs/<id>/trace; measured 2026-12-08:
+    #    1,169 hits/14d, 943/24h across M1/M2/M4/M5, 100% to 10.0.3.7; M3 2056425
+    #    included for the same family). GitLab runs NGINX + Go Workhorse (no
+    #    Apache). Scoped strictly by_dst to 10.0.3.7 so Nextcloud on 10.0.3.19
+    #    (Apache) retains full CVE-2023-25690 coverage.
+    suppress gen_id 1, sig_id 2056423, track by_dst, ip 10.0.3.7
+    suppress gen_id 1, sig_id 2056424, track by_dst, ip 10.0.3.7
+    suppress gen_id 1, sig_id 2056425, track by_dst, ip 10.0.3.7
+    suppress gen_id 1, sig_id 2056426, track by_dst, ip 10.0.3.7
+    suppress gen_id 1, sig_id 2056427, track by_dst, ip 10.0.3.7
+
+    # 3. PHP php2shell Chunked/Multipart Request without Content-Length
+    #    (CVE-2026-109618) on Caddy (10.0.2.2) -> GitLab (10.0.3.7:80) CI
+    #    artifact uploads (POST /api/v4/jobs/<id>/artifacts; measured 2026-12-08:
+    #    2,335 hits/14d, 1,388/24h, 99.8% of 14d and 100% of 72h). GitLab runs
+    #    Ruby/Go/NGINX (no PHP). Scoped strictly by_dst to 10.0.3.7 so Nextcloud
+    #    on 10.0.3.19 (PHP) retains full CVE-2026-109618 coverage.
+    suppress gen_id 1, sig_id 2072551, track by_dst, ip 10.0.3.7
+    suppress gen_id 1, sig_id 2072553, track by_dst, ip 10.0.3.7
+
+    # 4. Post-TLS internal reverse-proxy cleartext credential rules (ET INFO
+    #    Basic Auth 2006380, pass= 2012887, pwd= 2012888, pin= 2035089).
+    #    Clients terminate TLS at Caddy (10.0.2.2), which proxies over internal
+    #    HTTP to GitLab (10.0.3.7:{80,5050}: 864 hits/14d) and the K8s Gateway
+    #    VIP (10.0.3.19:80: 284 hits/14d, incl. grok/turmeric/litellm/grafana
+    #    JSON/SQL bodies). Scoped by_dst to those two internal backends so
+    #    outbound cleartext credential leaks to WAN (including via 10.0.2.2's
+    #    outbound proxy) still alert. (link 10.1.0.10 -> 10.0.2.2 moved to TLS
+    #    :9444 in 05ccaea6 on 2026-12-07 22:06Z, so 10.0.2.2 is not suppressed.)
+    suppress gen_id 1, sig_id 2006380, track by_dst, ip 10.0.3.7
+    suppress gen_id 1, sig_id 2006380, track by_dst, ip 10.0.3.19
+    suppress gen_id 1, sig_id 2012887, track by_dst, ip 10.0.3.7
+    suppress gen_id 1, sig_id 2012887, track by_dst, ip 10.0.3.19
+    suppress gen_id 1, sig_id 2012888, track by_dst, ip 10.0.3.7
+    suppress gen_id 1, sig_id 2012888, track by_dst, ip 10.0.3.19
+    suppress gen_id 1, sig_id 2035089, track by_dst, ip 10.0.3.7
+    suppress gen_id 1, sig_id 2035089, track by_dst, ip 10.0.3.19
+
+    # 5. ET USER_AGENTS Steam HTTP Client User-Agent (policy/AUP alert;
+    #    measured 2026-12-08: 52 hits/14d, 25/24h, 100% from talos-neo 10.0.3.17
+    #    Sunshine/Steam game-server pod fetching clientconfig.akamai.steamstatic.com).
+    #    Scoped to GPU game nodes (talos-neo 10.0.3.17, fallback talos-smith
+    #    10.0.3.22) and Personal VLAN (10.0.4.0/24); IoT/infra hosts still alert.
+    suppress gen_id 1, sig_id 2028651, track by_src, ip 10.0.3.17
+    suppress gen_id 1, sig_id 2028651, track by_src, ip 10.0.3.22
+    suppress gen_id 1, sig_id 2028651, track by_src, ip 10.0.4.0/24
+  '';
 in
 {
   # The settings below were checked against 8.0.7 (stream, flow, HTTP parser;
@@ -59,11 +130,17 @@ in
       "2221036"
       "2221035"
       "2200121"
+      # Progress MOVEit File Transfer Stage 4 (CVE-2023-34362, Windows IIS/.NET):
+      # Aether runs no MOVEit, and OpenWebUI's chat-folders API
+      # (GET /api/v1/folders/ and /api/v1/folders/shared on openwebui.home.shdr.ch
+      # and ai.shdr.ch) trips this rule (measured 2026-12-08: 92 hits/24h).
+      "2046195"
     ];
 
     settings = {
       # HOME_NET keeps the module default (10/8, 172.16/12, 192.168/16), the
       # same three ranges the router declared.
+      threshold-file = "${thresholdFile}";
 
       af-packet = [
         {
