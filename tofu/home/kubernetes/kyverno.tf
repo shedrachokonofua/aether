@@ -1357,27 +1357,31 @@ locals {
   # there too since the cicada org was removed (2026-11-28), so it adds the
   # sandbox-large budget on top.
   # Bump personal-tasks' aether.shdr.ch/quota-rev with any change here.
+  # Thin-provisioned Ceph RBD session workspace PVCs (20Gi virtual each, held
+  # up to 24h cold before VolumeSnapshot compaction) need higher virtual PVC
+  # and storage-request headroom than ephemeral emptyDirs.
   namespace_resourcequota_sandbox_dev = merge(local.namespace_resourcequota_sandbox, {
     "requests.cpu"           = "28"
     "requests.memory"        = "64Gi"
     "limits.cpu"             = "96"
     "limits.memory"          = "144Gi"
-    "requests.storage"       = "400Gi"
-    "persistentvolumeclaims" = "20"
+    "requests.storage"       = "2Ti"
+    "persistentvolumeclaims" = "100"
     "pods"                   = "60"
   })
 
   # Sandbox namespaces that run builds, selected by the namespace label
   # aether.shdr.ch/quota-profile = sandbox-large (seven30-tasks: Cicada's
   # writers, review lenses and ci_exec build sandboxes, which request their
-  # whole cpu/memory).
+  # whole cpu/memory). Bumped PVC/storage ceilings cover thin Ceph RBD session
+  # workspace PVCs across the 24h cold grace window.
   namespace_resourcequota_sandbox_large = {
     "requests.cpu"           = "20"
     "requests.memory"        = "40Gi"
     "limits.cpu"             = "32"
     "limits.memory"          = "64Gi"
-    "requests.storage"       = "200Gi"
-    "persistentvolumeclaims" = "10"
+    "requests.storage"       = "1Ti"
+    "persistentvolumeclaims" = "50"
     "pods"                   = "30"
   }
 

@@ -407,7 +407,7 @@ locals {
         # Mirrors namespace_resourcequota_sandbox_dev (kyverno.tf). The CEL
         # GeneratingPolicy only re-evaluates on namespace CREATE/UPDATE, so
         # bump this alongside any quota change to force the sync.
-        "aether.shdr.ch/quota-rev" = "cpu28-96.mem64-144.pods60.r2"
+        "aether.shdr.ch/quota-rev" = "cpu28-96.mem64-144.pods60.pvc100.r3"
       }
     }
     "seven30-tasks" = {
@@ -424,6 +424,10 @@ locals {
         # kyverno.tf namespace_resourcequota_sandbox_large: Cicada's build
         # sandboxes for seven30 repositories (daimyo_cicada_orgs).
         "aether.shdr.ch/quota-profile" = "sandbox-large"
+      }
+      extra_annotations = {
+        # Mirrors namespace_resourcequota_sandbox_large (kyverno.tf).
+        "aether.shdr.ch/quota-rev" = "cpu20-32.mem40-64.pods30.pvc50.r1"
       }
     }
     "qa-tasks" = {

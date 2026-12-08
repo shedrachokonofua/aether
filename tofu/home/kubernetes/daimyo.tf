@@ -1335,17 +1335,45 @@ resource "helm_release" "daimyo" {
       repository = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-sidecar"
       tag        = local.daimyo_sidecar_tag
     }
-    # One runner while orion-molecule is a test; the image is amd64-only.
-    # Under kata (daimyo a621bca): the runner process holds every run's
-    # grants, isolated by the wasm sandbox, so a VM also stands between it
-    # and the node, as for task pods. One VM for the pool, not per run.
+    # Two HA molecule runners spread across amd64 nodes with PDB + graceful drain.
+    # Under kata-reclaim (runtime_classes.tf): the runner process holds every
+    # run's grants, isolated by the wasm sandbox, so a VM stands between it and
+    # the node while returning guest memory to the host between bursts.
     molecule = {
-      enabled          = true
-      replicas         = 1
-      image            = { tag = local.daimyo_molecule_tag }
-      agentComponent   = local.daimyo_molecule_agent_component
-      nodeSelector     = { "kubernetes.io/arch" = "amd64" }
-      runtimeClassName = "kata"
+      enabled                       = true
+      replicas                      = 2
+      image                         = { tag = local.daimyo_molecule_tag }
+      agentComponent                = local.daimyo_molecule_agent_component
+      nodeSelector                  = { "kubernetes.io/arch" = "amd64" }
+      runtimeClassName              = "kata-reclaim"
+      terminationGracePeriodSeconds = 180
+      preStopSleepSeconds           = 5
+      drainTimeoutSecs              = 150
+      metrics = {
+        enabled = true
+        port    = 9090
+      }
+      podDisruptionBudget = {
+        enabled      = true
+        minAvailable = 1
+      }
+      podAntiAffinity = {
+        enabled = true
+        type    = "preferred"
+      }
+      # Back `/var/lib/daimyo-molecule/runs` with a per-replica ceph-rbd PVC so
+      # the tenant-isolated `.cache/` (session workspaces + memory docs)
+      # survives runner restarts. Note: StatefulSet `volumeClaimTemplates` is
+      # immutable, so switching an existing `emptyDir` StatefulSet requires
+      # deleting `sts/daimyo-molecule` once before applying alongside the new
+      # `daimyo-molecule` image pin.
+      runs = {
+        persistence = {
+          enabled      = true
+          storageClass = "ceph-rbd"
+          size         = "20Gi"
+        }
+      }
       mounts = [
         {
           org      = "personal"
@@ -1520,17 +1548,34 @@ resource "helm_release" "daimyo" {
       }
       # OTLP/HTTP traces to the in-cluster collector (-> Tempo), spec §15.4.
       otel = { endpoint = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318/v1/traces" }
-      # Task pods and sandboxes run on the kata-reclaim RuntimeClass
-      # (runtime_classes.tf): the same Kata, with guest memory returned to the
-      # node. Under `kata` a pod's memory only climbed toward its limit, and
-      # four 6-8Gi sandboxes filled talos-trinity on 2026-11-18
-      # (docs/worklogs/trinity-kata-memory-2026-11.md). Sandboxes take the
-      # launcher's class; the daimyo-molecule runner stays on `kata`.
+      # Task pods, sandboxes, and the daimyo-molecule runner pool run on the
+      # kata-reclaim RuntimeClass (runtime_classes.tf): the same Kata, with
+      # guest memory returned to the node. Under `kata` a pod's memory only
+      # climbed toward its limit, and four 6-8Gi sandboxes filled talos-trinity
+      # on 2026-11-18 (docs/worklogs/trinity-kata-memory-2026-11.md).
       launcher = {
         kind             = "kata"
         runtimeClass     = "kata-reclaim"
         sidecarImage     = ""
         imagePullSecrets = [kubernetes_secret_v1.daimyo_tasks_registry["personal"].metadata[0].name]
+        # Persistent thin-provisioned Ceph RBD block workspaces for Pod sessions
+        # with 24h cold-detach retention before CSI VolumeSnapshot compaction.
+        workspace = {
+          kind                   = "pvc"
+          storageClass           = "ceph-rbd"
+          snapshotClass          = "ceph-rbd"
+          defaultSize            = "20Gi"
+          pvcGraceSecs           = 86400
+          compactionIntervalSecs = 300
+        }
+      }
+      sandbox = {
+        warmPools = {
+          "personal/dev" = {
+            template = "dev-sandbox"
+            warmpool = "dev-sandbox"
+          }
+        }
       }
     }
     orgs = [
@@ -2021,6 +2066,207 @@ resource "kubernetes_manifest" "daimyo_sandbox_egress_deny" {
               "io.kubernetes.pod.namespace" = "snapotter"
             }
           }]
+        },
+      ]
+    }
+  }
+}
+
+# Molecule runner pool network policy (`daimyo-system`):
+# - Ingress is strictly default-deny: only `daimyo-server` may dial `:8090`
+#   and only `otel-cluster`'s standalone collector may scrape `:9090`.
+# - Egress explicitly denies `kube-apiserver` (runners never call the K8s API)
+#   and starts in audit-first mode (`enableDefaultDeny.egress = false`) with
+#   the full expected destination allowlist below. After 48h of Hubble flow
+#   verification confirming zero unexpected destinations, flip `egress = true`.
+resource "kubernetes_manifest" "daimyo_molecule_network_policy" {
+  depends_on = [helm_release.cilium, helm_release.daimyo]
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "daimyo-molecule-network-policy"
+      namespace = local.daimyo_ns
+      labels    = local.daimyo_labels
+    }
+    spec = {
+      endpointSelector = {
+        matchLabels = {
+          "app.kubernetes.io/name"      = "daimyo"
+          "app.kubernetes.io/component" = "molecule"
+        }
+      }
+      enableDefaultDeny = {
+        ingress = true
+        egress  = false
+      }
+      ingress = [
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "app.kubernetes.io/name"      = "daimyo"
+              "app.kubernetes.io/component" = "server"
+              "io.kubernetes.pod.namespace" = local.daimyo_ns
+            }
+          }]
+          toPorts = [{ ports = [{ port = "8090", protocol = "TCP" }] }]
+        },
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = "observability"
+              "app.kubernetes.io/name"      = "opentelemetry-collector"
+              "app.kubernetes.io/instance"  = "otel-cluster"
+              "component"                   = "standalone-collector"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "9090", protocol = "TCP" }] }]
+        },
+      ]
+      egressDeny = [{ toEntities = ["kube-apiserver"] }]
+      egress = [
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "k8s-app"                     = "kube-dns"
+              "io.kubernetes.pod.namespace" = "kube-system"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "UDP" },
+              { port = "53", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "app.kubernetes.io/name"      = "daimyo"
+              "app.kubernetes.io/component" = "server"
+              "io.kubernetes.pod.namespace" = local.daimyo_ns
+            }
+          }]
+          toPorts = [{ ports = [
+            { port = "80", protocol = "TCP" },
+            { port = "8080", protocol = "TCP" },
+          ] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "app"                         = "litellm"
+              "io.kubernetes.pod.namespace" = "litellm"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "4000", protocol = "TCP" }] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "app.kubernetes.io/instance"  = "otel-daemonset"
+              "app.kubernetes.io/name"      = "opentelemetry-collector"
+              "io.kubernetes.pod.namespace" = "observability"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "4318", protocol = "TCP" }] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "app.kubernetes.io/name"      = "deskplane"
+              "app.kubernetes.io/component" = "mcp"
+              "io.kubernetes.pod.namespace" = "deskplane"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "8100", protocol = "TCP" }] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "app"                         = "orion"
+              "io.kubernetes.pod.namespace" = local.orion_ns
+            }
+          }]
+          toPorts = [{ ports = [{ port = tostring(local.orion_port), protocol = "TCP" }] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "app"                         = "snapotter"
+              "io.kubernetes.pod.namespace" = "snapotter"
+            }
+          }]
+          toPorts = [{ ports = [{ port = tostring(local.snapotter_port), protocol = "TCP" }] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = merge(local.nextcloud_server_labels, {
+              "io.kubernetes.pod.namespace" = local.nextcloud_namespace
+            })
+          }]
+          toPorts = [{ ports = [{ port = "80", protocol = "TCP" }] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "app.kubernetes.io/name"      = "pharos"
+              "io.kubernetes.pod.namespace" = local.pharos_namespace
+            }
+          }]
+          toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "app.kubernetes.io/name"      = "meridian"
+              "io.kubernetes.pod.namespace" = local.meridian_namespace
+            }
+          }]
+          toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "app.kubernetes.io/name"      = "cicada"
+              "io.kubernetes.pod.namespace" = "cicada"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "app"                         = "fli"
+              "io.kubernetes.pod.namespace" = local.fli_ns
+            }
+          }]
+          toPorts = [{ ports = [{ port = tostring(local.fli_port), protocol = "TCP" }] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "app.kubernetes.io/name"      = "metatron"
+              "io.kubernetes.pod.namespace" = local.metatron_ns
+            }
+          }]
+          toPorts = [{ ports = [{ port = tostring(local.metatron_port), protocol = "TCP" }] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "app.kubernetes.io/name"      = "mnemo"
+              "io.kubernetes.pod.namespace" = local.mnemo_namespace
+            }
+          }]
+          toPorts = [{ ports = [{ port = tostring(local.mnemo_port), protocol = "TCP" }] }]
+        },
+        {
+          # SeaweedFS S3 (journals/snapshots), GitLab, Pop, Deskplane tunnel,
+          # standalone Meridian, and public read-only APIs/MCPs across orgs.
+          toFQDNs = [for host in distinct(flatten(values(local.daimyo_tasks_fqdns))) : { matchName = host }]
+          toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
         },
       ]
     }
@@ -2753,6 +2999,118 @@ resource "kubectl_manifest" "daimyo_personal_dev_sandbox_class" {
       }
       defaultTtl = "8h"
       maxTtl     = "24h"
+    }
+  })
+}
+
+# Pre-warmed agent-sandbox template and warm pool for `personal/dev` sandboxes.
+# Pre-labeling template pods with `daimyo.shdr.ch/sandbox: warmpool` ensures
+# `daimyo-sandbox-egress-deny` matches them from boot while Daimyo's orphan
+# reaper leaves idle warm-pool pods untouched until claimed.
+resource "kubectl_manifest" "daimyo_personal_dev_sandbox_template" {
+  depends_on = [
+    module.namespace["personal-tasks"],
+    kubernetes_secret_v1.daimyo_tasks_registry,
+    kubectl_manifest.agent_sandbox_extensions,
+    kubernetes_manifest.daimyo_sandbox_egress_deny,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "extensions.agents.x-k8s.io/v1alpha1"
+    kind       = "SandboxTemplate"
+    metadata = {
+      name      = "dev-sandbox"
+      namespace = module.namespace["personal-tasks"].name
+      labels    = local.daimyo_labels
+    }
+    spec = {
+      podTemplate = {
+        metadata = {
+          labels = {
+            "daimyo.shdr.ch/org"     = "personal"
+            "daimyo.shdr.ch/sandbox" = "warmpool"
+          }
+        }
+        spec = {
+          runtimeClassName             = "kata-reclaim"
+          restartPolicy                = "Never"
+          automountServiceAccountToken = false
+          serviceAccountName           = ""
+          imagePullSecrets = [{
+            name = kubernetes_secret_v1.daimyo_tasks_registry["personal"].metadata[0].name
+          }]
+          securityContext = {
+            runAsNonRoot = true
+            runAsUser    = 10001
+            runAsGroup   = 10001
+            fsGroup      = 10001
+            seccompProfile = {
+              type = "RuntimeDefault"
+            }
+          }
+          containers = [{
+            name            = "sandbox"
+            image           = local.daimyo_dev_sandbox_image
+            imagePullPolicy = "IfNotPresent"
+            command         = ["sleep", "infinity"]
+            securityContext = {
+              runAsNonRoot             = true
+              runAsUser                = 10001
+              runAsGroup               = 10001
+              allowPrivilegeEscalation = false
+              capabilities = {
+                drop = ["ALL"]
+              }
+              seccompProfile = {
+                type = "RuntimeDefault"
+              }
+            }
+            resources = {
+              requests = {
+                cpu    = "500m"
+                memory = "1Gi"
+              }
+              limits = {
+                cpu    = "4"
+                memory = "8Gi"
+              }
+            }
+            volumeMounts = [{
+              name      = "workspace"
+              mountPath = "/workspace"
+            }]
+          }]
+          volumes = [{
+            name = "workspace"
+            emptyDir = {
+              sizeLimit = "20Gi"
+            }
+          }]
+        }
+      }
+    }
+  })
+}
+
+resource "kubectl_manifest" "daimyo_personal_dev_sandbox_warmpool" {
+  depends_on = [kubectl_manifest.daimyo_personal_dev_sandbox_template]
+
+  yaml_body = yamlencode({
+    apiVersion = "extensions.agents.x-k8s.io/v1alpha1"
+    kind       = "SandboxWarmPool"
+    metadata = {
+      name      = "dev-sandbox"
+      namespace = module.namespace["personal-tasks"].name
+      labels    = local.daimyo_labels
+    }
+    spec = {
+      replicas = 2
+      sandboxTemplateRef = {
+        name = "dev-sandbox"
+      }
+      updateStrategy = {
+        type = "OnReplenish"
+      }
     }
   })
 }
