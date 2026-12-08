@@ -5,9 +5,9 @@
 # ../assay. Aether owns only the hosting coordinates and platform resources.
 
 locals {
-  assay_namespace            = module.namespace["assay"].name
-  assay_host                 = "assay.home.shdr.ch"
-  assay_chart_version        = "0.2.34" # 0.2.34 = clickhouseUid values API
+  assay_namespace     = module.namespace["assay"].name
+  assay_host          = "assay.home.shdr.ch"
+  assay_chart_version = "0.1.0-8a75e7e5" # Pauses TD workflow and reconciliation stale alerts when the TD schedule is disabled.
   # v0.2.34 = v0.2.33 app code plus the ClickHouse chart port; GitLab registry
   # cleanup already deleted the v0.2.33 images (the migrate hook could not pull).
   assay_image_tag            = "v0.2.34"
