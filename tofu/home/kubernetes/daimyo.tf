@@ -466,7 +466,13 @@ locals {
   # SwarmStep.onBusy (queue|inject|drop) FIFO queue admission, and SwarmStep.outputSchema
   # live in-turn enforcement + typed steps.<id>.output.result. Zero DB migrations;
   # Workflow CRD applied server-side first. Server only.
-  daimyo_server_tag = "sha256:7fef6e63cfdbac590364722cbb3f57d479783f37b8c21b37ee9e5a5e91c6bce6"
+  # 22737b9f (main pipeline 21128: fmt/clippy/build/helm-test/scripts-test/rust-test/rust-test-engine/python-test/ts-test/build:daimyo-server job 76604 green):
+  # Kata coding substrate Phase 0+1 (combined bootstrap fast-path, Ceph RBD CoW session
+  # workspaces with 24h hybrid VolumeSnapshot compaction + fork/rewind, AgentSandboxBackend
+  # warm-pool claims, forward-only migration 0082_session_workspace_volumes.sql) and Molecule
+  # hardening (scoped delivery_id dedup, runner-wide 429 retry/cooldowns, schema MaxTurns
+  # recovery, single-fence JSON extraction, OTel/metrics, HA StatefulSet + PDB + warm cache).
+  daimyo_server_tag = "sha256:fdc98036926927c52d7b52e1aaa7972449196b6f9142bf4f6e6ab38fe3ee1080"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -519,7 +525,10 @@ locals {
   # aedbaaf0 (main pipeline 20304): mid-turn steering.
   # c7735553 (main pipeline 21026 build:daimyo-sidecar job 76153): SPEC-0005 swarm & alarm
   # MCP tools on the built-in daimyo server.
-  daimyo_sidecar_tag = "sha256:b4d7e536d376815303ff95ef6c084459c911d55fa162cf41a441ab650b9354ec"
+  # 22737b9f (main pipeline 21128 build:daimyo-sidecar job 76605): Kata Phase 0 fast-path
+  # (streaming zstd archive unpack, parallel file inputs, combined `bootstrap` init command,
+  # `event_only` journal sync on CoW workspace PVCs) and cross-platform archive mode bits.
+  daimyo_sidecar_tag = "sha256:799373745d2667fd644e1d0e94408c89c61e64441c638c2e1052828e93444894"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1226,7 +1235,12 @@ locals {
   # c7735553 (main pipeline 21026 build:daimyo-molecule job 76154): SPEC-0005 swarm & alarm
   # host bindings in the molecule runner; molecule-agent component pin unchanged (`8415dd79`,
   # verified from image layer).
-  daimyo_molecule_tag             = "sha256:052c809b2722cea45941bd4e65cbf9135b03c178ffaf85f4ef01dcc06a165d87"
+  # 22737b9f (main pipeline 21128 build:daimyo-molecule job 76606): Molecule hardening &
+  # warm cache (persistent ceph-rbd `.cache/` workspace/memory cache, Slot::{Preparing,
+  # Active, Retiring}, durable host JobReporter, full host-FS confinement, SIGTERM drain,
+  # runner-wide 429 retry + scoped model cooldowns, OTel spans + private :9090/metrics,
+  # precompiled `.cwasm` stage). Component pin unchanged (`8415dd79`, verified in job 76606).
+  daimyo_molecule_tag             = "sha256:1c378ffb84ea47f7993fd93cfdcc563b88677773d41aafc7665ce8376c65e428"
   daimyo_molecule_agent_component = "molecule-agent@sha256:8415dd792a8bf363581b6038121d55df8674115ddbd2d3973923dcfd4d39fbaa"
 }
 
