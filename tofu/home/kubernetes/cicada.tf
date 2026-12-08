@@ -160,7 +160,14 @@ locals {
   # planning, writing, or reviewing (harness-agnostic wording, compatible with
   # omp, claude-code, and molecule); paired with role-scoped `[orgs.seven30.skills]`
   # below. No migration.
-  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:ec831c25c8365cba79da4d7283f7a003e2a776bb5bc1a536d200e37e43dad242"
+  # 3230741 (main pipeline 21004, every job green): Decisions 130–132 — enforce
+  # semi-linear merge history (`rebase_merge`) + verify tested base SHA before
+  # merge; require a moved head after `review: "changes"` (with matching writer
+  # prompt guidance); bound identical writer/planner infra retry loops, handle
+  # bloated `/readyz` restore timeouts, attribute mid-turn sidecar fallback
+  # 429s cleanly, and surface missing `[ci].sandbox_class` / CI image acceptance
+  # holds as auto-withdrawing operator Questions. No migration.
+  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:45b5968571079e8d8ef8d5d29870247ad8469873117f6b0af83e6bdd3356d96c"
 
   cicada_ns            = module.namespace["cicada"].name
   cicada_host          = "cicada.home.shdr.ch"
