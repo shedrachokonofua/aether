@@ -154,7 +154,11 @@ locals {
   # optional when [orgs.<org>] server defaults supply a valid workflow, checking
   # repository visibility + real default_branch via GET /api/v4/projects/:id so
   # only truly unreachable repos raise an onboarding Question. No migration.
-  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:4ea129c5ffcc2151c344f3863fafd0c336801e30993ca04b1a1bdbd445ef4b92"
+  # 8b6c893 (main pipeline 20892, every job green): instruct agents with local
+  # ConfigBundle skills and/or Meridian grants to load relevant `skill://<name>`
+  # and Meridian framework/engineering skills before planning, writing, or
+  # reviewing; pair with role-scoped `[orgs.seven30.skills]` below. No migration.
+  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:7ab1a09a0d52c9cc3ed05c9b1bcc51152f66bf84626b236feb4b9b5e207dbabc"
 
   cicada_ns            = module.namespace["cicada"].name
   cicada_host          = "cicada.home.shdr.ch"
@@ -301,16 +305,32 @@ locals {
 
     [orgs.seven30.skills]
     bundle = "seven30-skills"
-    writer = ["*"]
+    writer = [
+      "s30-product-architecture",
+      "s30-product-edge",
+      "s30-product-identity",
+      "s30-product-consumers",
+      "s30-product-shipping",
+      "s30-local-fakes",
+      "s30-e2e-testing",
+      "s30-browser-qa",
+      "s30-nix-shell",
+    ]
     planner = [
       "s30-building-products",
       "s30-product-architecture",
+      "s30-product-edge",
+      "s30-product-identity",
       "s30-capability-slicing",
       "s30-product-shipping",
+      "s30-local-fakes",
+      "s30-e2e-testing",
+      "s30-browser-qa",
     ]
     lens = [
       "s30-product-architecture",
       "s30-product-edge",
+      "s30-product-identity",
       "s30-browser-qa",
       "s30-e2e-testing",
       "s30-local-fakes",
