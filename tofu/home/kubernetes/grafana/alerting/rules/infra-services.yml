@@ -499,18 +499,27 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               queryType: sql
+              # DCGM_FI_DEV_XID_ERRORS is enabled in the exporter's counters CSV
+              # but is a "last XID seen" gauge: DCGM leaves it blank (and
+              # dcgm-exporter skips the series) until the first XID, then it
+              # holds that code. A new XID is therefore the series appearing,
+              # or its value changing, inside the 15 minute window compared
+              # with the 24h before it.
               rawSql: |
-                SELECT Hostname, gpu, err_code, err_msg, count() - 1 AS value
+                SELECT Hostname, gpu, toString(cur) AS err_code, '' AS err_msg, toFloat64(1) AS value
                 FROM (
-                  SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu, toString(argMax(Value, TimeUnix)) AS err_code, '' AS err_msg, lagInFrame(Value) OVER (PARTITION BY Attributes['Hostname'], Attributes['gpu'], Attributes['pod'] ORDER BY TimeUnix) AS prev, Value
+                  SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu,
+                         argMaxIf(Value, (TimeUnix, Value), TimeUnix > now() - INTERVAL 15 MINUTE) AS cur,
+                         countIf(TimeUnix > now() - INTERVAL 15 MINUTE) AS n_cur,
+                         argMaxIf(Value, (TimeUnix, Value), TimeUnix <= now() - INTERVAL 15 MINUTE) AS prev,
+                         countIf(TimeUnix <= now() - INTERVAL 15 MINUTE) AS n_prev
                   FROM otel.otel_metrics_gauge
                   WHERE
                     -- ServiceName scope: only the dcgm-exporter scrape job (otel_collector.tf) emits DCGM_*; lets the primary key skip.
-                    ServiceName = 'dcgm-exporter' AND MetricName = 'DCGM_FI_DEV_XID_ERRORS' AND TimeUnix > now() - INTERVAL 15 MINUTE
-                  GROUP BY Hostname, gpu, Attributes['pod'], TimeUnix, Value
+                    ServiceName = 'dcgm-exporter' AND MetricName = 'DCGM_FI_DEV_XID_ERRORS' AND TimeUnix > now() - INTERVAL 1455 MINUTE
+                  GROUP BY Hostname, gpu
                 )
-                GROUP BY Hostname, gpu, err_code, err_msg
-                HAVING value > 0
+                WHERE n_cur > 0 AND cur != 0 AND (n_prev = 0 OR prev != cur)
               refId: A
           - refId: B
             datasourceUid: __expr__

@@ -166,7 +166,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT sum(delta) AS value FROM (SELECT deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE
+                SELECT sum(delta) AS value FROM (SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE
                   -- ServiceName scope: only the mnemo scrape job (otel_collector.tf) emits mnemo_*; lets the primary key skip.
                   ServiceName = 'mnemo' AND MetricName = 'mnemo_matrix_appservice_auth_failures_total' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) HAVING count() > 0
               refId: A

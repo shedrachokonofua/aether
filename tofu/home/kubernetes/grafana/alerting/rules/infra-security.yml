@@ -557,7 +557,7 @@ groups:
               rawSql: |
                 SELECT policy, namespace, pod, sum(delta) AS value
                 FROM (
-                  SELECT Attributes['policy'] AS policy, Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta
+                  SELECT Attributes['policy'] AS policy, Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
                   FROM otel.otel_metrics_sum
                   WHERE MetricName = 'tetragon_policy_events_total'
                     AND TimeUnix > now() - INTERVAL 15 MINUTE
@@ -618,7 +618,7 @@ groups:
               rawSql: |
                 SELECT policy, namespace, sum(delta) AS value
                 FROM (
-                  SELECT Attributes['policy'] AS policy, Attributes['namespace'] AS namespace, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta
+                  SELECT Attributes['policy'] AS policy, Attributes['namespace'] AS namespace, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
                   FROM otel.otel_metrics_sum
                   WHERE
                     -- ServiceName scope: only the tetragon scrape job (otel_collector.tf) emits tetragon_*; lets the primary key skip.
@@ -915,7 +915,7 @@ groups:
                 FROM (
                   SELECT d.source_namespace AS source_namespace, '' AS destination_namespace, c.tier AS tier, c.criticality AS criticality, c.owner AS owner, sum(d.delta) / 900 AS value
                   FROM (
-                    SELECT Attributes['source_namespace'] AS source_namespace, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta
+                    SELECT Attributes['source_namespace'] AS source_namespace, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
                     FROM otel.otel_metrics_sum
                     WHERE MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED' AND Attributes['source_namespace'] != '' AND TimeUnix > now() - INTERVAL 15 MINUTE
                     GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix
@@ -926,7 +926,7 @@ groups:
                   UNION ALL
                   SELECT d.source_namespace AS source_namespace, '' AS destination_namespace, '' AS tier, '' AS criticality, '' AS owner, sum(d.delta) / 900 AS value
                   FROM (
-                    SELECT Attributes['source_namespace'] AS source_namespace, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta
+                    SELECT Attributes['source_namespace'] AS source_namespace, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
                     FROM otel.otel_metrics_sum
                     WHERE MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED' AND Attributes['source_namespace'] != '' AND TimeUnix > now() - INTERVAL 15 MINUTE
                     GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix
@@ -937,7 +937,7 @@ groups:
                   UNION ALL
                   SELECT '' AS source_namespace, d.destination_namespace AS destination_namespace, '' AS tier, '' AS criticality, '' AS owner, sum(d.delta) / 900 AS value
                   FROM (
-                    SELECT Attributes['destination_namespace'] AS destination_namespace, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta
+                    SELECT Attributes['destination_namespace'] AS destination_namespace, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
                     FROM otel.otel_metrics_sum
                     WHERE MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED' AND Attributes['source_namespace'] = '' AND Attributes['destination_namespace'] != '' AND TimeUnix > now() - INTERVAL 15 MINUTE
                     GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix
@@ -947,7 +947,7 @@ groups:
                   UNION ALL
                   SELECT '' AS source_namespace, '' AS destination_namespace, '' AS tier, '' AS criticality, '' AS owner, sum(delta) / 900 AS value
                   FROM (
-                    SELECT deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta
+                    SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
                     FROM otel.otel_metrics_sum
                     WHERE MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED' AND Attributes['source_namespace'] = '' AND Attributes['destination_namespace'] = '' AND TimeUnix > now() - INTERVAL 15 MINUTE
                     GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix
@@ -956,7 +956,7 @@ groups:
                   UNION ALL
                   SELECT '' AS source_namespace, '' AS destination_namespace, '' AS tier, '' AS criticality, '' AS owner, sum(delta) / 900 AS value
                   FROM (
-                    SELECT deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta
+                    SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
                     FROM otel.otel_metrics_sum
                     WHERE MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED' AND TimeUnix > now() - INTERVAL 15 MINUTE
                     GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix
@@ -966,7 +966,7 @@ groups:
                     FROM (
                       SELECT sum(delta) / 900 AS rate
                       FROM (
-                        SELECT Attributes['source_namespace'] AS source_namespace, Attributes['destination_namespace'] AS destination_namespace, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta
+                        SELECT Attributes['source_namespace'] AS source_namespace, Attributes['destination_namespace'] AS destination_namespace, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
                         FROM otel.otel_metrics_sum
                         WHERE MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED' AND TimeUnix > now() - INTERVAL 15 MINUTE
                         GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName, StartTimeUnix

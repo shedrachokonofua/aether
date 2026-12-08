@@ -12,8 +12,9 @@
 # outcome and raw.* live in the JSON Body and are extracted with
 # JSONExtractString(Body, ...) — never as selectors. Pod stdout (loop
 # heartbeat) is ServiceName LIKE 'cloud-audit/vigil%'. vigil_* gauges keep
-# their Prometheus names in otel.otel_metrics_gauge; the activity-driven
-# vigil_aws_* series are derived as vigil.aws.* (unverified-live).
+# their Prometheus names in otel.otel_metrics_gauge, including the daily
+# snapshot gauges vigil_aws_ses_* and vigil_aws_access_analyzer_findings
+# (verified in ClickHouse 2026-12-08; there are no vigil.aws.* names).
 #
 # Not shipped (per PLAN):
 # - any-mutation-outside-apply-window: needs the tofu-apply marker signal
@@ -480,7 +481,7 @@ groups:
     data:
     - refId: A
       relativeTimeRange:
-        from: 86400
+        from: 183600
         to: 0
       datasourceUid: clickhouse
       model:
@@ -490,7 +491,37 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT Attributes['analyzer'] AS analyzer, sum(inc) AS value\nFROM (\n  SELECT Attributes, ResourceAttributes, ServiceName, StartTimeUnix,\n         deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS inc\n  FROM otel.otel_metrics_sum\n  WHERE\n    -- ServiceName scope: vigil pushes all vigil metrics with service.name vigil; lets the primary key skip.\n    ServiceName = 'vigil' AND MetricName = 'vigil.aws.access_analyzer.findings'\n    AND Attributes['status'] = 'active'\n    AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY Attributes, ResourceAttributes, ServiceName, StartTimeUnix\n)\nGROUP BY analyzer\nHAVING value > 0"
+        # vigil_aws_access_analyzer_findings is a gauge pushed once per
+        # aws.access_analyzer run (default interval 24h). Compare the latest
+        # successful run with the one before it; vigil exports no series for
+        # an empty status bucket, so a missing value in a run counts as 0.
+        # pod_name/host_name change when the pod moves, so key on analyzer only.
+        rawSql: |
+          WITH runs AS (
+            SELECT max(TimeUnix) AS t
+            FROM otel.otel_metrics_gauge
+            WHERE ServiceName = 'vigil' AND MetricName = 'vigil_collector_run_ok'
+              AND Attributes['collector'] = 'aws.access_analyzer' AND Value = 1
+              AND TimeUnix > now() - INTERVAL 50 HOUR
+            GROUP BY toStartOfHour(TimeUnix)
+            ORDER BY t DESC
+            LIMIT 2
+          )
+          SELECT analyzer, cur - prev AS value
+          FROM (
+            SELECT Attributes['analyzer'] AS analyzer,
+                   maxIf(Value, TimeUnix BETWEEN (SELECT max(t) FROM runs) - INTERVAL 10 MINUTE AND (SELECT max(t) FROM runs)) AS cur,
+                   countIf(TimeUnix BETWEEN (SELECT max(t) FROM runs) - INTERVAL 10 MINUTE AND (SELECT max(t) FROM runs)) AS n_cur,
+                   maxIf(Value, TimeUnix BETWEEN (SELECT min(t) FROM runs) - INTERVAL 10 MINUTE AND (SELECT min(t) FROM runs)) AS prev
+            FROM otel.otel_metrics_gauge
+            WHERE
+              -- ServiceName scope: vigil pushes all vigil metrics with service.name vigil; lets the primary key skip.
+              ServiceName = 'vigil' AND MetricName = 'vigil_aws_access_analyzer_findings'
+              AND Attributes['status'] = 'active'
+              AND TimeUnix > now() - INTERVAL 51 HOUR
+            GROUP BY analyzer
+          )
+          WHERE n_cur > 0 AND (SELECT count() FROM runs) = 2 AND value > 0
         queryType: sql
         editorType: sql
         refId: A
@@ -527,7 +558,7 @@ groups:
     data:
     - refId: A
       relativeTimeRange:
-        from: 86400
+        from: 93600
         to: 0
       datasourceUid: clickhouse
       model:
@@ -537,7 +568,21 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT metric, value FROM (\n  SELECT 'bounce_rate' AS metric, argMax(Value, TimeUnix) AS value\n  FROM otel.otel_metrics_gauge\n  WHERE\n    -- ServiceName scope: vigil pushes all vigil metrics with service.name vigil; lets the primary key skip.\n    ServiceName = 'vigil' AND MetricName = 'vigil.aws.ses.bounce_rate' AND TimeUnix > now() - INTERVAL 5 MINUTE\n  UNION ALL\n  SELECT 'complaint_rate' AS metric, argMax(Value, TimeUnix) AS value\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'vigil' AND MetricName = 'vigil.aws.ses.complaint_rate' AND TimeUnix > now() - INTERVAL 5 MINUTE\n)\nWHERE (metric = 'bounce_rate' AND value > 0.05) OR (metric = 'complaint_rate' AND value > 0.001)"
+        # The SES gauges are pushed once per aws.ses_stats run (default
+        # interval 24h, observed ~24h01m apart), so read the latest value
+        # within 26h: one run plus slack for drift and a late run.
+        rawSql: |
+          SELECT metric, value FROM (
+            SELECT if(MetricName = 'vigil_aws_ses_bounce_rate', 'bounce_rate', 'complaint_rate') AS metric,
+                   argMax(Value, TimeUnix) AS value
+            FROM otel.otel_metrics_gauge
+            WHERE
+              -- ServiceName scope: vigil pushes all vigil metrics with service.name vigil; lets the primary key skip.
+              ServiceName = 'vigil' AND MetricName IN ('vigil_aws_ses_bounce_rate', 'vigil_aws_ses_complaint_rate')
+              AND TimeUnix > now() - INTERVAL 26 HOUR
+            GROUP BY metric
+          )
+          WHERE (metric = 'bounce_rate' AND value > 0.05) OR (metric = 'complaint_rate' AND value > 0.001)
         queryType: sql
         editorType: sql
         refId: A
@@ -874,7 +919,7 @@ groups:
         rawSql: |
           SELECT JSONExtractString(Body, 'event_name') AS event_name,
                  JSONExtractString(Body, 'principal') AS principal,
-                 any(JSONExtractString(Body, 'resource')) AS resource,
+                 argMax(JSONExtractString(Body, 'resource'), (Timestamp, JSONExtractString(Body, 'resource'))) AS resource,
                  count() AS value
           FROM otel.otel_logs
           WHERE ServiceName = 'vigil'
@@ -936,7 +981,7 @@ groups:
         rawSql: |
           SELECT if(NodeName = '', NodeId, NodeName) AS device, DstIP AS destination, 1 AS value
           FROM (
-            SELECT NodeId, DstIP, anyLast(NodeName) AS NodeName, min(FirstSeen) AS first_seen
+            SELECT NodeId, DstIP, argMax(NodeName, (LastSeen, NodeName)) AS NodeName, min(FirstSeen) AS first_seen
             FROM aether.tailnet_flow_peer_first_seen
             GROUP BY NodeId, DstIP
             HAVING first_seen > now() - INTERVAL 15 MINUTE

@@ -281,7 +281,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT s.namespace AS namespace, s.pod AS pod, s.container AS container, nc.tier AS tier, nc.owner AS owner, nc.criticality AS criticality, toFloat64(s.inc) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, Attributes['container'] AS container, sum(inc) AS inc FROM (SELECT Attributes, StartTimeUnix, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS inc FROM otel.otel_metrics_sum WHERE ServiceName = 'kube-state-metrics' AND MetricName='kube_pod_container_status_restarts_total' AND TimeUnix > now() - INTERVAL 3600 SECOND GROUP BY Attributes, StartTimeUnix) GROUP BY namespace, pod, container HAVING inc >= 3) AS s INNER JOIN aether.namespace_contract AS nc ON nc.namespace = s.namespace
+                SELECT s.namespace AS namespace, s.pod AS pod, s.container AS container, nc.tier AS tier, nc.owner AS owner, nc.criticality AS criticality, toFloat64(s.inc) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, Attributes['container'] AS container, sum(inc) AS inc FROM (SELECT Attributes, StartTimeUnix, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS inc FROM otel.otel_metrics_sum WHERE ServiceName = 'kube-state-metrics' AND MetricName='kube_pod_container_status_restarts_total' AND TimeUnix > now() - INTERVAL 3600 SECOND GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix) GROUP BY namespace, pod, container HAVING inc >= 3) AS s INNER JOIN aether.namespace_contract AS nc ON nc.namespace = s.namespace
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -329,9 +329,9 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT node, toFloat64(100 * inc / 120) AS value FROM (SELECT Attributes['node'] AS node, sum(delta) AS inc FROM (SELECT Attributes, StartTimeUnix, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE
+                SELECT node, toFloat64(100 * inc / 120) AS value FROM (SELECT Attributes['node'] AS node, sum(delta) AS inc FROM (SELECT Attributes, StartTimeUnix, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE
                   -- ServiceName scope: exported_job='node-exporter' rows all come from the in-cluster node-exporter job (otel_collector.tf); lets the primary key skip.
-                  ServiceName = 'node-exporter' AND MetricName='node_pressure_memory_stalled_seconds_total' AND Attributes['exported_job']='node-exporter' AND TimeUnix > now() - INTERVAL 120 SECOND GROUP BY Attributes, StartTimeUnix) GROUP BY node) WHERE node != ''
+                  ServiceName = 'node-exporter' AND MetricName='node_pressure_memory_stalled_seconds_total' AND Attributes['exported_job']='node-exporter' AND TimeUnix > now() - INTERVAL 120 SECOND GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix) GROUP BY node) WHERE node != ''
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -380,9 +380,9 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT node, toFloat64(sys / usr) AS value FROM (SELECT Attributes['node'] AS node, sumIf(delta, Attributes['mode']='system') AS sys, sumIf(delta, Attributes['mode']='user') AS usr FROM (SELECT Attributes, StartTimeUnix, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE
+                SELECT node, toFloat64(sys / usr) AS value FROM (SELECT Attributes['node'] AS node, sumIf(delta, Attributes['mode']='system') AS sys, sumIf(delta, Attributes['mode']='user') AS usr FROM (SELECT Attributes, StartTimeUnix, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE
                   -- ServiceName scope: exported_job='node-exporter' rows all come from the in-cluster node-exporter job (otel_collector.tf); lets the primary key skip.
-                  ServiceName = 'node-exporter' AND MetricName='node_cpu_seconds_total' AND Attributes['exported_job']='node-exporter' AND Attributes['mode'] IN ('system','user') AND TimeUnix > now() - INTERVAL 1 HOUR GROUP BY Attributes, StartTimeUnix) GROUP BY node) WHERE node != '' AND usr > 0
+                  ServiceName = 'node-exporter' AND MetricName='node_cpu_seconds_total' AND Attributes['exported_job']='node-exporter' AND Attributes['mode'] IN ('system','user') AND TimeUnix > now() - INTERVAL 1 HOUR GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix) GROUP BY node) WHERE node != '' AND usr > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -482,9 +482,9 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT namespace, pod, toFloat64(inc) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, sum(delta) AS inc FROM (SELECT Attributes, StartTimeUnix, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE
+                SELECT namespace, pod, toFloat64(inc) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, sum(delta) AS inc FROM (SELECT Attributes, StartTimeUnix, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE
                   -- ServiceName scope: only the kubelet-cadvisor scrape job (otel_collector.tf) emits container_*; lets the primary key skip.
-                  ServiceName = 'kubelet-cadvisor' AND MetricName='container_oom_events_total' AND TimeUnix > now() - INTERVAL 1800 SECOND GROUP BY Attributes, StartTimeUnix) GROUP BY namespace, pod HAVING inc > 2) WHERE namespace != ''
+                  ServiceName = 'kubelet-cadvisor' AND MetricName='container_oom_events_total' AND TimeUnix > now() - INTERVAL 1800 SECOND GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix) GROUP BY namespace, pod HAVING inc > 2) WHERE namespace != ''
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -825,7 +825,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT toFloat64(sum(delta) / 300) AS value FROM (SELECT deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE MetricName IN ('otelcol_receiver_refused_metric_points','otelcol_receiver_refused_log_records','otelcol_receiver_refused_spans') AND Attributes['receiver'] IN ('otlp','prometheus') AND TimeUnix > now() - INTERVAL 300 SECOND GROUP BY Attributes, StartTimeUnix, MetricName) HAVING count() > 0
+                SELECT toFloat64(sum(delta) / 300) AS value FROM (SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE MetricName IN ('otelcol_receiver_refused_metric_points','otelcol_receiver_refused_log_records','otelcol_receiver_refused_spans') AND Attributes['receiver'] IN ('otlp','prometheus') AND TimeUnix > now() - INTERVAL 300 SECOND GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix) HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -873,7 +873,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT toFloat64(sum(delta) / 300) AS value FROM (SELECT deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE MetricName IN ('otelcol_exporter_send_failed_metric_points','otelcol_exporter_send_failed_log_records','otelcol_exporter_send_failed_spans') AND Attributes['exporter']='clickhouse/otel' AND TimeUnix > now() - INTERVAL 300 SECOND GROUP BY Attributes, StartTimeUnix, MetricName) HAVING count() > 0
+                SELECT toFloat64(sum(delta) / 300) AS value FROM (SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE MetricName IN ('otelcol_exporter_send_failed_metric_points','otelcol_exporter_send_failed_log_records','otelcol_exporter_send_failed_spans') AND Attributes['exporter']='clickhouse/otel' AND TimeUnix > now() - INTERVAL 300 SECOND GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix) HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -1159,7 +1159,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT s.namespace AS namespace, s.cluster AS cluster, nc.backup AS backup, toFloat64(s.inc) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, sum(delta) AS inc FROM (SELECT Attributes, StartTimeUnix, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'cnpg' AND MetricName='cnpg_pg_stat_archiver_failed_count' AND TimeUnix > now() - INTERVAL 1800 SECOND GROUP BY Attributes, StartTimeUnix) GROUP BY namespace, cluster HAVING inc > 3) AS s INNER JOIN aether.namespace_contract AS nc ON nc.namespace = s.namespace AND nc.backup IN ('critical','standard')
+                SELECT s.namespace AS namespace, s.cluster AS cluster, nc.backup AS backup, toFloat64(s.inc) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, sum(delta) AS inc FROM (SELECT Attributes, StartTimeUnix, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'cnpg' AND MetricName='cnpg_pg_stat_archiver_failed_count' AND TimeUnix > now() - INTERVAL 1800 SECOND GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix) GROUP BY namespace, cluster HAVING inc > 3) AS s INNER JOIN aether.namespace_contract AS nc ON nc.namespace = s.namespace AND nc.backup IN ('critical','standard')
               refId: A
           - refId: B
             datasourceUid: __expr__

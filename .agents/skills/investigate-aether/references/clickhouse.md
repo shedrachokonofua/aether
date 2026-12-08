@@ -65,9 +65,13 @@ recording rule. Zeek/Suricata stay in the `zeek`/`suricata` databases (see
   `TimeUnix > now() - INTERVAL 5 MINUTE`, grouped by the series labels.
 - `rate(x[5m])` / `increase()`: counters are cumulative with `StartTimeUnix`
   changing on reset. Per series (Attributes + instance + ServiceName +
-  StartTimeUnix segment) use `deltaSumTimestamp(Value,
-  toUnixTimestamp64Nano(TimeUnix))`, sum over segments, ÷ window seconds.
-  Scrape interval is 30s (60s for SMART).
+  StartTimeUnix segment) sort the points and sum positive deltas, counting a
+  decrease as a reset (add the new value):
+  `arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(v), v))` with
+  `v = arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))`; sum
+  over segments, ÷ window seconds. Do not use `deltaSumTimestamp`: it needs
+  rows in timestamp order and merges unordered partial states, so results
+  change run to run. Scrape interval is 30s (60s for SMART).
 - `histogram_quantile`: cumulate per-bucket `BucketCounts` over
   `ExplicitBounds` (OTel histograms store per-bucket counts, not cumulative)
   and interpolate; do not use private-preview `timeSeries*` functions.

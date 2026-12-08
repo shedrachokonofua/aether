@@ -74,7 +74,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT source, sum(delta) AS value FROM (SELECT Attributes['source'] AS source, deltaSumTimestamp(Value, toUnixTimestamp64Nano(TimeUnix)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'otel-journal-forwarder' AND MetricName = 'ojgf_poll_errors_total' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY source, ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) GROUP BY source
+                SELECT source, sum(delta) AS value FROM (SELECT Attributes['source'] AS source, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'otel-journal-forwarder' AND MetricName = 'ojgf_poll_errors_total' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY source, ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) GROUP BY source
               refId: A
           - refId: B
             datasourceUid: __expr__
