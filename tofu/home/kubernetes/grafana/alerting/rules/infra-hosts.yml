@@ -501,7 +501,70 @@ groups:
           severity: critical
         annotations:
           summary: "Site exporter down: {{ $labels.service }} on {{ $labels.host }} ({{ $labels.site }})"
-          description: "A WireGuard site-fabric exporter is not being scraped; the offsite resolver node (rama, OCI) may be down or unreachable over the tunnel."
+          description: "Not scraped for 5 min. Home reaches each site host only over its own tunnel from the router (link wg10, vigilant wg11, rama wg12), so either the host is down or that tunnel is. If WireGuard Tunnel Not Handshaking also fires for this host's tunnels to the other sites, the host is down; if not, its tunnel from home is."
+
+      # Every site tunnel sends a keepalive every 25 s and re-handshakes about
+      # every 2 min, so on a healthy tunnel the last handshake is never more
+      # than ~135 s old (14-day backtest to 2026-12-07; the only miss was
+      # rama's outage that night). Past 180 s WireGuard drops the session keys
+      # and nothing passes. The ages are measured on link, vigilant and rama,
+      # and home scrapes each of them over its own tunnel from the router: a
+      # dead home tunnel stops that host's samples instead of aging them, so
+      # Site Exporter Down covers the home tunnels and this rule covers the
+      # tunnels between the sites (link <-> vigilant, link <-> rama).
+      - uid: site-wireguard-handshake-stale
+        title: WireGuard Tunnel Not Handshaking
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                -- peer: named from the site prefix in the peer's allowed IPs.
+                SELECT Attributes['host'] AS host, Attributes['interface'] AS interface, Attributes['allowed_ips'] AS allowed_ips,
+                  multiIf(has(splitByChar(',', allowed_ips), '10.0.0.0/16'), 'home', has(splitByChar(',', allowed_ips), '10.1.0.0/16'), 'link', has(splitByChar(',', allowed_ips), '10.2.0.0/16'), 'vigilant', has(splitByChar(',', allowed_ips), '10.3.0.0/16'), 'rama', allowed_ips) AS peer,
+                  argMax(Value, TimeUnix) AS value
+                FROM otel.otel_metrics_gauge
+                WHERE ServiceName = 'site-wireguard-exporter' AND MetricName = 'wireguard_latest_handshake_delay_seconds' AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                GROUP BY host, interface, allowed_ips
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [180]
+              refId: C
+        # A host that stops reporting is Site Exporter Down's job.
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "WireGuard {{ $labels.host }} -> {{ $labels.peer }} ({{ $labels.interface }}): no handshake for {{ printf \"%.0f\" $values.B.Value }} s"
+          description: "Nothing passes on this tunnel: its session keys expire 180 s after the last handshake. Check `wg show {{ $labels.interface }}` on {{ $labels.host }} and on the peer; if the peer host is down, Site Exporter Down fires for it too."
 
       - uid: proxmox-smart-exporter-down
         title: Proxmox SMART Exporter Down

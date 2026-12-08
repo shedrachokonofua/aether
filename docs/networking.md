@@ -374,8 +374,14 @@ The OTel Collector on `monitoring-stack` scrapes services attached to the
 
 Every target is labeled by `fabric`, `site`, `host`, `service`, and
 `topology_role`. WireGuard peer series also expose `peer_site` and `peer_host`.
-On vigilant and rama the WireGuard exporter reports `wg-site` only; their
-direct tunnels to home (`wg-home`) are not exported.
+On vigilant and rama the WireGuard exporter also reports the direct tunnel to
+home (`wg-home`). `WireGuard Tunnel Not Handshaking` fires when a peer's last
+handshake has been older than 180 s for 2 minutes (healthy tunnels stay under
+~135 s: 25 s keepalives, a re-handshake every 2 minutes). Home scrapes each
+site host over that host's own tunnel from the router, so a dead home tunnel
+stops the host's samples rather than aging them: `Site Exporter Down` covers
+the three home tunnels, and the handshake alert covers link to vigilant and
+link to rama.
 See [Infrastructure Naming Ontology](naming.md) for the identity contract.
 
 The exporters bind their site-fabric addresses rather than public interfaces.

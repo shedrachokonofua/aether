@@ -143,6 +143,9 @@
       vars:
         wireguard_exporter_peers: "{{ site_wireguard_peers }}"
         wireguard_exporter_interface: "{{ site_wireguard_interface }}"
+        wireguard_exporter_extra_interfaces:
+          - interface: "{{ site_wireguard_home.interface }}"
+            peers: ["{{ site_wireguard_home.peer }}"]
         node_exporter_listen_address: 10.3.0.10
         wireguard_exporter_listen_address: 10.3.0.10
       tags: [site-metrics]

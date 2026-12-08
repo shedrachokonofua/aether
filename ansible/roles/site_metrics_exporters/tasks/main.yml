@@ -22,16 +22,30 @@
       - item.public_key | length > 0
       - item.allowed_ips | length > 0
     quiet: true
-  loop: "{{ wireguard_exporter_peers }}"
+  loop: "{{ wireguard_exporter_peers + (wireguard_exporter_extra_interfaces | map(attribute='peers') | flatten) }}"
   loop_control:
     label: "{{ item.site }}/{{ item.host }}"
 
+- name: Validate extra WireGuard exporter interfaces
+  ansible.builtin.assert:
+    that:
+      - item.interface is match('^[A-Za-z0-9_.-]{1,15}$')
+      - item.interface != wireguard_exporter_interface
+      - item.peers | length > 0
+    quiet: true
+  loop: "{{ wireguard_exporter_extra_interfaces }}"
+  loop_control:
+    label: "{{ item.interface }}"
+
+# Tagged site-metrics-packages so a run can skip them on small hosts
+# (--skip-tags site-metrics-packages) once the packages are in place.
 - name: Refresh apt cache before installing exporter deps (Debian family)
   ansible.builtin.apt:
     update_cache: true
     cache_valid_time: 3600
   become: true
   when: ansible_os_family == 'Debian'
+  tags: [site-metrics-packages]
 
 - name: Install exporter runtime dependencies
   ansible.builtin.package:
@@ -41,6 +55,7 @@
       - "{{ wireguard_exporter_container_engine }}"
     state: present
   become: true
+  tags: [site-metrics-packages]
 
 - name: Enable Docker container engine
   ansible.builtin.systemd:
@@ -94,6 +109,21 @@
     owner: root
     group: root
     mode: "0644"
+  become: true
+  notify: Restart WireGuard exporter
+
+- name: Install public WireGuard peer metadata for extra interfaces
+  ansible.builtin.template:
+    src: wireguard-peers.conf.j2
+    dest: "{{ wireguard_exporter_config_dir }}/peers-{{ item.interface }}.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    wireguard_exporter_peers: "{{ item.peers }}"
+  loop: "{{ wireguard_exporter_extra_interfaces }}"
+  loop_control:
+    label: "{{ item.interface }}"
   become: true
   notify: Restart WireGuard exporter
 

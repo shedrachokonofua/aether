@@ -18,6 +18,10 @@ wireguard_exporter_handshake_delay_enabled: true
 wireguard_exporter_config_dir: "/etc/aether-wireguard-exporter"
 wireguard_exporter_peer_config_path: "{{ wireguard_exporter_config_dir }}/peers.conf"
 wireguard_exporter_peers: []
+# More interfaces to export, each with its own public peer file
+# (peers-<interface>.conf), e.g. the direct tunnel to home:
+#   - { interface: wg-home, peers: [{ site, host, public_key, allowed_ips }] }
+wireguard_exporter_extra_interfaces: []
 
 wireguard_exporter_listen_address: "127.0.0.1"
 wireguard_exporter_port: 9586
