@@ -454,7 +454,13 @@ locals {
   # per-key trigger lock/cooldown + Postgres-durable batchWindow/batchMaxEvents (migrations 0075/0076),
   # 0-LLM StepKind::Call (http/mcp) with GrantAuth::OAuth2ClientCredentials, and sanitize_markdown CEL helper.
   # CRDs (Org, Agent, Workflow) applied server-side first. Server only; sidecar and molecule unchanged.
-  daimyo_server_tag = "sha256:11c529ce4c4c3c9cf0da97a935927b2c25832124254d087f3fb3111f5b9d6f72"
+  # c7735553 (main pipeline 21026, all 14/14 jobs green; includes d616e073..c7735553):
+  # SPEC-0005 runtime swarms (Stage 0 ownership/external-memory guards, runtime-partitioned
+  # hot-session/active-task quotas, Stage 1B CAS work items/SSE/MCP tools, Stage 2 addressable
+  # sessions/keyed swarms/durable alarms, Stage 3 bounded swarm workflow step + CEL key helpers)
+  # and optional static env map on SandboxClassSpec. Forward-only migrations 0077-0081 (run in
+  # pre-upgrade daimyo-migrate Job); Agent, SandboxClass, and Workflow CRDs applied server-side first.
+  daimyo_server_tag = "sha256:2c5f1cbf3716941baddb0518c1fc39d105642db515c2f1caacc495b9ab756efc"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -505,7 +511,9 @@ locals {
   # over the 2 MiB body limit is refused before it is sent, and the refusal
   # says the call was too large to approve instead of "approval denied".
   # aedbaaf0 (main pipeline 20304): mid-turn steering.
-  daimyo_sidecar_tag = "sha256:ded748d33d02884eb7f82d2c164ef64ebfd2e6abf3eb00d180bad64b231bf11c"
+  # c7735553 (main pipeline 21026 build:daimyo-sidecar job 76153): SPEC-0005 swarm & alarm
+  # MCP tools on the built-in daimyo server.
+  daimyo_sidecar_tag = "sha256:b4d7e536d376815303ff95ef6c084459c911d55fa162cf41a441ab650b9354ec"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1203,7 +1211,10 @@ locals {
   # Pressure::Stub for prompt-cache stability, and skip no-op stub_passes
   # increments. Component pin updated to `828ff48c` (verified from image).
   # aedbaaf0 (main pipeline 20304, molecule pin 58b5daf): standardized runtime.
-  daimyo_molecule_tag             = "sha256:31670c9c24e3bba4748f5b8af409295ba605a48dce8fe8a53c9cedf9986ba630"
+  # c7735553 (main pipeline 21026 build:daimyo-molecule job 76154): SPEC-0005 swarm & alarm
+  # host bindings in the molecule runner; molecule-agent component pin unchanged (`8415dd79`,
+  # verified from image layer).
+  daimyo_molecule_tag             = "sha256:052c809b2722cea45941bd4e65cbf9135b03c178ffaf85f4ef01dcc06a165d87"
   daimyo_molecule_agent_component = "molecule-agent@sha256:8415dd792a8bf363581b6038121d55df8674115ddbd2d3973923dcfd4d39fbaa"
 }
 
@@ -2156,12 +2167,13 @@ resource "kubectl_manifest" "daimyo_org" {
           },
         ], local.daimyo_cicada_issuers)
       } : {},
-      # personal: the operator, Orion's service account, Meridian's token-exchange
-      # service account (MCP discovery/tool listing only; forbidden from every
-      # Cedar action by policy `meridian-service`), and Cicada's machine
-      # principals. Service-account tokens need both `azp` and `preferred_username`:
-      # `azp` alone would also match the operator's tokens exchanged through
-      # Orion or Meridian.
+      # personal: the operator, Orion's service account, Metatron's service
+      # account, Meridian's token-exchange service account (MCP discovery/tool
+      # listing only; forbidden from every Cedar action by policy
+      # `meridian-service`), and Cicada's machine principals. Service-account
+      # tokens need both `azp` and `preferred_username`: `azp` alone would also
+      # match the operator's tokens exchanged through Orion, Metatron, or
+      # Meridian.
       each.key == "personal" ? {
         issuers = concat([
           {
@@ -2176,6 +2188,12 @@ resource "kubectl_manifest" "daimyo_org" {
             audiences      = ["daimyo"]
             principal      = { claim = "azp", prefix = "svc:" }
             requiredClaims = { azp = "orion", preferred_username = "service-account-orion" }
+          },
+          {
+            issuer         = "https://auth.shdr.ch/realms/aether"
+            audiences      = ["daimyo"]
+            principal      = { claim = "azp", prefix = "svc:" }
+            requiredClaims = { azp = "metatron", preferred_username = "service-account-metatron" }
           },
           {
             issuer         = "https://auth.shdr.ch/realms/aether"

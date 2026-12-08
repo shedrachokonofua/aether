@@ -7,7 +7,7 @@
 # OCI Helm chart (`charts/metatron-daimyo`).
 
 locals {
-  metatron_enable_daimyo_pentest = false
+  metatron_enable_daimyo_pentest = true
   metatron_daimyo_org            = "personal"
   metatron_daimyo_org_ns         = module.namespace["org-personal"].name
   metatron_daimyo_tasks_ns       = module.namespace["personal-tasks"].name
@@ -25,6 +25,7 @@ resource "helm_release" "metatron_daimyo" {
     kubectl_manifest.daimyo_configbundle_crd,
     kubectl_manifest.daimyo_sandboxclass_crd,
     kubectl_manifest.daimyo_schedule_crd,
+    kubectl_manifest.daimyo_workflow_crd,
   ]
 
   name                = "metatron-daimyo"

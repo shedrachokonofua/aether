@@ -225,6 +225,16 @@ resource "helm_release" "metatron" {
       ntfy       = { enabled = true, baseUrl = "https://ntfy.home.shdr.ch", topic = nonsensitive(random_password.metatron_core_ntfy_topic.result), tokenFile = "" }
       cicada     = { enabled = true, baseUrl = "http://cicada.cicada.svc.cluster.local:8080", tokenUrl = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token", clientId = "metatron", clientSecretFile = "/var/run/secrets/metatron/oidc_client_secret", defaultHomeRepo = "so/aether/aether" }
       otel       = { enabled = true, endpoint = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318/v1/traces", bearerTokenFile = "", tlsEnabled = false }
+      daimyo = {
+        enabled          = true
+        baseUrl          = "http://${local.daimyo_svc_name}.${local.daimyo_ns}.svc.cluster.local:80"
+        org              = "personal"
+        project          = "metatron"
+        approvers        = ["user:shdrch"]
+        keycloakTokenUrl = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+        clientId         = "metatron"
+        clientSecretFile = "/var/run/secrets/metatron/oidc_client_secret"
+      }
     }
     resources = { requests = { cpu = "100m", memory = "256Mi" }, limits = { cpu = "2", memory = "2Gi" } }
     networkPolicy = {
