@@ -405,7 +405,7 @@ groups:
                 FROM otel.otel_metrics_gauge
                 WHERE ServiceName = 'dcgm-exporter' AND MetricName = 'DCGM_FI_DEV_GPU_TEMP'
                   AND TimeUnix > now() - INTERVAL 5 MINUTE
-
+                  AND bitAnd(Flags, 1) = 0
                 GROUP BY Hostname, gpu
               refId: A
           - refId: B
