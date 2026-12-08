@@ -21,8 +21,13 @@ locals {
   seshi_s3_endpoint   = "https://s3.seaweed.home.shdr.ch"
   seshi_bucket        = "seshi"
   seshi_chart_version = "0.11.0"
-  seshi_image_tag     = "0.57.0"
-  seshi_image_digest  = "sha256:646c1392640b4b29397d433fc52e1e5fbcdff1d394f566cec5ba454813177465"
+  # The fork's build (so/seshi, mirrored from github.com/shedrachokonofua/seshi, branch aether):
+  # upstream 0.58.0 plus omp capture (dosu-ai/seshi#196) and the piped-output fix (#216).
+  # amd64 only: aether-k8s-arch-labeler leaves it without arm-ok, so Kyverno keeps it off the
+  # ARM pool. Back to ghcr.io/dosu-ai/seshi once a release carries both.
+  seshi_image_repository = "registry.gitlab.home.shdr.ch/so/seshi"
+  seshi_image_tag        = "42f2a167"
+  seshi_image_digest     = "sha256:c99f0042ab483612eeb5189d77cc50632e9e53c652630eb49e3b3baa6c95a70a"
 }
 
 resource "random_password" "seshi_s3_access_key" {
@@ -107,8 +112,9 @@ resource "helm_release" "seshi" {
 
   values = [yamlencode({
     image = {
-      tag    = local.seshi_image_tag
-      digest = local.seshi_image_digest
+      repository = local.seshi_image_repository
+      tag        = local.seshi_image_tag
+      digest     = local.seshi_image_digest
     }
     store = {
       url      = "s3://${local.seshi_bucket}/sessions"
@@ -167,6 +173,84 @@ resource "kubernetes_manifest" "seshi_route" {
         }]
         backendRefs = [{ name = "seshi", port = 7200 }]
       }]
+    }
+  }
+}
+
+# --- Cilium egress pin --------------------------------------------------------
+# seshi reaches only the store and Keycloak: no internet. The server sends nothing
+# else (no telemetry, update checks or LLM calls unless a review policy is configured,
+# and none is). Both hosts resolve to the edge proxy, as vigil's do.
+
+resource "kubernetes_manifest" "seshi_egress_pin" {
+  depends_on = [helm_release.cilium]
+
+  field_manager { force_conflicts = true }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "seshi-egress"
+      namespace = local.seshi_namespace
+    }
+    spec = {
+      endpointSelector = {}
+      enableDefaultDeny = {
+        egress  = true
+        ingress = false
+      }
+      egress = [
+        # kube-dns (required for FQDN policies)
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "k8s-app"                     = "kube-dns"
+              "io.kubernetes.pod.namespace" = "kube-system"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "UDP" },
+              { port = "53", protocol = "TCP" },
+            ]
+            rules = {
+              dns = [{ matchPattern = "*" }]
+            }
+          }]
+        },
+        # the store and the OIDC issuer
+        {
+          toFQDNs = [
+            { matchName = trimprefix(local.seshi_s3_endpoint, "https://") },
+            { matchName = "auth.shdr.ch" },
+          ]
+          toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
+        },
+      ]
+    }
+  }
+}
+
+# The chart's bootstrap Job (post-install only) writes the initial admin token to a
+# Secret through the API server.
+resource "kubernetes_manifest" "seshi_bootstrap_egress" {
+  depends_on = [helm_release.cilium]
+
+  field_manager { force_conflicts = true }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "seshi-bootstrap-egress"
+      namespace = local.seshi_namespace
+    }
+    spec = {
+      endpointSelector = {
+        matchLabels = { "app.kubernetes.io/component" = "bootstrap" }
+      }
+      egress = [{ toEntities = ["kube-apiserver"] }]
     }
   }
 }

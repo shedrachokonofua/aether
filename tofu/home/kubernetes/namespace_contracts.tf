@@ -990,7 +990,7 @@ locals {
       create_s3_backup_secret = false
       description             = "Seshi coding-agent session store (sessions in SeaweedFS bucket seshi)"
       source_file             = "tofu/home/kubernetes/seshi.tf"
-      egress                  = "internet"
+      egress                  = "allowlist"
       registry_access         = "none"
       hostnames               = ["seshi.home.shdr.ch"]
     }
