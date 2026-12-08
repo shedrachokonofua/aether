@@ -78,11 +78,17 @@ tool policies, and audit trail:
   idle sandboxes from pinning host RAM. Every Kata task pod also mounts an
   always-on static musl Nix runtime (`/opt/daimyo/nix` + `10Gi` `/nix`
   `emptyDir` outside `/workspace`) pre-wired to in-cluster `ncps` and `Attic`
-  binary caches.
+  binary caches. Pod sessions use thin-provisioned `ceph-rbd` workspace PVCs
+  (`20Gi` default, 24h cold-detach grace before CSI `VolumeSnapshot` compaction
+  with CoW clone for `fork`/`rewind`), and `personal/dev` sandboxes draw from a
+  2-replica `SandboxWarmPool` (`dev-sandbox` in `personal-tasks`).
 - **High-density WebAssembly pool ([Molecule](https://github.com/shedrachokonofua/molecule) / `daimyo-molecule`):**
   Lightweight agents run as fresh Wasmtime WebAssembly instances per
-  run/command (~0.39 MiB idle, WASI preopen confinement, no raw sockets) on a
-  shared `daimyo-molecule` runner pod itself enclosed in a `kata` microVM.
+  run/command (~0.39 MiB idle, WASI preopen confinement, no raw sockets) across
+  a 2-replica `daimyo-molecule` StatefulSet behind a `PodDisruptionBudget`
+  (`minAvailable: 1`), each enclosed in a `kata-reclaim` microVM with a `20Gi`
+  `ceph-rbd` persistent warm cache PVC, private `:9090/metrics` + OTLP traces,
+  and a `CiliumNetworkPolicy` (`daimyo-molecule-network-policy`).
 - **Zero-credential proxy (`daimyo-sidecar`):** Agents never receive raw model
   keys, Git tokens, MCP secrets, S3 credentials, or kubeconfigs. In Kata pods,
   `daimyo-sidecar` receives CAS-fenced grants over exec stdin and serves
