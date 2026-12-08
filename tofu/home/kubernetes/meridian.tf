@@ -357,9 +357,11 @@ locals {
       "daimyo/rogue" = ["qbittorrent"]
       # so/topaz: CI job records and runner placement via clickstack_sql.
       "daimyo/topaz" = ["clickstack"]
-      # so/inquest v2: incident planner reads telemetry, code, product analytics,
-      # security posture, and read-only Kubernetes state through Meridian.
-      "daimyo/inquest-planner" = ["clickstack", "sourcegull", "turmeric", "metatron", "k8s-ro"]
+      # so/inquest v3: incident triage Molecule swarm specialists + planner.
+      "daimyo/inquest-lead"      = ["clickstack", "sourcegull"]
+      "daimyo/inquest-telemetry" = ["clickstack", "turmeric", "metatron", "k8s-ro"]
+      "daimyo/inquest-code"      = ["sourcegull"]
+      "daimyo/inquest-planner"   = ["clickstack", "sourcegull", "turmeric", "metatron", "k8s-ro"]
       "keycloak/shdrch"        = ["*"]
     }
     # Whoever may sign in to OpenWebUI (OAUTH_ALLOWED_ROLES, openwebui.tf)

@@ -17,7 +17,7 @@
 locals {
   inquest_v2_chart_enabled = true
   # so/inquest main (OCI chart published by chart-publish CI):
-  inquest_v2_release = "35df38b4f4bd6bb6c4767fb97af4d04edea89fd7"
+  inquest_v2_release = "a0149d59d698d848b8967dfe7c1c4e5117ae05eb"
 }
 
 resource "helm_release" "inquest" {
