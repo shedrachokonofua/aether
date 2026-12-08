@@ -17,7 +17,7 @@
 locals {
   inquest_v2_chart_enabled = true
   # so/inquest main (OCI chart published by chart-publish CI):
-  inquest_v2_release = "69ac6c58161461f9c7c23ea9397fbaf327dcb151"
+  inquest_v2_release = "35df38b4f4bd6bb6c4767fb97af4d04edea89fd7"
 }
 
 resource "helm_release" "inquest" {
@@ -120,6 +120,16 @@ resource "kubectl_manifest" "daimyo_inquest_triage_policy" {
         when {
           resource.org == "personal" &&
           resource in Workflow::"inquest-triage"
+        };
+
+        permit (
+          principal is User,
+          action in [Action::"swarm::read", Action::"swarm::post", Action::"swarm::close"],
+          resource is Swarm
+        )
+        when {
+          resource.org == "personal" &&
+          resource in Project::"inquest"
         };
       CEDAR
     }
