@@ -62,7 +62,10 @@ FOR SELECT USING 1 TO staff_reader_role, grafana_readonly, hyperdx_reader, agent
 {% for tenant in clickhouse_otel_tenants.tenants %}
 {% set name = tenant.name %}
 CREATE ROLE OR REPLACE tenant_{{ name }}_role;
-GRANT SELECT ON otel.* TO tenant_{{ name }}_role;
+{# Only the raw tables with tenant row policies; a wildcard also exposed every other otel table. #}
+{% for table in tables %}
+GRANT SELECT ON otel.{{ table }} TO tenant_{{ name }}_role;
+{% endfor %}
 CREATE USER IF NOT EXISTS tenant_{{ name }} IDENTIFIED WITH sha256_hash BY '{{ secrets.clickhouse.tenant_passwords[name] | hash("sha256") }}' HOST IP '10.0.2.2';
 ALTER USER tenant_{{ name }} IDENTIFIED WITH sha256_hash BY '{{ secrets.clickhouse.tenant_passwords[name] | hash("sha256") }}' HOST IP '10.0.2.2' GRANTEES NONE;
 GRANT tenant_{{ name }}_role TO tenant_{{ name }};

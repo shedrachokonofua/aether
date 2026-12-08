@@ -155,8 +155,10 @@ let
 
     ${lib.concatMapStrings (tenant: let name = tenant.name; in ''
     CREATE ROLE OR REPLACE tenant_${name}_role;
-    GRANT SELECT ON otel.* TO tenant_${name}_role;
-    CREATE USER IF NOT EXISTS tenant_${name} IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_tenant_password_${name}"}' HOST IP '10.0.2.2';
+    -- Only the raw tables that carry tenant row policies (otelTables). A wildcard
+    -- grant on otel.* also exposed every other otel table in full (e.g. the
+    -- openbao_audit and dns_querylog_minute rollups, which have no row policy).
+    ${lib.concatMapStrings (t: "GRANT SELECT ON otel.${t} TO tenant_${name}_role;\n") otelTables}    CREATE USER IF NOT EXISTS tenant_${name} IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_tenant_password_${name}"}' HOST IP '10.0.2.2';
     ALTER USER tenant_${name} IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_tenant_password_${name}"}' HOST IP '10.0.2.2' GRANTEES NONE;
     GRANT tenant_${name}_role TO tenant_${name};
     ALTER USER tenant_${name} DEFAULT ROLE tenant_${name}_role;
