@@ -420,7 +420,7 @@ always-firing Uptime Kuma heartbeat; it is not an incident source.
 | Kubernetes ReplicaSet Not Ready | warning  | Desired replicas exceed ready replicas for 15m |
 | GPU High Temperature   | warning  | >85°C for 2m                     |
 | GPU High Memory        | warning  | >95% VRAM for 5m                 |
-| Talos Node Clocksource Regression | warning | Any Talos node with kernel CPU above user CPU over the last hour, for 2h. A node on `acpi_pm` (TSC demoted by the watchdog) pays a VM exit per clock read; `talos-neo` ran that way from 2026-11-06 to 2026-11-22. Replaces the smith-only tripwire deleted in August |
+| Talos Node Kernel CPU Above User CPU | warning | On any Talos node, the trailing one-hour system/user CPU ratio stays above 1 for two hours. This is a symptom, not a diagnosis: the rule does not measure the clocksource or identify the source of kernel work. On x86, a TSC watchdog demotion to `acpi_pm` is one possible cause; this mechanism does not apply to ARM. The November 2026 `talos-neo` demotion is historical precedent, not what the rule measures. Check clocksource state and kernel logs on x86, and I/O wait and cgroup OOM/restart activity on any architecture. |
 
 ### App-level alert rules
 
