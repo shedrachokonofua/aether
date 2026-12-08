@@ -253,7 +253,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT Attributes['exported_job'] AS exported_job, Attributes['host_name'] AS host_name, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE
+                SELECT Attributes['exported_job'] AS exported_job, Attributes['host_name'] AS host_name, argMax(Value, TimeUnix) AS value FROM aether.alert_metrics_gauge WHERE
                   -- ServiceName scope: each exporter's up series carries ServiceName = its job name = exported_job; lets the primary key skip.
                   ServiceName IN ('gigahub-exporter','qss-exporter','vyos-exporter','unifi') AND MetricName = 'up' AND Attributes['exported_job'] IN ('gigahub-exporter','qss-exporter','vyos-exporter','unifi') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY exported_job, host_name, ResourceAttributes['service.instance.id']
               refId: A
@@ -300,7 +300,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT 4 - uniqExactIf(Attributes['exported_job'], Attributes['exported_job'] != '') AS value FROM otel.otel_metrics_gauge WHERE
+                SELECT 4 - uniqExactIf(Attributes['exported_job'], Attributes['exported_job'] != '') AS value FROM aether.alert_metrics_gauge WHERE
                   -- ServiceName scope: each exporter's up series carries ServiceName = its job name = exported_job; lets the primary key skip.
                   ServiceName IN ('gigahub-exporter','qss-exporter','vyos-exporter','unifi') AND MetricName = 'up' AND Attributes['exported_job'] IN ('gigahub-exporter','qss-exporter','vyos-exporter','unifi') AND TimeUnix > now() - INTERVAL 15 MINUTE HAVING count() > 0
               refId: A
@@ -782,7 +782,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, round(1 - avg(Value), 2) AS value FROM otel.otel_metrics_gauge WHERE MetricName IN ('kube_pod_container_status_ready', 'kube_pod_init_container_status_ready') AND Attributes['container'] = 'gluetun' AND Attributes['namespace'] != 'trivy-system' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY namespace, pod
+                SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, round(1 - avg(Value), 2) AS value FROM aether.alert_metrics_gauge WHERE MetricName IN ('kube_pod_container_status_ready', 'kube_pod_init_container_status_ready') AND Attributes['container'] = 'gluetun' AND Attributes['namespace'] != 'trivy-system' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY namespace, pod
               refId: A
           - refId: B
             datasourceUid: __expr__

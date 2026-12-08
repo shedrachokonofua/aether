@@ -570,7 +570,7 @@ groups:
               queryType: sql
               rawSql: |
                 SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['probe_hostname'] AS probe_hostname, Attributes['probe_namespace'] AS probe_namespace, Attributes['probe_exposure'] AS probe_exposure, argMax(Value, TimeUnix) AS value
-                FROM otel.otel_metrics_gauge
+                FROM aether.alert_metrics_gauge
                 WHERE MetricName = 'probe_success'
                   AND TimeUnix > now() - INTERVAL 5 MINUTE
                   AND ServiceName = 'blackbox-http-apps'
@@ -624,7 +624,7 @@ groups:
               queryType: sql
               rawSql: |
                 SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['probe_hostname'] AS probe_hostname, Attributes['probe_namespace'] AS probe_namespace, Attributes['probe_exposure'] AS probe_exposure, argMax(Value, TimeUnix) AS value
-                FROM otel.otel_metrics_gauge
+                FROM aether.alert_metrics_gauge
                 WHERE MetricName = 'probe_success'
                   AND TimeUnix > now() - INTERVAL 5 MINUTE
                   AND ServiceName = 'blackbox-http-apps'
@@ -684,7 +684,7 @@ groups:
               queryType: sql
               rawSql: |
                 SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['probe_hostname'] AS probe_hostname, Attributes['probe_namespace'] AS probe_namespace, (argMax(Value, TimeUnix) - toUnixTimestamp(now())) / 86400 AS value
-                FROM otel.otel_metrics_gauge
+                FROM aether.alert_metrics_gauge
                 WHERE MetricName = 'probe_ssl_earliest_cert_expiry'
                   AND TimeUnix > now() - INTERVAL 5 MINUTE
                   AND ServiceName != 'blackbox-tls'
@@ -742,10 +742,10 @@ groups:
               rawSql: |
                 SELECT instance, probe_hostname, probe_namespace, probe_exposure, if(e.instance != '', (e.expiry - toUnixTimestamp(now())) / 3600, s.value - 1) AS value
                 FROM (
-                  SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['probe_hostname'] AS probe_hostname, Attributes['probe_namespace'] AS probe_namespace, Attributes['probe_exposure'] AS probe_exposure, argMax(Value, TimeUnix) AS expiry FROM otel.otel_metrics_gauge WHERE MetricName = 'probe_ssl_earliest_cert_expiry' AND TimeUnix > now() - INTERVAL 5 MINUTE AND ServiceName = 'blackbox-tls' GROUP BY instance, probe_hostname, probe_namespace, probe_exposure
+                  SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['probe_hostname'] AS probe_hostname, Attributes['probe_namespace'] AS probe_namespace, Attributes['probe_exposure'] AS probe_exposure, argMax(Value, TimeUnix) AS expiry FROM aether.alert_metrics_gauge WHERE MetricName = 'probe_ssl_earliest_cert_expiry' AND TimeUnix > now() - INTERVAL 5 MINUTE AND ServiceName = 'blackbox-tls' GROUP BY instance, probe_hostname, probe_namespace, probe_exposure
                 ) AS e
                 FULL OUTER JOIN (
-                  SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['probe_hostname'] AS probe_hostname, Attributes['probe_namespace'] AS probe_namespace, Attributes['probe_exposure'] AS probe_exposure, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'probe_success' AND TimeUnix > now() - INTERVAL 5 MINUTE AND ServiceName = 'blackbox-tls' GROUP BY instance, probe_hostname, probe_namespace, probe_exposure
+                  SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['probe_hostname'] AS probe_hostname, Attributes['probe_namespace'] AS probe_namespace, Attributes['probe_exposure'] AS probe_exposure, argMax(Value, TimeUnix) AS value FROM aether.alert_metrics_gauge WHERE MetricName = 'probe_success' AND TimeUnix > now() - INTERVAL 5 MINUTE AND ServiceName = 'blackbox-tls' GROUP BY instance, probe_hostname, probe_namespace, probe_exposure
                 ) AS s ON e.instance = s.instance
               refId: A
           - refId: B
@@ -1199,10 +1199,9 @@ groups:
               queryType: sql
               rawSql: |
                 SELECT count() AS value
-                FROM otel.otel_logs
-                WHERE Timestamp > now() - INTERVAL 1 HOUR
-                  AND ResourceAttributes['k8s.namespace.name'] = 'jellyfin'
-                  AND positionCaseInsensitive(Body, 'Invalid stream, skipping') > 0
+                FROM aether.alert_log_hits
+                WHERE Kind = 'jellyfin_invalid_stream'
+                  AND Timestamp > now() - INTERVAL 1 HOUR
                 HAVING count() > 0
               refId: A
           - refId: B
@@ -1252,10 +1251,9 @@ groups:
               queryType: sql
               rawSql: |
                 SELECT count() AS value
-                FROM otel.otel_logs
-                WHERE Timestamp > now() - INTERVAL 1 HOUR
-                  AND ResourceAttributes['k8s.namespace.name'] = 'jellyfin'
-                  AND match(Body, 'SyncStreams finished .* streams=0')
+                FROM aether.alert_log_hits
+                WHERE Kind = 'jellyfin_sync_no_streams'
+                  AND Timestamp > now() - INTERVAL 1 HOUR
                 HAVING count() > 0
               refId: A
           - refId: B
@@ -1305,7 +1303,7 @@ groups:
               queryType: sql
               rawSql: |
                 SELECT argMax(Value, TimeUnix) AS value
-                FROM otel.otel_metrics_gauge
+                FROM aether.alert_metrics_gauge
                 WHERE ServiceName = 'jellyfin-exporter' AND MetricName = 'jellyfin_up'
                   AND TimeUnix > now() - INTERVAL 5 MINUTE
                 HAVING count() > 0

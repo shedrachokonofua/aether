@@ -113,7 +113,7 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT a.instance AS instance, round((1 - a.avail / nullIf(t.total, 0)) * 100, 2) AS value FROM (SELECT ResourceAttributes['service.instance.id'] AS instance, avg(Value) AS avail FROM otel.otel_metrics_gauge WHERE MetricName = 'node_memory_MemAvailable_bytes' AND ServiceName = 'proxmox-hosts-node' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance) AS a INNER JOIN (SELECT ResourceAttributes['service.instance.id'] AS instance, avg(Value) AS total FROM otel.otel_metrics_gauge WHERE MetricName = 'node_memory_MemTotal_bytes' AND ServiceName = 'proxmox-hosts-node' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance) AS t ON a.instance = t.instance
+                SELECT a.instance AS instance, round((1 - a.avail / nullIf(t.total, 0)) * 100, 2) AS value FROM (SELECT ResourceAttributes['service.instance.id'] AS instance, avg(Value) AS avail FROM aether.alert_metrics_gauge WHERE MetricName = 'node_memory_MemAvailable_bytes' AND ServiceName = 'proxmox-hosts-node' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance) AS a INNER JOIN (SELECT ResourceAttributes['service.instance.id'] AS instance, avg(Value) AS total FROM aether.alert_metrics_gauge WHERE MetricName = 'node_memory_MemTotal_bytes' AND ServiceName = 'proxmox-hosts-node' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance) AS t ON a.instance = t.instance
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -159,7 +159,7 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT c.id AS id, g.name AS name, round(c.value * 100, 2) AS value FROM (SELECT Attributes['id'] AS id, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'proxmox-cluster' AND MetricName = 'pve_cpu_usage_ratio' AND startsWith(Attributes['id'], 'qemu/') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY id) AS c INNER JOIN (SELECT Attributes['id'] AS id, argMax(Attributes['name'], TimeUnix) AS name FROM otel.otel_metrics_gauge WHERE ServiceName = 'proxmox-cluster' AND MetricName = 'pve_guest_info' AND Attributes['name'] != '' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY id) AS g ON c.id = g.id
+                SELECT c.id AS id, g.name AS name, round(c.value * 100, 2) AS value FROM (SELECT Attributes['id'] AS id, argMax(Value, TimeUnix) AS value FROM aether.alert_metrics_gauge WHERE ServiceName = 'proxmox-cluster' AND MetricName = 'pve_cpu_usage_ratio' AND startsWith(Attributes['id'], 'qemu/') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY id) AS c INNER JOIN (SELECT Attributes['id'] AS id, argMax(Attributes['name'], TimeUnix) AS name FROM aether.alert_metrics_gauge WHERE ServiceName = 'proxmox-cluster' AND MetricName = 'pve_guest_info' AND Attributes['name'] != '' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY id) AS g ON c.id = g.id
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -204,7 +204,7 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT u.host_name AS host_name, u.exported_job AS exported_job, round(u.used / nullIf(t.total, 0) * 100, 2) AS value FROM (SELECT Attributes['host_name'] AS host_name, Attributes['exported_job'] AS exported_job, argMax(Value, TimeUnix) AS used FROM otel.otel_metrics_sum WHERE MetricName = 'system.memory.usage' AND Attributes['state'] = 'used' AND Attributes['host_name'] != '' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY host_name, exported_job) AS u INNER JOIN (SELECT hn, ej, sum(v) AS total FROM (SELECT Attributes['host_name'] AS hn, Attributes['exported_job'] AS ej, Attributes['state'] AS st, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_sum WHERE MetricName = 'system.memory.usage' AND Attributes['host_name'] != '' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY hn, ej, st) GROUP BY hn, ej) AS t ON u.host_name = t.hn AND u.exported_job = t.ej
+                SELECT u.host_name AS host_name, u.exported_job AS exported_job, round(u.used / nullIf(t.total, 0) * 100, 2) AS value FROM (SELECT Attributes['host_name'] AS host_name, Attributes['exported_job'] AS exported_job, argMax(Value, TimeUnix) AS used FROM aether.alert_metrics_sum WHERE MetricName = 'system.memory.usage' AND Attributes['state'] = 'used' AND Attributes['host_name'] != '' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY host_name, exported_job) AS u INNER JOIN (SELECT hn, ej, sum(v) AS total FROM (SELECT Attributes['host_name'] AS hn, Attributes['exported_job'] AS ej, Attributes['state'] AS st, argMax(Value, TimeUnix) AS v FROM aether.alert_metrics_sum WHERE MetricName = 'system.memory.usage' AND Attributes['host_name'] != '' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY hn, ej, st) GROUP BY hn, ej) AS t ON u.host_name = t.hn AND u.exported_job = t.ej
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -250,7 +250,7 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT f.host_name AS host_name, f.mountpoint AS mountpoint, round(f.free / nullIf(t.total, 0) * 100, 2) AS value FROM (SELECT Attributes['host_name'] AS host_name, Attributes['mountpoint'] AS mountpoint, argMax(Value, TimeUnix) AS free FROM otel.otel_metrics_sum WHERE MetricName = 'system.filesystem.usage' AND Attributes['state'] = 'free' AND Attributes['host_name'] != '' AND Attributes['mountpoint'] = '/' AND Attributes['type'] NOT IN ('tmpfs', 'overlay', 'squashfs') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY host_name, mountpoint) AS f INNER JOIN (SELECT host_name, mountpoint, sum(v) AS total FROM (SELECT Attributes['host_name'] AS host_name, Attributes['mountpoint'] AS mountpoint, Attributes['state'] AS state, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_sum WHERE MetricName = 'system.filesystem.usage' AND Attributes['state'] IN ('used', 'free', 'reserved') AND Attributes['host_name'] != '' AND Attributes['mountpoint'] = '/' AND Attributes['type'] NOT IN ('tmpfs', 'overlay', 'squashfs') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY host_name, mountpoint, state) GROUP BY host_name, mountpoint) AS t ON f.host_name = t.host_name AND f.mountpoint = t.mountpoint
+                SELECT f.host_name AS host_name, f.mountpoint AS mountpoint, round(f.free / nullIf(t.total, 0) * 100, 2) AS value FROM (SELECT Attributes['host_name'] AS host_name, Attributes['mountpoint'] AS mountpoint, argMax(Value, TimeUnix) AS free FROM aether.alert_metrics_sum WHERE MetricName = 'system.filesystem.usage' AND Attributes['state'] = 'free' AND Attributes['host_name'] != '' AND Attributes['mountpoint'] = '/' AND Attributes['type'] NOT IN ('tmpfs', 'overlay', 'squashfs') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY host_name, mountpoint) AS f INNER JOIN (SELECT host_name, mountpoint, sum(v) AS total FROM (SELECT Attributes['host_name'] AS host_name, Attributes['mountpoint'] AS mountpoint, Attributes['state'] AS state, argMax(Value, TimeUnix) AS v FROM aether.alert_metrics_sum WHERE MetricName = 'system.filesystem.usage' AND Attributes['state'] IN ('used', 'free', 'reserved') AND Attributes['host_name'] != '' AND Attributes['mountpoint'] = '/' AND Attributes['type'] NOT IN ('tmpfs', 'overlay', 'squashfs') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY host_name, mountpoint, state) GROUP BY host_name, mountpoint) AS t ON f.host_name = t.host_name AND f.mountpoint = t.mountpoint
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -297,7 +297,7 @@ groups:
               rawSql: |
                 WITH (
                   SELECT toUInt8(uniqExactIf(ResourceAttributes['service.instance.id'], ResourceAttributes['service.instance.id'] != '') >= 3 AND countIf(Value != 0) = 0)
-                  FROM otel.otel_metrics_gauge
+                  FROM aether.alert_metrics_gauge
                   WHERE ServiceName = 'proxmox-cluster' AND MetricName = 'pve_up' AND Attributes['id'] = 'qemu/1033'
                     AND TimeUnix BETWEEN ($__toTime - INTERVAL 2 MINUTE) AND $__toTime
                   LIMIT 1
@@ -305,7 +305,7 @@ groups:
                 SELECT host_name, toFloat64(sample_count) AS value
                 FROM (
                   SELECT Attributes['host_name'] AS host_name, count() AS sample_count, max(TimeUnix) AS last_seen
-                  FROM otel.otel_metrics_sum
+                  FROM aether.alert_metrics_sum
                   WHERE MetricName = 'system.filesystem.usage' AND Attributes['state'] = 'free'
                     AND Attributes['host_name'] != '' AND Attributes['mountpoint'] = '/'
                     AND Attributes['type'] NOT IN ('tmpfs', 'overlay', 'squashfs')
@@ -358,7 +358,7 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT a.instance AS instance, a.mountpoint AS mountpoint, round(a.avail / nullIf(s.size, 0) * 100, 2) AS value FROM (SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['mountpoint'] AS mountpoint, Attributes['device'] AS device, Attributes['fstype'] AS fstype, argMax(Value, TimeUnix) AS avail FROM otel.otel_metrics_gauge WHERE MetricName = 'node_filesystem_avail_bytes' AND ServiceName = 'proxmox-hosts-node' AND Attributes['fstype'] NOT IN ('tmpfs', 'overlay') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance, mountpoint, device, fstype) AS a INNER JOIN (SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['mountpoint'] AS mountpoint, Attributes['device'] AS device, Attributes['fstype'] AS fstype, argMax(Value, TimeUnix) AS size FROM otel.otel_metrics_gauge WHERE MetricName = 'node_filesystem_size_bytes' AND ServiceName = 'proxmox-hosts-node' AND Attributes['fstype'] NOT IN ('tmpfs', 'overlay') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance, mountpoint, device, fstype HAVING size > 0) AS s ON a.instance = s.instance AND a.mountpoint = s.mountpoint AND a.device = s.device AND a.fstype = s.fstype
+                SELECT a.instance AS instance, a.mountpoint AS mountpoint, round(a.avail / nullIf(s.size, 0) * 100, 2) AS value FROM (SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['mountpoint'] AS mountpoint, Attributes['device'] AS device, Attributes['fstype'] AS fstype, argMax(Value, TimeUnix) AS avail FROM aether.alert_metrics_gauge WHERE MetricName = 'node_filesystem_avail_bytes' AND ServiceName = 'proxmox-hosts-node' AND Attributes['fstype'] NOT IN ('tmpfs', 'overlay') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance, mountpoint, device, fstype) AS a INNER JOIN (SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['mountpoint'] AS mountpoint, Attributes['device'] AS device, Attributes['fstype'] AS fstype, argMax(Value, TimeUnix) AS size FROM aether.alert_metrics_gauge WHERE MetricName = 'node_filesystem_size_bytes' AND ServiceName = 'proxmox-hosts-node' AND Attributes['fstype'] NOT IN ('tmpfs', 'overlay') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance, mountpoint, device, fstype HAVING size > 0) AS s ON a.instance = s.instance AND a.mountpoint = s.mountpoint AND a.device = s.device AND a.fstype = s.fstype
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -646,7 +646,7 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'up' AND ServiceName = 'ceph' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance
+                SELECT ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS value FROM aether.alert_metrics_gauge WHERE MetricName = 'up' AND ServiceName = 'ceph' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance
               refId: A
           - refId: B
             datasourceUid: __expr__

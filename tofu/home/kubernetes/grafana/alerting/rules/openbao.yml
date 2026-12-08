@@ -193,7 +193,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT count() AS value FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 10 MINUTE AND ResourceAttributes['host.name'] = 'openbao' AND JSONExtractString(Body, '_SYSTEMD_UNIT') = 'openbao.service' AND JSONExtractString(JSONExtractString(Body, 'MESSAGE'), '@level') IN ('error', 'warn') AND (JSONExtractString(JSONExtractString(Body, 'MESSAGE'), '@module') = 'audit' OR positionCaseInsensitive(JSONExtractString(JSONExtractString(Body, 'MESSAGE'), '@message'), 'audit') > 0)
+                SELECT count() AS value FROM aether.alert_log_hits WHERE Kind = 'openbao_audit_device_error' AND Timestamp > now() - INTERVAL 10 MINUTE
               refId: A
           - refId: B
             datasourceUid: __expr__

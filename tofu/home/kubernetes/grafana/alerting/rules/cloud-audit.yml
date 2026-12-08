@@ -864,7 +864,7 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT count() AS value\nFROM otel.otel_logs\nWHERE ServiceName = 'vigil'\n  AND ResourceAttributes['provider'] = 'cloudflare'\n  AND Timestamp > now() - INTERVAL 10 MINUTE\n  AND JSONExtractString(Body, 'event_source') IN ('dns_record', 'zone')"
+        rawSql: "SELECT count() AS value\nFROM aether.alert_log_hits\nWHERE Kind = 'cloudflare_dns_or_zone'\n  AND Timestamp > now() - INTERVAL 10 MINUTE"
         queryType: sql
         editorType: sql
         refId: A

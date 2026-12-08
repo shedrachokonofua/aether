@@ -670,6 +670,7 @@ tasks:
             --exclude=/config/tofu-state.config \
             --exclude=/tofu/.terraform.lock.hcl \
             --exclude=/tofu/home/secrets/ \
+            --exclude=/tofu/home/secrets \
             --exclude=/ansible/playbooks/public_gateway_stack/caddy/aether-link-caddy \
             ./ root@{{.BUILD_IP}}:{{.REMOTE_BUILD_PATH}}/
           SYSTEM_PATH=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.BUILD_IP}} \
@@ -698,6 +699,7 @@ tasks:
             --exclude=/config/tofu-state.config \
             --exclude=/tofu/.terraform.lock.hcl \
             --exclude=/tofu/home/secrets/ \
+            --exclude=/tofu/home/secrets \
             --exclude=/ansible/playbooks/public_gateway_stack/caddy/aether-link-caddy \
             ./ root@{{.TARGET_IP}}:{{.REMOTE_PATH}}/
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.TARGET_IP}} \

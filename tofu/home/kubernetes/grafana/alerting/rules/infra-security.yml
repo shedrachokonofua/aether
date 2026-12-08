@@ -786,7 +786,7 @@ groups:
                 SELECT v.namespace AS namespace, v.image_repository AS image_repository, c.backup AS backup, c.exposure AS exposure, count() AS value
                 FROM (
                   SELECT Attributes['namespace'] AS namespace, Attributes['image_repository'] AS image_repository, Attributes['resource_kind'] AS resource_kind, Attributes['resource_name'] AS resource_name
-                  FROM otel.otel_metrics_gauge
+                  FROM aether.alert_metrics_gauge
                   WHERE
                     -- ServiceName scope: trivy_* only from the trivy-operator job, kube_* only from kube-state-metrics (otel_collector.tf); lets the primary key skip.
                     ServiceName = 'trivy-operator' AND MetricName = 'trivy_vulnerability_id'
@@ -798,7 +798,7 @@ groups:
                 ) AS v
                 LEFT JOIN (
                   SELECT Attributes['namespace'] AS namespace, Attributes['replicaset'] AS resource_name
-                  FROM otel.otel_metrics_gauge
+                  FROM aether.alert_metrics_gauge
                   WHERE ServiceName = 'kube-state-metrics' AND MetricName = 'kube_replicaset_spec_replicas'
                     AND TimeUnix > now() - INTERVAL 5 MINUTE
                   GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName
@@ -859,10 +859,8 @@ groups:
               maxDataPoints: 43200
               rawSql: |
                 SELECT count() AS value
-                FROM otel.otel_logs
-                WHERE ServiceName = 'keycloak'
-                  AND LogAttributes['log.file.name'] = 'keycloak.log'
-                  AND position(Body, 'LOGIN_ERROR') > 0
+                FROM aether.alert_log_hits
+                WHERE Kind = 'keycloak_login_error'
                   AND Timestamp > now() - INTERVAL 10 MINUTE
                 HAVING count() > 0
               queryType: sql

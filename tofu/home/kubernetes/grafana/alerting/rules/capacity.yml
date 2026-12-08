@@ -27,7 +27,7 @@ groups:
                 WITH
                 active AS (
                   SELECT Attributes['uid'] AS uid
-                  FROM otel.otel_metrics_gauge
+                  FROM aether.alert_metrics_gauge
                   WHERE MetricName = 'kube_pod_status_phase' AND Attributes['phase'] IN ('Running', 'Pending') AND TimeUnix > now() - INTERVAL 5 MINUTE
                   GROUP BY uid, Attributes['phase'] HAVING argMax(Value, TimeUnix) = 1
                 ),
@@ -40,7 +40,7 @@ groups:
                     FROM (
                       SELECT MetricName, Attributes['node'] AS node, Attributes['uid'] AS uid,
                         Attributes['resource'] AS resource, Attributes['container'] AS container, argMax(Value, TimeUnix) AS v
-                      FROM otel.otel_metrics_gauge
+                      FROM aether.alert_metrics_gauge
                       WHERE MetricName IN ('kube_pod_container_resource_requests', 'kube_pod_init_container_resource_requests')
                         AND Attributes['node'] IN ('talos-neo','talos-smith','talos-trinity','talos-niobe') AND Attributes['resource'] IN ('cpu', 'memory')
                         AND TimeUnix > now() - INTERVAL 5 MINUTE
@@ -53,7 +53,7 @@ groups:
                   SELECT node, resource, allocatable, ifNull(requested, 0) AS requested, allocatable - ifNull(requested, 0) AS free
                   FROM (
                     SELECT Attributes['node'] AS node, Attributes['resource'] AS resource, argMax(Value, TimeUnix) AS allocatable
-                    FROM otel.otel_metrics_gauge
+                    FROM aether.alert_metrics_gauge
                     WHERE MetricName = 'kube_node_status_allocatable' AND Attributes['node'] IN ('talos-neo','talos-smith','talos-trinity','talos-niobe')
                       AND Attributes['resource'] IN ('cpu', 'memory') AND TimeUnix > now() - INTERVAL 5 MINUTE
                     GROUP BY node, resource
@@ -170,7 +170,7 @@ groups:
                 WITH
                 active AS (
                   SELECT Attributes['uid'] AS uid
-                  FROM otel.otel_metrics_gauge
+                  FROM aether.alert_metrics_gauge
                   WHERE MetricName = 'kube_pod_status_phase' AND Attributes['phase'] IN ('Running', 'Pending') AND TimeUnix > now() - INTERVAL 5 MINUTE
                   GROUP BY uid, Attributes['phase'] HAVING argMax(Value, TimeUnix) = 1
                 ),
@@ -183,7 +183,7 @@ groups:
                     FROM (
                       SELECT MetricName, Attributes['node'] AS node, Attributes['uid'] AS uid,
                         Attributes['resource'] AS resource, Attributes['container'] AS container, argMax(Value, TimeUnix) AS v
-                      FROM otel.otel_metrics_gauge
+                      FROM aether.alert_metrics_gauge
                       WHERE MetricName IN ('kube_pod_container_resource_requests', 'kube_pod_init_container_resource_requests')
                         AND Attributes['node'] IN ('talos-neo','talos-smith','talos-trinity','talos-niobe') AND Attributes['resource'] IN ('cpu', 'memory')
                         AND TimeUnix > now() - INTERVAL 5 MINUTE
@@ -196,7 +196,7 @@ groups:
                   SELECT node, resource, allocatable, ifNull(requested, 0) AS requested, allocatable - ifNull(requested, 0) AS free
                   FROM (
                     SELECT Attributes['node'] AS node, Attributes['resource'] AS resource, argMax(Value, TimeUnix) AS allocatable
-                    FROM otel.otel_metrics_gauge
+                    FROM aether.alert_metrics_gauge
                     WHERE MetricName = 'kube_node_status_allocatable' AND Attributes['node'] IN ('talos-neo','talos-smith','talos-trinity','talos-niobe')
                       AND Attributes['resource'] IN ('cpu', 'memory') AND TimeUnix > now() - INTERVAL 5 MINUTE
                     GROUP BY node, resource
@@ -251,7 +251,7 @@ groups:
               editorType: sql
               rawSql: |
                 SELECT Attributes['node'] AS node, toFloat64(argMax(Value, TimeUnix) / 1073741824) AS value
-                FROM otel.otel_metrics_gauge WHERE
+                FROM aether.alert_metrics_gauge WHERE
                   -- ServiceName scope: node-labelled node_* rows come only from the in-cluster node-exporter job (otel_collector.tf); lets the primary key skip.
                   ServiceName = 'node-exporter' AND MetricName = 'node_memory_MemAvailable_bytes' AND Attributes['node'] = 'talos-neo'
                   AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY node LIMIT 1
@@ -307,7 +307,7 @@ groups:
                   SELECT Attributes['node'] AS node, Attributes['mountpoint'] AS mountpoint, Attributes['device'] AS device,
                     argMaxIf(Value, TimeUnix, MetricName = 'node_filesystem_avail_bytes') AS avail,
                     argMaxIf(Value, TimeUnix, MetricName = 'node_filesystem_size_bytes') AS size
-                  FROM otel.otel_metrics_gauge
+                  FROM aether.alert_metrics_gauge
                   WHERE MetricName IN ('node_filesystem_avail_bytes', 'node_filesystem_size_bytes') AND Attributes['node'] != ''
                     AND Attributes['mountpoint'] IN ('/var/mnt/gpu-storage', '/var/mnt/ci') AND TimeUnix > now() - INTERVAL 5 MINUTE
                   GROUP BY node, mountpoint, device
