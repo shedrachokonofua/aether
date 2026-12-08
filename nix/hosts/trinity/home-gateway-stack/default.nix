@@ -82,13 +82,15 @@ let
   noStartLimit = { StartLimitIntervalSec = 0; };
 
   # --- Caddy ------------------------------------------------------------------
+  # Note: Pop-hosted apps (e.g. `metatron`) get Turmeric injected directly by
+  # `pop-origin` via first-class Pop project domains + `[analytics]` rather than
+  # duplicate Caddy edge injection.
   turmericApps = [
     "orion"
     "cicada"
     "pharos"
     "deskplane"
     "helios"
-    "metatron"
     "assay"
     "meridian"
     "minos"

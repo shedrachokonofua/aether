@@ -27,13 +27,14 @@ locals {
       range = { from = "now-6h", to = "now" }
     } }))}&orgId=1",
   "PROJECT", "{project}"), "DEPLOY", "{deploy}")
-  # Immutable digests emitted by the pop CI images job (image-digests.env).
-  # pop-api and pop-origin: so/pop main 1d57f3a (CHIPS partitioned cookies for
-  # cross-site iframe logins such as Foundry embedded previews).
+  # Immutable digests emitted by the pop CI images job (pipeline #20932).
+  # pop-api and pop-origin: so/pop main 012443f (first-class project domains,
+  # direct Host routing, Turmeric origins sync, LAN consent=auto, and
+  # authenticated deploy file-read endpoints/MCP/CLI).
   # The precondition on helm_release.pop keeps refusing to apply if either tag
   # is ever reset to null.
-  pop_api_image_tag    = "sha256:ff682665c27deab68c56117ec985ae78835cf8e49db42dcf3353eccd766a65da"
-  pop_origin_image_tag = "sha256:35347866f51464baff5b93866c47ae95911be3adaee1eec6674cf0b3a657669c"
+  pop_api_image_tag    = "sha256:65192157fba4cd24b2e29b363844029783010c2f38f59ac735932db2d2e2cb0c"
+  pop_origin_image_tag = "sha256:57ccc151136e8c8063b07f932da5f7256bc0550a9abea70554c704f521f7438c"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
@@ -239,8 +240,11 @@ resource "helm_release" "pop" {
       port     = 8080
     }
     # Review CF-VisitorE F2: one shared allowlist rendered as POP_CUSTOM_DOMAINS
-    # for BOTH Deployments (api exchange allowlist + origin public-host set).
-    customDomains = ["shdr.ch", "attain.ing"]
+    # for BOTH Deployments (api exchange/domain allowlist + origin public-host set).
+    # `"*.home.shdr.ch"` enables first-class single-label LAN project domains
+    # (e.g. `metatron.home.shdr.ch`); `pop-resolve` still hard-blocks
+    # `pop.home.shdr.ch` and `*.pop.home.shdr.ch`.
+    customDomains = ["shdr.ch", "attain.ing", "*.home.shdr.ch"]
     clamd = {
       image     = { repository = "clamav/clamav", tag = "1.4" }
       freshclam = { image = { repository = "clamav/clamav", tag = "1.4" } }

@@ -341,8 +341,8 @@ resource "helm_release" "metatron" {
 # --- HTTPRoute (https://metatron.home.shdr.ch) --------------------------------
 
 # Allow Metatron's HTTPRoute in namespace `metatron` to route frontend traffic
-# to Pop's `pop-origin` Service in namespace `pop` (same-origin UI at
-# https://metatron.home.shdr.ch/ backed by https://metatron.pop.home.shdr.ch/).
+# directly to Pop's `pop-origin` Service in namespace `pop` with
+# `Host: metatron.home.shdr.ch` (bound as a first-class Pop project domain).
 resource "kubernetes_manifest" "metatron_pop_reference_grant" {
   depends_on = [module.namespace["pop"], module.namespace["metatron"]]
 
@@ -421,14 +421,12 @@ resource "kubernetes_manifest" "metatron_route" {
           }]
         },
         {
-          # Static SPA frontend served from Pop (https://metatron.pop.home.shdr.ch/)
-          # for instant UI deploys with zero Rust/container rebuilds.
+          # Static SPA frontend served directly from Pop via first-class custom
+          # domain routing (`Host: metatron.home.shdr.ch` -> `project_domains`)
+          # for instant UI deploys with zero Rust/container rebuilds and native
+          # Pop Turmeric injection.
           matches = [{ path = { type = "PathPrefix", value = "/" } }]
           filters = [
-            {
-              type       = "URLRewrite"
-              urlRewrite = { hostname = "metatron.pop.home.shdr.ch" }
-            },
             {
               type = "RequestHeaderModifier"
               requestHeaderModifier = {

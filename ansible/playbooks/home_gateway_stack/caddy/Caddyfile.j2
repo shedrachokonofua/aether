@@ -846,11 +846,12 @@ api.siren.home.shdr.ch {
 
 # Homemade UIs (k8s, HTTPRoute on main-gateway) with Turmeric zero-code edge
 # telemetry injection. Identical reverse_proxy config to *.home.shdr.ch below.
+# Note: `metatron.home.shdr.ch` is intentionally omitted here — it falls through
+# to `*.home.shdr.ch` so `pop-origin` is the sole Turmeric injector.
 {% for host, slug in [
   ('pharos.home.shdr.ch', 'pharos'),
   ('desktop.home.shdr.ch', 'deskplane'),
   ('helios.home.shdr.ch', 'helios'),
-  ('metatron.home.shdr.ch', 'metatron'),
   ('assay.home.shdr.ch', 'assay'),
   ('meridian.home.shdr.ch', 'meridian'),
   ('minos.home.shdr.ch', 'minos'),
