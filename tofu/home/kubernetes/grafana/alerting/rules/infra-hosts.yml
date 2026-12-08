@@ -505,8 +505,8 @@ groups:
 
       # Every site tunnel sends a keepalive every 25 s and re-handshakes about
       # every 2 min, so on a healthy tunnel the last handshake is never more
-      # than ~135 s old (14-day backtest to 2026-12-07; the only miss was
-      # rama's outage that night). Past 180 s WireGuard drops the session keys
+      # than ~135 s old (14-day backtest to 2026-12-07: only rama's outage
+      # that night went past 180 s). Past 180 s WireGuard drops the session keys
       # and nothing passes. The ages are measured on link, vigilant and rama,
       # and home scrapes each of them over its own tunnel from the router: a
       # dead home tunnel stops that host's samples instead of aging them, so
