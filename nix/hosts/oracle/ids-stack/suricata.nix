@@ -12,85 +12,141 @@
 # installed on the router on 2026-12-05), so it is back here.
 #
 # Estate scanner (docs/exploration/estate-scanning.md): do not add a blanket
-# suppress/exclude for estate_scanner.ip (10.0.2.13). Expected failed
+# suppress/exclude for `facts.vm.estate_scanner.ip`. Expected failed
 # authorized probes aggregate into ClickHouse estate_scan.probe_aggregates;
 # retain successful, unexpected, off-schedule, and out-of-scope scanner
 # traffic.
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, facts, ... }:
 
 let
-  # config/vm.yml: ids_stack.ports.suricata_metrics
-  metricsPort = 9917;
+  cfg = config.services.suricata;
+  suricataPkg = cfg.package;
+  suricataUpdatePython = pkgs.python3.withPackages (ps: [ ps.pyyaml ]);
+
+  metricsPort = facts.vm.ids_stack.ports.suricata_metrics;
+
+  # Inventory-derived addresses (zero hardcoded host/VLAN IPs):
+  # - home-gateway-stack (Caddy) & GitLab from config/vm.yml
+  # - K8s Gateway VIP from tofu/home/talos_cluster.tf (`talos_workload_vip`)
+  # - Sunshine/Steam GPU game nodes from config/vm.yml (`gpu_input = true`)
+  # - Personal VLAN subnet from ansible/playbooks/home_router/configure_router.yml
+  homeGatewayIp = facts.vm.home_gateway_stack.ip;
+  gitlabIp = facts.vm.gitlab.ip;
+  k8sGatewayVip = facts.k8s.workload_vip;
+  caddyHttpBackends = [ gitlabIp k8sGatewayVip ];
+  gameServerIps = map (vm: vm.ip) (
+    builtins.filter (vm: builtins.isAttrs vm && (vm.gpu_input or false)) (
+      builtins.attrValues facts.vm
+    )
+  );
+  personalVlanCidr = facts.network.vlans.personal;
+
+  # Exact (src=Caddy, dst=[GitLab, K8s Gateway VIP]) flowbit scoping for the
+  # four post-TLS reverse-proxy cleartext credential SIDs.
+  #
+  # Why NOT `suppress ... track by_dst` in threshold.conf:
+  # Suricata `suppress` supports only `by_src`, `by_dst`, or `by_either` (never
+  # `by_both`), so `by_dst` to GitLab / K8s Gateway VIP would create a blind
+  # spot if any compromised LAN host or rogue pod sent plaintext Basic Auth /
+  # pass= / pwd= / pin= directly to those backends.
+  #
+  # Why NOT a `pass` rule on `homeGatewayIp -> caddyHttpBackends`:
+  # A `pass` rule short-circuits the entire detection engine on matched flows,
+  # blinding SQLi, RCE, CVE, and webshell rules on every proxied application.
+  #
+  # Future hardening: Caddy currently proxies internal HTTP to GitLab
+  # (ansible/playbooks/home_gateway_stack/caddy/Caddyfile.j2) and Cilium's
+  # `default/main-gateway` (tofu/home/kubernetes/gateway.tf exposes HTTP :80
+  # listeners only; external TLS terminates 100% at Caddy). Encrypting those
+  # internal Caddy->upstream hops (step-ca mTLS / Gateway HTTPS listeners) is
+  # a separate future change; until then, this exact (src, dst) flowbit scope
+  # closes the by_dst blind spot without disturbing Caddy upstreams.
+  caddyBackendFlowbit = "aether.caddy_http_backend";
+  caddyCleartextSids = [
+    2006380 # ET INFO Outgoing Basic Auth Base64 HTTP Password detected unencrypted
+    2012887 # ET INFO HTTP POST contains pass= in cleartext
+    2012888 # ET INFO Http Client Body contains pwd= in cleartext
+    2035089 # ET INFO Http Client Body contains pin= in cleartext
+  ];
+
+  # Local rule merged into suricata.rules by suricata-update (`--local`).
+  # `alert tcp ... flow:to_server` runs in DetectRulePacketRules strictly
+  # before DetectRunTx evaluates HTTP transactions, setting the flowbit only
+  # on client->server connections initiated by home-gateway-stack to GitLab or
+  # the K8s Gateway VIP (never on reverse-direction flows or other LAN hosts).
+  localRules = pkgs.writeText "aether-local.rules" ''
+    alert tcp ${homeGatewayIp} any -> [${lib.concatStringsSep "," caddyHttpBackends}] any (msg:"Aether internal reverse-proxy to HTTP backend flow marker"; flow:to_server; flowbits:set,${caddyBackendFlowbit}; flowbits:noalert; sid:9000001; rev:1;)
+  '';
+
+  # Rule modifications applied by suricata-update (`--modify-conf`) to ONLY
+  # the four ET INFO cleartext-credential rules above. Upstream rule bodies,
+  # revisions, and canonical SIDs stay intact; coverage matrix:
+  # - Caddy -> GitLab / K8s Gateway VIP: flowbit set -> silent
+  # - Caddy -> WAN or any other LAN host: flowbit unset -> ALERTS
+  # - Any other LAN host / rogue pod -> GitLab / K8s Gateway VIP: flowbit unset -> ALERTS
+  # - All exploit/CVE rules on Caddy -> backends: untouched -> ALERTS
+  modifyConf = pkgs.writeText "suricata-modify.conf" (
+    lib.concatMapStringsSep "\n"
+      (sid: ''${toString sid} "sid:${toString sid};" "flowbits:isnotset,${caddyBackendFlowbit}; sid:${toString sid};"'')
+      caddyCleartextSids
+    + "\n"
+  );
+
+  disableConf = pkgs.writeText "suricata-disable.conf" (lib.concatStringsSep "\n" cfg.disabledRules);
+  dropConf = pkgs.writeText "suricata-drop.conf" (lib.concatStringsSep "\n" cfg.dropRules);
+  filterStamp = "${cfg.settings."default-rule-path"}/.aether-filters-rev";
+  filterRev = "${disableConf}:${dropConf}:${modifyConf}:${localRules}";
 
   # Host- and subnet-scoped suppressions calibrated against live ClickHouse
   # suricata.alert + suricata.http evidence on 2026-12-08 (14d / 24h windows).
   # Rules stay globally enabled so WAN and out-of-scope LAN traffic still
   # alerts; suricata-exporter tracks suppressed hits via
-  # suricata_alerts_suppressed_total. Never suppress estate_scanner (10.0.2.13).
+  # suricata_alerts_suppressed_total. Never suppress estate_scanner.
   #
   # Intentionally NOT suppressed here:
   # - SID 2100498 (GPL ATTACK_RESPONSE id check returned root; 1,881/1,891
-  #   hits/14d on TCP 6802/6810 between Proxmox Ceph OSDs 192.168.2.{202,204,205}
-  #   and Talos nodes 10.0.3.{16,17,22}) and Heartbleed 2018377/2018378/2018373
-  #   on the same ports: unencrypted Ceph OSD storage blocks (msgr2 crc mode).
-  #   threshold.conf cannot filter by TCP port, so IP-level suppression would
-  #   blind real HTTP/management responses on those hosts.
+  #   hits/14d on TCP 6802/6810 between Proxmox Ceph OSDs and Talos nodes) and
+  #   Heartbleed 2018377/2018378/2018373 on the same ports: unencrypted Ceph
+  #   OSD storage blocks (msgr2 crc mode). threshold.conf cannot filter by TCP
+  #   port, so IP-level suppression would blind real HTTP/management responses
+  #   on those hosts.
   thresholdFile = pkgs.writeText "suricata-threshold.conf" ''
     # 1. RFC1918 UPnP/SSDP discovery (UDP :1900 to VLAN gateways: home-gateway-stack
-    #    10.0.2.2 Tailscale port-mapping discovery, 10.0.4.2, 10.0.4.52;
+    #    Tailscale port-mapping discovery and personal LAN hosts;
     #    measured 2026-12-08: 5,418 hits/14d, 1,834/24h, 0 WAN hits).
-    #    SID 2019102 stays active for external/WAN sources.
-    suppress gen_id 1, sig_id 2019102, track by_src, ip 10.0.0.0/8
-    suppress gen_id 1, sig_id 2019102, track by_src, ip 192.168.0.0/16
+    #    Uses Suricata's HOME_NET variable so SID 2019102 stays active for
+    #    external/WAN sources without hardcoding private CIDRs.
+    suppress gen_id 1, sig_id 2019102, track by_src, ip $HOME_NET
 
     # 2. Apache 2.4.0 -> 2.4.55 HTTP Smuggling M1-M5 (CVE-2023-25690) on
-    #    Caddy (10.0.2.2) -> GitLab (config/vm.yml gitlab.ip: 10.0.3.7:{80,5050})
-    #    CI job trace streams (PATCH /api/v4/jobs/<id>/trace; measured 2026-12-08:
-    #    1,169 hits/14d, 943/24h across M1/M2/M4/M5, 100% to 10.0.3.7; M3 2056425
-    #    included for the same family). GitLab runs NGINX + Go Workhorse (no
-    #    Apache). Scoped strictly by_dst to 10.0.3.7 so Nextcloud on 10.0.3.19
+    #    Caddy -> GitLab (facts.vm.gitlab.ip) CI job trace streams
+    #    (PATCH /api/v4/jobs/<id>/trace; measured 2026-12-08: 1,169 hits/14d,
+    #    943/24h across M1/M2/M4/M5, 100% to GitLab; M3 2056425 included for
+    #    the same family). GitLab runs NGINX + Go Workhorse (no Apache). Scoped
+    #    strictly by_dst to GitLab so Nextcloud behind the K8s Gateway VIP
     #    (Apache) retains full CVE-2023-25690 coverage.
-    suppress gen_id 1, sig_id 2056423, track by_dst, ip 10.0.3.7
-    suppress gen_id 1, sig_id 2056424, track by_dst, ip 10.0.3.7
-    suppress gen_id 1, sig_id 2056425, track by_dst, ip 10.0.3.7
-    suppress gen_id 1, sig_id 2056426, track by_dst, ip 10.0.3.7
-    suppress gen_id 1, sig_id 2056427, track by_dst, ip 10.0.3.7
+    ${lib.concatMapStringsSep "\n"
+      (sid: "suppress gen_id 1, sig_id ${toString sid}, track by_dst, ip ${gitlabIp}")
+      [ 2056423 2056424 2056425 2056426 2056427 ]}
 
     # 3. PHP php2shell Chunked/Multipart Request without Content-Length
-    #    (CVE-2026-109618) on Caddy (10.0.2.2) -> GitLab (10.0.3.7:80) CI
+    #    (CVE-2026-109618) on Caddy -> GitLab (facts.vm.gitlab.ip) CI
     #    artifact uploads (POST /api/v4/jobs/<id>/artifacts; measured 2026-12-08:
     #    2,335 hits/14d, 1,388/24h, 99.8% of 14d and 100% of 72h). GitLab runs
-    #    Ruby/Go/NGINX (no PHP). Scoped strictly by_dst to 10.0.3.7 so Nextcloud
-    #    on 10.0.3.19 (PHP) retains full CVE-2026-109618 coverage.
-    suppress gen_id 1, sig_id 2072551, track by_dst, ip 10.0.3.7
-    suppress gen_id 1, sig_id 2072553, track by_dst, ip 10.0.3.7
+    #    Ruby/Go/NGINX (no PHP). Scoped strictly by_dst to GitLab so Nextcloud
+    #    behind the K8s Gateway VIP (PHP) retains full CVE-2026-109618 coverage.
+    ${lib.concatMapStringsSep "\n"
+      (sid: "suppress gen_id 1, sig_id ${toString sid}, track by_dst, ip ${gitlabIp}")
+      [ 2072551 2072553 ]}
 
-    # 4. Post-TLS internal reverse-proxy cleartext credential rules (ET INFO
-    #    Basic Auth 2006380, pass= 2012887, pwd= 2012888, pin= 2035089).
-    #    Clients terminate TLS at Caddy (10.0.2.2), which proxies over internal
-    #    HTTP to GitLab (10.0.3.7:{80,5050}: 864 hits/14d) and the K8s Gateway
-    #    VIP (10.0.3.19:80: 284 hits/14d, incl. grok/turmeric/litellm/grafana
-    #    JSON/SQL bodies). Scoped by_dst to those two internal backends so
-    #    outbound cleartext credential leaks to WAN (including via 10.0.2.2's
-    #    outbound proxy) still alert. (link 10.1.0.10 -> 10.0.2.2 moved to TLS
-    #    :9444 in 05ccaea6 on 2026-12-07 22:06Z, so 10.0.2.2 is not suppressed.)
-    suppress gen_id 1, sig_id 2006380, track by_dst, ip 10.0.3.7
-    suppress gen_id 1, sig_id 2006380, track by_dst, ip 10.0.3.19
-    suppress gen_id 1, sig_id 2012887, track by_dst, ip 10.0.3.7
-    suppress gen_id 1, sig_id 2012887, track by_dst, ip 10.0.3.19
-    suppress gen_id 1, sig_id 2012888, track by_dst, ip 10.0.3.7
-    suppress gen_id 1, sig_id 2012888, track by_dst, ip 10.0.3.19
-    suppress gen_id 1, sig_id 2035089, track by_dst, ip 10.0.3.7
-    suppress gen_id 1, sig_id 2035089, track by_dst, ip 10.0.3.19
-
-    # 5. ET USER_AGENTS Steam HTTP Client User-Agent (policy/AUP alert;
-    #    measured 2026-12-08: 52 hits/14d, 25/24h, 100% from talos-neo 10.0.3.17
-    #    Sunshine/Steam game-server pod fetching clientconfig.akamai.steamstatic.com).
-    #    Scoped to GPU game nodes (talos-neo 10.0.3.17, fallback talos-smith
-    #    10.0.3.22) and Personal VLAN (10.0.4.0/24); IoT/infra hosts still alert.
-    suppress gen_id 1, sig_id 2028651, track by_src, ip 10.0.3.17
-    suppress gen_id 1, sig_id 2028651, track by_src, ip 10.0.3.22
-    suppress gen_id 1, sig_id 2028651, track by_src, ip 10.0.4.0/24
+    # 4. ET USER_AGENTS Steam HTTP Client User-Agent (policy/AUP alert;
+    #    measured 2026-12-08: 52 hits/14d, 25/24h, 100% from Sunshine/Steam
+    #    game-server pod fetching clientconfig.akamai.steamstatic.com).
+    #    Scoped to GPU game nodes (config/vm.yml `gpu_input = true`) and
+    #    Personal VLAN (configure_router.yml PERSONAL); IoT/infra hosts still alert.
+    ${lib.concatMapStringsSep "\n"
+      (src: "suppress gen_id 1, sig_id 2028651, track by_src, ip ${src}")
+      (gameServerIps ++ [ personalVlanCidr ])}
   '';
 in
 {
@@ -287,6 +343,62 @@ in
           };
         }
       ];
+    };
+  };
+
+  # Upstream nixpkgs 26.11 `services.suricata` only exposes `disabledRules` and
+  # `dropRules` (no `modifyRules` or `localRules` option). Extend the
+  # suricata-update command to pass `--modify-conf` and `--local` atomically so
+  # the flowbit setter (sid:9000001) and the four `flowbits:isnotset` checks
+  # always land in /var/lib/suricata/rules/suricata.rules together.
+  systemd.services.suricata-update.script = lib.mkForce ''
+    ${lib.concatMapStringsSep "\n" (
+      src: "${suricataUpdatePython.interpreter} ${suricataPkg}/bin/suricata-update enable-source ${src}"
+    ) cfg.enabledSources}
+    ${suricataUpdatePython.interpreter} ${suricataPkg}/bin/suricata-update update-sources
+    ${suricataUpdatePython.interpreter} ${suricataPkg}/bin/suricata-update update \
+      --suricata-conf ${cfg.configFile} --no-test \
+      --disable-conf ${disableConf} \
+      --drop-conf ${dropConf} \
+      --modify-conf ${modifyConf} \
+      --local ${localRules} \
+      && ${pkgs.coreutils}/bin/printf '%s\n' ${lib.escapeShellArg filterRev} > ${filterStamp}
+  '';
+
+  # Re-run suricata-update on live `nixos-rebuild switch` whenever our
+  # declarative rule filters change (suricata-update.service has
+  # RemainAfterExit=false so its 24h timer keeps firing, which means
+  # switch-to-configuration would otherwise leave suricata.rules stale until
+  # the next daily tick). On fresh boot, suricata-update already wrote
+  # `filterStamp`, so this exits immediately without a duplicate fetch.
+  systemd.services.suricata-rules-sync = {
+    description = "Re-apply declarative Suricata rule filters on config change";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network-online.target" "suricata-update.service" ];
+    before = [ "suricata.service" ];
+    restartTriggers = [
+      disableConf
+      dropConf
+      modifyConf
+      localRules
+    ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = pkgs.writeShellScript "suricata-rules-sync" ''
+        set -euo pipefail
+        if [ "$(${pkgs.coreutils}/bin/cat ${filterStamp} 2>/dev/null || true)" = ${lib.escapeShellArg filterRev} ]; then
+          exit 0
+        fi
+        ${pkgs.systemd}/bin/systemctl start suricata-update.service
+        if ! ${suricataPkg}/bin/suricata -c ${cfg.configFile} -T; then
+          ${pkgs.coreutils}/bin/rm -f ${filterStamp}
+          exit 1
+        fi
+        if ${pkgs.systemd}/bin/systemctl is-active --quiet suricata.service; then
+          ${pkgs.systemd}/bin/systemctl restart --no-block suricata.service
+        fi
+      '';
     };
   };
 

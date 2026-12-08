@@ -11,6 +11,8 @@
 let
   vmConfigFile = ../../config/vm.yml;
   authorizedKeysFile = ../../config/authorized_keys;
+  talosClusterFile = ../../tofu/home/talos_cluster.tf;
+  routerPlaybookFile = ../../ansible/playbooks/home_router/configure_router.yml;
   aetherRootString = builtins.toString ../..;
   
   # Convert YAML to JSON using yq (IFD - import from derivation)
@@ -19,11 +21,37 @@ let
   } ''
     yq -o=json ${vmConfigFile} > $out
   '';
+
+  splitLines = content:
+    builtins.filter builtins.isString (builtins.split "\n" content);
+
+  # Line-by-line regex extraction (pure Nix, zero IFD, avoids multi-line regex
+  # backtracking). Fails loudly at eval time if the canonical source drifts.
+  extractFirstMatch = fileLabel: pattern: content:
+    let
+      matches = builtins.filter (m: m != null)
+        (map (line: builtins.match pattern line) (splitLines content));
+    in
+    if matches != [] then builtins.head (builtins.head matches)
+    else throw "nix/lib/facts.nix: pattern `${pattern}` not found in ${fileLabel}";
+
+  talosClusterTf = builtins.readFile talosClusterFile;
+  routerPlaybook = builtins.readFile routerPlaybookFile;
+
+  extractTfLocal = name:
+    extractFirstMatch "tofu/home/talos_cluster.tf"
+      "[ \t]*${name}[ \t]*=[ \t]*\"([0-9.]+)\".*"
+      talosClusterTf;
+
+  extractRouterSubnet = networkName:
+    extractFirstMatch "ansible/playbooks/home_router/configure_router.yml"
+      ".*shared-network-name[ \t]+${networkName}[ \t]+subnet[ \t]+([0-9./]+)[ \t]+subnet-id.*"
+      routerPlaybook;
   
   # Parse authorized_keys file, filtering comments and empty lines
   parseAuthorizedKeys = content:
-    builtins.filter (line: builtins.isString line && line != "" && builtins.match "#.*" line == null)
-      (builtins.split "\n" content);
+    builtins.filter (line: line != "" && builtins.match "#.*" line == null)
+      (splitLines content);
 
   # Parse VM config once for reuse
   vm = builtins.fromJSON (builtins.readFile vmConfigJson);
@@ -42,6 +70,28 @@ in {
     
     # SSH authorized keys (parsed from config/authorized_keys)
     ssh_authorized_keys = parseAuthorizedKeys (builtins.readFile authorizedKeysFile);
+
+    # Talos / Cilium cluster VIPs from their canonical declaration in
+    # tofu/home/talos_cluster.tf (same source as scripts/address-inventory.py).
+    k8s = {
+      api_vip = extractTfLocal "talos_api_vip";
+      workload_vip = extractTfLocal "talos_workload_vip";
+      vcluster_vip = extractTfLocal "talos_vcluster_vip";
+    };
+
+    # VLAN subnets from their canonical declaration in
+    # ansible/playbooks/home_router/configure_router.yml
+    # (same source as scripts/address-inventory.py).
+    network = {
+      vlans = {
+        infra = extractRouterSubnet "INFRA";
+        services = extractRouterSubnet "SERVICES";
+        personal = extractRouterSubnet "PERSONAL";
+        media = extractRouterSubnet "MEDIA";
+        iot = extractRouterSubnet "IOT";
+        guest = extractRouterSubnet "GUEST";
+      };
+    };
     
     # Infrastructure constants
     infra = {
