@@ -6,7 +6,8 @@
 # Enrolled namespaces: vc-seven30 (labeled with istio.io/dataplane-mode=ambient)
 
 locals {
-  istio_version = "1.30.5"
+  istio_version    = "1.30.5"
+  istio_chart_repo = "https://blob.istio.io/istio-release/charts"
 }
 
 # Namespace with privileged PodSecurity - required for istio-cni (hostPath, NET_ADMIN) and ztunnel
@@ -15,7 +16,7 @@ resource "helm_release" "istio_base" {
   depends_on = [module.namespace["istio-system"]]
 
   name             = "istio-base"
-  repository       = "https://istio-release.storage.googleapis.com/charts"
+  repository       = local.istio_chart_repo
   chart            = "base"
   namespace        = "istio-system"
   create_namespace = false
@@ -28,7 +29,7 @@ resource "helm_release" "istiod" {
   depends_on = [helm_release.istio_base, helm_release.istio_csr]
 
   name             = "istiod"
-  repository       = "https://istio-release.storage.googleapis.com/charts"
+  repository       = local.istio_chart_repo
   chart            = "istiod"
   namespace        = "istio-system"
   create_namespace = false
@@ -53,7 +54,7 @@ resource "helm_release" "istio_cni" {
   depends_on = [helm_release.istiod]
 
   name             = "istio-cni"
-  repository       = "https://istio-release.storage.googleapis.com/charts"
+  repository       = local.istio_chart_repo
   chart            = "cni"
   namespace        = "istio-system"
   create_namespace = false
@@ -75,7 +76,7 @@ resource "helm_release" "ztunnel" {
   depends_on = [helm_release.istio_cni]
 
   name             = "ztunnel"
-  repository       = "https://istio-release.storage.googleapis.com/charts"
+  repository       = local.istio_chart_repo
   chart            = "ztunnel"
   namespace        = "istio-system"
   create_namespace = false
