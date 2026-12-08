@@ -394,10 +394,12 @@ snowflaking hosts.
 - **Clear ownership boundaries:** **OpenTofu** owns one root state spanning
   AWS, Google Cloud, Oracle Cloud, Cloudflare, Tailscale, Proxmox guests, Talos
   machine configs, Kubernetes workloads, Keycloak, and OpenBao. **NixOS**
-  (`25.11`) declaratively builds seven guests (`adguard`, `adguard-secondary`,
-  `bastion`, `ids-stack`, `seaweedfs`, `estate-scanner`, and an on-demand
-  `nix-builder` VM that powers down when idle) accelerated by in-cluster `ncps`
-  and `Attic` caches. **Ansible** converges hypervisors, VyOS, cloud edges, and
+  (`26.11`) declaratively builds fifteen guests (`home-gateway-stack`,
+  `monitoring-stack`, `keycloak`, `openbao`, `step-ca`, `adguard`,
+  `adguard-secondary`, `bastion`, `ids-stack`, `seaweedfs`, `estate-scanner`,
+  `notifications-stack`, `network-file-server`, `iot-management-stack`, and an
+  on-demand `nix-builder` VM that powers down when idle) accelerated by
+  in-cluster `ncps` and `Attic` caches. **Ansible** converges hypervisors, VyOS, cloud edges, and
   remaining guests through scoped per-subsystem targets (deliberately no
   `configure:all`).
 - **Automated public mirror:** GitLab CI runs [`scripts/public-export.sh`](scripts/public-export.sh)
@@ -430,7 +432,7 @@ every other host survives an outage with bounded degradation:
 
 | Layer | Components |
 | --- | --- |
-| **Virtualization & OS** | Proxmox VE, Talos Linux, NixOS (`25.11`), VyOS, Fedora |
+| **Virtualization & OS** | Proxmox VE, Talos Linux, NixOS (`26.11`), VyOS, Fedora |
 | **Kubernetes Platform** | Kubernetes, Cilium (eBPF CNI, Gateway API, L2 VIP, KubePrism), Istio Ambient (SPIFFE mTLS), Kata Containers, vCluster, wasmCloud, Medik8s `NodeHealthCheck`, CloudNativePG, Ceph & NFS CSI (`VolumeSnapshot`), Kyverno, External Secrets, cert-manager (`step-issuer`, `istio-csr`), Keel, Goldilocks / VPA, Headlamp, Hubble UI |
 | **Network & Edge** | VyOS (7-VLAN zone firewall, FRR), AWS Lightsail DMZ, 4-site WireGuard fabric, Technitium DNS (3-node anycast HA), Caddy, WireProxy / HAProxy, Cloudflare, Tailscale, CrowdSec |
 | **Storage & Backup** | Ceph (RBD, CephFS, RGW), ZFS RAID10, SeaweedFS S3 (STS/OIDC), `ncps` & `Attic` Nix caches, NFS, SMB, Proxmox Backup Server (Ceph fleecing), Restic, Backrest, AWS S3 → Glacier Deep Archive |

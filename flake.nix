@@ -2,11 +2,19 @@
   description = "Aether - Private cloud infrastructure";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+    # Operator tooling: the dev shell, CI's tools (scripts/ci-nix-run.sh), the
+    # base images and the inputs below that follow it. On 26.11 since
+    # 2026-12-08.
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     # The NixOS release the guests run. Kept apart from `nixpkgs`, which also
     # feeds the dev shell (tofu, ansible, ...): hosts move release by release,
     # host by host, without moving the operator tooling with them.
     nixos.url = "github:NixOS/nixpkgs/nixos-26.11";
+    # The last 25.11 lock (2026-01-03), pinned by revision so it never moves,
+    # for what cannot leave 25.11 yet: the OTel collector on every guest
+    # (otelFromPinOverlay) and metatron's management-stack and
+    # metatron-vantage. Drop it when both have moved.
+    nixpkgs2511.url = "github:NixOS/nixpkgs/30a3c519afcf3f99e2c6df3b359aec5692054d92";
     nixpkgsUnstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
     nixos-generators = {
@@ -24,7 +32,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, nixos, nixpkgsUnstable, flake-utils, nixos-generators, disko, quadlet-nix, sops-nix }:
+  outputs = { self, nixpkgs, nixos, nixpkgs2511, nixpkgsUnstable, flake-utils, nixos-generators, disko, quadlet-nix, sops-nix }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -63,13 +71,14 @@
             opentelemetry-collector-releases.otelcol-contrib;
       };
 
-      # Hosts on the `nixos` input keep the collector from the `nixpkgs` pin:
+      # Hosts on the `nixos` input, and the base images, keep the collector
+      # from the 25.11 pin:
       # otelcol-contrib 0.155.0 in nixos-26.11 (dd3cfca, 2026-12-03) does not
       # compile (github.com/cockroachdb/swiss) and is not in the binary cache.
       # Drop this when the release's own collector builds.
       otelFromPinOverlay = final: prev: {
         opentelemetry-collector-contrib =
-          (import nixpkgs { inherit system; overlays = [ otelFixOverlay ]; }).opentelemetry-collector-contrib;
+          (import nixpkgs2511 { inherit system; overlays = [ otelFixOverlay ]; }).opentelemetry-collector-contrib;
       };
 
       # SSH CA key module - reads from environment variable at build time
@@ -265,9 +274,10 @@
           ];
         };
 
-        # Flat Nix host layout (D2, D9). Switch to nixos.lib.nixosSystem +
-        # otelFromPinOverlay once nixos-drafts-2611 merges (NixOS 26.11).
-        management-stack = nixpkgs.lib.nixosSystem {
+        # Flat Nix host layout (D2, D9). Still NixOS 25.11 (the `nixpkgs2511`
+        # pin): switch both to nixos.lib.nixosSystem + otelFromPinOverlay with
+        # metatron's rollout (26.11 merged on 2026-12-04).
+        management-stack = nixpkgs2511.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
@@ -276,7 +286,7 @@
             sshCaModule
           ];
         };
-        metatron-vantage = nixpkgs.lib.nixosSystem {
+        metatron-vantage = nixpkgs2511.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
@@ -405,6 +415,7 @@
           inherit system;
           format = "qcow";
           modules = [
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             ./nix/images/vm-base.nix
             sshCaModule
           ];
@@ -414,6 +425,7 @@
           inherit system;
           format = "proxmox-lxc";
           modules = [
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             ./nix/images/lxc-base.nix
             sshCaModule
           ];

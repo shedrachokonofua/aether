@@ -10,6 +10,14 @@ live-patching approval gates, and shared-repository guardrails.
 pins OpenTofu, Ansible, SOPS, OpenBao, cloud CLIs, `kubectl`, `talosctl`,
 Cilium, Istio, Helm, Babashka, `gitleaks`, and `go-task`.
 
+The toolchain comes from NixOS 26.11 (the `nixpkgs` input, locked to the same
+revision as the guests' `nixos` input), except OpenTofu, `kubectl`,
+`talosctl`, Cilium, Istio and the AWS CLI, which come from the
+`nixpkgsUnstable` pin so they can keep up with the live systems. Ansible's
+collections are the ones bundled with nixpkgs' `ansible` package, so they move
+with it. CI's tools (`scripts/ci-nix-run.sh`) come from the `nixpkgs`
+revision too.
+
 ```bash
 nix develop        # enter the pinned toolchain (direnv loads this automatically)
 task --list-all    # discover all supported compound workflows
