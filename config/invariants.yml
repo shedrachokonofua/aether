@@ -377,7 +377,7 @@ invariants:
     layer: cilium
     flow_source: aether.k8s_flows
     source:
-      k8s_namespaces: ["vcluster-seven30"]
+      k8s_namespaces: ["vc-seven30"]
     destination:
       k8s_namespaces: ["daimyo-system", "metatron", "cicada"]
       ips: ["10.0.2.9", "10.0.2.3"]
