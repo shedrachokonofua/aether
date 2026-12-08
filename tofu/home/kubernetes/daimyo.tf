@@ -460,7 +460,13 @@ locals {
   # sessions/keyed swarms/durable alarms, Stage 3 bounded swarm workflow step + CEL key helpers)
   # and optional static env map on SandboxClassSpec. Forward-only migrations 0077-0081 (run in
   # pre-upgrade daimyo-migrate Job); Agent, SandboxClass, and Workflow CRDs applied server-side first.
-  daimyo_server_tag = "sha256:2c5f1cbf3716941baddb0518c1fc39d105642db515c2f1caacc495b9ab756efc"
+  # 95e6dfe0 (main pipeline 21121: fmt/clippy/build/helm-test/scripts-test/python-test/ts-test/build:daimyo-server green;
+  # full daimyo-types/config/workflow/engine swarm & spend suites green on daimyo-dev):
+  # nested condition/map CEL scoping fix, atomic session->swarm settled_spend_usd rollup,
+  # SwarmStep.onBusy (queue|inject|drop) FIFO queue admission, and SwarmStep.outputSchema
+  # live in-turn enforcement + typed steps.<id>.output.result. Zero DB migrations;
+  # Workflow CRD applied server-side first. Server only.
+  daimyo_server_tag = "sha256:7fef6e63cfdbac590364722cbb3f57d479783f37b8c21b37ee9e5a5e91c6bce6"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
