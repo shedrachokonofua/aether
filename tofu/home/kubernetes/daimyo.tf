@@ -479,7 +479,11 @@ locals {
   # MoleculeBackend::locate and finish treat an unreachable raw ephemeral Pod IP absent from
   # a healthy resolved runner pool as gone (auto-recovering hot sessions across runner pod
   # replacements while still preserving draining pods and DNS outage retries). Server only.
-  daimyo_server_tag = "sha256:ff8b93d80b2f156923726a3954667355fd0702bc2833e8fe15f08e76f88541f5"
+  # b21ca2bf (main pipeline 21208: all checks/tests + build:daimyo-server job 76907 green):
+  # immutable content-addressed workflow spec snapshots (additive migration 0083_workflow_snapshots.sql,
+  # per-run spec_hash pinning, fail-fast + orphan cleanup on unrecoverable legacy null-hash/missing
+  # snapshots, and pending/running step orphan reconciliation). Server only (standalone Release A).
+  daimyo_server_tag = "sha256:3f93553c6e74af6758695a3609c58788a69a584b9935236cf459c7101b1170a5"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
