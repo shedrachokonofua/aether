@@ -198,17 +198,6 @@ locals {
         headers = { Authorization = "Bearer $PHAROS_MCP_TOKEN" }
         tools   = { "pharos_*" = { name = "*" } }
       }
-      # seshi's MCP is stdio only: Meridian runs upstream's CLI (the npm launcher
-      # fetches the native binary) against the in-cluster server, as one fixed,
-      # read-only service identity (token svc:meridian, sessions:read + search,
-      # in Bao kv/seshi/mcp). sql is left out: the server is the LanceDB build.
-      # Every coding-agent transcript is behind it, so only Shedrach gets it:
-      # not in meridian_orion_sources below.
-      seshi = {
-        about = "Coding-agent session history (Claude Code, Codex, Cursor, omp, pi, OpenCode...): list, search and read past sessions' transcripts. Read only."
-        run   = "bunx @dosu/seshi@0.58.0 mcp --server http://seshi.${local.seshi_namespace}.svc.cluster.local:7200 --tools list_sessions,read_session,search"
-        env   = { SESHI_TOKEN = "$MCP_SESHI_TOKEN" }
-      }
       x-bridge = {
         about   = "The archive of X (Twitter) bookmarks and other collections: search and read tweets."
         mcp     = "http://x-bridge.x-bridge.svc.cluster.local/mcp"
@@ -318,9 +307,8 @@ locals {
     },
   )
 
-  # Orion agents get every Meridian source except Daimyo's human control plane
-  # and seshi (every coding-agent transcript).
-  meridian_orion_sources = sort([for name in keys(local.meridian_sources) : name if !contains(["daimyo", "seshi"], name)])
+  # Orion agents get every Meridian source except Daimyo's human control plane.
+  meridian_orion_sources = sort([for name in keys(local.meridian_sources) : name if name != "daimyo"])
 
   meridian_config = {
     # Where a person lands after signing a source in, and where the sign-ins
@@ -374,7 +362,7 @@ locals {
       "daimyo/inquest-telemetry" = ["clickstack", "turmeric", "metatron", "k8s-ro"]
       "daimyo/inquest-code"      = ["sourcegull"]
       "daimyo/inquest-planner"   = ["clickstack", "sourcegull", "turmeric", "metatron", "k8s-ro"]
-      "keycloak/shdrch"          = ["*"]
+      "keycloak/shdrch"        = ["*"]
     }
     # Whoever may sign in to OpenWebUI (OAUTH_ALLOWED_ROLES, openwebui.tf)
     # gets, as themselves, the sources that only read public information:
@@ -404,11 +392,6 @@ resource "kubernetes_persistent_volume_claim_v1" "meridian_state" {
 }
 
 # The credentials the configuration names as $NAME.
-data "vault_kv_secret_v2" "seshi_mcp" {
-  mount = "kv"
-  name  = "seshi/mcp"
-}
-
 resource "kubernetes_secret_v1" "meridian_env" {
   depends_on = [module.namespace["meridian"]]
 
@@ -426,7 +409,6 @@ resource "kubernetes_secret_v1" "meridian_env" {
     SOURCEGULL_MCP_TOKEN     = data.vault_kv_secret_v2.sourcegull_mcp.data["token"]
     HARDCOVER_API_KEY        = var.secrets["hardcover.api_key"]
     QBITTORRENT_MCP_TOKEN    = random_password.litellm_qbit_mcp.result
-    MCP_SESHI_TOKEN          = data.vault_kv_secret_v2.seshi_mcp.data["token"]
     MERIDIAN_EXCHANGE_SECRET = var.meridian_exchange_client_secret
     MERIDIAN_SEARCH_KEY      = var.secrets["litellm.virtual_keys.meridian"]
   }
