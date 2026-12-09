@@ -1,10 +1,11 @@
 # =============================================================================
-# Inquest v2 — Daimyo-native multi-signal incident triage (sibling repo so/inquest)
+# Inquest v3 — Daimyo-native multi-signal incident triage (sibling repo so/inquest)
 # =============================================================================
-# Zero pods / zero custom runtime: ships 4 Daimyo CRs in namespace org-personal
-# (`Project/inquest`, `ConfigBundle/inquest-skills`, `Agent/inquest-planner`,
-# `Workflow/inquest-triage`) packaged as an OCI Helm chart published from
-# `so/inquest` main (`oci://registry.gitlab.home.shdr.ch/so/inquest/charts`).
+# Zero pods / zero custom runtime: ships 6 Daimyo CRs in namespace org-personal
+# (`Project/inquest`, `ConfigBundle/inquest-skills`, `Agent/inquest-lead`,
+# `Agent/inquest-telemetry`, `Agent/inquest-code`, `Workflow/inquest-triage`)
+# packaged as an OCI Helm chart published from `so/inquest` main
+# (`oci://registry.gitlab.home.shdr.ch/so/inquest/charts`).
 #
 # Dark behind `inquest_v2_chart_enabled = false` until:
 #   1. Daimyo CRDs (Org, Agent, Workflow) + server release with workflow
@@ -20,7 +21,9 @@ locals {
   # 583fb382 (pipeline 21213): Release B trial — drop clickstack_describe_source on inquest-lead
   # only (sourcegull + lead prompt unchanged), raise leadMaxTurns/specialistMaxTurns to 30,
   # workflow.swarmTimeout to 18m (3 phases x 6m memberTurnDeadline), resolve.swarmTimeout to 8m.
-  inquest_v2_release = "583fb3822908b4ace6b77407835b8ca3c948f935"
+  # f1e29a7c (pipeline 21232): spring cleaning — drop unused Agent/inquest-planner, deduplicate
+  # Helm/CEL helpers, align v3 metadata/docs (zero behavioral change to active swarm/workflow).
+  inquest_v2_release = "f1e29a7cb6984b1f7df0cbb9a307f8cad423536f"
 }
 
 resource "helm_release" "inquest" {

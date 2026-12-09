@@ -357,12 +357,11 @@ locals {
       "daimyo/rogue" = ["qbittorrent"]
       # so/topaz: CI job records and runner placement via clickstack_sql.
       "daimyo/topaz" = ["clickstack"]
-      # so/inquest v3: incident triage Molecule swarm specialists + planner.
+      # so/inquest v3: incident triage Molecule swarm specialists.
       "daimyo/inquest-lead"      = ["clickstack", "sourcegull"]
       "daimyo/inquest-telemetry" = ["clickstack", "turmeric", "metatron", "k8s-ro"]
       "daimyo/inquest-code"      = ["sourcegull"]
-      "daimyo/inquest-planner"   = ["clickstack", "sourcegull", "turmeric", "metatron", "k8s-ro"]
-      "keycloak/shdrch"        = ["*"]
+      "keycloak/shdrch"          = ["*"]
     }
     # Whoever may sign in to OpenWebUI (OAUTH_ALLOWED_ROLES, openwebui.tf)
     # gets, as themselves, the sources that only read public information:

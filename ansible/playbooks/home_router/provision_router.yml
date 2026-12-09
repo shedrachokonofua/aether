@@ -67,10 +67,14 @@
         ostype: "l26"
         scsihw: "virtio-scsi-single"
         onboot: true
+        # queues: one virtio queue pair per vCPU. With a single queue, all
+        # forwarding and IDS mirroring ran on two vCPUs and stalled LAN traffic
+        # under bulk inter-VLAN transfers (2026-12-08). router_nic_queues.yml
+        # applies this to the existing VM.
         net:
-          net0: "virtio,bridge=vmbr0,firewall=1"
-          net1: "virtio,bridge=vmbr0,firewall=1"
-          net2: "virtio,bridge=vmbr_mirror,firewall=0"  # Mirror output to IDS Stack
+          net0: "virtio,bridge=vmbr0,firewall=1,queues={{ vm.router.cores }}"
+          net1: "virtio,bridge=vmbr0,firewall=1,queues={{ vm.router.cores }}"
+          net2: "virtio,bridge=vmbr_mirror,firewall=0,queues={{ vm.router.cores }}"  # Mirror output to IDS Stack
         ipconfig:
           ipconfig0: "ip={{vm.router.ip.gigahub}}/24,gw={{vm.router.gateway.gigahub}}"
           ipconfig1: "ip={{vm.router.ip.vyos}}/24,gw={{vm.router.gateway.vyos}}"

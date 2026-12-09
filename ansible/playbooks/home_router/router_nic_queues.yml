@@ -1,0 +1,20 @@
+---
+# Apply virtio multiqueue (one queue pair per vCPU) to the existing router VM.
+# Restarts the router once (~1-2 min without internet) if the setting changes.
+# The restart runs detached on the Proxmox node with automatic rollback, so it
+# completes even though this play's own connection may route through the router.
+- name: Router NIC multiqueue
+  hosts: oracle  # Proxmox node of vm.router (config/vm.yml)
+  gather_facts: false
+  tasks:
+    - name: Install the queue-change helper
+      ansible.builtin.copy:
+        src: files/router-nic-queues.sh
+        dest: /usr/local/sbin/router-nic-queues
+        mode: "0755"
+
+    - name: Apply queues and restart the router (detached, with rollback)
+      ansible.builtin.command: >-
+        systemd-run --unit=router-nic-queues --collect
+        /usr/local/sbin/router-nic-queues {{ vm.router.id }} {{ vm.router.cores }} {{ vm.router.ip.gigahub }} {{ vm.home_gateway_stack.ip }}:443
+      changed_when: true
