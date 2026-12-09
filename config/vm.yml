@@ -37,7 +37,6 @@ home_gateway_stack:
   ports:
     caddy: 80
     caddy_https: 443
-    caddy_public: 9443
     caddy_public_tls: 9444
     unifi_admin: 8443
     caddy_iot: 10443

@@ -722,18 +722,6 @@
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 10 action accept
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 10 state established
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 10 state related
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 action accept
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 protocol tcp
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 source address 10.1.0.10/32
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 destination address {{ vm.home_gateway_stack.ip }}
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 destination port {{ vm.home_gateway_stack.ports.caddy_public }}
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 description 'AWS public gateway to home Caddy public listener'
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 action accept
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 protocol tcp
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 source address 10.2.0.10/32
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 destination address {{ vm.home_gateway_stack.ip }}
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 destination port {{ vm.home_gateway_stack.ports.caddy_public }}
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 description 'GCP uptime monitor to home Caddy public listener'
           # Rule 21 (link to the TLS listener) is its own task: "Allow link to
           # the home Caddy TLS listener", tag link-tls-upstream.
           - set firewall ipv4 name TRUSTED-to-CLOUD default-action drop
@@ -1048,7 +1036,7 @@
           - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 10 state established
           - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 10 state related
           # IoT VLAN -> gateway Caddy IoT services listener (caddy_iot). The
-          # listener serves only IoT-blessed vhosts (mirrors caddy_public);
+          # listener serves only IoT-blessed vhosts (mirrors caddy_public_tls);
           # guest VLAN 7 shares the UNTRUSTED zone but is excluded by source.
           - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 20 action accept
           - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 20 protocol tcp
@@ -1280,11 +1268,11 @@
       tags: [site-wireguard]
 
     # link (AWS public gateway, 10.1.0.10) reaches home Caddy over TLS on
-    # caddy_public_tls, next to the plain caddy_public listener of rule 20.
-    # Added 2026-12-07 for the link window (owner decision link-window on the
-    # aether-remaining page): link switches its upstream to the TLS port with
-    # no downtime, and rule 20 goes in a later cleanup. Own task and tag so
-    # that it can be applied alone, without the rest of the firewall set.
+    # caddy_public_tls. Added 2026-12-07 for the link window (owner decision
+    # link-window on the aether-remaining page): link switched its upstream
+    # from the plain caddy_public listener (rule 20, removed below) to the TLS
+    # port with no downtime. Own task and tag so that it can be applied alone,
+    # without the rest of the firewall set.
     - name: Allow link to the home Caddy TLS listener
       vyos.vyos.vyos_config:
         save: true
@@ -1296,6 +1284,20 @@
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 21 destination port {{ vm.home_gateway_stack.ports.caddy_public_tls }}
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 21 description 'AWS public gateway to home Caddy TLS listener'
       tags: [link-tls-upstream]
+
+    # Rules 20 (link, 10.1.0.10) and 30 (vigilant, 10.2.0.10) admitted the
+    # cloud sites to home Caddy's plain-HTTP listener (caddy_public). link
+    # moved to the TLS listener (rule 21) at 22:05Z on 2026-12-07, after which
+    # neither rule logged a connection for a day, and home Caddy stopped
+    # listening on caddy_public with 3eac553c. The deletes change nothing once
+    # the rules are gone. Own task and tag, like rule 21.
+    - name: Remove the cloud rules to the retired plain Caddy listener
+      vyos.vyos.vyos_config:
+        save: true
+        lines:
+          - delete firewall ipv4 name CLOUD-to-TRUSTED rule 20
+          - delete firewall ipv4 name CLOUD-to-TRUSTED rule 30
+      tags: [caddy-public-retired]
 
     # Accepted connections from the cloud sites into the house: one log line
     # per new connection. Rule 10 of each set takes established/related
@@ -1309,9 +1311,7 @@
       vyos.vyos.vyos_config:
         save: true
         lines:
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 20 log
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 21 log
-          - set firewall ipv4 name CLOUD-to-TRUSTED rule 30 log
           - set firewall ipv4 name CLOUD-to-MGMT rule 20 log
           - set firewall ipv4 name CLOUD-to-MGMT rule 21 log
           - set firewall ipv4 name CLOUD-to-MGMT rule 22 log

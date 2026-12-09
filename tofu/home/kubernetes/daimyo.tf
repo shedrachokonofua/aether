@@ -475,7 +475,11 @@ locals {
   # d4bd34e1 (main pipeline 21178: all checks/tests + build:daimyo-server job 76788 green):
   # lifts legacy tools.bash=false compiler refusal for Molecule agents (enforced natively via
   # shell_enabled in so/molecule 4eed94ae). Zero DB migrations; paired with molecule below.
-  daimyo_server_tag = "sha256:bd655c2edc58de7cc71b74ec3a53c4c64b5e732436026a6f188ddf3d1e444dd0"
+  # be70253b (main pipeline 21198: fmt/clippy/build/helm-test/scripts-test/rust-test/rust-test-engine/python-test/ts-test/build:daimyo-server job 76856 green):
+  # MoleculeBackend::locate and finish treat an unreachable raw ephemeral Pod IP absent from
+  # a healthy resolved runner pool as gone (auto-recovering hot sessions across runner pod
+  # replacements while still preserving draining pods and DNS outage retries). Server only.
+  daimyo_server_tag = "sha256:ff8b93d80b2f156923726a3954667355fd0702bc2833e8fe15f08e76f88541f5"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
