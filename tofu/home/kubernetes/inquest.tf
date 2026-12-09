@@ -17,7 +17,10 @@
 locals {
   inquest_v2_chart_enabled = true
   # so/inquest main (OCI chart published by chart-publish CI):
-  inquest_v2_release = "89213cdc7396b3a1491494def9a26c12af0fdc63"
+  # 583fb382 (pipeline 21213): Release B trial — drop clickstack_describe_source on inquest-lead
+  # only (sourcegull + lead prompt unchanged), raise leadMaxTurns/specialistMaxTurns to 30,
+  # workflow.swarmTimeout to 18m (3 phases x 6m memberTurnDeadline), resolve.swarmTimeout to 8m.
+  inquest_v2_release = "583fb3822908b4ace6b77407835b8ca3c948f935"
 }
 
 resource "helm_release" "inquest" {

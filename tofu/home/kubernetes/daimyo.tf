@@ -1259,8 +1259,13 @@ locals {
   # SharedMemoryBudget, zero-FS host timeout, MCP pooling/per-server locks/no transient
   # cache eviction, Code Mode /skills, bash streaming/flags, independent shell_enabled).
   # Component pin updated to `7aa2af49` (verified in job 76790 precompile log).
-  daimyo_molecule_tag             = "sha256:4bc8e78ab358389eca2176bf9d6ab38b086f9d42f6e03e934f2cde5a89a783e7"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:7aa2af49c5af01827bc52053743fed8a25c3a3c17c606d589b7f5fd63ed93182"
+  # 05c0ff49 (main pipeline 21215 build:daimyo-molecule job 76941, molecule pin 674205b7):
+  # ephemeral per-call elapsed/turn resource meter (`[elapsed: Xs / Ys | turn: N/M]`)
+  # appended at wire tail only (never persisted in SessionState.history, skipped on
+  # schema-repair turns and unbounded deadlines). Component pin updated to `1d3325e1`
+  # (verified in job 76941 precompile log).
+  daimyo_molecule_tag             = "sha256:1c4d8ef4c64902660dea4dfa362ea3dbce00234b68aa9bf30a7a6eda505086a5"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:1d3325e12524690eadf8c69b7c809e0aa42a8207e5f80105c4b0c786e4b552d2"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
