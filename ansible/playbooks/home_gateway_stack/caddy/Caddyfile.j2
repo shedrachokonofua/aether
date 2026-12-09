@@ -893,10 +893,8 @@ api.siren.home.shdr.ch {
   }
 }
 
-# Public edge handlers: the host-matched routes link (and vigilant) reach.
-# Defined once and imported by both public listeners below, so the plain
-# :{{ vm.home_gateway_stack.ports.caddy_public }} listener and the TLS
-# :{{ vm.home_gateway_stack.ports.caddy_public_tls }} listener cannot drift.
+# Public edge handlers: the host-matched routes link reaches through the
+# TLS public listener below.
 (public_edge_handlers) {
   import access_logs
   @shdrch host shdr.ch
@@ -1127,13 +1125,6 @@ api.siren.home.shdr.ch {
   handle {
     respond "Not Found" 404
   }
-}
-
-# Plain-HTTP public listener (caddy_public). VyOS CLOUD-to-TRUSTED rule 20
-# (link) and 30 (vigilant). Kept while link moves to the TLS listener below;
-# removed in a follow-up once nothing reaches it.
-:{{ vm.home_gateway_stack.ports.caddy_public }} {
-  import public_edge_handlers
 }
 
 # TLS public listener (caddy_public_tls): the same handlers over TLS, so the

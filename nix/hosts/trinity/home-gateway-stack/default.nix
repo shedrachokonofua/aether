@@ -490,7 +490,6 @@ in
     allowedTCPPorts = [
       ports.caddy
       ports.caddy_https
-      ports.caddy_public
       ports.caddy_public_tls # link's TLS hop (VyOS admits only link)
       ports.caddy_iot
       ports.rotating_proxy
