@@ -483,7 +483,10 @@ locals {
   # immutable content-addressed workflow spec snapshots (additive migration 0083_workflow_snapshots.sql,
   # per-run spec_hash pinning, fail-fast + orphan cleanup on unrecoverable legacy null-hash/missing
   # snapshots, and pending/running step orphan reconciliation). Server only (standalone Release A).
-  daimyo_server_tag = "sha256:3f93553c6e74af6758695a3609c58788a69a584b9935236cf459c7101b1170a5"
+  # 832f768b (main pipeline 21223: build:daimyo-server job 76968 green):
+  # shared fork/parent prompt cache affinity (`LaunchSpec.cache_affinity` resolved to root session
+  # across `forked_from` / `parent_session` chains, cycle-guarded max depth 32). Zero DB migrations.
+  daimyo_server_tag = "sha256:575f06f1a7f64c38158ea50028a3d282f8e0d49aa0c6db18f3accfc3f1568ce5"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -1264,8 +1267,16 @@ locals {
   # appended at wire tail only (never persisted in SessionState.history, skipped on
   # schema-repair turns and unbounded deadlines). Component pin updated to `1d3325e1`
   # (verified in job 76941 precompile log).
-  daimyo_molecule_tag             = "sha256:1c4d8ef4c64902660dea4dfa362ea3dbce00234b68aa9bf30a7a6eda505086a5"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:1d3325e12524690eadf8c69b7c809e0aa42a8207e5f80105c4b0c786e4b552d2"
+  # 832f768b (main pipeline 21223 build:daimyo-molecule job 76970, molecule pin 38fe927f):
+  # OpenCode-derived prompt caching + wire hardening across molecule and daimyo-molecule
+  # (wrap-up tool preservation + tool_choice:none, deterministic tool sorting, on-prefix
+  # compaction, 2-block system split, typed 429 vs overflow errors, byte-safe Vec<u8> SSE
+  # framing, missing tool_call.index + nameless call settlement, multi-provider cached token
+  # usage, 402->Throttled, primary-only reasoning_content replay, 64-char prompt_cache_key
+  # clamp + x-session-affinity, and fork/parent cache_affinity). Component pin updated to
+  # `37ed1304` (verified in job 76970 precompile log).
+  daimyo_molecule_tag             = "sha256:a82ef107259ed02686e7f30038bd1977870bb93a86250b67f7e8a619dbfcb9b5"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:37ed13041042c437d82e5846a410eb5202b1969690d46d51c64bdd0f023b5ab8"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
