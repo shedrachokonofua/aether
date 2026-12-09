@@ -7,8 +7,8 @@ locals {
   openwebui_namespace = "openwebui"
   openwebui_host      = "openwebui.home.shdr.ch"
   # Pinned for reproducible upgrades (was :latest). Bump intentionally.
-  openwebui_image        = "ghcr.io/open-webui/open-webui:v0.12.3"
-  open_terminal_image    = "ghcr.io/open-webui/open-terminal:slim@sha256:37916cb37534317f7730a5c5fa4f059e224d13e635a6e097a7fa8a1eedf121b9" # digest of the running pod (status imageID), pinned 2026-12-04; move tag and digest together
+  openwebui_image        = "ghcr.io/open-webui/open-webui:v0.14.0@sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10"
+  open_terminal_image    = "ghcr.io/open-webui/open-terminal:0.19.0-slim@sha256:c59efb9ec3d69c8d4c793f8bfcdca4defdb712ca3859f95b91fe9853bc54847d" # 0.19.0 (needed by Open WebUI 0.14 coding-agent tools); move tag and digest together
   postgres_image         = "pgvector/pgvector:pg16"
   postgres_service       = "openwebui-postgres"
   postgres_db            = "openwebui"
