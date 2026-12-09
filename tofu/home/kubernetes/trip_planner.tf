@@ -235,8 +235,7 @@ resource "kubectl_manifest" "daimyo_trip_planner_agent" {
       grants = [
         { name = "models", model = { models = ["moira/balanced"], budgetUsd = 10 } },
         {
-          # Same Deskplane grant as `researcher` (token in OpenBao
-          # orgs/personal/deskplane).
+          # Deskplane `web` grant (token in OpenBao orgs/personal/deskplane).
           name = "web"
           mcp = {
             url = "http://deskplane-mcp.deskplane.svc:8100/mcp"

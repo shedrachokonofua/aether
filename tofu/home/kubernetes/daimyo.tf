@@ -1892,9 +1892,9 @@ resource "kubernetes_manifest" "daimyo_tasks_egress" {
           toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
         } if org == "personal"
         ], [
-        # Deskplane's MCP server (the researcher agent's `web` MCP grant;
-        # no client auth, so this rule and deskplane_mcp_daimyo_ingress are
-        # the whole access boundary). local.daimyo_deskplane_orgs only.
+        # Deskplane's MCP server (`web`/`browser` MCP grants for orgs in
+        # local.daimyo_deskplane_orgs; no client auth on older callers, so
+        # this rule and deskplane_mcp_daimyo_ingress form the network boundary).
         for org in [each.key] : {
           toEndpoints = [{
             matchLabels = {
@@ -3298,102 +3298,13 @@ locals {
   }]
 }
 
-# `researcher`: a declarative claude-code harness agent (no image of its own;
-# compiles onto config.harness.images["claude-code"], and harness revisions
-# skip attestation). Models through the sidecar's LiteLLM grant on
-# moira/balanced; web research through Deskplane's MCP server (the `web` grant,
-# bearer token from OpenBao orgs/personal/deskplane, openbao_daimyo.tf; the
-# network path is daimyo_tasks_egress and deskplane_mcp_daimyo_ingress).
-# Claude Code's own WebSearch is an Anthropic server tool a LiteLLM alias
-# cannot serve, so the `web` built-ins stay off.
-resource "kubectl_manifest" "daimyo_researcher_agent" {
-  depends_on = [kubectl_manifest.daimyo_project]
-
-  yaml_body = yamlencode({
-    apiVersion = "daimyo.shdr.ch/v1alpha1"
-    kind       = "Agent"
-    metadata = {
-      name      = "researcher"
-      namespace = "org-personal"
-      labels    = local.daimyo_cr_labels
-    }
-    spec = {
-      project     = "personal"
-      description = "Researches topics on the web and writes cited reports."
-      harness = {
-        kind         = "claude-code"
-        model        = "moira/balanced"
-        systemPrompt = <<-EOT
-          You research topics and write cited reports. Find sources with the
-          search_web tool, then read the most relevant ones in full with
-          scrape (web pages) or parse_document (PDFs and other documents).
-          Prefer primary sources. Cite every claim with the URL you read it
-          at, and finish with the report as your answer, followed by the list
-          of URLs you used.
-        EOT
-        tools        = { bash = true, files = true, web = false }
-        maxTurns     = 200
-      }
-      resources  = { cpu = "1", memory = "2Gi", workspace = "2Gi" }
-      operations = [{ name = "ask", deadline = "2h" }]
-      grants = [
-        { name = "models", model = { models = ["moira/balanced"], budgetUsd = 5 } },
-        {
-          name = "web"
-          mcp = {
-            url = "http://deskplane-mcp.deskplane.svc:8100/mcp"
-            auth = {
-              secret = {
-                secret = { path = "orgs/personal/deskplane", key = "token" }
-                header = { name = "Authorization" }
-                prefix = "Bearer"
-              }
-            }
-            tools = ["search_web", "scrape", "parse_document"]
-          }
-        },
-        {
-          # pop (sites + functions). A Daimyo task token with aud `pop`: pop's
-          # aether org trusts this org's issuer as an agent issuer with pop:deploy
-          # and pop:create (pop.tf `agent_issuers`), and its audit records the
-          # task as actor and the person who started it from `act`. Reading and
-          # uploading a deploy run freely; anything that changes what is live,
-          # deletes, or exports form data asks the task's creator (§9.4).
-          name = "pop"
-          mcp = {
-            url  = "https://pop.home.shdr.ch/mcp/aether"
-            auth = { taskToken = { audience = "pop" } }
-            tools = [
-              "projects_list", "deploys_list", "deploy_get", "aliases_list",
-              "events_list", "forms_list", "hooks_list", "telemetry_link",
-              "deploy_begin", "deploy_files", "deploy_finalize",
-              { name = "project_create", policy = "ask" },
-              { name = "project_delete", policy = "ask" },
-              { name = "alias_set", policy = "ask" },
-              { name = "alias_rollback", policy = "ask" },
-              { name = "alias_delete", policy = "ask" },
-              { name = "hook_add", policy = "ask" },
-              { name = "hook_remove", policy = "ask" },
-              { name = "forms_export", policy = "ask" },
-              { name = "form_file_link", policy = "ask" },
-            ]
-          }
-        },
-      ]
-      memory    = local.daimyo_personal_memory_read
-      sessions  = { enabled = true }
-      endpoints = { stable = { revision = "latest" } }
-    }
-  })
-}
-
 # `frontend`: builds web apps and checks them in a real browser. Its dev
 # server runs on the task's localhost; the `browser` grant is Deskplane's MCP
 # as this task (a task token Deskplane trusts, deskplane.tf
 # deskplane_workload_issuers), and the `browser-tunnel` grant lets that
 # browser load the task's localhost (§9.5) with no inbound path to the pod.
 # The session is watchable live at the navigate result's watch_url. `pop`
-# publishes previews as researcher's grant does.
+# publishes previews via a task token with aud `pop`.
 resource "kubectl_manifest" "daimyo_frontend_agent" {
   depends_on = [kubectl_manifest.daimyo_project]
 
@@ -3517,7 +3428,7 @@ resource "kubectl_manifest" "daimyo_notes_agent" {
 # Deskplane's chart policy (deskplane-mcp-ingress, from helm_release.deskplane
 # mcp.ingressFrom) admits only serve, LiteLLM and the collector to MCP :8100.
 # NetworkPolicies are additive: this admits the task pods of
-# local.daimyo_deskplane_orgs (the researcher's `web` grant, the qa campaign)
+# local.daimyo_deskplane_orgs (e.g. `web`/`browser` grants and the qa campaign)
 # and Daimyo's molecule runners, which serve MCP grants of `harness.kind:
 # molecule` agents (orion-molecule's `web`/`devices`) from daimyo-system,
 # without rolling the Deskplane release. No

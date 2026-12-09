@@ -1098,7 +1098,7 @@ was seen on the cluster after each release is in the daimyo repo's `docs/ops/upg
   pin, so `memory.dreamerImage` is no longer set. Checked on 2026-11-24: a `researcher` task (claude-code) said
   its prompt began with the block and listed `recall_search` among its tools.
 - **Mounts.** Store `personal`, the caller's `users/<person>` namespace: `orion` read-write and `coordinator`
-  read-only (Orion's chart, release `810ebc35`), and `dev`, `local`, `researcher`, `frontend` and `trip-planner`
+  read-only (Orion's chart, release `810ebc35`), and `dev`, `local`, `frontend` and `trip-planner`
   read-only (`local.daimyo_personal_memory_read`). `rogue` does not mount it: its model is a third-party route.
   `orion-molecule` cannot: the Molecule runtime has no memory mounts. A dream, an observation and recall read
   the conversations of the agents that mount the store and no others.

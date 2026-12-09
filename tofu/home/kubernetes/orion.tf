@@ -742,7 +742,7 @@ removed {
 # follow-up runner that reads his mail archive and has no web tools: its MCP
 # has no auth, so the name is the boundary. Their task pods may resolve and
 # reach mnemo.home.shdr.ch (the gateway, which mnemo-ingress admits); other
-# personal agents (the other orion-feed-* runners, researcher, trip-planner)
+# personal agents (the other orion-feed-* runners, trip-planner)
 # cannot resolve it. Additive to daimyo_tasks_egress (daimyo.tf), which keeps
 # default-deny and the rest of the DNS allowlist.
 resource "kubernetes_manifest" "orion_agent_egress" {
