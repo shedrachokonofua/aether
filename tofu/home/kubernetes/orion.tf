@@ -67,23 +67,43 @@ resource "random_bytes" "orion_token_encryption_key" {
 }
 
 # The Trace view (orion docs/trace-view-research.md) reads LiteLLM spend rows
-# by request id. Its key reaches only GET /spend/logs and no models; it is
-# registered with the master key on apply, like daimyo_buckets.
+# by request id. Its key reaches only GET /spend/logs and no models, and is
+# bound to a `proxy_admin_viewer` user so LiteLLM's `_legacy_spend_log_owner_filters`
+# does not rewrite `/spend/logs?request_id=...` to `WHERE api_key = hash(orion-trace)`
+# (which silently returned `200 []` for Daimyo's virtual-key requests). Registered
+# with the master key on apply, like daimyo_buckets.
 resource "random_password" "orion_litellm_spend" {
   length  = 48
   special = false
 }
 
 resource "terraform_data" "orion_litellm_spend_key" {
-  triggers_replace = [sha256(random_password.orion_litellm_spend.result)]
+  triggers_replace = [
+    sha256(random_password.orion_litellm_spend.result),
+    "proxy_admin_viewer-v1",
+  ]
 
   provisioner "local-exec" {
     command = <<-EOT
       set -eu
-      if curl -fsS -H "Authorization: Bearer $MASTER" "$LITELLM/key/info?key=$KEY" >/dev/null 2>&1; then exit 0; fi
-      curl -fsS -H "Authorization: Bearer $MASTER" -H 'content-type: application/json' \
-        -d "{\"key\":\"$KEY\",\"key_alias\":\"orion-trace\",\"allowed_routes\":[\"/spend/logs\"],\"models\":[\"no-default-models\"],\"metadata\":{\"owner\":\"orion\",\"purpose\":\"Trace view spend lookup\"}}" \
-        "$LITELLM/key/generate" >/dev/null
+      if curl -fsS -H "Authorization: Bearer $MASTER" "$LITELLM/user/info?user_id=orion-trace" >/dev/null 2>&1; then
+        curl -fsS -H "Authorization: Bearer $MASTER" -H 'content-type: application/json' \
+          -d '{"user_id":"orion-trace","user_role":"proxy_admin_viewer","models":["no-default-models"]}' \
+          "$LITELLM/user/update" >/dev/null
+      else
+        curl -fsS -H "Authorization: Bearer $MASTER" -H 'content-type: application/json' \
+          -d '{"user_id":"orion-trace","user_role":"proxy_admin_viewer","auto_create_key":false,"models":["no-default-models"]}' \
+          "$LITELLM/user/new" >/dev/null
+      fi
+      if curl -fsS -H "Authorization: Bearer $MASTER" "$LITELLM/key/info?key=$KEY" >/dev/null 2>&1; then
+        curl -fsS -H "Authorization: Bearer $MASTER" -H 'content-type: application/json' \
+          -d "{\"key\":\"$KEY\",\"user_id\":\"orion-trace\",\"key_alias\":\"orion-trace\",\"allowed_routes\":[\"/spend/logs\"],\"models\":[\"no-default-models\"],\"metadata\":{\"owner\":\"orion\",\"purpose\":\"Trace view spend lookup\"}}" \
+          "$LITELLM/key/update" >/dev/null
+      else
+        curl -fsS -H "Authorization: Bearer $MASTER" -H 'content-type: application/json' \
+          -d "{\"key\":\"$KEY\",\"user_id\":\"orion-trace\",\"key_alias\":\"orion-trace\",\"allowed_routes\":[\"/spend/logs\"],\"models\":[\"no-default-models\"],\"metadata\":{\"owner\":\"orion\",\"purpose\":\"Trace view spend lookup\"}}" \
+          "$LITELLM/key/generate" >/dev/null
+      fi
     EOT
     environment = {
       LITELLM = "https://${local.litellm_host}"
