@@ -8,7 +8,7 @@ locals {
   openwebui_host      = "openwebui.home.shdr.ch"
   # Pinned for reproducible upgrades (was :latest). Bump intentionally.
   openwebui_image        = "ghcr.io/open-webui/open-webui:v0.14.0@sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10"
-  open_terminal_image    = "ghcr.io/open-webui/open-terminal:0.19.0-slim@sha256:c59efb9ec3d69c8d4c793f8bfcdca4defdb712ca3859f95b91fe9853bc54847d" # 0.19.0 (needed by Open WebUI 0.14 coding-agent tools); move tag and digest together
+  open_terminal_image    = "ghcr.io/open-webui/open-terminal:0.19.0@sha256:7573ee1240e3d175b768beeb5d93cd9448e55a3533739a3f12777d32e7b23fd3" # full image (multi-user mode, pandoc, LibreOffice, python-docx); move tag and digest together
   postgres_image         = "pgvector/pgvector:pg16"
   postgres_service       = "openwebui-postgres"
   postgres_db            = "openwebui"
@@ -159,6 +159,9 @@ resource "random_password" "openwebui_terminal_api_key" {
   special = false
 }
 
+# The single-user terminal's home (/home/user) from before multi-user mode:
+# every account shared it. No longer mounted; kept so its files can be
+# copied out or the volume deleted deliberately.
 resource "kubernetes_persistent_volume_claim_v1" "openwebui_terminal_data" {
   depends_on = [module.namespace["openwebui"], kubernetes_storage_class_v1.ceph_rbd]
 
@@ -174,6 +177,28 @@ resource "kubernetes_persistent_volume_claim_v1" "openwebui_terminal_data" {
     resources {
       requests = {
         storage = "20Gi"
+      }
+    }
+  }
+}
+
+# Multi-user Open Terminal: /home holds one Linux account's home per
+# Open WebUI user, created on first use.
+resource "kubernetes_persistent_volume_claim_v1" "openwebui_terminal_homes" {
+  depends_on = [module.namespace["openwebui"], kubernetes_storage_class_v1.ceph_rbd]
+
+  metadata {
+    name      = "openwebui-terminal-homes"
+    namespace = module.namespace["openwebui"].name
+  }
+
+  spec {
+    access_modes       = ["ReadWriteOnce"]
+    storage_class_name = kubernetes_storage_class_v1.ceph_rbd.metadata[0].name
+
+    resources {
+      requests = {
+        storage = "30Gi"
       }
     }
   }
@@ -251,7 +276,7 @@ resource "kubernetes_deployment_v1" "openwebui" {
     kubernetes_secret_v1.openwebui_env,
     kubernetes_deployment_v1.litellm,
     kubernetes_persistent_volume_claim_v1.openwebui_data,
-    kubernetes_persistent_volume_claim_v1.openwebui_terminal_data,
+    kubernetes_persistent_volume_claim_v1.openwebui_terminal_homes,
   ]
 
   metadata {
@@ -751,22 +776,31 @@ resource "kubernetes_deployment_v1" "openwebui" {
           name  = "open-terminal"
           image = local.open_terminal_image
 
-          # The slim image starts as root so its entrypoint can fix
-          # /home/user ownership and then drops to the in-image `user`
-          # (UID 1000) via gosu. That requires CAP_SETUID/SETGID +
-          # privilege escalation; CHOWN/FOWNER/DAC_OVERRIDE let the
-          # entrypoint chown the freshly-mounted PVC.
+          # Full image in multi-user mode: the server runs as the in-image
+          # `user` with passwordless sudo, creates one Linux account per
+          # Open WebUI user (sudo useradd, X-User-Id) and runs that person's
+          # commands with sudo -u. That needs privilege escalation and
+          # SETUID/SETGID; CHOWN/FOWNER/DAC_OVERRIDE for home ownership;
+          # AUDIT_WRITE for sudo's audit record; KILL to stop another
+          # account's processes. Multi-user separates workspaces but is not a
+          # security boundary between accounts (upstream docs): one trusted
+          # household shares this container.
           security_context {
             allow_privilege_escalation = true
             run_as_non_root            = false
             capabilities {
               drop = ["ALL"]
-              add  = ["SETUID", "SETGID", "CHOWN", "FOWNER", "DAC_OVERRIDE"]
+              add  = ["SETUID", "SETGID", "CHOWN", "FOWNER", "DAC_OVERRIDE", "AUDIT_WRITE", "KILL"]
             }
           }
 
           port {
             container_port = 8000
+          }
+
+          env {
+            name  = "OPEN_TERMINAL_MULTI_USER"
+            value = "true"
           }
 
           env {
@@ -798,17 +832,18 @@ resource "kubernetes_deployment_v1" "openwebui" {
           resources {
             requests = {
               cpu    = "100m"
-              memory = "128Mi"
+              memory = "256Mi"
             }
+            # pandoc/LaTeX and LibreOffice conversions, for several people.
             limits = {
-              cpu    = "1000m"
-              memory = "1Gi"
+              cpu    = "2000m"
+              memory = "4Gi"
             }
           }
 
           volume_mount {
-            name       = "open-terminal-data"
-            mount_path = "/home/user"
+            name       = "open-terminal-homes"
+            mount_path = "/home"
           }
         }
 
@@ -820,9 +855,9 @@ resource "kubernetes_deployment_v1" "openwebui" {
         }
 
         volume {
-          name = "open-terminal-data"
+          name = "open-terminal-homes"
           persistent_volume_claim {
-            claim_name = kubernetes_persistent_volume_claim_v1.openwebui_terminal_data.metadata[0].name
+            claim_name = kubernetes_persistent_volume_claim_v1.openwebui_terminal_homes.metadata[0].name
           }
         }
       }
@@ -949,6 +984,21 @@ locals {
             extract(epoch FROM now())::bigint)
     ON CONFLICT (resource_type, resource_id, principal_type, principal_id, permission)
       DO NOTHING;
+
+    -- The household persona works in the shared multi-user terminal (its own
+    -- home folder per person) and makes Word/PDF files there; display_file
+    -- puts the result in the reply with a Download button.
+    UPDATE model
+    SET meta = jsonb_set(meta::jsonb, '{machineId}', '"open-terminal"'::jsonb)::text,
+        params = jsonb_set(coalesce(params::jsonb, '{}'::jsonb), '{system}', to_jsonb(
+          'You can make files for people. When someone asks for a Word document or a PDF, '
+          || 'write the content as Markdown in a file in your terminal home folder and convert it '
+          || 'with pandoc, for example: pandoc notes.md -o notes.docx. For a PDF, make the .docx first '
+          || 'and then run: soffice --headless --convert-to pdf notes.docx. Then call display_file on '
+          || 'the finished file so the person can download it. Never tell someone you cannot create '
+          || 'or attach files.'::text))::text,
+        updated_at = extract(epoch FROM now())::bigint
+    WHERE id = 'moira/strong' AND name = 'Family Assistant';
 
     -- Persistent config is disabled, but keep its stored default aligned too.
     INSERT INTO config (key, value, updated_at)
