@@ -55,7 +55,7 @@ resource "helm_release" "metatron_daimyo" {
     daimyoNamespace         = local.daimyo_ns
     metatron                = { url = "http://metatron.${local.metatron_ns}.svc.cluster.local:${local.metatron_port}/mcp", audience = "metatron", namespace = local.metatron_ns, port = local.metatron_port }
     recordingProxy          = { namespace = local.metatron_probes_ns, port = 8081 }
-    sandboxClass            = { name = "metatron-kali", imageRepository = "${local.gitlab_registry_host}/so/metatron/metatron-kali" }
+    sandboxClass            = { name = "metatron-kali", image = "${local.gitlab_registry_host}/so/metatron/metatron-kali@${local.metatron_kali_image_digest}", imageRepository = "" }
     cedarPolicies           = { enabled = true }
     kyvernoSandboxHardening = { enabled = true }
   })]

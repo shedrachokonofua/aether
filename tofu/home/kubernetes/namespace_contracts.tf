@@ -1584,6 +1584,7 @@ locals {
       source_file             = "tofu/home/kubernetes/metatron_probes.tf"
       hostnames = [
         "oast.home.shdr.ch",
+        "*.oast.home.shdr.ch",
       ]
       extra_labels = {
         "app.kubernetes.io/managed-by" = "opentofu"

@@ -9,10 +9,10 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release           = "b933c190d0eebca8c232c7d3c78a2ccd4ad0f465"
+  metatron_release           = "bdf21f3c9c78f1be78a66b88c06cc7060bb9cad3"
   metatron_image_repo        = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest      = "sha256:9d768792cc05d74fcf953bad4b3853f6957be365c0016e1b7a40f3081853c857"
-  metatron_kali_image_digest = "sha256:4a1a3c42aa3a8ae7226537d748cfedc62d092e2be4a087f16da0d2fc365b3c76"
+  metatron_image_digest      = "sha256:5c10fb92e6991f1347b3ace48a80cf73b41d7e5be13aced9168d168ad16e7daa"
+  metatron_kali_image_digest = "sha256:62ccb60d131865df22d3ddea1864d5fea38ed85bf003bcf764ccb17bd9380672"
   metatron_ns                = module.namespace["metatron"].name
   metatron_probes_ns         = module.namespace["metatron-probes"].name
   metatron_host              = "metatron.home.shdr.ch"
@@ -286,6 +286,7 @@ resource "helm_release" "metatron" {
       enabled        = true
       namespace      = local.metatron_probes_ns
       domain         = local.metatron_oast_host
+      loadBalancerIp = local.metatron_oast_vip
       existingSecret = kubernetes_secret_v1.metatron_interactsh_auth.metadata[0].name
       networkPolicy  = { enabled = true }
       httpRoute      = { enabled = true }
