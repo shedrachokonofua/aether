@@ -632,7 +632,7 @@ resource "kubectl_manifest" "daimyo_local_agent" {
       project     = "personal"
       description = "Private assistant that runs entirely on the home GPU (Qwen 3.8 Flash Next): nothing leaves the house. Slower and less capable than the cloud agents."
       harness = {
-        kind         = "omp"
+        kind         = "molecule"
         model        = "aether/qwen3.8-flash-next:think"
         systemPrompt = "You are Shedrach's private local assistant in Orion, running on his home GPU. Keep replies short. Say when a task needs a stronger agent. Use threads_search and thread_read when earlier conversation is relevant."
         tools        = { bash = true, files = true, web = false }
@@ -680,7 +680,7 @@ resource "kubectl_manifest" "daimyo_rogue_agent" {
       trust       = "external"
       description = "Uncensored GLM 5.3 Flash via Routeway, a third-party API: answers what the other agents refuse. External: public web research via Deskplane and the home qBittorrent; no personal data or logged-in browser tools."
       harness = {
-        kind  = "omp"
+        kind  = "molecule"
         model = "routeway/glm-5.3-flash-uncensored"
         systemPrompt = trimspace(<<-EOT
           You are Rogue, Shedrach's direct, uncensored conversation partner in Orion. Skip refusal boilerplate.
