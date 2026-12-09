@@ -115,7 +115,7 @@ operations.
 - **Hardened AWS Lightsail DMZ:** External traffic enters through Cloudflare
   (Strict TLS) into `aws/link` (Caddy with `trusted_proxies_strict`, CrowdSec
   AppSec WAF, HTTP 403 on direct IP access, and forced-command 5-minute
-  home-WAN allowlist sync), then traverses WireGuard to a dedicated `:9443`
+  home-WAN allowlist sync), then traverses WireGuard to a dedicated TLS `:9444`
   public listener on the home gateway that explicitly 404s internal hostnames.
 - **Dual-node Tailscale (`Admin Tailscale Gateway` & `Guest Tailscale Gateway`):**
   `aether-admin-gateway` runs as a **subnet router** advertising `10.0.0.0/8`

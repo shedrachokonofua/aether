@@ -10,7 +10,7 @@
 # pull identity, Deployment, Service and route.
 #
 # Exposure: https://helios.shdr.ch. Cloudflare's `*` record → public gateway →
-# home gateway Caddy :9443 `@helios`, which authenticates every request
+# home gateway Caddy :9444 `@helios`, which authenticates every request
 # through oauth2-proxy (Keycloak realm `aether`, client `oauth2-proxy`,
 # keycloak.tf) and forwards X-Auth-Request-User/-Email with Host
 # helios.home.shdr.ch to the Gateway. The app has no login of its own
@@ -357,7 +357,7 @@ resource "kubernetes_service_v1" "helios" {
 }
 
 # The internal name only. The public, Keycloak-protected name is
-# helios.shdr.ch, rewritten to this Host by the home gateway's :9443 handler.
+# helios.shdr.ch, rewritten to this Host by the home gateway's :9444 handler.
 resource "kubernetes_manifest" "helios_route" {
   depends_on = [kubernetes_manifest.main_gateway, kubernetes_service_v1.helios]
 

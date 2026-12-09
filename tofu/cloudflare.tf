@@ -210,7 +210,7 @@ resource "cloudflare_dns_record" "aether_public_gateway_attaining_root" {
   }
 }
 
-# Public wildcard for future *.attain.ing products. The home gateway :9443
+# Public wildcard for future *.attain.ing products. The home gateway :9444
 # allowlist decides what actually answers; unmatched hosts 404 there.
 # arpa.attain.ing and below are private: resolved by LAN/Tailscale DNS only
 # and explicitly 404'd on the public listener.

@@ -734,7 +734,7 @@ shdr.ch {
 # =============================================================================
 # Private subtree: arpa.attain.ing and below. LAN-bound only (default_bind);
 # admin devices reach it over Tailscale subnet routes. Resolved by AdGuard/
-# Technitium + admin split DNS; the public :9443 listener 404s it explicitly.
+# Technitium + admin split DNS; the public :9444 listener 404s it explicitly.
 # Routes land on the Kubernetes Gateway's `*.arpa.attain.ing` internal listener.
 arpa.attain.ing, *.arpa.attain.ing {
   import access_logs
@@ -752,10 +752,10 @@ arpa.attain.ing, *.arpa.attain.ing {
 # stay locked to their creator / org `pop:admin`. Preserve the client address
 # without its source port for per-client rate limits; the Kubernetes Gateway
 # handles path routing. Strip the X-Pop-* trust headers LAN/Tailscale clients
-# could set — only the public edge (:9443) may declare itself.
+# could set — only the public edge (:9444) may declare itself.
 #
 # The public custom domains (shdr.ch, attain.ing) are still served from RGW
-# by the :9443 handlers below. Their cutover to pop is a separate change,
+# by the public edge handlers below. Their cutover to pop is a separate change,
 # made only after `pop deploy --prod` exists for both sites (pop.tf's
 # customDomains already renders the POP_CUSTOM_DOMAINS allowlist for it).
 pop.home.shdr.ch, *.pop.home.shdr.ch {
@@ -804,10 +804,10 @@ immichframe.home.shdr.ch {
   }
 }
 
-# IoT services listener — the VLAN 6 counterpart of :9443 (caddy_public):
+# IoT services listener — the VLAN 6 counterpart of :9444 (caddy_public_tls):
 # one alternate port, host-matched handles, default 404. VyOS admits the IoT
 # subnet (10.0.6.0/24) to this port only; the whole :443 vhost surface stays
-# unreachable from VLAN 6. Unlike :9443 (which sits behind the AWS TLS
+# unreachable from VLAN 6. Unlike :9444 (which sits behind the AWS TLS
 # terminator) this faces LAN clients directly, so the hostnames live in the
 # site address — that is what lets Caddy issue the wildcard cert and serve
 # HTTPS. To expose a service to IoT: append its hostname to the site address

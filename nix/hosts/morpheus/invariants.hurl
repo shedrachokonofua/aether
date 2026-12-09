@@ -4,7 +4,7 @@
 # Run from OCI ca-toronto-1 (zero WireGuard, zero LAN access, zero bypass).
 # Grounded in the public/internal split declared in:
 #   - ansible/playbooks/public_gateway_stack/caddy/Caddyfile.j2
-#   - ansible/playbooks/home_gateway_stack/caddy/Caddyfile.j2 (:9443 listener)
+#   - ansible/playbooks/home_gateway_stack/caddy/Caddyfile.j2 (:9444 public edge)
 #   - tofu/cloudflare.tf
 #
 # Any failure here means either an internal surface leaked onto the public

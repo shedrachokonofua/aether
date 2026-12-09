@@ -128,7 +128,7 @@ locals {
       # photos. Declared intent only: no CiliumNetworkPolicy enforces it yet.
       egress          = "allowlist"
       registry_access = "gitlab"
-      # Reached publicly as helios.shdr.ch: the home gateway's :9443 handler
+      # Reached publicly as helios.shdr.ch: the home gateway's :9444 handler
       # authenticates through oauth2-proxy and forwards with this Host.
       hostnames = [
         "helios.home.shdr.ch",

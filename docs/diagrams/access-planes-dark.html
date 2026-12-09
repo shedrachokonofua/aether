@@ -501,7 +501,7 @@ svg.wire-layer {
           <div class="gw-mini amber" id="n-caddy">
             <div class="icon-badge amber" style="width:28px;height:28px"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
             <div>
-              <div class="t">Public Caddy :9443</div>
+              <div class="t">Public Caddy :9444</div>
               <div class="s">Published vhosts · 404 LAN</div>
             </div>
           </div>
@@ -756,9 +756,9 @@ function draw() {
   const xGuest = aws.r + 74;
   const xAdmin = rack.l - 34;
 
-  // 1. AWS DMZ -> Public Caddy :9443
+  // 1. AWS DMZ -> Public Caddy :9444
   conduit(`M ${aws.r} ${aws.cy} L ${xPub} ${aws.cy} L ${xPub} ${caddy.cy} L ${caddy.l - 5} ${caddy.cy}`,
-          C.amber, C.amberBg, 'arr-amber', 'VIA wg10 · :9443 ONLY', gxCenter, caddy.cy - 20);
+          C.amber, C.amberBg, 'arr-amber', 'VIA wg10 · :9444 ONLY', gxCenter, caddy.cy - 20);
   // 2. Shared Tailnets -> Guest Tailscale Gateway
   conduit(`M ${gts.r} ${gts.cy} L ${xGuest} ${gts.cy} L ${xGuest} ${ggw.cy} L ${ggw.l - 5} ${ggw.cy}`,
           C.blue, C.blueBg, 'arr-blue', 'ACL :443 :53 :2222', gxCenter - 12, gts.cy - 20);
@@ -774,7 +774,7 @@ function draw() {
   const igMid  = (caddy.r + zsvc.l) / 2;
 
   wire(`M ${caddy.r} ${caddy.cy} L ${igMid + 22} ${caddy.cy} L ${igMid + 22} ${zsvc.t + 26} L ${zsvc.l - 5} ${zsvc.t + 26}`,
-       C.amber, false, 'arr-amber', ':9443 VHOSTS', igMid + 6, caddy.cy - 16, C.amberBg);
+       C.amber, false, 'arr-amber', ':9444 VHOSTS', igMid + 6, caddy.cy - 16, C.amberBg);
   wire(`M ${ggw.r} ${ggw.cy} L ${igMid - 12} ${ggw.cy} L ${igMid - 12} ${zsvc.cy + 14} L ${zsvc.l - 5} ${zsvc.cy + 14}`,
        C.blue, true, 'arr-blue', 'ALLOWLISTED ENDPOINTS', igMid + 2, zsvc.cy - 34, C.blueBg);
   wire(`M ${agw.cx} ${agw.b} L ${agw.cx} ${vyos.t - 5}`,
