@@ -32,8 +32,26 @@ let
   # - Personal VLAN subnet from ansible/playbooks/home_router/configure_router.yml
   homeGatewayIp = facts.vm.home_gateway_stack.ip;
   gitlabIp = facts.vm.gitlab.ip;
+  gitlabRegistryPort = facts.vm.gitlab.ports.gitlab_registry;
   k8sGatewayVip = facts.k8s.workload_vip;
   caddyHttpBackends = [ gitlabIp k8sGatewayVip ];
+  # Proxmox Ceph OSD nodes (ansible/inventory/hosts.yml: niobe, trinity, smith,
+  # neo; oracle .203 carries no Ceph OSDs).
+  cephOsdIps = [
+    "192.168.2.201"
+    "192.168.2.202"
+    "192.168.2.204"
+    "192.168.2.205"
+  ];
+  # Capture-layer BPF exclusion for high-volume binary Ceph OSD storage blocks
+  # (TCP 6800-7300 on Proxmox OSD nodes) and Caddy <-> GitLab Registry (TCP 5050).
+  # ens19 mirrors VyOS eth1 (an 802.1Q VLAN trunk carrying both untagged and
+  # VLAN-tagged frames), so the exclusion must match both layouts; libpcap's
+  # `vlan` primitive only shifts offsets for the second clause.
+  bpfExcludeExpr =
+    "(((${lib.concatMapStringsSep " or " (ip: "host ${ip}") cephOsdIps}) and tcp portrange 6800-7300)"
+    + " or (host ${homeGatewayIp} and host ${gitlabIp} and tcp port ${toString gitlabRegistryPort}))";
+  ens19BpfFilter = "not ${bpfExcludeExpr} and not (vlan and ${bpfExcludeExpr})";
   gameServerIps = map (vm: vm.ip) (
     builtins.filter (vm: builtins.isAttrs vm && (vm.gpu_input or false)) (
       builtins.attrValues facts.vm
@@ -74,8 +92,10 @@ let
   # before DetectRunTx evaluates HTTP transactions, setting the flowbit only
   # on client->server connections initiated by home-gateway-stack to GitLab or
   # the K8s Gateway VIP (never on reverse-direction flows or other LAN hosts).
+  # `flowbits:isnotset` guarantees the setter fires once per flow instead of
+  # evaluating on every packet (~16.4M hits/hr noise collapse, SG-M4).
   localRules = pkgs.writeText "aether-local.rules" ''
-    alert tcp ${homeGatewayIp} any -> [${lib.concatStringsSep "," caddyHttpBackends}] any (msg:"Aether internal reverse-proxy to HTTP backend flow marker"; flow:to_server; flowbits:set,${caddyBackendFlowbit}; flowbits:noalert; sid:9000001; rev:1;)
+    alert tcp ${homeGatewayIp} any -> [${lib.concatStringsSep "," caddyHttpBackends}] any (msg:"Aether internal reverse-proxy to HTTP backend flow marker"; flow:to_server; flowbits:isnotset,${caddyBackendFlowbit}; flowbits:set,${caddyBackendFlowbit}; flowbits:noalert; sid:9000001; rev:2;)
   '';
 
   # Rule modifications applied by suricata-update (`--modify-conf`) to ONLY
@@ -104,12 +124,11 @@ let
   # suricata_alerts_suppressed_total. Never suppress estate_scanner.
   #
   # Intentionally NOT suppressed here:
-  # - SID 2100498 (GPL ATTACK_RESPONSE id check returned root; 1,881/1,891
-  #   hits/14d on TCP 6802/6810 between Proxmox Ceph OSDs and Talos nodes) and
-  #   Heartbleed 2018377/2018378/2018373 on the same ports: unencrypted Ceph
-  #   OSD storage blocks (msgr2 crc mode). threshold.conf cannot filter by TCP
-  #   port, so IP-level suppression would blind real HTTP/management responses
-  #   on those hosts.
+  # - SID 2100498 (GPL ATTACK_RESPONSE id check returned root) and Heartbleed
+  #   2018377/2018378/2018373 on unencrypted Ceph OSD storage blocks (TCP
+  #   6800-7300): excluded strictly by host+port at the AF_PACKET BPF layer on
+  #   ens19 above instead of IP-level suppression, so real HTTP/management
+  #   responses on those Proxmox hosts remain fully inspected.
   thresholdFile = pkgs.writeText "suricata-threshold.conf" ''
     # 1. RFC1918 UPnP/SSDP discovery (UDP :1900 to VLAN gateways: home-gateway-stack
     #    Tailscale port-mapping discovery and personal LAN hosts;
@@ -147,6 +166,18 @@ let
     ${lib.concatMapStringsSep "\n"
       (src: "suppress gen_id 1, sig_id 2028651, track by_src, ip ${src}")
       (gameServerIps ++ [ personalVlanCidr ])}
+
+    # 5. Sev-3 informational and engine-event noise rate limits (SG-M4):
+    #    Cap at 1 alert per source IP per 300s rather than suppressing outright
+    #    so anomalies stay visible without flooding suricata.alert.
+    #    - 2221010: SURICATA HTTP unable to match response to request
+    #    - 2221034: SURICATA HTTP Request unrecognized authorization method
+    #    - 2016149 / 2016150: ET INFO STUN Binding Request / Response
+    #    - 2210054: SURICATA STREAM excessive retransmissions
+    #    - 2013504: ET POLICY GNU/Linux APT User-Agent Outbound
+    ${lib.concatMapStringsSep "\n"
+      (sid: "event_filter gen_id 1, sig_id ${toString sid}, type limit, track by_src, count 1, seconds 300")
+      [ 2221010 2221034 2016149 2016150 2210054 2013504 ]}
   '';
 in
 {
@@ -202,7 +233,10 @@ in
         {
           interface = "ens19";
           cluster-id = 99;
-          cluster-type = "cluster_flow";
+          # cluster_qm (PACKET_FANOUT_QM) pins each NIC RX queue to its worker
+          # thread, eliminating cross-thread TCP flow splits (398k
+          # tcp_packets_on_wrong_thread under cluster_flow, SG-M4).
+          cluster-type = "cluster_qm";
           defrag = true;
           tpacket-v3 = true;
           # Room for bursts on the mirror (the router playbook set the same).
@@ -211,6 +245,7 @@ in
           # checksums exist (measured for Zeek on 2026-09-14, see zeek.nix).
           # With validation on, those packets are dropped without a trace.
           checksum-checks = false;
+          bpf-filter = ens19BpfFilter;
         }
       ];
 
@@ -228,11 +263,11 @@ in
       # reassembly memory cap, 4% of packets were dropped at capture, and 23
       # flows produced 400,000 stream-event alerts.
       stream = {
-        memcap = "64mb";
+        memcap = "256mb";
         # See checksum-checks above.
         checksum-validation = false;
         reassembly = {
-          memcap = "256mb";
+          memcap = "512mb";
           depth = "1mb";
           toserver-chunk-size = 2560;
           toclient-chunk-size = 2560;

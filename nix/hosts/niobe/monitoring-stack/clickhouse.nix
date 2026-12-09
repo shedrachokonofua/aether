@@ -268,11 +268,16 @@ let
 
   # Immutable migration ledgers: SHA-256 of the exact file bytes, as the
   # playbook's lookup('file', rstrip=False) | hash('sha256').
+  # Entries are applied strictly in order only when their migration_id is not
+  # yet recorded in `${db}.schema_migrations`, so already-applied schemas
+  # (e.g. 11-estate-scan-schema.sql / 19-estate-scan-service-observations.sql)
+  # are never re-applied after forward migrations (e.g. 40- drop legacy table).
   ledgers = [
     { db = "argos"; id = "001_initial"; file = "10-argos-schema.sql"; milestone = "A"; }
     { db = "estate_scan"; id = "001_initial"; file = "11-estate-scan-schema.sql"; milestone = "phase0"; }
     { db = "estate_scan"; id = "002_inventory"; file = "12-estate-scan-inventory.sql"; milestone = "phase2-inventory"; }
     { db = "estate_scan"; id = "003_service_observations"; file = "19-estate-scan-service-observations.sql"; milestone = "service-history"; }
+    { db = "estate_scan"; id = "004_drop_legacy_services"; file = "40-estate-scan-drop-legacy-services.sql"; milestone = "drop-legacy-services"; }
   ];
 
   reconcile = pkgs.writeShellApplication {
@@ -293,13 +298,22 @@ let
       done
       ch --query "INSERT INTO network.mac_first_seen SELECT lower(mac_address) AS mac, min(timestamp), max(timestamp), anyLast(hostname) FROM network.observations WHERE mac_address IS NOT NULL AND mac_address != ''' AND lower(substring(mac_address, 2, 1)) NOT IN ('1', '3', '5', '7', '9', 'b', 'd', 'f') GROUP BY mac"
       ch --query "INSERT INTO network.mac_ip_history SELECT lower(mac_address) AS mac, lower(ip_address) AS ip, min(timestamp), max(timestamp), anyLast(hostname), source_type FROM network.observations WHERE mac_address IS NOT NULL AND mac_address != ''' AND ip_address IS NOT NULL AND ip_address != ''' AND source_type != ''' AND lower(substring(mac_address, 2, 1)) NOT IN ('1', '3', '5', '7', '9', 'b', 'd', 'f') GROUP BY mac, ip, source_type"
-      for f in 20-otel-schema.sql 02-typed-tables.sql 21-host-auth-events.sql 22-router-firewall-events.sql 23-tailnet-gateway-flows.sql 24-address-identity.sql 25-suricata-dns-v3.sql 26-estate-updates.sql 27-metatron.sql 28-metatron-zeek-pqc-enrichment.sql 29-k8s-flows.sql 31-tailnet-flow-logs.sql 32-proxmox-kernel-events.sql 33-neighbor-sightings.sql 34-alert-rollups.sql 35-openbao-audit.sql 36-alert-metric-slices.sql 37-alert-log-hits.sql 38-namespace-contract-view.sql 39-alert-counter-slices.sql 30-zeek-sensor.sql 09-vyos-observations.sql 10-argos-schema.sql 11-estate-scan-schema.sql 12-estate-scan-inventory.sql 19-estate-scan-service-observations.sql; do
+      for f in 20-otel-schema.sql 02-typed-tables.sql 21-host-auth-events.sql 22-router-firewall-events.sql 23-tailnet-gateway-flows.sql 24-address-identity.sql 25-suricata-dns-v3.sql 26-estate-updates.sql 27-metatron.sql 28-metatron-zeek-pqc-enrichment.sql 29-k8s-flows.sql 31-tailnet-flow-logs.sql 32-proxmox-kernel-events.sql 33-neighbor-sightings.sql 34-alert-rollups.sql 35-openbao-audit.sql 36-alert-metric-slices.sql 37-alert-log-hits.sql 38-namespace-contract-view.sql 39-alert-counter-slices.sql 41-openbao-audit-v2.sql 30-zeek-sensor.sql 09-vyos-observations.sql; do
         apply "${playbook}/clickhouse/$f"
       done
 
-      ${lib.concatMapStrings (l: ''
-      ch --query "INSERT INTO ${l.db}.schema_migrations (migration_id, checksum, applied_at, milestone) SELECT '${l.id}', '${builtins.hashFile "sha256" (sql l.file)}', now64(3), '${l.milestone}' WHERE NOT EXISTS (SELECT 1 FROM ${l.db}.schema_migrations WHERE migration_id = '${l.id}')"
-      conflict=$(ch --format TSVRaw --query "SELECT count() FROM ${l.db}.schema_migrations WHERE migration_id = '${l.id}' AND checksum != '${builtins.hashFile "sha256" (sql l.file)}'")
+      ${lib.concatMapStrings (l: let sha = builtins.hashFile "sha256" (sql l.file); in ''
+      applied=0
+      if [ "$(ch --format TSVRaw --query "EXISTS TABLE ${l.db}.schema_migrations")" = 1 ]; then
+        applied=$(ch --format TSVRaw --query "SELECT count() FROM ${l.db}.schema_migrations WHERE migration_id = '${l.id}'")
+      fi
+      if [ "$applied" = 0 ]; then
+        apply "${playbook}/clickhouse/${l.file}"
+        ch --query "INSERT INTO ${l.db}.schema_migrations (migration_id, checksum, applied_at, milestone) SELECT '${l.id}', '${sha}', now64(3), '${l.milestone}' WHERE NOT EXISTS (SELECT 1 FROM ${l.db}.schema_migrations WHERE migration_id = '${l.id}')"
+      else
+        echo "skip already-recorded ${l.db} migration ${l.id} (${l.file})"
+      fi
+      conflict=$(ch --format TSVRaw --query "SELECT count() FROM ${l.db}.schema_migrations WHERE migration_id = '${l.id}' AND checksum != '${sha}'")
       if [ "$conflict" != 0 ]; then
         echo "${l.db} migration ${l.id} exists with a different checksum; do not replace committed migrations." >&2
         exit 1

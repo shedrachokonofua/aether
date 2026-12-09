@@ -64,6 +64,26 @@ event connection_state_remove(c: connection) &priority=5
     }
 }
 
+# Zeek 9.0.2 compatibility fix for zeek-plugins/mdns (SG-M4):
+# In Zeek 9.0.2, base/protocols/dns/main.zeek marks multicast DNS destinations
+# (`DNS::multicast_subnets`, incl. 224.0.0.251 & ff02::fb) with both
+# `c$dns$saw_query = T` and `c$dns$saw_reply = T`, so `dns_end &priority=-5`
+# immediately logs to DNS::LOG and runs `delete c$dns`. zeek-plugins/mdns
+# enqueues `event mdns_end` from `dns_end &priority=0`, which executes AFTER
+# `dns_end &priority=-5` has already deleted `c$dns`, causing `mdns_end` to see
+# `!c?$dns` and write 0 rows to mdns.log.
+# Writing mDNS::LOG at `dns_end &priority=-4` (strictly before `delete c$dns`,
+# and gated on `c$dns$saw_query && c$dns$saw_reply` so `mdns_end` never double-
+# writes if `c$dns` survives) restores mdns.log cleanly with zero duplicates.
+event dns_end(c: connection, msg: dns_msg) &priority=-4
+{
+    if ( c?$dns && c$dns$saw_query && c$dns$saw_reply &&
+         c$id$resp_h in mDNS::mdns_addrs && c$id$resp_p == mDNS::mdns_port )
+    {
+        Log::write(mDNS::LOG, c$dns);
+    }
+}
+
 # Surface rogue VPN/exfil tunnels initiated from IoT (VLAN 6) or Guest (VLAN 7).
 module MetatronVPN;
 

@@ -201,19 +201,41 @@ echo "  + allowed/blocked zones applied"
 # --- zones + records ---------------------------------------------------------
 jq -c '.zones[]? // empty' <<<"$MERGED" | while read -r zone; do
   ZNAME=$(jq -r '.zone' <<<"$zone")
-  RESP=$(api "/api/zones/create" -G --data-urlencode "token=$TOKEN" \
-    --data-urlencode "zone=$ZNAME" --data-urlencode "type=Primary")
+  ZTYPE=$(jq -r '.type // "Primary"' <<<"$zone")
+  CREATE_ARGS=(
+    --data-urlencode "token=$TOKEN"
+    --data-urlencode "zone=$ZNAME"
+    --data-urlencode "type=$ZTYPE"
+  )
+  if [ "$ZTYPE" = "Forwarder" ]; then
+    CREATE_ARGS+=(--data-urlencode "initializeForwarder=false")
+  fi
+  RESP=$(api "/api/zones/create" -G "${CREATE_ARGS[@]}")
   check "$RESP" "zones/create $ZNAME" "already exists"
   jq -c '.records[]? // empty' <<<"$zone" | while read -r rec; do
-    RESP=$(api "/api/zones/records/add" -G \
-      --data-urlencode "token=$TOKEN" \
-      --data-urlencode "zone=$ZNAME" \
-      --data-urlencode "domain=$(jq -r '.domain' <<<"$rec")" \
-      --data-urlencode "type=$(jq -r '.type' <<<"$rec")" \
-      --data-urlencode "ttl=$(jq -r '.ttl // 60' <<<"$rec")" \
-      --data-urlencode "ipAddress=$(jq -r '.ipAddress' <<<"$rec")" \
-      --data-urlencode "overwrite=true")
-    check "$RESP" "records/add $(jq -r '.domain' <<<"$rec")" "already exists"
+    RTYPE=$(jq -r '.type' <<<"$rec")
+    RDOM=$(jq -r '.domain' <<<"$rec")
+    RTTL=$(jq -r '.ttl // 60' <<<"$rec")
+    REC_ARGS=(
+      --data-urlencode "token=$TOKEN"
+      --data-urlencode "zone=$ZNAME"
+      --data-urlencode "domain=$RDOM"
+      --data-urlencode "type=$RTYPE"
+      --data-urlencode "ttl=$RTTL"
+      --data-urlencode "overwrite=true"
+    )
+    if [ "$RTYPE" = "FWD" ]; then
+      REC_ARGS+=(
+        --data-urlencode "protocol=$(jq -r '.protocol // "Udp"' <<<"$rec")"
+        --data-urlencode "forwarder=$(jq -r '.forwarder' <<<"$rec")"
+        --data-urlencode "dnssecValidation=$(jq -r 'if has("dnssecValidation") then (.dnssecValidation | tostring) else "false" end' <<<"$rec")"
+        --data-urlencode "proxyType=$(jq -r '.proxyType // "NoProxy"' <<<"$rec")"
+      )
+    else
+      REC_ARGS+=(--data-urlencode "ipAddress=$(jq -r '.ipAddress' <<<"$rec")")
+    fi
+    RESP=$(api "/api/zones/records/add" -G "${REC_ARGS[@]}")
+    check "$RESP" "records/add $RDOM" "already exists"
   done
 done
 echo "  + zones and records applied"

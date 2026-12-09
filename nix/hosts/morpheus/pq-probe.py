@@ -5,7 +5,9 @@ Runs on `morpheus` (OCI outside-in vantage) and emits CycloneDX-1.7-aligned
 JSONL observations for `metatron.crypto_posture`:
   - TLS: probes TLS 1.3 + X25519MLKEM768 (NIST L3) and MLKEM1024 (NIST L5 / CNSA 2.0)
          via OpenSSL 3.6+ `s_client`, recording negotiated group, protocol, and cert sigalg.
-  - SSH: runs `ssh-audit -j` and checks for `mlkem768x25519-sha256` / `sntrup761x25519-sha512`.
+  - SSH: runs `ssh-audit -j` and checks for OpenSSH PQC KEX algorithms
+         (`mlkem1024nistp384-sha384`, `mlkem768x25519-sha256`,
+         `mlkem768nistp256-sha256`, `sntrup761x25519-sha512`).
   - JWKS: inspects OIDC discovery + `jwks_uri` for classical `RS256`/`ES256` vs `ML-DSA-*`.
 
 Zero secrets, zero home credentials. All outputs are pure JSONL.
@@ -33,7 +35,9 @@ PQ_TLS_LEVELS = {
 }
 
 PQ_SSH_KEX_LEVELS = {
+    "mlkem1024nistp384-sha384": 5,
     "mlkem768x25519-sha256": 3,
+    "mlkem768nistp256-sha256": 3,
     "sntrup761x25519-sha512": 3,
     "sntrup761x25519-sha512@openssh.com": 3,
 }
@@ -73,26 +77,36 @@ def parse_s_client(stdout: str, stderr: str) -> dict[str, Any]:
     group = None
     peer_sig = None
 
-    m = re.search(r"Protocol\s*:\s*(\S+)", blob)
+    # OpenSSL 3.5+ `-brief` output uses "Protocol version:", "Ciphersuite:",
+    # "Negotiated TLS1.3 group:" (PQ) or "Peer Temp Key:" (classical), and
+    # "Signature type:". Retain non-brief fallbacks for cross-version safety.
+    m = re.search(r"Protocol version:\s*(\S+)", blob)
+    if not m:
+        m = re.search(r"Protocol\s*:\s*(\S+)", blob)
     if m:
         protocol = m.group(1)
-    if not protocol:
+
+    m = re.search(r"Ciphersuite:\s*(\S+)", blob)
+    if not m:
+        m = re.search(r"Cipher\s*:\s*(\S+)", blob)
+    if m:
+        cipher = m.group(1)
+
+    if not protocol or not cipher:
         m = re.search(r"New,\s*(TLSv[0-9.]+),\s*Cipher is\s*(\S+)", blob)
         if m:
-            protocol, cipher = m.group(1), m.group(2)
-
-    if not cipher:
-        m = re.search(r"Cipher\s*:\s*(\S+)", blob)
-        if m:
-            cipher = m.group(1)
+            protocol = protocol or m.group(1)
+            cipher = cipher or m.group(2)
 
     m = re.search(r"Negotiated TLS1\.3 group:\s*(\S+)", blob)
+    if not m:
+        m = re.search(r"Peer Temp Key:\s*([^,\n]+)", blob)
     if not m:
         m = re.search(r"Server Temp Key:\s*([^\n,]+)", blob)
     if m:
         group = m.group(1).strip()
 
-    m = re.search(r"Peer signature type:\s*(\S+)", blob)
+    m = re.search(r"(?:Peer signature type|Signature type):\s*(\S+)", blob)
     if m:
         peer_sig = m.group(1).strip()
 

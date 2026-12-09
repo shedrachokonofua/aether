@@ -128,6 +128,21 @@
         { "domain": "arpa.attain.ing", "type": "A", "ttl": 60, "ipAddress": "10.0.2.2" },
         { "domain": "*.arpa.attain.ing", "type": "A", "ttl": 60, "ipAddress": "10.0.2.2" }
       ]
+    },
+    {
+      "zone": "oast.home.shdr.ch",
+      "type": "Forwarder",
+      "catalog": true,
+      "records": [
+        {
+          "domain": "oast.home.shdr.ch",
+          "type": "FWD",
+          "ttl": 0,
+          "protocol": "Udp",
+          "forwarder": "10.0.3.29:53",
+          "dnssecValidation": false
+        }
+      ]
     }
   ],
   "apps": [

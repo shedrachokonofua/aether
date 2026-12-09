@@ -9,6 +9,7 @@ locals {
   metatron_enable_kubescape          = true
   metatron_enable_active_probes      = false
   metatron_oast_host                 = "oast.home.shdr.ch"
+  metatron_oast_vip                  = "10.0.3.29"
   metatron_kubescape_ns              = module.namespace["kubescape"].name
   metatron_otlp_logs_url             = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318/v1/logs"
   metatron_probe_labels              = { "app.kubernetes.io/part-of" = "metatron", "app.kubernetes.io/managed-by" = "opentofu" }

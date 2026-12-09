@@ -231,6 +231,11 @@ resource "kubernetes_manifest" "cilium_ip_pool" {
           start = local.game_server_vip
           stop  = local.game_server_vip
         },
+        # Metatron self-hosted Interactsh OAST DNS VIP (oast.home.shdr.ch -> 10.0.3.29:53)
+        {
+          start = local.metatron_oast_vip
+          stop  = local.metatron_oast_vip
+        },
       ]
     }
   }
