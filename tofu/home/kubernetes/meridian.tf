@@ -201,6 +201,13 @@ locals {
         headers = { Authorization = "Bearer $PHAROS_MCP_TOKEN" }
         tools   = { "pharos_*" = { name = "*" } }
       }
+      acta = {
+        about    = "Personal browser, search, and YouTube history archive: hybrid semantic/lexical search, recent activity, schema, stats, and read-only SQL."
+        mcp      = "http://acta.${local.acta_ns}.svc.cluster.local/mcp"
+        exchange = "acta"
+        tools    = { "acta_*" = { name = "*" } }
+        only     = ["search", "schema", "sql", "recent", "stats"]
+      }
       x-bridge = {
         about   = "The archive of X (Twitter) bookmarks and other collections: search and read tweets."
         mcp     = "http://x-bridge.x-bridge.svc.cluster.local/mcp"

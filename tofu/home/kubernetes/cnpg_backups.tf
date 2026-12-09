@@ -114,6 +114,12 @@ locals {
       # under its own server name. A restore must name it too.
       server_name = "turmeric-cnpg-20261202"
     }
+    acta = {
+      namespace = local.acta_ns
+      cluster   = local.acta_cnpg
+      retention = "7d"
+      schedule  = "0 13 3 * * *"
+    }
     x-bridge = {
       namespace = local.x_bridge_ns
       cluster   = local.x_bridge_cnpg
@@ -258,6 +264,7 @@ resource "kubectl_manifest" "cnpg_scheduled_backup" {
     kubectl_manifest.orion_cnpg_cluster,
     kubectl_manifest.pharos_cnpg_cluster,
     kubectl_manifest.temporal_cnpg_cluster,
+    kubectl_manifest.acta_cnpg_cluster,
     kubectl_manifest.x_bridge_cnpg_cluster,
     kubectl_manifest.nix_cache_cnpg_cluster,
   ]

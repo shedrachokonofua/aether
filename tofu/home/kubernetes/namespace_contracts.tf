@@ -1444,6 +1444,22 @@ locals {
         "goldilocks.fairwinds.com/enabled" = "true"
       }
     }
+    "acta" = {
+      tier                    = "app",
+      owner                   = "aether",
+      backup                  = "standard",
+      exposure                = "internal",
+      create_s3_backup_secret = false,
+      description             = "Personal browser, search, and YouTube history archive with hybrid pgvector search, read-only SQL, and MCP",
+      source_file             = "tofu/home/kubernetes/acta.tf",
+      registry_access         = "gitlab",
+      hostnames = [
+        "acta.home.shdr.ch",
+      ],
+      extra_labels = {
+        "goldilocks.fairwinds.com/enabled" = "true"
+      }
+    }
     "x-bridge" = {
       tier                    = "app",
       owner                   = "aether",
@@ -1637,6 +1653,7 @@ locals {
     "daimyo.home.shdr.ch"   = "/healthz"
     "meridian.home.shdr.ch" = "/healthz"
     "pop.home.shdr.ch"      = "/healthz"
+    "acta.home.shdr.ch"     = "/healthz"
     "x-bridge.home.shdr.ch" = "/healthz"
   }
 
