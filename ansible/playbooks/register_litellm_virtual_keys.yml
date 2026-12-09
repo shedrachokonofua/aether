@@ -8,17 +8,12 @@
     litellm_key_models:
       - all-team-models
     litellm_key_user_id: default_user_id
+    # Aliases whose keys are deleted from LiteLLM on every run. Remove the key
+    # from secrets.litellm.virtual_keys in the same change, or the create step
+    # brings it back.
+    litellm_retired_key_aliases:
+      - holmes # HolmesGPT, removed 2026-12-09 (paused since 2026-09-29; Inquest replaced it)
     litellm_key_models_by_alias:
-      holmes:
-        - router/glm-5.3
-        - zai/glm-5.3
-        - ollama-cloud/glm-5.3
-        - zai/glm-5.3-flash
-        - router/glm-5.3-flash
-
-        - aether/qwen3.8-flash-next:think
-        - aether/qwen3.8-27b:think
-        - qwen-cloud/qwen3.8-max
       omp: &omp_models
         - antigravity/gemini-4-neon
         - antigravity/gemini-4-hydrogen
@@ -279,13 +274,13 @@
   # does not have yet; it changes no existing key.
   tasks:
     - name: Load secrets
-      tags: [create-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, teams]
+      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, teams]
       community.sops.load_vars:
         file: "{{ aether_root }}/secrets/secrets.yml"
         name: secrets
 
     - name: Check LiteLLM key inputs
-      tags: [create-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, teams]
+      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, teams]
       ansible.builtin.assert:
         that:
           - secrets.litellm.master_key is defined
@@ -294,7 +289,7 @@
         fail_msg: "secrets.litellm.master_key and secrets.litellm.virtual_keys are required"
 
     - name: Wait for LiteLLM API
-      tags: [create-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, teams]
+      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, teams]
       ansible.builtin.uri:
         url: "{{ litellm_url }}/health/liveliness"
         method: GET
@@ -358,18 +353,35 @@
       when: item.json.total_count | default(0) | int == 0
       no_log: true
 
-    - name: Synchronize Holmes virtual-key model allowlist
+    - name: Look up retired virtual keys by alias
+      tags: [create-keys, retire-keys]
       ansible.builtin.uri:
-        url: "{{ litellm_url }}/key/update"
+        url: "{{ litellm_url }}/key/list?key_alias={{ item }}&return_full_object=true"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ secrets.litellm.master_key }}"
+        status_code: [200]
+        return_content: true
+      register: litellm_retired_key_check
+      loop: "{{ litellm_retired_key_aliases }}"
+      no_log: true
+
+    - name: Delete retired virtual keys
+      tags: [create-keys, retire-keys]
+      ansible.builtin.uri:
+        url: "{{ litellm_url }}/key/delete"
         method: POST
         headers:
           Authorization: "Bearer {{ secrets.litellm.master_key }}"
           Content-Type: application/json
         body_format: json
         body:
-          key: "{{ secrets.litellm.virtual_keys.holmes }}"
-          models: "{{ litellm_key_models_by_alias.holmes }}"
+          keys: "{{ item.json['keys'] | map(attribute='token') | list }}"
         status_code: [200]
+      loop: "{{ litellm_retired_key_check.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.json['keys'] | default([]) | length > 0
       no_log: true
 
     - name: Synchronize omp virtual-key model allowlist

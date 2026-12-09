@@ -173,7 +173,6 @@ locals {
   # retired or replaced; do not fan this out to every namespace and duplicate the
   # cloned credential in state.
   dockerhub_pull_secret_bootstrap_namespaces = toset([
-    "holmesgpt",
     "kestra",
   ])
 }

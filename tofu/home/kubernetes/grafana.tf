@@ -364,18 +364,6 @@ resource "vault_kv_secret_v2" "assay_grafana_alerting" {
   data_json = jsonencode({ api_token = grafana_service_account_token.assay_alerting.key, org_id = 1, url = "https://${local.grafana_host}" })
 }
 
-resource "grafana_service_account" "holmes" {
-  depends_on = [helm_release.grafana, kubectl_manifest.grafana_route]
-  org_id     = "1"
-  name       = "holmes"
-  role       = "Viewer"
-}
-
-resource "grafana_service_account_token" "holmes" {
-  name               = "aether-tofu"
-  service_account_id = grafana_service_account.holmes.id
-}
-
 # Orion's Home alerts card and feed `alerts` tool read firing alerts from
 # /api/prometheus/grafana/api/v1/alerts (Viewer is enough).
 resource "grafana_service_account" "orion" {

@@ -94,16 +94,12 @@ resource "kubernetes_secret_v1" "kestra_inquest" {
     # Non-secret flow vars: ENV_* → {{ envs.<lowercase> }}
     ENV_INQUEST_GITLAB_URL     = "https://gitlab.home.shdr.ch"
     ENV_INQUEST_GITLAB_PROJECT = "so/aether/incidents"
-    ENV_HOLMES_URL             = "http://holmes-holmes.holmesgpt.svc"
-    # Cloud alternative: qwen-cloud/qwen3.8-max.
-    ENV_HOLMES_MODEL       = "aether/qwen3.8-flash-next:think"
     ENV_LITELLM_URL        = "https://litellm.home.shdr.ch"
     ENV_APPRISE_NOTIFY_URL = "https://apprise.home.shdr.ch/notify/aether"
     ENV_APPRISE_TAG        = "standard"
     # Secrets: SECRET_* must be base64 → {{ secret('NAME') }} (no SECRET_ prefix)
     SECRET_INQUEST_GITLAB_TOKEN = base64encode(var.secrets["inquest.gitlab_token"])
     SECRET_INQUEST_WEBHOOK_KEY  = base64encode(var.secrets["inquest.webhook_key"])
-    SECRET_LITELLM_KEY          = base64encode(var.secrets["litellm.virtual_keys.holmes"])
   }
 }
 

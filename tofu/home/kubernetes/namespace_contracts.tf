@@ -653,21 +653,6 @@ locals {
         "goldilocks.fairwinds.com/enabled" = "true"
       }
     }
-    "holmesgpt" = {
-      tier                    = "agent",
-      owner                   = "aether",
-      backup                  = "none",
-      exposure                = "none",
-      create_s3_backup_secret = false,
-      description             = "HolmesGPT standalone incident forensics (read-only investigator)",
-      source_file             = "tofu/home/kubernetes/holmesgpt.tf",
-      egress                  = "allowlist",
-      registry_access         = "dockerhub",
-      extra_labels = {
-        "aether.shdr.ch/arch"                = "amd64"
-        "pod-security.kubernetes.io/enforce" = "baseline"
-      }
-    }
     "kestra" = {
       tier                    = "platform",
       owner                   = "aether",

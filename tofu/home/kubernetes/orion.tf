@@ -156,7 +156,7 @@ locals {
     DESKPLANE_URL       = "http://deskplane.deskplane.svc.cluster.local"
     DESKPLANE_API_TOKEN = random_password.deskplane_orion_token.result
     # Metrics + briefing drill-down → ClickHouse (ClickStack telemetry store;
-    # agent_reader is the shared read-only identity for orion/Holmes/scripts).
+    # agent_reader is the shared read-only identity for orion and scripts).
     CLICKHOUSE_URL      = "https://clickhouse.home.shdr.ch"
     CLICKHOUSE_USER     = "agent_reader"
     CLICKHOUSE_PASSWORD = var.secrets["clickhouse.agent_reader_password"]

@@ -3593,7 +3593,7 @@ resource "kubernetes_cluster_role_v1" "daimyo_cluster_read" {
     resources  = ["priorityclasses"]
     verbs      = ["get", "list", "watch"]
   }
-  # Match the explicit CRD read surface in holmesgpt.tf holmes_readonly.
+  # Trivy report CRDs: read-only.
   rule {
     api_groups = ["aquasecurity.github.io"]
     resources  = ["vulnerabilityreports", "configauditreports", "exposedsecretreports"]
