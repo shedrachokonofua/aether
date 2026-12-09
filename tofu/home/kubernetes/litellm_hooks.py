@@ -124,43 +124,73 @@ def _header_value(headers: Any, name: str) -> str | None:
     return None
 
 
+_PROMPT_CACHE_KEY_MAX_LEN = 64
+
+
+def _clamp_cache_key(key: str) -> str:
+    """Keep prompt_cache_key within providers' 64-char limit (deterministic hash when over)."""
+    if len(key) <= _PROMPT_CACHE_KEY_MAX_LEN:
+        return key
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
 class PromptCacheKey(CustomLogger):
-    """Share a session's upstream cache without forwarding virtual key material."""
+    """Share a session's upstream cache without forwarding virtual key material.
+
+    Precedence (before Moira chooses its sticky route):
+    1. Explicit body `prompt_cache_key` (clamped if > 64 chars).
+    2. Authenticated `daimyo-session:*` `user_id` (overrides rotating client
+       metadata so pod restarts/key rotations keep the same cache & Moira pin).
+    3. Explicit client session signal (`metadata.{prompt_cache_key,session_id,
+       conversation_id}` or session headers `x-prompt-cache-key`, `session_id`,
+       `conversation_id`, `x-session-id`, `x-conversation-id` — excluding bare
+       `user`), so shared virtual keys do not clobber per-session headers.
+    4. Deterministic `sha256(token)` fallback when authenticated with a key.
+    Any resulting key longer than 64 chars is hashed to 64 hex chars (OpenAI,
+    OpenResponses, DeepSeek and Z.AI hard limit).
+    """
 
     async def async_pre_call_hook(
         self, user_api_key_dict: Any, cache: Any, data: dict[str, Any], call_type: Any
     ) -> dict[str, Any] | None:
         if str(call_type) not in {"completion", "acompletion", "responses", "aresponses"}:
             return None
-        if data.get("prompt_cache_key") is not None:
-            return None
+        existing = _nonempty_str(data.get("prompt_cache_key"))
+        if existing is not None:
+            clamped = _clamp_cache_key(existing)
+            if clamped == existing:
+                return None
+            data["prompt_cache_key"] = clamped
+            return data
         user_id = _nonempty_str(getattr(user_api_key_dict, "user_id", None))
         if user_id and user_id.startswith("daimyo-session:"):
             key = user_id
         else:
-            token = _nonempty_str(getattr(user_api_key_dict, "token", None)) or _nonempty_str(
-                getattr(user_api_key_dict, "api_key", None)
-            )
-            if token is None:
-                return None
-            key = hashlib.sha256(token.encode()).hexdigest()
-        data["prompt_cache_key"] = key
+            key = extract_session_id(data, include_user=False)
+            if key is None:
+                token = _nonempty_str(getattr(user_api_key_dict, "token", None)) or _nonempty_str(
+                    getattr(user_api_key_dict, "api_key", None)
+                )
+                if token is None:
+                    return None
+                key = hashlib.sha256(token.encode()).hexdigest()
+        data["prompt_cache_key"] = _clamp_cache_key(key)
         return data
 
 
 prompt_cache_key = PromptCacheKey()
 
 
-def extract_session_id(data: dict[str, Any]) -> str | None:
+def extract_session_id(data: dict[str, Any], *, include_user: bool = True) -> str | None:
     """Session key for Moira's sticky pin, first non-empty string wins.
 
     Precedence mirrors pi-ai's auth-gateway `resolvePromptCacheKey`, with
-    Moira's existing `user` last resort: body `prompt_cache_key`; body
-    `metadata.{prompt_cache_key,session_id,conversation_id}`; header
-    `x-prompt-cache-key`; header `session_id` / `conversation_id`; header
-    `x-session-id` / `x-conversation-id` (case-insensitive, from
-    `proxy_server_request.headers`); body `user`. Empty strings and
-    non-strings never count.
+    Moira's existing `user` last resort (when `include_user=True`): body
+    `prompt_cache_key`; body `metadata.{prompt_cache_key,session_id,
+    conversation_id}`; header `x-prompt-cache-key`; header `session_id` /
+    `conversation_id`; header `x-session-id` / `x-conversation-id`
+    (case-insensitive, from `proxy_server_request.headers`); body `user`.
+    Empty strings and non-strings never count.
     """
     found = _nonempty_str(data.get("prompt_cache_key"))
     if found is not None:
@@ -187,7 +217,7 @@ def extract_session_id(data: dict[str, Any]) -> str | None:
         found = _header_value(headers, name)
         if found is not None:
             return found
-    return _nonempty_str(data.get("user"))
+    return _nonempty_str(data.get("user")) if include_user else None
 
 
 def _effective_allowed_models(user_api_key_dict: Any) -> list[str] | None:
@@ -548,6 +578,9 @@ def _moira_routed(data: dict[str, Any]) -> bool:
     return False
 
 
+_CONTENT_FILTER_REASONS = frozenset({"content_filter", "sensitive", "refusal"})
+
+
 def _finish_reason(obj: Any) -> str | None:
     choices = getattr(obj, "choices", None)
     if not choices:
@@ -631,7 +664,8 @@ class ContentFilterFailover(CustomLogger):
         answered = False
         try:
             async for chunk in stream:
-                if _finish_reason(chunk) != "content_filter":
+                reason = _finish_reason(chunk)
+                if reason not in _CONTENT_FILTER_REASONS:
                     answered = answered or _answers(chunk)
                     yield chunk
                     continue
@@ -639,15 +673,15 @@ class ContentFilterFailover(CustomLogger):
                 retry = self._next(data)
                 if answered:
                     raise litellm.InternalServerError(
-                        message=f"{data.get('model')} stopped its answer with finish_reason content_filter",
+                        message=f"{data.get('model')} stopped its answer with finish_reason {reason}",
                         llm_provider="moira",
                         model=str(data.get("model")),
                     )
                 if retry is None or llm_router is None:
                     yield chunk
                     return
-                logger.warning("content_filter from %s before any answer; failing over to %s",
-                               data.get("model"), retry["model"])
+                logger.warning("%s from %s before any answer; failing over to %s",
+                               reason, data.get("model"), retry["model"])
                 async for again in self._guard(await llm_router.acompletion(**retry), retry):
                     yield again
                 return
@@ -687,16 +721,16 @@ class ContentFilterFailover(CustomLogger):
             yield chunk
 
     async def async_post_call_success_hook(self, data: dict, user_api_key_dict: Any, response: Any) -> Any:
-        if not _moira_routed(data) or _finish_reason(response) != "content_filter":
+        if not _moira_routed(data) or _finish_reason(response) not in _CONTENT_FILTER_REASONS:
             return None
         from litellm.proxy.proxy_server import llm_router
 
-        while _finish_reason(response) == "content_filter":
+        while (reason := _finish_reason(response)) in _CONTENT_FILTER_REASONS:
             await self._report(data)
             retry = self._next(data)
             if retry is None or llm_router is None:
                 return response
-            logger.warning("content_filter from %s; failing over to %s", data.get("model"), retry["model"])
+            logger.warning("%s from %s; failing over to %s", reason, data.get("model"), retry["model"])
             data, response = retry, await llm_router.acompletion(**retry)
         return response
 
@@ -709,7 +743,7 @@ class DeploymentAdapter(CustomLogger):
 
     Runs once per attempt (primary, same-group retry, fallback), after the
     router has selected a deployment, so each attempt sees its own
-    `model_info` and adapts independently. Six adaptations:
+    `model_info` and adapts independently. Eight adaptations:
 
     - `supports_forced_tool_choice: false` softens a forced tool_choice
       (a dict, or the string "required") to "auto". Evidence: MiMo V2.6 Pro
@@ -725,6 +759,18 @@ class DeploymentAdapter(CustomLogger):
       blocks (and system messages with list content) into one string. The
       ChatGPT backend rejects the block form on /v1/messages ("System
       messages are not allowed", 400) and accepts the string (2026-10-09).
+    - `cache_policy` injects explicit prompt-cache breakpoints for routes
+      that need them without mutating shared request containers across
+      fallbacks: `format: "anthropic"` (with optional `ttl`, e.g. `"1h"`)
+      places up to 4 total breakpoints (counting and preserving caller
+      markers verbatim) across last tool, first/last system block, and
+      conversation tail; `format: "alibaba"` (DashScope/Qwen) skips tools
+      and marks system boundary + conversation tail with ephemeral markers
+      and no `ttl`.
+    - `session_header` projects the resolved `prompt_cache_key` (or client
+      session signal) into `extra_headers[<name>]` per attempt (e.g.
+      `x-opencode-session` for OpenCode Go, `x-grok-conv-id` for SuperGrok),
+      leaving any static fallback header intact when no session key exists.
     - `metadata.moira_efforts` (set by moira_router) sets the reasoning effort
       Moira chose for this attempt's model group, so a fallback runs at its
       own in-band effort rather than the primary's.
@@ -824,10 +870,271 @@ class DeploymentAdapter(CustomLogger):
                         deployment, key, value, cap,
                     )
 
+        policy = _parse_cache_policy(info.get("cache_policy"))
+        if policy is not None:
+            fmt, marker = policy
+            injected = _apply_cache_policy(out, fmt, marker)
+            if injected > 0:
+                changed = True
+                logger.info(
+                    "deployment_adapter: %s injected %d %s cache breakpoint(s)",
+                    deployment, injected, fmt,
+                )
+
+        session_header = _nonempty_str(info.get("session_header"))
+        if session_header is not None:
+            session_key = _nonempty_str(out.get("prompt_cache_key")) or extract_session_id(out, include_user=False)
+            if session_key is not None:
+                existing_headers = out.get("extra_headers")
+                merged = (
+                    {
+                        k: v
+                        for k, v in existing_headers.items()
+                        if not (isinstance(k, str) and k.lower() == session_header.lower())
+                    }
+                    if isinstance(existing_headers, dict)
+                    else {}
+                )
+                merged[session_header] = session_key
+                out["extra_headers"] = merged
+                changed = True
+                logger.info("deployment_adapter: %s projected session header %s", deployment, session_header)
+
         return out if changed else None
 
 
 deployment_adapter = DeploymentAdapter()
+
+
+_CACHE_BREAKPOINT_CAP = 4
+_UNCACHEABLE_BLOCK_TYPES = frozenset({"thinking", "redacted_thinking"})
+_UNCACHEABLE_TOOL_TYPES = frozenset({"tool_search_tool_regex_20251119", "tool_search_tool_bm25_20251119"})
+
+
+def _parse_cache_policy(raw: Any) -> tuple[str, dict[str, str]] | None:
+    """Return `(format, marker)` for a configured `model_info.cache_policy`, else None."""
+    if isinstance(raw, str):
+        fmt, ttl = raw, None
+    elif isinstance(raw, dict):
+        fmt = _nonempty_str(raw.get("format"))
+        ttl = _nonempty_str(raw.get("ttl"))
+    else:
+        return None
+    if fmt not in ("anthropic", "alibaba"):
+        return None
+    marker: dict[str, str] = {"type": "ephemeral"}
+    if fmt == "anthropic" and ttl is not None:
+        marker["ttl"] = ttl
+    return fmt, marker
+
+
+def _is_cacheable_block(block: Any) -> bool:
+    """Whether a content block can carry `cache_control` without violating provider rules."""
+    if not isinstance(block, dict):
+        return False
+    block_type = block.get("type")
+    if block_type in _UNCACHEABLE_BLOCK_TYPES:
+        return False
+    if block_type == "text":
+        text = block.get("text")
+        return isinstance(text, str) and bool(text.strip())
+    return True
+
+
+def _tool_has_cache_control(tool: Any) -> bool:
+    if not isinstance(tool, dict):
+        return False
+    if tool.get("cache_control"):
+        return True
+    function = tool.get("function")
+    return isinstance(function, dict) and bool(function.get("cache_control"))
+
+
+def _count_cache_controls(out: dict[str, Any]) -> int:
+    """Count existing `cache_control` breakpoints across top-level, tools, system, and messages."""
+    count = 1 if out.get("cache_control") else 0
+    tools = out.get("tools")
+    if isinstance(tools, list):
+        for tool in tools:
+            if _tool_has_cache_control(tool):
+                count += 1
+    system = out.get("system")
+    if isinstance(system, list):
+        for block in system:
+            if isinstance(block, dict) and block.get("cache_control"):
+                count += 1
+    messages = out.get("messages")
+    if isinstance(messages, list):
+        for msg in messages:
+            if not isinstance(msg, dict):
+                continue
+            if msg.get("cache_control"):
+                count += 1
+            content = msg.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and part.get("cache_control"):
+                        count += 1
+    return count
+
+
+def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -> int:
+    """Inject up to 4 total cache breakpoints into shallow-copied containers of `out`.
+
+    Preserves all caller-supplied `cache_control` markers verbatim and never
+    mutates nested lists or dicts from the caller's original request kwargs.
+    Returns the number of breakpoints newly injected.
+    """
+    remaining = _CACHE_BREAKPOINT_CAP - _count_cache_controls(out)
+    if remaining <= 0:
+        return 0
+    injected = 0
+
+    # 1. Last tool definition (Anthropic only; DashScope ignores tool breakpoints).
+    if fmt == "anthropic" and remaining > 0:
+        tools = out.get("tools")
+        if isinstance(tools, list) and tools:
+            last = tools[-1]
+            if (
+                isinstance(last, dict)
+                and last.get("type") not in _UNCACHEABLE_TOOL_TYPES
+                and not _tool_has_cache_control(last)
+            ):
+                new_tools = list(tools)
+                new_tools[-1] = {**last, "cache_control": dict(marker)}
+                out["tools"] = new_tools
+                remaining -= 1
+                injected += 1
+
+    # 2. First and last system block (top-level `system` or leading Chat system messages).
+    messages = out.get("messages")
+    new_messages: list[Any] | None = None
+
+    def ensure_messages_copy() -> list[Any]:
+        nonlocal new_messages
+        if new_messages is None:
+            new_messages = list(messages)
+        return new_messages
+
+    system = out.get("system")
+    if remaining > 0 and system is not None:
+        if isinstance(system, str):
+            if system.strip():
+                out["system"] = [{"type": "text", "text": system, "cache_control": dict(marker)}]
+                remaining -= 1
+                injected += 1
+        elif isinstance(system, list):
+            cacheable = [i for i, block in enumerate(system) if _is_cacheable_block(block)]
+            targets = [cacheable[0]] if len(cacheable) == 1 else ([cacheable[0], cacheable[-1]] if cacheable else [])
+            new_system: list[Any] | None = None
+            for idx in targets:
+                if remaining <= 0:
+                    break
+                if system[idx].get("cache_control"):
+                    continue
+                if new_system is None:
+                    new_system = list(system)
+                new_system[idx] = {**new_system[idx], "cache_control": dict(marker)}
+                remaining -= 1
+                injected += 1
+            if new_system is not None:
+                out["system"] = new_system
+    elif remaining > 0 and isinstance(messages, list):
+        sys_slots: list[tuple[int, int | None]] = []
+        for m_idx, msg in enumerate(messages):
+            if not isinstance(msg, dict) or msg.get("role") not in ("system", "developer"):
+                continue
+            content = msg.get("content")
+            if isinstance(content, str):
+                if content.strip():
+                    sys_slots.append((m_idx, None))
+            elif isinstance(content, list):
+                for p_idx, part in enumerate(content):
+                    if _is_cacheable_block(part):
+                        sys_slots.append((m_idx, p_idx))
+        targets = [sys_slots[0]] if len(sys_slots) == 1 else ([sys_slots[0], sys_slots[-1]] if sys_slots else [])
+        for m_idx, p_idx in targets:
+            if remaining <= 0:
+                break
+            cur_list = new_messages if new_messages is not None else messages
+            msg = cur_list[m_idx]
+            if p_idx is None:
+                if msg.get("cache_control"):
+                    continue
+                copied = ensure_messages_copy()
+                copied[m_idx] = {
+                    **msg,
+                    "content": [{"type": "text", "text": msg["content"], "cache_control": dict(marker)}],
+                }
+                remaining -= 1
+                injected += 1
+            else:
+                parts = msg["content"]
+                if parts[p_idx].get("cache_control"):
+                    continue
+                copied = ensure_messages_copy()
+                new_parts = list(parts)
+                new_parts[p_idx] = {**new_parts[p_idx], "cache_control": dict(marker)}
+                copied[m_idx] = {**msg, "content": new_parts}
+                remaining -= 1
+                injected += 1
+
+    # 3. Conversation tail: last cacheable non-system message / content part.
+    if remaining > 0 and isinstance(messages, list):
+        cur_list = new_messages if new_messages is not None else messages
+        for m_idx in range(len(cur_list) - 1, -1, -1):
+            msg = cur_list[m_idx]
+            if not isinstance(msg, dict) or msg.get("role") in ("system", "developer"):
+                continue
+            role = msg.get("role")
+            if fmt == "anthropic" and role in ("tool", "function"):
+                # LiteLLM's convert_to_anthropic_tool_result forwards message-level
+                # cache_control onto the emitted Anthropic tool_result block itself.
+                content = msg.get("content")
+                if msg.get("cache_control") or (
+                    isinstance(content, list)
+                    and any(isinstance(p, dict) and p.get("cache_control") for p in content)
+                ):
+                    break
+                copied = ensure_messages_copy()
+                copied[m_idx] = {**msg, "cache_control": dict(marker)}
+                remaining -= 1
+                injected += 1
+                break
+            content = msg.get("content")
+            if isinstance(content, str):
+                if msg.get("cache_control"):
+                    break
+                if not content.strip():
+                    continue
+                copied = ensure_messages_copy()
+                copied[m_idx] = {
+                    **msg,
+                    "content": [{"type": "text", "text": content, "cache_control": dict(marker)}],
+                }
+                remaining -= 1
+                injected += 1
+                break
+            if isinstance(content, list):
+                last_part_idx = next(
+                    (i for i in range(len(content) - 1, -1, -1) if _is_cacheable_block(content[i])),
+                    None,
+                )
+                if last_part_idx is None:
+                    continue
+                if content[last_part_idx].get("cache_control") or msg.get("cache_control"):
+                    break
+                copied = ensure_messages_copy()
+                new_parts = list(content)
+                new_parts[last_part_idx] = {**new_parts[last_part_idx], "cache_control": dict(marker)}
+                copied[m_idx] = {**msg, "content": new_parts}
+                remaining -= 1
+                injected += 1
+                break
+
+    if new_messages is not None:
+        out["messages"] = new_messages
+    return injected
 
 
 def _set_effort(out: dict[str, Any], wanted: str) -> bool:

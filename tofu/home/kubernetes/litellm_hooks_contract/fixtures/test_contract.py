@@ -47,12 +47,14 @@ def check(condition, message):
         failures.append(message)
 
 
-def post(path, payload):
+def post(path, payload, extra_headers=None):
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {KEY}"}
+    if extra_headers:
+        headers.update(extra_headers)
     request = urllib.request.Request(
         PROXY + path,
         data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json",
-                 "Authorization": f"Bearer {KEY}"},
+        headers=headers,
         method="POST",
     )
     try:
@@ -244,6 +246,11 @@ def scenario_logs():
 
 def reports():
     with urllib.request.urlopen(FAKE + "/reports", timeout=10) as response:
+        return json.load(response)
+
+
+def decisions():
+    with urllib.request.urlopen(FAKE + "/decisions", timeout=10) as response:
         return json.load(response)
 
 
@@ -622,21 +629,521 @@ def scenario_prompt_cache_key():
     data = run(SimpleNamespace(user_id=None, token=None, api_key=None), {})
     check("prompt_cache_key" not in data, "keyless auth does not invent a shared hint")
 
+    # Precedence on shared (non-daimyo-session) keys: headers & metadata survive.
+    data = run(
+        SimpleNamespace(user_id="shared-user", token="secret-a"),
+        {"proxy_server_request": {"headers": {"X-Session-Id": "hdr-session-1"}}},
+    )
+    check(data.get("prompt_cache_key") == "hdr-session-1"
+          and aether_hooks.extract_session_id(data) == "hdr-session-1",
+          f"header-only x-session-id preserved on shared key, got {data}")
+
+    data = run(
+        SimpleNamespace(user_id="shared-user", token="secret-a"),
+        {"metadata": {"session_id": "meta-session-1"}},
+    )
+    check(data.get("prompt_cache_key") == "meta-session-1",
+          f"metadata.session_id preserved on shared key, got {data}")
+
+    # Bare `user` is NOT promoted into prompt_cache_key on shared keys.
+    data = run(SimpleNamespace(user_id="shared-user", token="secret-a"), {"user": "bare-user"})
+    check(data.get("prompt_cache_key") == hashlib.sha256(b"secret-a").hexdigest(),
+          f"bare user does not override token hash fallback, got {data}")
+
+    # 64-char clamp applies to explicit keys, headers, and long daimyo sessions.
+    long_key = "k" * 80
+    expected_long = hashlib.sha256(long_key.encode()).hexdigest()
+    data = run(SimpleNamespace(user_id=session, token="secret-a"), {"prompt_cache_key": long_key})
+    check(data.get("prompt_cache_key") == expected_long and len(data["prompt_cache_key"]) == 64,
+          f"explicit prompt_cache_key > 64 chars clamped via sha256, got {data}")
+
+    long_hdr = "h" * 90
+    data = run(
+        SimpleNamespace(user_id="shared-user", token="secret-a"),
+        {"proxy_server_request": {"headers": {"x-session-id": long_hdr}}},
+    )
+    check(data.get("prompt_cache_key") == hashlib.sha256(long_hdr.encode()).hexdigest(),
+          f"header session > 64 chars clamped via sha256, got {data}")
+
+    long_daimyo = "daimyo-session:" + "s" * 70
+    data = run(SimpleNamespace(user_id=long_daimyo, token="secret-a"), {})
+    check(data.get("prompt_cache_key") == hashlib.sha256(long_daimyo.encode()).hexdigest(),
+          f"long daimyo-session user_id > 64 chars clamped via sha256, got {data}")
+
+
+def scenario_cache_key_header_and_clamp_wire():
+    print("cache keys (wire): header-only x-session-id reaches backend + Moira, and >64 chars clamps")
+    fake_post("/reset")
+    status, _, text = post(
+        "/v1/chat/completions",
+        {"model": "moira/strong", "messages": [{"role": "user", "content": "hi"}]},
+        extra_headers={"X-Session-Id": "wire-hdr-session"},
+    )
+    check(status == 200, f"wire header session: succeeded, got {status}: {text[:200]}")
+    decs = decisions()
+    check(bool(decs) and decs[0].get("session_id") == "wire-hdr-session",
+          f"wire header session: Moira /decide saw header session, got {decs}")
+    calls = backend_calls()
+    check(bool(calls) and all(c["body"].get("prompt_cache_key") == "wire-hdr-session" for c in calls),
+          f"wire header session: backend received header prompt_cache_key, got {calls}")
+
+    fake_post("/reset")
+    long_hint = "client-very-long-session-key-" + "x" * 60
+    expected = hashlib.sha256(long_hint.encode()).hexdigest()
+    status, _, text = post(
+        "/v1/chat/completions",
+        {"model": "test/plain", "prompt_cache_key": long_hint,
+         "messages": [{"role": "user", "content": "hi"}]},
+    )
+    calls = backend_calls()
+    got = calls[0]["body"].get("prompt_cache_key") if calls else None
+    check(status == 200 and got == expected and len(got) == 64,
+          f"wire clamp: >64-char prompt_cache_key clamped to 64-char sha256, got {got!r}")
+
+
+def scenario_anthropic_cache_policy():
+    print("cache policy (anthropic): 1h 4-breakpoint injection, manual preservation, and no fallback bleed")
+    one_h = {"type": "ephemeral", "ttl": "1h"}
+    five_m = {"type": "ephemeral", "ttl": "5m"}
+
+    # 1. Full Chat Completions -> Anthropic /v1/messages: tools + 3 system blocks + tool result tail = 4 slots.
+    fake_post("/reset")
+    status, _, text = post("/v1/chat/completions", {
+        "model": "test/claude-cache",
+        "max_tokens": 256,
+        "tools": TOOLS,
+        "messages": [
+            {"role": "system", "content": [
+                {"type": "text", "text": "static agent prompt"},
+                {"type": "text", "text": "middle instructions"},
+                {"type": "text", "text": "dynamic session context"},
+            ]},
+            {"role": "user", "content": "run tool"},
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "call_1", "type": "function", "function": {"name": "submit", "arguments": "{}"}},
+            ]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "tool output"},
+        ],
+    })
+    check(status == 200, f"anthropic full: request succeeded, got {status}: {text[:300]}")
+    calls = [c for c in backend_calls() if c["path"].endswith("/messages")]
+    check(len(calls) == 1, f"anthropic full: backend saw 1 /messages call, got {len(calls)}")
+    if calls:
+        body = calls[0]["body"]
+        check("prompt_cache_key" not in body, f"anthropic full: prompt_cache_key not sent to /v1/messages, got {body.keys()}")
+        tools = body.get("tools") or []
+        check(bool(tools) and tools[-1].get("cache_control") == one_h,
+              f"anthropic full: last tool got 1h cache_control, got {tools}")
+        system = body.get("system") or []
+        check(len(system) == 3
+              and system[0].get("cache_control") == one_h
+              and "cache_control" not in system[1]
+              and system[2].get("cache_control") == one_h,
+              f"anthropic full: first + last system blocks got 1h, middle untouched, got {system}")
+        last_msg = (body.get("messages") or [{}])[-1]
+        last_part = (last_msg.get("content") or [{}])[-1]
+        check(last_part.get("type") == "tool_result" and last_part.get("cache_control") == one_h,
+              f"anthropic full: tool_result tail got 1h cache_control, got {last_msg}")
+
+    # 2. Plain string system + plain string user (no tools): both converted to text blocks with 1h marker.
+    fake_post("/reset")
+    status, _, text = post("/v1/chat/completions", {
+        "model": "test/claude-cache",
+        "max_tokens": 256,
+        "messages": [
+            {"role": "system", "content": "plain system prompt"},
+            {"role": "user", "content": "plain user prompt"},
+        ],
+    })
+    check(status == 200, f"anthropic plain strings: succeeded, got {status}: {text[:300]}")
+    calls = [c for c in backend_calls() if c["path"].endswith("/messages")]
+    if calls:
+        body = calls[0]["body"]
+        system = body.get("system") or []
+        msgs = body.get("messages") or []
+        check(len(system) == 1 and system[0].get("cache_control") == one_h,
+              f"anthropic plain strings: system got 1h, got {system}")
+        check(bool(msgs) and msgs[-1]["content"][-1].get("cache_control") == one_h,
+              f"anthropic plain strings: user tail got 1h, got {msgs}")
+
+    # 3. Caller manual breakpoints preserved verbatim within 4-slot budget.
+    fake_post("/reset")
+    status, _, text = post("/v1/chat/completions", {
+        "model": "test/claude-cache",
+        "max_tokens": 256,
+        "tools": TOOLS,
+        "messages": [
+            {"role": "system", "content": [
+                {"type": "text", "text": "sys-0", "cache_control": five_m},
+                {"type": "text", "text": "sys-1"},
+                {"type": "text", "text": "sys-2"},
+            ]},
+            {"role": "user", "content": [{"type": "text", "text": "u-0", "cache_control": five_m}]},
+            {"role": "assistant", "content": "a-0"},
+            {"role": "user", "content": "u-1"},
+        ],
+    })
+    check(status == 200, f"anthropic manual budget: succeeded, got {status}: {text[:300]}")
+    calls = [c for c in backend_calls() if c["path"].endswith("/messages")]
+    if calls:
+        body = calls[0]["body"]
+        tools = body.get("tools") or []
+        system = body.get("system") or []
+        msgs = body.get("messages") or []
+        check(tools[-1].get("cache_control") == one_h,
+              f"anthropic manual budget: remaining slot 1 -> last tool 1h, got {tools}")
+        check(system[0].get("cache_control") == five_m,
+              f"anthropic manual budget: caller 5m on sys-0 preserved verbatim, got {system}")
+        check(system[2].get("cache_control") == one_h,
+              f"anthropic manual budget: remaining slot 2 -> sys-2 1h, got {system}")
+        check(msgs[0]["content"][0].get("cache_control") == five_m,
+              f"anthropic manual budget: caller 5m on u-0 preserved verbatim, got {msgs[0]}")
+        check("cache_control" not in msgs[-1]["content"][-1],
+              f"anthropic manual budget: tail skipped once 4-slot budget reached, got {msgs[-1]}")
+
+    # 4. Fallback non-bleed: test/claude-fail (429) -> test/plain sees untouched request without cache_control.
+    fake_post("/reset")
+    status, _, text = post("/v1/chat/completions", {
+        "model": "moira/cache-fallback",
+        "max_tokens": 256,
+        "tools": TOOLS,
+        "messages": [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "hello"},
+        ],
+    })
+    check(status == 200, f"anthropic fallback non-bleed: succeeded via fallback, got {status}: {text[:300]}")
+    calls = backend_calls()
+    claude_calls = [c["body"] for c in calls if c["path"].endswith("/messages")]
+    plain_calls = [c["body"] for c in calls if c["path"].endswith("/chat/completions")
+                   and c["body"].get("model") == "test-plain"]
+    check(bool(claude_calls) and claude_calls[0]["tools"][-1].get("cache_control") == one_h,
+          f"anthropic fallback non-bleed: primary claude got 1h cache_control, got {claude_calls}")
+    check(bool(plain_calls), f"anthropic fallback non-bleed: fallback plain was called, got {calls}")
+    if plain_calls:
+        plain = plain_calls[0]
+        check("cache_control" not in json.dumps(plain),
+              f"anthropic fallback non-bleed: zero cache_control leaked to fallback, got {plain}")
+        check(plain["messages"][0]["content"] == "sys" and plain["messages"][1]["content"] == "hello",
+              f"anthropic fallback non-bleed: original string messages preserved, got {plain['messages']}")
+
+    # 5. Direct Anthropic /v1/messages endpoint: tools + system list + messages get 1h markers.
+    fake_post("/reset")
+    status, _, text = post("/v1/messages", {
+        "model": "test/claude-cache",
+        "max_tokens": 256,
+        "system": [
+            {"type": "text", "text": "native sys 1"},
+            {"type": "text", "text": "native sys 2"},
+        ],
+        "tools": [{"name": "submit", "description": "sub",
+                   "input_schema": {"type": "object", "properties": {}}}],
+        "messages": [{"role": "user", "content": "hello native"}],
+    })
+    check(status == 200, f"anthropic /v1/messages: succeeded, got {status}: {text[:300]}")
+    calls = [c for c in backend_calls() if c["path"].endswith("/messages")]
+    if calls:
+        body = calls[0]["body"]
+        check("prompt_cache_key" not in body,
+              f"anthropic /v1/messages: no prompt_cache_key injected on /v1/messages, got {body.keys()}")
+        check(body["tools"][-1].get("cache_control") == one_h,
+              f"anthropic /v1/messages: last tool got 1h, got {body.get('tools')}")
+        check(body["system"][0].get("cache_control") == one_h
+              and body["system"][1].get("cache_control") == one_h,
+              f"anthropic /v1/messages: first + last system got 1h, got {body.get('system')}")
+        check(body["messages"][-1]["content"][-1].get("cache_control") == one_h,
+              f"anthropic /v1/messages: tail message got 1h, got {body.get('messages')}")
+
+    # 6. Unit check: Anthropic top-level `system` + thinking block at tail skipped cleanly.
+    import asyncio
+    sys.path.insert(0, "/tmp/hooks")
+    import aether_hooks
+    orig = {
+        "system": "top-level system",
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "q"}]},
+            {"role": "assistant", "content": [
+                {"type": "text", "text": "ans"},
+                {"type": "thinking", "thinking": "secret", "signature": "sig"},
+            ]},
+        ],
+        "metadata": {"model_info": {"cache_policy": {"format": "anthropic", "ttl": "1h"}},
+                     "deployment_model_name": "test/claude-unit"},
+    }
+    adapted = asyncio.run(aether_hooks.deployment_adapter.async_pre_call_deployment_hook(orig, "acompletion"))
+    check(adapted is not None and adapted["system"] == [{"type": "text", "text": "top-level system", "cache_control": one_h}],
+          f"anthropic unit: top-level string system converted with 1h, got {adapted}")
+    check(adapted["messages"][1]["content"][0].get("cache_control") == one_h
+          and "cache_control" not in adapted["messages"][1]["content"][1],
+          f"anthropic unit: thinking block skipped, preceding text block marked, got {adapted['messages'][1]}")
+    check(orig["system"] == "top-level system" and "cache_control" not in json.dumps(orig["messages"]),
+          "anthropic unit: original kwargs never mutated")
+
+
+def scenario_alibaba_cache_policy():
+    print("cache policy (alibaba): system + tail ephemeral (no ttl), tools untouched")
+    ephemeral = {"type": "ephemeral"}
+
+    fake_post("/reset")
+    status, _, text = post("/v1/chat/completions", {
+        "model": "test/qwen-cache",
+        "tools": TOOLS,
+        "messages": [
+            {"role": "system", "content": "qwen system"},
+            {"role": "user", "content": "qwen user"},
+        ],
+    })
+    check(status == 200, f"alibaba chat: succeeded, got {status}: {text[:300]}")
+    calls = backend_calls()
+    check(len(calls) == 1, f"alibaba chat: 1 backend call, got {len(calls)}")
+    if calls:
+        body = calls[0]["body"]
+        check(all("cache_control" not in t for t in body.get("tools") or []),
+              f"alibaba chat: tools untouched (no cache_control), got {body.get('tools')}")
+        msgs = body.get("messages") or []
+        check(msgs[0]["content"] == [{"type": "text", "text": "qwen system", "cache_control": ephemeral}],
+              f"alibaba chat: system got ephemeral (no ttl), got {msgs[0]}")
+        check(msgs[1]["content"] == [{"type": "text", "text": "qwen user", "cache_control": ephemeral}],
+              f"alibaba chat: tail got ephemeral (no ttl), got {msgs[1]}")
+
+    # Tool-result tail on alibaba marks tool message content part (not top-level tool msg).
+    fake_post("/reset")
+    status, _, text = post("/v1/chat/completions", {
+        "model": "test/qwen-cache",
+        "tools": TOOLS,
+        "messages": [
+            {"role": "system", "content": "qwen system"},
+            {"role": "user", "content": "run"},
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "call_1", "type": "function", "function": {"name": "submit", "arguments": "{}"}},
+            ]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "tool out"},
+        ],
+    })
+    check(status == 200, f"alibaba tool tail: succeeded, got {status}: {text[:300]}")
+    calls = backend_calls()
+    if calls:
+        msgs = calls[0]["body"].get("messages") or []
+        check(msgs[-1]["content"] == [{"type": "text", "text": "tool out", "cache_control": ephemeral}]
+              and "cache_control" not in msgs[-1],
+              f"alibaba tool tail: tool content block marked ephemeral, got {msgs[-1]}")
+
+
+def scenario_session_headers_and_zai_tool_stream():
+    print("session headers + zai tool_stream: dynamic x-opencode-session, x-grok-conv-id, fallback non-bleed, tool_stream")
+    # 1. OpenCode Go projects explicit header session & preserves User-Agent.
+    fake_post("/reset")
+    status, _, text = post(
+        "/v1/chat/completions",
+        {"model": "test/opencode-go", "messages": [{"role": "user", "content": "hi"}]},
+        extra_headers={"X-Session-Id": "go-session-42"},
+    )
+    calls = backend_calls()
+    hdrs = calls[0]["headers"] if calls else {}
+    check(status == 200 and hdrs.get("x-opencode-session") == "go-session-42"
+          and hdrs.get("user-agent") == "aether-litellm/1.0",
+          f"opencode-go explicit session: headers={hdrs}, status={status}, text={text[:200]}")
+
+    # 2. OpenCode Go without explicit header projects default KEY_PIN & preserves User-Agent.
+    fake_post("/reset")
+    status, _, text = post(
+        "/v1/chat/completions",
+        {"model": "test/opencode-go", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    calls = backend_calls()
+    hdrs = calls[0]["headers"] if calls else {}
+    check(status == 200 and hdrs.get("x-opencode-session") == KEY_PIN
+          and hdrs.get("user-agent") == "aether-litellm/1.0",
+          f"opencode-go default session: headers={hdrs}, status={status}")
+
+    # 3. OpenCode Go static fallback when no prompt_cache_key / session exists at all.
+    import asyncio
+    sys.path.insert(0, "/tmp/hooks")
+    import aether_hooks
+    no_sess = {
+        "extra_headers": {"x-opencode-session": "aether-litellm", "User-Agent": "aether-litellm/1.0"},
+        "metadata": {"model_info": {"session_header": "x-opencode-session"},
+                     "deployment_model_name": "test/opencode-go-unit"},
+    }
+    adapted = asyncio.run(aether_hooks.deployment_adapter.async_pre_call_deployment_hook(no_sess, "acompletion"))
+    check(adapted is None and no_sess["extra_headers"]["x-opencode-session"] == "aether-litellm",
+          f"opencode-go static fallback preserved when no session key exists, got {adapted}")
+
+    # 4. SuperGrok projects x-grok-conv-id.
+    fake_post("/reset")
+    status, _, text = post(
+        "/v1/chat/completions",
+        {"model": "test/supergrok", "messages": [{"role": "user", "content": "hi"}]},
+        extra_headers={"X-Session-Id": "grok-conv-99"},
+    )
+    calls = backend_calls()
+    hdrs = calls[0]["headers"] if calls else {}
+    check(status == 200 and hdrs.get("x-grok-conv-id") == "grok-conv-99",
+          f"supergrok x-grok-conv-id projected: headers={hdrs}, status={status}, text={text[:200]}")
+
+    # 5. Session header does NOT bleed onto fallback leg.
+    fake_post("/reset")
+    status, _, text = post(
+        "/v1/chat/completions",
+        {"model": "moira/session-fallback", "messages": [{"role": "user", "content": "hi"}]},
+        extra_headers={"X-Session-Id": "leak-check-session"},
+    )
+    calls = backend_calls()
+    go_calls = [c for c in calls if c["body"].get("model") == "test-opencode-go-fail"]
+    plain_calls = [c for c in calls if c["body"].get("model") == "test-plain"]
+    check(status == 200 and bool(go_calls) and bool(plain_calls),
+          f"session header fallback: primary + fallback ran, status={status}, calls={len(calls)}")
+    if go_calls and plain_calls:
+        check(go_calls[0]["headers"].get("x-opencode-session") == "leak-check-session",
+              f"session header fallback: primary got x-opencode-session, got {go_calls[0]['headers']}")
+        check("x-opencode-session" not in plain_calls[0]["headers"],
+              f"session header fallback: fallback did NOT inherit x-opencode-session, got {plain_calls[0]['headers']}")
+
+    # 6. Z.AI tool_stream: true reaches the upstream JSON body.
+    fake_post("/reset")
+    status, _, text = post("/v1/chat/completions", {
+        "model": "test/zai-stream",
+        "stream": True,
+        "tools": TOOLS,
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    calls = backend_calls()
+    check(status == 200 and bool(calls) and calls[0]["body"].get("tool_stream") is True,
+          f"zai tool_stream: backend saw top-level tool_stream=True, status={status}, calls={calls}, text={text[:200]}")
+
+
+def scenario_filter_dialects():
+    print("content_filter dialects: sensitive and refusal fail over and report as content_filter")
+    # 1. End-to-end streaming failover across sensitive -> refusal -> stop.
+    fake_post("/reset")
+    status, _, body_text = post("/v1/chat/completions", {
+        "model": "moira/dialect-filter", "stream": True,
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    events = sse_events(body_text)
+    check(status == 200 and finishes(events)[-1:] == ["stop"] and answer_text(events) == "ok",
+          f"dialect filter stream: failed over to answering fallback, status={status}, finishes={finishes(events)}, text={answer_text(events)!r}")
+    check(called_models() == ["test-filter-sensitive", "test-filter-refusal", "test-step-stream"],
+          f"dialect filter stream: called sensitive -> refusal -> step, got {called_models()}")
+    check(reports() == [
+        {"model": "test/filter-sensitive", "reason": "content_filter", "session_id": KEY_PIN},
+        {"model": "test/filter-refusal", "reason": "content_filter", "session_id": KEY_PIN},
+    ], f"dialect filter stream: both reported as content_filter, got {reports()}")
+
+    # 2. End-to-end non-streaming failover across sensitive -> refusal -> stop.
+    fake_post("/reset")
+    status, _, body_text = post("/v1/chat/completions", {
+        "model": "moira/dialect-filter",
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    body = json.loads(body_text) if status == 200 else {}
+    choice = (body.get("choices") or [{}])[0]
+    check(status == 200 and choice.get("finish_reason") == "stop"
+          and (choice.get("message") or {}).get("content") == "ok",
+          f"dialect filter non-stream: failed over to answering fallback, got {status} {choice}")
+    check(reports() == [
+        {"model": "test/filter-sensitive", "reason": "content_filter", "session_id": KEY_PIN},
+        {"model": "test/filter-refusal", "reason": "content_filter", "session_id": KEY_PIN},
+    ], f"dialect filter non-stream: both reported as content_filter, got {reports()}")
+
+    # 3. Direct unit check with unmapped raw 'sensitive' and 'refusal' finish_reason objects.
+    import asyncio
+    from types import SimpleNamespace
+    import httpx
+    from litellm.proxy import proxy_server
+
+    sys.path.insert(0, "/tmp/hooks")
+    import aether_hooks
+
+    class MoiraSpy:
+        def __init__(self):
+            self.posts = []
+
+        async def post(self, url, json=None, headers=None):
+            self.posts.append(json)
+            return httpx.Response(204)
+
+    def raw_chunk(content=None, finish=None):
+        delta = SimpleNamespace(content=content, reasoning_content=None, tool_calls=None, function_call=None)
+        return SimpleNamespace(choices=[SimpleNamespace(delta=delta, finish_reason=finish)])
+
+    def raw_resp(content, finish):
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content), finish_reason=finish)])
+
+    async def stream_of(reason):
+        yield raw_chunk(finish=reason)
+
+    async def ok_stream():
+        yield raw_chunk(content="recovered", finish="stop")
+
+    class FakeRouter:
+        def __init__(self, streaming):
+            self.streaming = streaming
+            self.calls = []
+
+        async def acompletion(self, **kwargs):
+            self.calls.append(kwargs["model"])
+            return ok_stream() if self.streaming else raw_resp("recovered", "stop")
+
+    async def run_raw():
+        prev_client = aether_hooks._moira_client
+        prev_router = proxy_server.llm_router
+        try:
+            for raw_reason in ("sensitive", "refusal"):
+                spy = MoiraSpy()
+                router = FakeRouter(streaming=True)
+                aether_hooks._moira_client = spy
+                proxy_server.llm_router = router
+                data = {
+                    "model": "zai/glm-5.4",
+                    "fallbacks": ["test/step-stream"],
+                    "prompt_cache_key": "sess-raw",
+                    "metadata": {"moira_efforts": {"zai/glm-5.4": "high", "test/step-stream": "high"}},
+                }
+                got = [c async for c in aether_hooks.content_filter_failover._guard(stream_of(raw_reason), data)]
+                check(router.calls == ["test/step-stream"]
+                      and "".join(c.choices[0].delta.content or "" for c in got) == "recovered",
+                      f"raw stream {raw_reason}: failed over to fallback")
+                check(spy.posts == [{"model": "zai/glm-5.4", "reason": "content_filter", "session_id": "sess-raw"}],
+                      f"raw stream {raw_reason}: reported as content_filter, got {spy.posts}")
+
+                spy2 = MoiraSpy()
+                router2 = FakeRouter(streaming=False)
+                aether_hooks._moira_client = spy2
+                proxy_server.llm_router = router2
+                resp = await aether_hooks.content_filter_failover.async_post_call_success_hook(
+                    dict(data), None, raw_resp("", raw_reason),
+                )
+                check(router2.calls == ["test/step-stream"] and resp.choices[0].finish_reason == "stop",
+                      f"raw non-stream {raw_reason}: failed over to fallback")
+                check(spy2.posts == [{"model": "zai/glm-5.4", "reason": "content_filter", "session_id": "sess-raw"}],
+                      f"raw non-stream {raw_reason}: reported as content_filter, got {spy2.posts}")
+        finally:
+            aether_hooks._moira_client = prev_client
+            proxy_server.llm_router = prev_router
+
+    asyncio.run(run_raw())
+
 
 def main():
     scenario_cache_key_wire()
     scenario_prompt_cache_key()
+    scenario_cache_key_header_and_clamp_wire()
     scenario_chat()
     scenario_stream()
     scenario_responses()
     scenario_refuse()
     scenario_noop()
     scenario_pinned_effort()
+    scenario_anthropic_cache_policy()
+    scenario_alibaba_cache_policy()
+    scenario_session_headers_and_zai_tool_stream()
     scenario_logs()
     scenario_filter_early()
     scenario_filter_late()
     scenario_filter_nonstream()
     scenario_filter_unrouted()
+    scenario_filter_dialects()
     scenario_team_bound()
     scenario_stream_timeout()
     scenario_parallel_done_only_arguments()

@@ -227,6 +227,8 @@ model_list:
 
   # Qwen Cloud models (https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1)
   # Limits: models.dev `alibaba-token-plan`.
+  # DashScope explicit prompt caching: deployment_adapter marks system boundary
+  # and conversation tail with ephemeral cache_control (no ttl, tools untouched).
   - model_name: "qwen-cloud/qwen3.8-max"
     litellm_params:
       model: "openai/qwen3.8-max"
@@ -238,13 +240,13 @@ model_list:
       # Muse/Grok.
       timeout: 900
       stream_timeout: 900
-    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, cache_policy: {format: alibaba}, supported_openai_params: *openai_reasoning_params}
   - model_name: "qwen-cloud/qwen3.8-flash"
     litellm_params:
       model: "openai/qwen3.8-flash"
       litellm_credential_name: qwen_cloud_credential
       allowed_openai_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, cache_policy: {format: alibaba}, supported_openai_params: *openai_reasoning_params}
   # Qwen4-Max on the token plan (2026-11-23). Limits from Model Studio's
   # qwen4-max page: 983,616 input and 262,144 output in thinking mode (the
   # default); vision and tool calls verified by direct call. reasoning_effort
@@ -257,16 +259,20 @@ model_list:
       # Same long agent turns as qwen3.8-max above.
       timeout: 900
       stream_timeout: 900
-    model_info: {mode: chat, max_input_tokens: 983616, max_output_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 983616, max_output_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true, cache_policy: {format: alibaba}, supported_openai_params: *openai_reasoning_params}
 
   # GLM 5.3 and GLM 5.3 Flash stay in separate model pools.
   # `zai/` is a native LiteLLM provider: its bundled model map already
   # supplies accurate capabilities and limits, so these legs set no model_info.
+  # tool_stream enables incremental streaming of function call arguments on
+  # Z.AI's coding endpoint (ignored by Z.AI when stream is false).
   - model_name: "router/glm-5.3"
     litellm_params:
       cooldown_time: 300
       model: "zai/glm-5.3"
       litellm_credential_name: zai_credential
+      extra_body: &zai_tool_stream
+        tool_stream: true
       weight: 4
   # Standalone pin for Moira: the router legs above/below are copied verbatim
   # so every leg of a Moira-ranked router group is individually addressable.
@@ -274,11 +280,13 @@ model_list:
     litellm_params:
       model: "zai/glm-5.3"
       litellm_credential_name: zai_credential
+      extra_body: *zai_tool_stream
       weight: 4
   - model_name: "zai/glm-5.3-flash"
     litellm_params:
       model: "zai/glm-5.3-flash"
       litellm_credential_name: zai_credential
+      extra_body: *zai_tool_stream
   # GLM 5.4 (2026-11-23) is on the Z.AI coding plan only: Ollama Cloud,
   # Command Code, OpenCode Go and Cline Pass did not list it that day. LiteLLM's
   # bundled map has no entry yet, so model_info is set here: 131072 output is
@@ -288,12 +296,14 @@ model_list:
     litellm_params:
       model: "zai/glm-5.4"
       litellm_credential_name: zai_credential
+      extra_body: *zai_tool_stream
     model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
   - model_name: "router/glm-5.3-flash"
     litellm_params:
       cooldown_time: 300
       model: "zai/glm-5.3-flash"
       litellm_credential_name: zai_credential
+      extra_body: *zai_tool_stream
 
   # Seven30's own Z.AI coding plan (the co-founder's key, the one Seven30's
   # Hermes uses; added 2026-11-22). A moira/balanced member since 2026-11-27
@@ -311,6 +321,7 @@ model_list:
     litellm_params:
       model: "zai/glm-5.4"
       litellm_credential_name: zai_seven30_credential
+      extra_body: *zai_tool_stream
       max_parallel_requests: 1
     model_info: {team_id: seven30, mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
 
@@ -476,8 +487,10 @@ model_list:
 
   # OpenCode Go (https://opencode.ai/zen/go/v1).
   # Go rejects requests without x-opencode-session (MissingSessionID) and asks
-  # clients to identify with their own User-Agent. LiteLLM sends one static
-  # session for all gateway traffic; clients do not pass a per-conversation ID.
+  # clients to identify with their own User-Agent. deployment_adapter projects
+  # each request's resolved prompt_cache_key into x-opencode-session via
+  # model_info.session_header, keeping "aether-litellm" here as the static
+  # fallback so MissingSessionID can never occur.
   # Muse Spark Contributor is not routed through Go: its endpoint answered
   # "Endpoint is unavailable" (region-limited per OpenCode's docs, 2026-09-25).
   # Limits: models.dev `opencode-go`.
@@ -494,7 +507,7 @@ model_list:
         x-opencode-session: "aether-litellm"
         User-Agent: "aether-litellm/1.0"
       allowed_openai_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, session_header: x-opencode-session, supported_openai_params: *openai_reasoning_params}
   - model_name: "router/glm-5.3-flash"
     litellm_params:
       cooldown_time: 300
@@ -503,7 +516,7 @@ model_list:
       use_chat_completions_api: true
       extra_headers: *opencode_go_headers
       allowed_openai_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, session_header: x-opencode-session, supported_openai_params: *openai_reasoning_params}
   - model_name: "opencode-go/hy4-preview"
     litellm_params:
       model: "openai/hy4-preview"
@@ -511,7 +524,7 @@ model_list:
       use_chat_completions_api: true
       extra_headers: *opencode_go_headers
       allowed_openai_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 1024000, max_output_tokens: 64000, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1024000, max_output_tokens: 64000, supports_function_calling: true, supports_reasoning: true, supports_vision: false, session_header: x-opencode-session, supported_openai_params: *openai_reasoning_params}
   - model_name: "router/hy4-preview"
     litellm_params:
       cooldown_time: 300
@@ -520,7 +533,7 @@ model_list:
       use_chat_completions_api: true
       extra_headers: *opencode_go_headers
       allowed_openai_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 1024000, max_output_tokens: 64000, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1024000, max_output_tokens: 64000, supports_function_calling: true, supports_reasoning: true, supports_vision: false, session_header: x-opencode-session, supported_openai_params: *openai_reasoning_params}
   - model_name: "opencode-go/mimo-v2.6-pro"
     litellm_params:
       model: "openai/mimo-v2.6-pro"
@@ -528,7 +541,7 @@ model_list:
       use_chat_completions_api: true
       extra_headers: *opencode_go_headers
       allowed_openai_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, supports_function_calling: true, supports_reasoning: true, supports_vision: true, session_header: x-opencode-session, supported_openai_params: *openai_reasoning_params}
   - model_name: "router/mimo-v2.6-pro"
     litellm_params:
       cooldown_time: 300
@@ -538,7 +551,7 @@ model_list:
       extra_headers: *opencode_go_headers
       allowed_openai_params: ["reasoning_effort"]
       order: 2
-    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, supports_function_calling: true, supports_reasoning: true, supports_vision: true, session_header: x-opencode-session, supported_openai_params: *openai_reasoning_params}
   - model_name: "opencode-go/mimo-v2.6-flash"
     litellm_params:
       model: "openai/mimo-v2.6-flash"
@@ -546,7 +559,7 @@ model_list:
       use_chat_completions_api: true
       extra_headers: *opencode_go_headers
       allowed_openai_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, session_header: x-opencode-session, supported_openai_params: *openai_reasoning_params}
   # DeepSeek V4.1 Flash on the Go plan (largest cheap allowance on Go; price
   # doubles 01-04 and 06-10 UTC on weekdays). Probed direct 2026-11-26: tools
   # and reasoning_effort (low/high/max) work.
@@ -557,7 +570,7 @@ model_list:
       use_chat_completions_api: true
       extra_headers: *opencode_go_headers
       allowed_openai_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 384000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 384000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, session_header: x-opencode-session, supported_openai_params: *openai_reasoning_params}
   - model_name: "router/mimo-v2.6-flash"
     litellm_params:
       cooldown_time: 300
@@ -567,7 +580,7 @@ model_list:
       extra_headers: *opencode_go_headers
       allowed_openai_params: ["reasoning_effort"]
       order: 2
-    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, session_header: x-opencode-session, supported_openai_params: *openai_reasoning_params}
 
   # Xiaomi MiMo token plan (https://token-plan-sgp.xiaomimimo.com/v1).
   # Priority leg of the router/mimo-* pools: order 1 takes every request while
@@ -858,6 +871,7 @@ model_list:
       supports_function_calling: true
       supports_reasoning: true
       supports_vision: true
+      session_header: x-grok-conv-id
       supported_openai_params: *openai_reasoning_params
 
   # Private Claude subscription pins. The bridge speaks native Anthropic
@@ -867,6 +881,9 @@ model_list:
   # No allowed_openai_params: passing reasoning_effort through verbatim reached
   # the bridge as an unknown Messages field (400 "unsupported request field:
   # reasoning_effort"); LiteLLM's anthropic adapter maps effort to thinking.
+  # cache_policy injects up to 4 ephemeral 1h breakpoints (last tool, first/last
+  # system block, tail) while preserving caller markers verbatim; claude-bridge
+  # maps ttl: "1h" to cacheRetention: "long" and suppresses its auto-5m markers.
   - model_name: "claude/sonnet-5-5"
     litellm_params:
       model: "anthropic/claude-sonnet-5-5"
@@ -882,6 +899,7 @@ model_list:
       supports_function_calling: true
       supports_reasoning: true
       supports_vision: true
+      cache_policy: {format: anthropic, ttl: "1h"}
       supported_openai_params: *openai_reasoning_params
   - model_name: "claude/opus-5-5"
     litellm_params:
@@ -898,6 +916,7 @@ model_list:
       supports_function_calling: true
       supports_reasoning: true
       supports_vision: true
+      cache_policy: {format: anthropic, ttl: "1h"}
       supported_openai_params: *openai_reasoning_params
   # Haiku 5.5 is the balanced tier's Claude-pool representative at xhigh.
   - model_name: "claude/haiku-5-5"
@@ -915,6 +934,7 @@ model_list:
       supports_function_calling: true
       supports_reasoning: true
       supports_vision: true
+      cache_policy: {format: anthropic, ttl: "1h"}
       supported_openai_params: *openai_reasoning_params
   - model_name: "claude/fable-5-1"
     litellm_params:
@@ -931,6 +951,7 @@ model_list:
       supports_function_calling: true
       supports_reasoning: true
       supports_vision: true
+      cache_policy: {format: anthropic, ttl: "1h"}
       supported_openai_params: *openai_reasoning_params
 
   # AA v5 aliases are real fail-open deployments when Moira is unavailable:
@@ -1106,15 +1127,17 @@ litellm_settings:
   # litellm_hooks.py (mounted as /app/aether_hooks.py):
   # - chat_reasoning_effort flattens an object-valued reasoning_effort to its
   #   effort string before a Chat Completions backend sees it.
-  # - prompt_cache_key supplies a stable authenticated session/key cache hint
-  #   before Moira chooses its sticky route, unless the client supplied one.
+  # - prompt_cache_key supplies a stable, <=64-char session/key cache hint
+  #   before Moira chooses its sticky route, preserving caller prompt_cache_key,
+  #   authenticated daimyo-session:* user_ids, and client session headers/metadata.
   # - moira_router asks Moira's POST /decide which concrete model a
   #   moira/<tier> or router/* request should use, rewriting the request (or
   #   refusing with the tier's 429/400) before deployment selection. Fail-open:
   #   any Moira error leaves the request unchanged and the moira/<tier> alias
   #   deployments below serve their static default model.
   # - deployment_adapter adapts each deployment attempt from the selected
-  #   deployment's model_info (see the supports_forced_tool_choice note above).
+  #   deployment's model_info (tool_choice, output cap, system formatting,
+  #   route-aware cache_policy breakpoints, and per-session header projection).
   # - tool_description_sanitizer drops `description: null` from function tools
   #   (LiteLLM's MCP conversion emits it; llama.cpp b11223+ rejects it).
   # - tool_call_content_normalizer sends `content: null` for tool-call-only
@@ -1124,9 +1147,10 @@ litellm_settings:
   #   with model_info `unique_response_ids: false` (Ollama Cloud's 3-digit
   #   `chatcmpl-NNN` ids collided and their spend rows were dropped).
   # - content_filter_failover serves a Moira-routed chat answer that an
-  #   upstream ended with finish_reason content_filter from the next fallback
-  #   (Claude's subscription refuses ~2.5% of agent turns that way, 2026-10-30)
-  #   and reports it to Moira, which keeps that model off the session.
+  #   upstream ended with finish_reason content_filter/sensitive/refusal from
+  #   the next fallback (Claude's subscription refuses ~2.5% of agent turns
+  #   that way, 2026-10-30) and reports it to Moira, which keeps that model off
+  #   the session.
   # - importing the module also clears empty legacy `function_call` deltas
   #   from every stream (CodeBuddy sends one per tool call; LiteLLM's chunk
   #   builder then fails and /v1/responses clients get an error at the end).

@@ -28,13 +28,24 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = 9000
 REQUESTS = []
 REPORTS = []
+DECISIONS = []
 
-# Legs that answer 429 so the router falls back to the paired step-* leg.
-FAILING = {"test-mimo-chat", "test-mimo-stream", "test-mimo-resp"}
-# Legs whose answer ends with finish_reason content_filter before any answer
-# text (reasoning only) or after some.
+# Legs that answer 429 so the router falls back to the paired fallback leg.
+FAILING = {
+    "test-mimo-chat", "test-mimo-stream", "test-mimo-resp",
+    "test-claude-fail", "test-opencode-go-fail",
+}
+# Legs whose answer ends with a content-filtered finish_reason before any
+# answer text (reasoning only) or after some.
 FILTER_EARLY = {"test-filter-early", "test-filter-early-b"}
 FILTER_LATE = {"test-filter-late"}
+FILTER_FINISH_REASON = {
+    "test-filter-early": "content_filter",
+    "test-filter-early-b": "content_filter",
+    "test-filter-late": "content_filter",
+    "test-filter-sensitive": "sensitive",
+    "test-filter-refusal": "refusal",
+}
 # Responses leg streaming parallel tool calls with arguments only on the
 # function_call_arguments.done event (the ChatGPT/Codex backend's shape).
 PARALLEL_ARGS = "test-parallel-args"
@@ -45,11 +56,14 @@ SCENARIOS = {
     "responses": ("test/mimo-resp", ["test/step-resp"]),
 }
 
-# Requested tier -> (model, fallbacks) for the content_filter scenarios.
+# Requested tier -> (model, fallbacks) for custom Moira scenarios.
 FILTER_ROUTES = {
     "moira/frontier": ("test/filter-early", ["test/filter-early-b", "test/step-stream"]),
     "moira/balanced": ("test/filter-late", ["test/step-stream"]),
     "moira/cyber": ("test/filter-early", ["test/step-chat"]),
+    "moira/dialect-filter": ("test/filter-sensitive", ["test/filter-refusal", "test/step-stream"]),
+    "moira/cache-fallback": ("test/claude-fail", ["test/plain"]),
+    "moira/session-fallback": ("test/opencode-go-fail", ["test/plain"]),
 }
 
 
@@ -70,6 +84,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, REQUESTS)
         if self.path == "/reports":
             return self._json(200, REPORTS)
+        if self.path == "/decisions":
+            return self._json(200, DECISIONS)
         self._json(404, {"error": {"message": "not found"}})
 
     def do_POST(self):
@@ -77,6 +93,7 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b"{}"
         body = json.loads(raw or b"{}")
         if self.path == "/decide":
+            DECISIONS.append(body)
             return self._decide(body)
         if self.path == "/report":
             REPORTS.append(body)
@@ -86,9 +103,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/reset":
             REQUESTS.clear()
             REPORTS.clear()
+            DECISIONS.clear()
             return self._json(200, {"ok": True})
         if self.path in ("/v1/chat/completions", "/chat/completions",
-                         "/v1/responses", "/responses"):
+                         "/v1/responses", "/responses",
+                         "/v1/messages", "/messages"):
             return self._completion(self.path, body)
         self._json(404, {"error": {"message": "not found"}})
 
@@ -117,7 +136,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def _completion(self, path, body):
         model = body.get("model") or ""
-        REQUESTS.append({"path": path, "body": body})
+        req_headers = {k.lower(): v for k, v in self.headers.items()}
+        REQUESTS.append({"path": path, "headers": req_headers, "body": body})
+        if path.endswith("/messages"):
+            if model in FAILING:
+                return self._json(429, {"type": "error", "error": {
+                    "type": "rate_limit_error",
+                    "message": f"{model} quota exhausted",
+                }})
+            return self._json(200, {
+                "id": "msg_test",
+                "type": "message",
+                "role": "assistant",
+                "model": model,
+                "content": [{"type": "text", "text": "ok"}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            })
         if model in FAILING:
             return self._json(429, {"error": {
                 "message": f"{model} quota exhausted",
@@ -138,14 +174,15 @@ class Handler(BaseHTTPRequestHandler):
                 "usage": {"input_tokens": 1, "output_tokens": 1,
                           "total_tokens": 2},
             })
+        filter_reason = FILTER_FINISH_REASON.get(model)
         if body.get("stream"):
-            if model in FILTER_EARLY:
-                first = {"role": "assistant", "reasoning_content": "thinking"}
-            elif model in FILTER_LATE:
+            if model in FILTER_LATE:
                 first = {"role": "assistant", "content": "partial"}
+            elif filter_reason is not None:
+                first = {"role": "assistant", "reasoning_content": "thinking"}
             else:
                 first = {"role": "assistant", "content": "ok"}
-            finish = "content_filter" if model in FILTER_EARLY | FILTER_LATE else "stop"
+            finish = filter_reason or "stop"
             chunks = [
                 {"id": "chatcmpl_test", "object": "chat.completion.chunk",
                  "created": 1, "model": model, "choices": [{"index": 0,
@@ -161,13 +198,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
             self.wfile.write(b"data: [DONE]\n\n")
             return None
-        filtered = model in FILTER_EARLY | FILTER_LATE
         return self._json(200, {
             "id": "chatcmpl_test", "object": "chat.completion", "created": 1,
             "model": model,
             "choices": [{"index": 0,
-                         "finish_reason": "content_filter" if filtered else "stop",
-                         "message": {"role": "assistant", "content": "" if filtered else "ok"}}],
+                         "finish_reason": filter_reason or "stop",
+                         "message": {"role": "assistant", "content": "" if filter_reason else "ok"}}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1,
                       "total_tokens": 2},
         })

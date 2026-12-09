@@ -122,6 +122,87 @@ model_list:
       api_base: http://127.0.0.1:9000/v1
       api_key: test-key
     model_info: {mode: responses}
+  # Cache-policy, session-header, Z.AI dialect, and content-filter dialect legs.
+  - model_name: "moira/dialect-filter"
+    litellm_params:
+      model: openai/test-moira-default
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+    model_info: {mode: chat}
+  - model_name: "moira/cache-fallback"
+    litellm_params:
+      model: openai/test-moira-default
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+    model_info: {mode: chat}
+  - model_name: "moira/session-fallback"
+    litellm_params:
+      model: openai/test-moira-default
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+    model_info: {mode: chat}
+  - model_name: "test/filter-sensitive"
+    litellm_params:
+      model: openai/test-filter-sensitive
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+    model_info: {mode: chat}
+  - model_name: "test/filter-refusal"
+    litellm_params:
+      model: openai/test-filter-refusal
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+    model_info: {mode: chat}
+  - model_name: "test/claude-cache"
+    litellm_params:
+      model: anthropic/test-claude-cache
+      api_base: http://127.0.0.1:9000
+      api_key: test-key
+    model_info: {mode: chat, cache_policy: {format: anthropic, ttl: "1h"}}
+  - model_name: "test/claude-fail"
+    litellm_params:
+      model: anthropic/test-claude-fail
+      api_base: http://127.0.0.1:9000
+      api_key: test-key
+    model_info: {mode: chat, cache_policy: {format: anthropic, ttl: "1h"}}
+  - model_name: "test/qwen-cache"
+    litellm_params:
+      model: openai/test-qwen-cache
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+    model_info: {mode: chat, cache_policy: {format: alibaba}}
+  - model_name: "test/opencode-go"
+    litellm_params:
+      model: openai/test-opencode-go
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+      extra_headers:
+        x-opencode-session: "aether-litellm"
+        User-Agent: "aether-litellm/1.0"
+    model_info: {mode: chat, session_header: x-opencode-session}
+  - model_name: "test/opencode-go-fail"
+    litellm_params:
+      model: openai/test-opencode-go-fail
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+      extra_headers:
+        x-opencode-session: "aether-litellm"
+        User-Agent: "aether-litellm/1.0"
+    model_info: {mode: chat, session_header: x-opencode-session}
+  - model_name: "test/supergrok"
+    litellm_params:
+      model: openai/test-supergrok
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+    model_info: {mode: chat, session_header: x-grok-conv-id}
+  - model_name: "test/zai-stream"
+    litellm_params:
+      model: zai/glm-5.4
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+      extra_body:
+        tool_stream: true
+    model_info: {mode: chat, max_input_tokens: 1000000, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true}
 
 litellm_settings:
   drop_params: true
