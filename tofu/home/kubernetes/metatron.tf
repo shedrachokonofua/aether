@@ -288,8 +288,11 @@ resource "helm_release" "metatron" {
       domain         = local.metatron_oast_host
       loadBalancerIp = local.metatron_oast_vip
       existingSecret = kubernetes_secret_v1.metatron_interactsh_auth.metadata[0].name
-      networkPolicy  = { enabled = true }
-      httpRoute      = { enabled = true }
+      networkPolicy = {
+        enabled         = true
+        dnsAllowedCidrs = ["10.0.2.0/24", "192.168.2.236/32", "192.168.2.237/32"]
+      }
+      httpRoute = { enabled = true }
     }
     recordingProxy = {
       enabled          = true
