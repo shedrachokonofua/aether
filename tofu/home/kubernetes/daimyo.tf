@@ -486,7 +486,9 @@ locals {
   # 832f768b (main pipeline 21223: build:daimyo-server job 76968 green):
   # shared fork/parent prompt cache affinity (`LaunchSpec.cache_affinity` resolved to root session
   # across `forked_from` / `parent_session` chains, cycle-guarded max depth 32). Zero DB migrations.
-  daimyo_server_tag = "sha256:575f06f1a7f64c38158ea50028a3d282f8e0d49aa0c6db18f3accfc3f1568ce5"
+  # 6f809e39 (main pipeline 21238: all checks, rust-test, rust-test-engine #77054, build:daimyo-server #77030 green):
+  # optional `msg` field on `AgentEvent::ToolCall` so trace consumers correlate tool-only turns directly to LiteLLM spend logs. Zero DB migrations.
+  daimyo_server_tag = "sha256:b7e271ce4c8cfdfd6ea2e67b7b900e9f3a39bf230ac2811b9c6b76d5cd5751d1"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -542,7 +544,8 @@ locals {
   # 22737b9f (main pipeline 21128 build:daimyo-sidecar job 76605): Kata Phase 0 fast-path
   # (streaming zstd archive unpack, parallel file inputs, combined `bootstrap` init command,
   # `event_only` journal sync on CoW workspace PVCs) and cross-platform archive mode bits.
-  daimyo_sidecar_tag = "sha256:799373745d2667fd644e1d0e94408c89c61e64441c638c2e1052828e93444894"
+  # 6f809e39 (main pipeline 21238 build:daimyo-sidecar job 77031): optional `msg` on `AgentEvent::ToolCall`.
+  daimyo_sidecar_tag = "sha256:8da6f6ae4217e9d23e257f6ed1275429c5634d84943c6f576f846cfb9767e9e1"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -627,7 +630,8 @@ locals {
   # instructions (SPEC-0004); includes every harness change on main before it.
   # 8bbc9771 (main pipeline 21076): accept swarm_message, swarm_item and
   # session_alarm job kinds in daimyo-agent-sdk.
-  daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@sha256:548bd8e8334889abd6875c220fe89835967ba390390a67436f73d39e7b4ff35d"
+  # 6f809e39 (main pipeline 21238 build:harness-claude-code job 77035): emit `msg` on `tool_call` events.
+  daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@sha256:2d6f15c1c2e03ce830b5a465a5d0ae1efbe15b15cbd806d8ef51f861df3bbae3"
   # omp b78f555 (MR !22, main pipeline 11821 build:harness-omp): a structured
   # answer that misses its output schema gets one repair turn before the
   # engine fails it with `schema` (Cicada G25: 13 lens tasks in 14 h ended in
@@ -696,7 +700,8 @@ locals {
   # instructions (SPEC-0004); includes every harness change on main before it.
   # 8bbc9771 (main pipeline 21076): accept swarm_message, swarm_item and
   # session_alarm job kinds in daimyo-agent-sdk. omp-dev is not moved.
-  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:8a7998b7f2f9ee77619a30a1c3b97e38f20293a2d7aa82feb02c044daee152d8"
+  # 6f809e39 (main pipeline 21238 build:harness-omp job 77036): emit `msg` on `tool_call` events. omp-dev is not moved.
+  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:7c1dcd8767c4f8a17a3f9a19f82c8cd09585729e43d9755b02aec6ee0cff98ff"
   # strands 18b774bf (main pipeline 19269 build:harness-strands; verify stage ran
   # 13/13 tests on Bun + @strands-agents/harness@0.6.0 + @strands-agents/sdk@1.27.0):
   # parallel MCP discovery with listMaxPages=256, bounded direct MCP tool budget
@@ -1275,7 +1280,12 @@ locals {
   # usage, 402->Throttled, primary-only reasoning_content replay, 64-char prompt_cache_key
   # clamp + x-session-affinity, and fork/parent cache_affinity). Component pin updated to
   # `37ed1304` (verified in job 76970 precompile log).
-  daimyo_molecule_tag             = "sha256:a82ef107259ed02686e7f30038bd1977870bb93a86250b67f7e8a619dbfcb9b5"
+  # 6f809e39 (main pipeline 21238 build:daimyo-molecule job 77032, molecule pin ffcb204f):
+  # emit real LiteLLM response/request IDs on TextDelta/Reasoning/Text/ToolCall (fallback
+  # x-litellm-call-id -> synthetic model-{n}) plus modern MCP 2026-07-28 client lifecycle
+  # (ClientLifecycleMode::Auto with 2025-11-25 fallback and version-gated mcp_skills).
+  # Component pin unchanged at `37ed1304` (verified in job 77032 precompile log).
+  daimyo_molecule_tag             = "sha256:bffd087114c36f9459382009f4b5c74dbc6220d9be228aab969228f7ef16882d"
   daimyo_molecule_agent_component = "molecule-agent@sha256:37ed13041042c437d82e5846a410eb5202b1969690d46d51c64bdd0f023b5ab8"
 }
 
