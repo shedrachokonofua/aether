@@ -37,7 +37,10 @@ locals {
   meridian_namespace = module.namespace["meridian"].name
   # cbb95104 (main pipeline 20652): dynamically sync added/updated/removed
   # upstream MCP tools (HTTP & SSE) without restarting Meridian.
-  meridian_release = "cbb9510471d5c5c82a0e9d34632b586136685289"
+  # 46fd4304 (main pipeline 21235): SWR upstream/search refresh, shop skill
+  # collision cache fix, 1000-item pagination, no proxied skill fan-out on
+  # resources/*, lazy RFC 8693 token exchange, and mcp.method OTel attribute.
+  meridian_release = "46fd4304210b333c740c755a630a5eaf2487f5c3"
   meridian_labels = {
     "app.kubernetes.io/name"       = "meridian"
     "app.kubernetes.io/managed-by" = "opentofu"
