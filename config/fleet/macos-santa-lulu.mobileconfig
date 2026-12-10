@@ -149,19 +149,26 @@
 								<key>FileAccessPolicy</key>
 								<dict>
 									<key>Version</key>
-									<string>v2026.10-aether-1</string>
+									<string>v2026.10-aether-2</string>
 									<key>WatchItems</key>
 									<dict>
 										<key>SSHKeys</key>
 										<dict>
-											<key>AllowReadAccess</key>
-											<false/>
-											<key>AuditOnly</key>
-											<true/>
-											<key>BlockMessage</key>
-											<string>Unauthorized process attempted to access ~/.ssh keys (Metatron FAA).</string>
-											<key>EnableSilentMode</key>
-											<false/>
+											<key>Options</key>
+											<dict>
+												<key>AllowReadAccess</key>
+												<false/>
+												<key>AuditOnly</key>
+												<true/>
+												<key>BlockMessage</key>
+												<string>Unauthorized process attempted to access ~/.ssh keys (Metatron FAA).</string>
+												<key>EnableSilentMode</key>
+												<false/>
+												<key>ParentDirectoryProtection</key>
+												<string>audit</string>
+												<key>RuleType</key>
+												<string>PathsWithAllowedProcesses</string>
+											</dict>
 											<key>Paths</key>
 											<array>
 												<dict>
@@ -210,19 +217,24 @@
 													<true/>
 												</dict>
 											</array>
-											<key>RuleType</key>
-											<string>PathsWithAllowedProcesses</string>
 										</dict>
 										<key>MacOSKeychain</key>
 										<dict>
-											<key>AllowReadAccess</key>
-											<false/>
-											<key>AuditOnly</key>
-											<true/>
-											<key>BlockMessage</key>
-											<string>Unauthorized process attempted to read macOS Keychain store (Metatron FAA).</string>
-											<key>EnableSilentMode</key>
-											<false/>
+											<key>Options</key>
+											<dict>
+												<key>AllowReadAccess</key>
+												<false/>
+												<key>AuditOnly</key>
+												<true/>
+												<key>BlockMessage</key>
+												<string>Unauthorized process attempted to read macOS Keychain store (Metatron FAA).</string>
+												<key>EnableSilentMode</key>
+												<false/>
+												<key>ParentDirectoryProtection</key>
+												<string>audit</string>
+												<key>RuleType</key>
+												<string>PathsWithAllowedProcesses</string>
+											</dict>
 											<key>Paths</key>
 											<array>
 												<dict>
@@ -259,19 +271,24 @@
 													<true/>
 												</dict>
 											</array>
-											<key>RuleType</key>
-											<string>PathsWithAllowedProcesses</string>
 										</dict>
 										<key>AetherAndCloudSecrets</key>
 										<dict>
-											<key>AllowReadAccess</key>
-											<false/>
-											<key>AuditOnly</key>
-											<true/>
-											<key>BlockMessage</key>
-											<string>Unauthorized process attempted to read cloud/kube/SOPS credentials (Metatron FAA).</string>
-											<key>EnableSilentMode</key>
-											<false/>
+											<key>Options</key>
+											<dict>
+												<key>AllowReadAccess</key>
+												<false/>
+												<key>AuditOnly</key>
+												<true/>
+												<key>BlockMessage</key>
+												<string>Unauthorized process attempted to read cloud/kube/SOPS credentials (Metatron FAA).</string>
+												<key>EnableSilentMode</key>
+												<false/>
+												<key>ParentDirectoryProtection</key>
+												<string>audit</string>
+												<key>RuleType</key>
+												<string>PathsWithAllowedProcesses</string>
+											</dict>
 											<key>Paths</key>
 											<array>
 												<dict>
@@ -308,14 +325,24 @@
 													<true/>
 												</dict>
 											</array>
-											<key>RuleType</key>
-											<string>PathsWithAllowedProcesses</string>
 										</dict>
 									</dict>
 								</dict>
+								<!-- 12 high-signal ESF event types (Santa TelemetryEventMap.mm: Disk covers volume mounts/unmounts). Excludes Fork/Exit/Close/Rename/Unlink/Link/Clone/Copyfile build noise from nix/cargo. -->
 								<key>Telemetry</key>
 								<array>
-									<string>Everything</string>
+									<string>Disk</string>
+									<string>Execution</string>
+									<string>FileAccess</string>
+									<string>GatekeeperOverride</string>
+									<string>LaunchItem</string>
+									<string>LoginLogout</string>
+									<string>LoginWindowSession</string>
+									<string>OpenSSH</string>
+									<string>ProcSuspendResume</string>
+									<string>ScreenSharing</string>
+									<string>TCCModification</string>
+									<string>XProtect</string>
 								</array>
 							</dict>
 						</dict>

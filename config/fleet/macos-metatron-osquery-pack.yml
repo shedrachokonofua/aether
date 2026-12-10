@@ -158,3 +158,192 @@ spec:
   interval: 86400
   logging: snapshot
   observer_can_run: false
+# =============================================================================
+# AiSOC AI-Estate Discovery & Credential FIM Packs (ported for FleetDM)
+# =============================================================================
+# Tracks coding agents, local MCP servers, metadata-only MCP client config
+# paths (never reading secret contents), AI IDE extensions, and credential FIM
+# across ~/.ssh, ~/.aws, ~/.kube, ~/.aether-toolbox, ~/.config/sops, and
+# container/git/cloud credential stores.
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-ai-coding-agent-processes
+  platform: darwin,linux
+  description: "Active coding agent processes with command line (detects unmanaged agents or disabled permission-prompt flags; MITRE T1059)."
+  query: >-
+    SELECT p.name AS name, p.path AS path, p.cmdline AS cmdline,
+           p.uid AS uid, p.start_time AS start_time, u.username AS username
+    FROM processes p
+    LEFT JOIN users u ON p.uid = u.uid
+    WHERE p.name IN (
+      'claude', 'codex', 'aider', 'goose', 'continue', 'opencode',
+      'gemini', 'copilot', 'copilot-language-server', 'amazonq', 'cline',
+      'antigravity', 'cursor-agent'
+    );
+  interval: 300
+  logging: differential
+  observer_can_run: false
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-ai-mcp-server-processes
+  platform: darwin,linux
+  description: "Running local MCP server processes (prefix match avoids false positives like mcpelauncher; MITRE T1059)."
+  query: >-
+    SELECT p.name AS name, p.path AS path, p.cmdline AS cmdline,
+           p.uid AS uid, p.start_time AS start_time, u.username AS username
+    FROM processes p
+    LEFT JOIN users u ON p.uid = u.uid
+    WHERE p.name LIKE 'mcp-server%'
+       OR p.name LIKE 'mcp_server%'
+       OR p.name LIKE 'mcp-proxy%';
+  interval: 300
+  logging: differential
+  observer_can_run: false
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-ai-mcp-client-configs
+  platform: darwin,linux
+  description: "Hourly metadata-only inventory of MCP client configuration paths (presence/mtime/size only — never reads secret contents; MITRE T1543)."
+  query: >-
+    SELECT path, directory, filename, uid, mtime, size
+    FROM file
+    WHERE path LIKE '/Users/%/Library/Application Support/Claude/claude_desktop_config.json'
+       OR path LIKE '/Users/%/.claude.json'
+       OR path LIKE '/home/%/.claude.json'
+       OR path LIKE '/Users/%/.cursor/mcp.json'
+       OR path LIKE '/home/%/.cursor/mcp.json'
+       OR path LIKE '/Users/%/.codeium/windsurf/mcp_config.json'
+       OR path LIKE '/home/%/.codeium/windsurf/mcp_config.json'
+       OR path LIKE '/Users/%/Library/Application Support/Code/User/mcp.json'
+       OR path LIKE '/home/%/.config/Code/User/mcp.json'
+       OR path LIKE '/Users/%/.continue/config.json'
+       OR path LIKE '/home/%/.continue/config.json'
+       OR path LIKE '/Users/%/.aws/amazonq/mcp.json'
+       OR path LIKE '/home/%/.aws/amazonq/mcp.json'
+       OR path LIKE '/Users/%/.gemini/settings.json'
+       OR path LIKE '/home/%/.gemini/settings.json'
+       OR path LIKE '/Users/%/.gemini/antigravity/mcp_config.json'
+       OR path LIKE '/home/%/.gemini/antigravity/mcp_config.json'
+       OR path LIKE '/Users/%/.codex/config.toml'
+       OR path LIKE '/home/%/.codex/config.toml';
+  interval: 3600
+  logging: snapshot
+  observer_can_run: false
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-ai-ide-extensions
+  platform: darwin,linux
+  description: "Hourly inventory of installed AI assistant IDE extensions (VS Code, Cursor, Windsurf; MITRE T1176)."
+  query: >-
+    SELECT path, directory, filename, uid, mtime
+    FROM file
+    WHERE (
+          path LIKE '/Users/%/.vscode/extensions/%/package.json'
+       OR path LIKE '/home/%/.vscode/extensions/%/package.json'
+       OR path LIKE '/Users/%/.vscode-insiders/extensions/%/package.json'
+       OR path LIKE '/Users/%/.cursor/extensions/%/package.json'
+       OR path LIKE '/home/%/.cursor/extensions/%/package.json'
+       OR path LIKE '/Users/%/.windsurf/extensions/%/package.json'
+    )
+    AND (
+          directory LIKE '%github.copilot%'
+       OR directory LIKE '%continue.continue%'
+       OR directory LIKE '%codeium.codeium%'
+       OR directory LIKE '%amazonwebservices.amazon-q-vscode%'
+       OR directory LIKE '%tabnine.tabnine-vscode%'
+       OR directory LIKE '%sourcegraph.cody-ai%'
+       OR directory LIKE '%google.geminicodeassist%'
+       OR directory LIKE '%anthropic.claude-code%'
+    );
+  interval: 3600
+  logging: snapshot
+  observer_can_run: false
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-ai-provider-key-files
+  platform: darwin,linux
+  description: "Hourly metadata-only presence check for model-provider credential files (never reads secret contents; MITRE T1552.001)."
+  query: >-
+    SELECT path, directory, filename, uid, mtime, size
+    FROM file
+    WHERE path LIKE '/Users/%/.config/anthropic/%'
+       OR path LIKE '/home/%/.config/anthropic/%'
+       OR path LIKE '/Users/%/.openai/%'
+       OR path LIKE '/home/%/.openai/%'
+       OR path LIKE '/Users/%/.config/gcloud/application_default_credentials.json'
+       OR path LIKE '/home/%/.config/gcloud/application_default_credentials.json';
+  interval: 3600
+  logging: snapshot
+  observer_can_run: false
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-credential-fim-metadata
+  platform: darwin,linux
+  description: "Differential credential FIM (metadata + SHA-256 digest only, no secret contents) across ~/.ssh, ~/.aws, ~/.kube, ~/.aether-toolbox, ~/.config/sops, Docker, GCP, and git/netrc (MITRE T1552)."
+  query: >-
+    SELECT f.path, f.directory, f.filename, f.uid, f.gid, f.mode,
+           f.size, f.mtime, f.ctime, h.sha256
+    FROM file f
+    LEFT JOIN hash h ON f.path = h.path
+    WHERE f.type = 'regular'
+      AND (
+            f.path LIKE '/Users/%/.ssh/%'
+         OR f.path LIKE '/home/%/.ssh/%'
+         OR f.path LIKE '/root/.ssh/%'
+         OR f.path LIKE '/Users/%/.aws/%'
+         OR f.path LIKE '/home/%/.aws/%'
+         OR f.path LIKE '/root/.aws/%'
+         OR f.path LIKE '/Users/%/.kube/%'
+         OR f.path LIKE '/home/%/.kube/%'
+         OR f.path LIKE '/root/.kube/%'
+         OR f.path LIKE '/Users/%/.aether-toolbox/%'
+         OR f.path LIKE '/home/%/.aether-toolbox/%'
+         OR f.path LIKE '/Users/%/.config/sops/%%'
+         OR f.path LIKE '/home/%/.config/sops/%%'
+         OR f.path LIKE '/Users/%/.docker/config.json'
+         OR f.path LIKE '/home/%/.docker/config.json'
+         OR f.path LIKE '/Users/%/.config/gcloud/credentials.db'
+         OR f.path LIKE '/Users/%/.git-credentials'
+         OR f.path LIKE '/home/%/.git-credentials'
+         OR f.path LIKE '/Users/%/.netrc'
+         OR f.path LIKE '/home/%/.netrc'
+      );
+  interval: 300
+  logging: differential
+  observer_can_run: false
+---
+apiVersion: v1
+kind: query
+spec:
+  name: metatron-credential-fim-events
+  platform: darwin,linux
+  description: "Real-time osquery file_events FIM alerts for ~/.ssh, ~/.aws, ~/.kube, ~/.aether-toolbox, ~/.config/sops, and cloud/container credentials (MITRE T1552)."
+  query: >-
+    SELECT target_path, action, transaction_id, time, inode, uid, gid,
+           sha256, atime, mtime, ctime
+    FROM file_events
+    WHERE target_path LIKE '%/.ssh/%'
+       OR target_path LIKE '%/.aws/%'
+       OR target_path LIKE '%/.kube/%'
+       OR target_path LIKE '%/.aether-toolbox/%'
+       OR target_path LIKE '%/.config/sops/%'
+       OR target_path LIKE '%/.docker/config.json'
+       OR target_path LIKE '%/.config/gcloud/credentials.db'
+       OR target_path LIKE '%/.config/gcloud/application_default_credentials.json'
+       OR target_path LIKE '%/.git-credentials'
+       OR target_path LIKE '%/.netrc';
+  interval: 60
+  logging: differential
+  observer_can_run: false

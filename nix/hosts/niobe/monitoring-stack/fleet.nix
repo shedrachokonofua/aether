@@ -99,8 +99,27 @@ let
       options = { disable_events = false; enable_file_events = true; };
       file_paths = {
         etc = [ "/etc/%%" ];
-        ssh = [ "/root/.ssh/%%" "/home/%/.ssh/%%" ];
+        ssh = [ "/root/.ssh/%%" "/home/%/.ssh/%%" "/Users/%/.ssh/%%" ];
         localbin = [ "/usr/local/bin/%%" ];
+        credentials = [
+          "/root/.aws/%%"
+          "/home/%/.aws/%%"
+          "/Users/%/.aws/%%"
+          "/root/.kube/%%"
+          "/home/%/.kube/%%"
+          "/Users/%/.kube/%%"
+          "/home/%/.aether-toolbox/%%"
+          "/Users/%/.aether-toolbox/%%"
+          "/home/%/.config/sops/%%"
+          "/Users/%/.config/sops/%%"
+          "/root/.docker/config.json"
+          "/home/%/.docker/config.json"
+          "/Users/%/.docker/config.json"
+          "/home/%/.git-credentials"
+          "/Users/%/.git-credentials"
+          "/home/%/.netrc"
+          "/Users/%/.netrc"
+        ];
       };
     };
   };

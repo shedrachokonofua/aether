@@ -50,6 +50,7 @@ in
     ../../../modules/osquery-agent.nix
     ./clickhouse.nix
     ./metatron-enrichment.nix
+    ./certspotter.nix
     ./collector.nix
     ./exporters.nix
     ./host-services.nix
