@@ -210,6 +210,10 @@ locals {
         tools    = { "acta_*" = { name = "*" } }
         only     = ["search", "schema", "sql", "recent", "stats"]
       }
+      seshi = {
+        about = "Coding-agent session history (Claude Code, Codex, Cursor, Antigravity, omp, pi, OpenCode): list, search, and read past coding sessions' transcripts. Read only."
+        mcp   = "http://seshi-mcp.${local.seshi_namespace}.svc.cluster.local:${local.seshi_mcp_port}/mcp"
+      }
       x-bridge = {
         about   = "The archive of X (Twitter) bookmarks and other collections: search and read tweets."
         mcp     = "http://x-bridge.x-bridge.svc.cluster.local/mcp"

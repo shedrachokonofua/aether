@@ -3,5 +3,5 @@
 # main:latest and Keel rolls each new digest. Bump this SHA when a main commit
 # changes the chart; see docs/orion.md.
 locals {
-  orion_release = "fce3410e6ad7c04c529d70537e597a1321d20b4a"
+  orion_release = "2d30b87af2644898418b2bc0297b030a9e36035c"
 }

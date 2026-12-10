@@ -28,6 +28,10 @@ locals {
   seshi_image_repository = "registry.gitlab.home.shdr.ch/so/seshi"
   seshi_image_tag        = "42f2a167"
   seshi_image_digest     = "sha256:c99f0042ab483612eeb5189d77cc50632e9e53c652630eb49e3b3baa6c95a70a"
+  # Pre-built Debian mcp-proxy image (zero runtime pip install / zero internet egress)
+  # bridging `seshi mcp` (stdio-only) onto Streamable HTTP for Meridian.
+  seshi_mcp_image = "ghcr.io/sparfenyuk/mcp-proxy:v0.15.0-debian@sha256:6eefcdb42f320e5ee9f7121e87a9f9d8cb95721f4d562fd87d97f13d48e43d30"
+  seshi_mcp_port  = 7201
 }
 
 resource "random_password" "seshi_s3_access_key" {
@@ -195,7 +199,9 @@ resource "kubernetes_manifest" "seshi_egress_pin" {
       namespace = local.seshi_namespace
     }
     spec = {
-      endpointSelector = {}
+      endpointSelector = {
+        matchLabels = { "app.kubernetes.io/name" = "seshi" }
+      }
       enableDefaultDeny = {
         egress  = true
         ingress = false
@@ -251,6 +257,293 @@ resource "kubernetes_manifest" "seshi_bootstrap_egress" {
         matchLabels = { "app.kubernetes.io/component" = "bootstrap" }
       }
       egress = [{ toEntities = ["kube-apiserver"] }]
+    }
+  }
+}
+
+# --- Seshi MCP stdio-to-HTTP bridge (for Meridian) ---------------------------
+# `seshi mcp` speaks stdio only. An initContainer copies the pinned fork binary
+# out of `so/seshi` into an emptyDir and `mcp-proxy` serves it over Streamable
+# HTTP (`/mcp`) with zero internet egress. Uses the read-only `svc:meridian`
+# token (scopes `sessions:read` + `search`) from OpenBao `kv/seshi/mcp`.
+
+data "vault_kv_secret_v2" "seshi_mcp" {
+  mount = "kv"
+  name  = "seshi/mcp"
+}
+
+resource "kubernetes_secret_v1" "seshi_mcp" {
+  depends_on = [module.namespace["seshi"]]
+
+  metadata {
+    name      = "seshi-mcp"
+    namespace = local.seshi_namespace
+  }
+
+  type = "Opaque"
+  data = {
+    SESHI_TOKEN = data.vault_kv_secret_v2.seshi_mcp.data["token"]
+  }
+}
+
+resource "kubernetes_deployment_v1" "seshi_mcp" {
+  depends_on = [
+    helm_release.seshi,
+    kubernetes_secret_v1.seshi_mcp,
+  ]
+
+  metadata {
+    name      = "seshi-mcp"
+    namespace = local.seshi_namespace
+    labels    = { app = "seshi-mcp" }
+  }
+
+  spec {
+    replicas = 1
+
+    selector {
+      match_labels = { app = "seshi-mcp" }
+    }
+
+    template {
+      metadata {
+        labels = { app = "seshi-mcp" }
+        annotations = {
+          "aether.shdr.ch/env-sha" = nonsensitive(sha256(jsonencode(kubernetes_secret_v1.seshi_mcp.data)))
+        }
+      }
+
+      spec {
+        # CRITICAL: seshi strictly rejects unknown SESHI_* env vars injected by
+        # Kubernetes service links (e.g. SESHI_SERVICE_HOST / SESHI_PORT_*).
+        enable_service_links            = false
+        automount_service_account_token = false
+
+        # The fork binary copied from so/seshi is amd64-only.
+        node_selector = {
+          "kubernetes.io/arch" = "amd64"
+        }
+
+        security_context {
+          run_as_user     = 10001
+          run_as_group    = 10001
+          run_as_non_root = true
+          seccomp_profile {
+            type = "RuntimeDefault"
+          }
+        }
+
+        init_container {
+          name    = "copy-seshi"
+          image   = "${local.seshi_image_repository}:${local.seshi_image_tag}@${local.seshi_image_digest}"
+          command = ["sh", "-c", "cp /opt/seshi/seshi /shared/seshi && chmod 0755 /shared/seshi"]
+
+          security_context {
+            allow_privilege_escalation = false
+            capabilities {
+              drop = ["ALL"]
+            }
+          }
+
+          volume_mount {
+            name       = "seshi-bin"
+            mount_path = "/shared"
+          }
+        }
+
+        container {
+          name  = "mcp-proxy"
+          image = local.seshi_mcp_image
+          args = [
+            "--host", "0.0.0.0",
+            "--port", tostring(local.seshi_mcp_port),
+            "--pass-environment",
+            "--allowed-host", "seshi-mcp.${local.seshi_namespace}.svc.cluster.local:${local.seshi_mcp_port}",
+            "--allowed-host", "seshi-mcp.${local.seshi_namespace}.svc.cluster.local",
+            "--allowed-host", "seshi-mcp:${local.seshi_mcp_port}",
+            "--allowed-host", "seshi-mcp",
+            "--",
+            "/shared/seshi", "mcp",
+            "--server", "http://seshi.${local.seshi_namespace}.svc.cluster.local:7200",
+            "--tools", "list_sessions,read_session,search",
+          ]
+
+          port {
+            container_port = local.seshi_mcp_port
+            name           = "http"
+          }
+
+          env {
+            name = "SESHI_TOKEN"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.seshi_mcp.metadata[0].name
+                key  = "SESHI_TOKEN"
+              }
+            }
+          }
+
+          env {
+            name  = "HOME"
+            value = "/tmp"
+          }
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities {
+              drop = ["ALL"]
+            }
+          }
+
+          volume_mount {
+            name       = "seshi-bin"
+            mount_path = "/shared"
+            read_only  = true
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+
+          readiness_probe {
+            http_get {
+              path = "/status"
+              port = local.seshi_mcp_port
+              http_header {
+                name  = "Host"
+                value = "localhost:${local.seshi_mcp_port}"
+              }
+            }
+            initial_delay_seconds = 3
+            period_seconds        = 10
+            timeout_seconds       = 5
+          }
+
+          liveness_probe {
+            http_get {
+              path = "/status"
+              port = local.seshi_mcp_port
+              http_header {
+                name  = "Host"
+                value = "localhost:${local.seshi_mcp_port}"
+              }
+            }
+            initial_delay_seconds = 10
+            period_seconds        = 30
+            timeout_seconds       = 5
+          }
+
+          resources {
+            requests = {
+              cpu    = "25m"
+              memory = "64Mi"
+            }
+            limits = {
+              cpu    = "500m"
+              memory = "512Mi"
+            }
+          }
+        }
+
+        volume {
+          name = "seshi-bin"
+          empty_dir {}
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {}
+        }
+      }
+    }
+  }
+}
+
+resource "kubernetes_service_v1" "seshi_mcp" {
+  depends_on = [module.namespace["seshi"]]
+
+  metadata {
+    name      = "seshi-mcp"
+    namespace = local.seshi_namespace
+    labels    = { app = "seshi-mcp" }
+  }
+
+  spec {
+    selector = { app = "seshi-mcp" }
+
+    port {
+      name        = "http"
+      port        = local.seshi_mcp_port
+      target_port = local.seshi_mcp_port
+    }
+  }
+}
+
+resource "kubernetes_manifest" "seshi_mcp_network" {
+  depends_on = [helm_release.cilium, module.namespace["seshi"]]
+
+  field_manager { force_conflicts = true }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "seshi-mcp-network"
+      namespace = local.seshi_namespace
+    }
+    spec = {
+      endpointSelector = {
+        matchLabels = { app = "seshi-mcp" }
+      }
+      enableDefaultDeny = {
+        ingress = true
+        egress  = true
+      }
+      ingress = [
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.meridian_namespace
+              "app.kubernetes.io/name"      = "meridian"
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = tostring(local.seshi_mcp_port), protocol = "TCP" }]
+          }]
+        }
+      ]
+      egress = [
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "k8s-app"                     = "kube-dns"
+              "io.kubernetes.pod.namespace" = "kube-system"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "UDP" },
+              { port = "53", protocol = "TCP" },
+            ]
+            rules = {
+              dns = [{ matchPattern = "*" }]
+            }
+          }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.seshi_namespace
+              "app.kubernetes.io/name"      = "seshi"
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = "7200", protocol = "TCP" }]
+          }]
+        },
+      ]
     }
   }
 }
