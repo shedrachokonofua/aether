@@ -87,12 +87,21 @@
         - /var/log/caddy
         - /var/lib/caddy
 
-    - name: Install Cloudflare Authenticated Origin Pulls CA certificate
+    - name: Require OpenTofu-managed Cloudflare AOP CA certificate in tf-outputs
+      assert:
+        that:
+          - tf_outputs.cloudflare_aop_ca_cert_pem.value is defined
+          - tf_outputs.cloudflare_aop_ca_cert_pem.value | trim | length > 0
+        fail_msg: "Missing cloudflare_aop_ca_cert_pem in secrets/tf-outputs.json — run task tofu:apply or tofu:write-outputs."
+      when: cloudflare_aop_mtls_enabled | default(true) | bool
+
+    - name: Install OpenTofu-managed Cloudflare Authenticated Origin Pulls CA certificate
       copy:
-        src: ./cloudflare-origin-pull-ca.crt
+        content: "{{ tf_outputs.cloudflare_aop_ca_cert_pem.value }}"
         dest: /etc/caddy/cloudflare-origin-pull-ca.crt
         mode: "0644"
-      notify: Reload Caddy
+      when: cloudflare_aop_mtls_enabled | default(true) | bool
+      notify: Force reload Caddy
 
     # Validated with the gateway's own binary before it replaces the live
     # file, then reloaded rather than restarted: a reload keeps open
@@ -138,3 +147,8 @@
       systemd:
         name: caddy
         state: reloaded
+
+    # Caddy skips reloading external PEM trust pools when Caddyfile JSON is
+    # unchanged; --force re-reads /etc/caddy/cloudflare-origin-pull-ca.crt live.
+    - name: Force reload Caddy
+      command: /usr/local/bin/caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --force

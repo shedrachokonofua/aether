@@ -247,6 +247,11 @@ output "cloudflare_uptime_monitor_tunnel_token" {
   sensitive   = true
 }
 
+output "cloudflare_aop_ca_cert_pem" {
+  description = "Private CA certificate PEM verifying Cloudflare Authenticated Origin Pulls mTLS client certs on link"
+  value       = tls_self_signed_cert.cloudflare_aop_ca.cert_pem
+}
+
 output "synthetic_probe_targets" {
   description = "HTTP synthetic probe targets from Kubernetes namespace contracts and explicit off-Kubernetes services"
   value       = module.home.synthetic_probe_targets
