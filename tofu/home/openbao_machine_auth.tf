@@ -96,7 +96,10 @@ resource "vault_mount" "kv" {
 locals {
   openbao_machine_hosts = {
     "home-gateway-stack" = {
-      allowed_common_names = ["home-gateway-stack.home.shdr.ch"]
+      allowed_common_names = [
+        "home-gateway-stack.home.shdr.ch",
+        "home-gateway-stack-nix.home.shdr.ch",
+      ]
       exact_kv_paths = [
         "aether/home-gateway-stack",
         "aether/fleet",
@@ -125,7 +128,10 @@ locals {
       ]
     }
     "notifications-stack" = {
-      allowed_common_names = ["notifications-stack.home.shdr.ch"]
+      allowed_common_names = [
+        "notifications-stack.home.shdr.ch",
+        "notifications-stack-nix.home.shdr.ch",
+      ]
       exact_kv_paths = [
         "aether/notifications-stack",
         "aether/fleet",
@@ -141,7 +147,10 @@ locals {
       ]
     }
     "openbao" = {
-      allowed_common_names = ["openbao.home.shdr.ch"]
+      allowed_common_names = [
+        "openbao.home.shdr.ch",
+        "bao.home.shdr.ch",
+      ]
       exact_kv_paths = [
         "aether/fleet",
       ]
@@ -161,7 +170,10 @@ locals {
     }
     # VLAN 3 (IoT): strictly isolated to its own secrets + Fleet osquery enroll.
     "iot-management-stack" = {
-      allowed_common_names = ["iot-management-stack.home.shdr.ch"]
+      allowed_common_names = [
+        "iot-management-stack.home.shdr.ch",
+        "iot-management-stack-nix.home.shdr.ch",
+      ]
       exact_kv_paths = [
         "aether/iot-management-stack",
         "aether/fleet",
