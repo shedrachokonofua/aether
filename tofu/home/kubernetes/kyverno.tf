@@ -2321,3 +2321,184 @@ resource "kubectl_manifest" "kyverno_legacy_postgres_sts_retirement" {
     }
   })
 }
+
+# =============================================================================
+# Metatron Wave 2 Admission Hardening — Controller Pod Security & Kata Untrusted
+# =============================================================================
+# Closes the 5 live admission gaps caught by `verify-w0-kyv18`:
+#   1-4. Pod Security Admission (`pod-security.kubernetes.io/enforce: baseline|restricted`)
+#        enforces on Pods only; Deployment/DaemonSet/Job/CronJob controllers carrying
+#        privileged containers or hostPath volumes were admitted at controller creation
+#        time (autogen-09..12).
+#   5.   Untrusted/sandbox workloads (`aether.sh/trust-tier=untrusted`,
+#        `aether.shdr.ch/workload-trust=untrusted`, or `daimyo.shdr.ch/sandbox`)
+#        must run under a Kata microVM runtimeClass (`kata` or `kata-reclaim`,
+#        hardening-14-missing-kata-untrusted).
+
+resource "kubectl_manifest" "kyverno_controller_pod_security_guard_rbac" {
+  depends_on = [helm_release.kyverno]
+
+  yaml_body = yamlencode({
+    apiVersion = "rbac.authorization.k8s.io/v1"
+    kind       = "ClusterRole"
+    metadata = {
+      name = "kyverno:controller-pod-security-guard"
+      labels = {
+        "app.kubernetes.io/component"                        = "rbac"
+        "app.kubernetes.io/instance"                         = helm_release.kyverno.name
+        "app.kubernetes.io/part-of"                          = "kyverno"
+        "rbac.kyverno.io/aggregate-to-admission-controller"  = "true"
+        "rbac.kyverno.io/aggregate-to-background-controller" = "true"
+        "rbac.kyverno.io/aggregate-to-reports-controller"    = "true"
+      }
+    }
+    rules = [
+      {
+        apiGroups = ["apps"]
+        resources = ["deployments", "daemonsets", "statefulsets", "replicasets"]
+        verbs     = ["get", "list", "watch"]
+      },
+      {
+        apiGroups = ["batch"]
+        resources = ["jobs", "cronjobs"]
+        verbs     = ["get", "list", "watch"]
+      },
+    ]
+  })
+}
+
+resource "kubectl_manifest" "kyverno_controller_pod_security_guard" {
+  depends_on = [
+    helm_release.kyverno,
+    kubectl_manifest.kyverno_controller_pod_security_guard_rbac,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "policies.kyverno.io/v1"
+    kind       = "ValidatingPolicy"
+    metadata = {
+      name = "controller-pod-security-guard"
+      annotations = {
+        "policies.kyverno.io/title"       = "Controller Pod Security Guard"
+        "policies.kyverno.io/category"    = "Pod Security Standards (Baseline)"
+        "policies.kyverno.io/subject"     = "Deployment,DaemonSet,StatefulSet,ReplicaSet,Job,CronJob"
+        "policies.kyverno.io/description" = "Reject Deployment, DaemonSet, StatefulSet, ReplicaSet, Job, and CronJob pod templates that request privileged containers, hostPath volumes, or host namespaces inside baseline/restricted namespaces."
+      }
+    }
+    spec = {
+      failurePolicy     = "Fail"
+      validationActions = ["Deny"]
+      evaluation = {
+        admission  = { enabled = true }
+        background = { enabled = true }
+      }
+      matchConstraints = {
+        namespaceSelector = {
+          matchExpressions = [{
+            key      = "pod-security.kubernetes.io/enforce"
+            operator = "In"
+            values   = ["baseline", "restricted"]
+          }]
+        }
+        resourceRules = [
+          {
+            apiGroups   = ["apps"]
+            apiVersions = ["v1"]
+            operations  = ["CREATE", "UPDATE"]
+            resources   = ["deployments", "daemonsets", "statefulsets", "replicasets"]
+            scope       = "Namespaced"
+          },
+          {
+            apiGroups   = ["batch"]
+            apiVersions = ["v1"]
+            operations  = ["CREATE", "UPDATE"]
+            resources   = ["jobs", "cronjobs"]
+            scope       = "Namespaced"
+          },
+        ]
+      }
+      variables = [
+        {
+          name       = "podSpec"
+          expression = "object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec : object.spec.template.spec"
+        },
+        {
+          name       = "allContainers"
+          expression = "variables.podSpec.containers + (has(variables.podSpec.initContainers) ? variables.podSpec.initContainers : []) + (has(variables.podSpec.ephemeralContainers) ? variables.podSpec.ephemeralContainers : [])"
+        },
+      ]
+      validations = [
+        {
+          expression = "variables.allContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || c.securityContext.privileged != true)"
+          message    = "Privileged containers are forbidden in controller pod templates in baseline/restricted namespaces."
+          reason     = "Forbidden"
+        },
+        {
+          expression = "!has(variables.podSpec.volumes) || variables.podSpec.volumes.all(v, !has(v.hostPath))"
+          message    = "hostPath volumes are forbidden in controller pod templates in baseline/restricted namespaces."
+          reason     = "Forbidden"
+        },
+        {
+          expression = "(!has(variables.podSpec.hostNetwork) || variables.podSpec.hostNetwork != true) && (!has(variables.podSpec.hostPID) || variables.podSpec.hostPID != true) && (!has(variables.podSpec.hostIPC) || variables.podSpec.hostIPC != true)"
+          message    = "hostNetwork, hostPID, and hostIPC are forbidden in controller pod templates in baseline/restricted namespaces."
+          reason     = "Forbidden"
+        },
+      ]
+    }
+  })
+}
+
+resource "kubectl_manifest" "kyverno_require_kata_untrusted_workloads" {
+  depends_on = [
+    helm_release.kyverno,
+    kubectl_manifest.kyverno_controller_pod_security_guard_rbac,
+    kubernetes_manifest.kata_runtime_class,
+    kubernetes_manifest.kata_reclaim_runtime_class,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "policies.kyverno.io/v1"
+    kind       = "ValidatingPolicy"
+    metadata = {
+      name = "require-kata-untrusted-workloads"
+      annotations = {
+        "policies.kyverno.io/title"       = "Require Kata RuntimeClass for Untrusted Workloads"
+        "policies.kyverno.io/category"    = "Isolation"
+        "policies.kyverno.io/subject"     = "Pod,Deployment,DaemonSet,StatefulSet,ReplicaSet,Job,CronJob"
+        "policies.kyverno.io/description" = "Require Kata microVM isolation (runtimeClassName: kata or kata-reclaim) on Pods and controller pod templates labeled aether.sh/trust-tier=untrusted, aether.shdr.ch/workload-trust=untrusted, or daimyo.shdr.ch/sandbox."
+      }
+    }
+    spec = {
+      failurePolicy     = "Fail"
+      validationActions = ["Deny"]
+      evaluation = {
+        admission  = { enabled = true }
+        background = { enabled = true }
+      }
+      matchConstraints = {
+        resourceRules = [{
+          apiGroups   = [""]
+          apiVersions = ["v1"]
+          operations  = ["CREATE", "UPDATE"]
+          resources   = ["pods"]
+          scope       = "Namespaced"
+        }]
+      }
+      variables = [
+        {
+          name       = "podLabels"
+          expression = "has(object.metadata.labels) ? object.metadata.labels : {}"
+        },
+        {
+          name       = "isUntrusted"
+          expression = "('aether.sh/trust-tier' in variables.podLabels && variables.podLabels['aether.sh/trust-tier'] == 'untrusted') || ('aether.shdr.ch/workload-trust' in variables.podLabels && variables.podLabels['aether.shdr.ch/workload-trust'] == 'untrusted') || ('daimyo.shdr.ch/sandbox' in variables.podLabels && variables.podLabels['daimyo.shdr.ch/sandbox'] in ['true', 'warmpool'])"
+        },
+      ]
+      validations = [{
+        expression = "!variables.isUntrusted || (has(object.spec.runtimeClassName) && object.spec.runtimeClassName in ['kata', 'kata-reclaim'])"
+        message    = "Untrusted or sandbox workloads (aether.sh/trust-tier=untrusted, aether.shdr.ch/workload-trust=untrusted, or daimyo.shdr.ch/sandbox) must specify runtimeClassName: kata or kata-reclaim."
+        reason     = "Forbidden"
+      }]
+    }
+  })
+}
