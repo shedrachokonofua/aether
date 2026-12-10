@@ -1,3 +1,15 @@
+# Scoped ClickHouse credential for nix-builder's daily metatron-sbomnix timer.
+# Written under kv/aether/hosts/nix-builder/sbomnix so the nix-builder machine
+# policy (openbao_machine_auth.tf) never needs access to kv/aether/monitoring-stack.
+resource "vault_kv_secret_v2" "nix_builder_sbomnix" {
+  mount = vault_mount.kv.path
+  name  = "aether/hosts/nix-builder/sbomnix"
+
+  data_json = jsonencode({
+    clickhouse_password = random_password.metatron_clickhouse_password.result
+  })
+}
+
 # Generic NixOS remote builder. Build closures here, then copy them to the
 # destination VM so production services never compete with Nix evaluation.
 module "nix_builder_cloud_config" {

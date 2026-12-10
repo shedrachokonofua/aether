@@ -102,8 +102,8 @@ in {
     
     authRole = lib.mkOption {
       type = lib.types.str;
-      default = "aether-machine";
-      description = "Name of the cert auth role to use";
+      default = config.networking.hostName;
+      description = "Name of the per-host cert auth role to use (defaults to networking.hostName; matches tofu/home/openbao_machine_auth.tf).";
     };
     
     clientCert = lib.mkOption {

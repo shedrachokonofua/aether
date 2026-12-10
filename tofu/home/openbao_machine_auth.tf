@@ -63,7 +63,130 @@ resource "vault_mount" "kv" {
   description = "Key-Value secrets for Aether homelab"
 }
 
-# Policy for Aether machines to read secrets
+# =============================================================================
+# Per-Host Machine Auth Roles & Least-Privilege Policies (SG-E1 Phase 1)
+# =============================================================================
+# Adds strictly scoped per-host cert-auth roles (`<host>`) and policies
+# (`aether-machine-<host>`) alongside the legacy `aether-machine` role so live
+# NixOS hosts migrate cleanly with zero downtime. Once every NixOS host has
+# switched to `aether.openbao-agent.authRole = config.networking.hostName`,
+# Phase 2 retires wildcard `kv/data/aether/*` on `aether-secrets`.
+
+locals {
+  openbao_machine_hosts = {
+    "home-gateway-stack" = {
+      allowed_common_names = ["home-gateway-stack.home.shdr.ch"]
+      exact_kv_paths = [
+        "aether/home-gateway-stack",
+        "aether/fleet",
+      ]
+    }
+    "monitoring-stack" = {
+      allowed_common_names = [
+        "monitoring-stack.home.shdr.ch",
+        "monitoring-stack-nix.home.shdr.ch",
+      ]
+      exact_kv_paths = [
+        "aether/monitoring-stack",
+        "aether/monitoring-stack-fleet",
+        "aether/monitoring-stack-probes",
+        "aether/argos",
+        "aether/fleet",
+      ]
+    }
+    "keycloak" = {
+      allowed_common_names = [
+        "keycloak.home.shdr.ch",
+        "keycloak-nix.home.shdr.ch",
+      ]
+      exact_kv_paths = [
+        "aether/keycloak",
+      ]
+    }
+    "notifications-stack" = {
+      allowed_common_names = ["notifications-stack.home.shdr.ch"]
+      exact_kv_paths = [
+        "aether/notifications-stack",
+        "aether/fleet",
+      ]
+    }
+    "intrusion-detection-stack" = {
+      allowed_common_names = [
+        "intrusion-detection-stack.home.shdr.ch",
+        "ids-stack.home.shdr.ch",
+      ]
+      exact_kv_paths = [
+        "aether/fleet",
+      ]
+    }
+    "openbao" = {
+      allowed_common_names = ["openbao.home.shdr.ch"]
+      exact_kv_paths = [
+        "aether/fleet",
+      ]
+    }
+    "management-stack" = {
+      allowed_common_names = ["management-stack.home.shdr.ch"]
+      exact_kv_paths = [
+        "aether/management-stack",
+        "aether/fleet",
+      ]
+    }
+    "nix-builder" = {
+      allowed_common_names = ["nix-builder.home.shdr.ch"]
+      exact_kv_paths = [
+        "aether/fleet",
+      ]
+    }
+    # VLAN 3 (IoT): strictly isolated to its own secrets + Fleet osquery enroll.
+    "iot-management-stack" = {
+      allowed_common_names = ["iot-management-stack.home.shdr.ch"]
+      exact_kv_paths = [
+        "aether/iot-management-stack",
+        "aether/fleet",
+      ]
+    }
+  }
+}
+
+resource "vault_policy" "aether_machine_host" {
+  for_each = local.openbao_machine_hosts
+
+  name = "aether-machine-${each.key}"
+  policy = join("\n", concat(
+    [
+      "# Per-host secret subtree for ${each.key}",
+      "path \"kv/data/aether/hosts/${each.key}/*\" {",
+      "  capabilities = [\"read\"]",
+      "}",
+      "path \"kv/metadata/aether/hosts/${each.key}/*\" {",
+      "  capabilities = [\"list\"]",
+      "}",
+    ],
+    flatten([
+      for p in each.value.exact_kv_paths : [
+        "path \"kv/data/${p}\" {",
+        "  capabilities = [\"read\"]",
+        "}",
+      ]
+    ])
+  ))
+}
+
+resource "vault_cert_auth_backend_role" "aether_machine_host" {
+  for_each = local.openbao_machine_hosts
+
+  backend              = vault_auth_backend.cert.path
+  name                 = each.key
+  certificate          = data.http.step_ca_root.response_body
+  token_policies       = [vault_policy.aether_machine_host[each.key].name]
+  allowed_common_names = each.value.allowed_common_names
+
+  token_ttl     = 3600  # 1 hour
+  token_max_ttl = 86400 # 24 hours
+}
+
+# Policy for legacy Aether machines (retired once all hosts adopt per-host roles)
 resource "vault_policy" "aether_secrets" {
   name   = "aether-secrets"
   policy = <<-EOT
@@ -89,8 +212,13 @@ output "cert_auth_path" {
 }
 
 output "cert_auth_role" {
-  description = "Name of the cert auth role for Aether machines"
+  description = "Name of the legacy cert auth role for Aether machines"
   value       = vault_cert_auth_backend_role.aether_machine.name
+}
+
+output "cert_auth_host_roles" {
+  description = "Per-host cert auth role names"
+  value       = { for k, r in vault_cert_auth_backend_role.aether_machine_host : k => r.name }
 }
 
 output "kv_mount_path" {
