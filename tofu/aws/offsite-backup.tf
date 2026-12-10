@@ -67,11 +67,31 @@ resource "aws_iam_role_policy" "offsite_backup" {
           "s3:PutObject",
           "s3:PutObjectAcl",
           "s3:DeleteObject",
-          "s3:DeleteObjectVersion",
           "s3:GetObjectAttributes",
           "s3:RestoreObject"
         ]
         Resource = ["${aws_s3_bucket.offsite_backup.arn}/*"]
+      },
+      {
+        # SG-E5 ransomware immutability guard: backup-stack may create delete
+        # markers for restic lock cleanup (s3:DeleteObject), but MUST NEVER
+        # permanently erase object versions, weaken/bypass Object Lock
+        # retention, suspend versioning, or delete the bucket.
+        Sid    = "DenyPermanentErasureAndRetentionTampering"
+        Effect = "Deny"
+        Action = [
+          "s3:DeleteObjectVersion",
+          "s3:BypassGovernanceRetention",
+          "s3:PutObjectRetention",
+          "s3:PutObjectLegalHold",
+          "s3:PutBucketObjectLockConfiguration",
+          "s3:PutBucketVersioning",
+          "s3:DeleteBucket"
+        ]
+        Resource = [
+          aws_s3_bucket.offsite_backup.arn,
+          "${aws_s3_bucket.offsite_backup.arn}/*"
+        ]
       }
     ]
   })
@@ -145,6 +165,31 @@ resource "aws_s3_bucket_versioning" "offsite_backup_versioning" {
     # versions instead of immediately erasing the only offsite copy.
     status = "Enabled"
   }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# In-place S3 Object Lock on the existing versioned bucket (SG-E5).
+# Configured via `aws_s3_bucket_object_lock_configuration` rather than setting
+# `object_lock_enabled = true` on `aws_s3_bucket` (which would force bucket
+# replacement and violate `prevent_destroy = true`). GOVERNANCE 30d prevents a
+# compromised backup-stack host (explicitly denied s3:BypassGovernanceRetention
+# and s3:DeleteObjectVersion) from destroying snapshots while preserving
+# out-of-band AWS account-owner recovery.
+resource "aws_s3_bucket_object_lock_configuration" "offsite_backup_object_lock" {
+  bucket              = aws_s3_bucket.offsite_backup.id
+  object_lock_enabled = "Enabled"
+
+  rule {
+    default_retention {
+      mode = "GOVERNANCE"
+      days = 30
+    }
+  }
+
+  depends_on = [aws_s3_bucket_versioning.offsite_backup_versioning]
 
   lifecycle {
     prevent_destroy = true
