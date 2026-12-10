@@ -40,14 +40,35 @@ resource "vault_auth_backend" "cert" {
   }
 }
 
+# =============================================================================
+# Legacy `aether-machine` Role (Tightened — ZERO Wildcard kv/data/aether/*)
+# =============================================================================
+# All 9 NixOS hosts now authenticate via their dedicated per-host cert-auth role
+# (`aether-machine-<host>`). Legacy `aether-machine` is retained only as a
+# minimal Fleet osquery enroll fallback for trusted VLAN 2 hosts; wildcard
+# `kv/data/aether/*` and `*.home.shdr.ch` are retired, and `iot-management-stack`
+# (VLAN 3) is explicitly excluded.
+
 resource "vault_cert_auth_backend_role" "aether_machine" {
   backend        = vault_auth_backend.cert.path
   name           = "aether-machine"
   certificate    = data.http.step_ca_root.response_body
   token_policies = [vault_policy.aether_secrets.name]
 
-  # Any machine with CN *.home.shdr.ch can authenticate
-  allowed_common_names = ["*.home.shdr.ch"]
+  # Explicit VLAN 2 hosts only (never `*.home.shdr.ch`, never `iot-management-stack`).
+  allowed_common_names = [
+    "home-gateway-stack.home.shdr.ch",
+    "monitoring-stack.home.shdr.ch",
+    "monitoring-stack-nix.home.shdr.ch",
+    "keycloak.home.shdr.ch",
+    "keycloak-nix.home.shdr.ch",
+    "notifications-stack.home.shdr.ch",
+    "intrusion-detection-stack.home.shdr.ch",
+    "ids-stack.home.shdr.ch",
+    "openbao.home.shdr.ch",
+    "management-stack.home.shdr.ch",
+    "nix-builder.home.shdr.ch",
+  ]
 
   token_ttl     = 3600  # 1 hour
   token_max_ttl = 86400 # 24 hours
@@ -186,18 +207,14 @@ resource "vault_cert_auth_backend_role" "aether_machine_host" {
   token_max_ttl = 86400 # 24 hours
 }
 
-# Policy for legacy Aether machines (retired once all hosts adopt per-host roles)
+# Policy for legacy minimal fallback (wildcard kv/data/aether/* retired)
 resource "vault_policy" "aether_secrets" {
   name   = "aether-secrets"
   policy = <<-EOT
-    # Read all Aether secrets
-    path "kv/data/aether/*" {
+    # Minimal shared fallback (osquery Fleet enroll secret only).
+    # Wildcard kv/data/aether/* retired in favor of per-host aether-machine-<host> policies.
+    path "kv/data/aether/fleet" {
       capabilities = ["read"]
-    }
-    
-    # List secrets (for debugging)
-    path "kv/metadata/aether/*" {
-      capabilities = ["list"]
     }
   EOT
 }
