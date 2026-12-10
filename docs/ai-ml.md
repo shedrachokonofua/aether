@@ -219,7 +219,7 @@ bridge source is the private `so/grok-bridge` GitLab project. `/usage` is
 best-effort and is not a readiness gate.
 
 Claude subscription pins are `claude/sonnet-5-5`, `claude/opus-5-5`,
-`claude/haiku-5-5`, and `claude/fable-5-1`. The bridge speaks native
+`claude/haiku-5-5`, and `claude/fable-5-2`. The bridge speaks native
 Anthropic `/v1/messages`; LiteLLM's `anthropic/` provider owns
 Chat Completions translation at its boundary. Its credential base URL is
 `https://claude.home.shdr.ch` without `/v1`: LiteLLM appends `/v1/messages`.
@@ -230,10 +230,15 @@ is absorbed by dependency updates, never bridge edits. Since Anthropic's
 2026-04 billing split, detected third-party clients draw per-token "extra
 usage" instead of plan limits; `task claude:login` verifies plan-limit
 classification with a marker request before persisting anything, and the
-running bridge fails closed (503, readiness false) on that classification.
-This is the same CLI-identity bridging posture as grok/muse and is not
-sanctioned by Anthropic. There is no PAYG/Console fallback and no `/usage`
-endpoint. Credentials persist at `kv/aether/claude-bridge/credentials`;
+running bridge pauses (`403 permission_error` with `retry-after`, readiness
+false, 15 min doubling to 4 h and reset by a served request) on that
+classification. This is the same CLI-identity bridging posture as grok/muse and
+is not sanctioned by Anthropic. There is no PAYG/Console fallback; `GET /usage`
+reports the `anthropic-ratelimit-unified-*` quota windows observed on Messages
+responses (polling with a 1-token probe when stale). Credentials persist at
+`kv/aether/claude-bridge/credentials` (rotated refresh tokens are retained in
+memory and retried against OpenBao if storage is transiently unreachable, and
+`/ready` polls OpenBao when unready so re-login recovers without a restart);
 runtime infrastructure is owned by
 [`tofu/home/kubernetes/claude.tf`](../tofu/home/kubernetes/claude.tf);
 bridge source is the private `so/claude-bridge` GitLab project. Model access
