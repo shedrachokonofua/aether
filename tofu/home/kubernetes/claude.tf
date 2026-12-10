@@ -10,9 +10,9 @@ locals {
   # (403 permission_error, so LiteLLM falls back at once and Moira cools
   # Claude) for 15 min doubling to 4 h, instead of latching it until a restart.
   # 4b8a43e (pipeline 19538): reversible tool names and empty-argument replay.
-  # 48c79c5 (pipeline 21381): Fable 5.2, readiness transition logs, and hardened
-  # OAuth refresh persistence + OpenBao hot-reload recovery.
-  claude_image         = "registry.gitlab.home.shdr.ch/so/claude-bridge@sha256:9e1029fd6f68efe85db1a95ce4b2891ff3d1f7c67d369efb1fbf9e1c96b2b9d8"
+  # 8220678 (pipeline 21395): Fable 5.2, pi-ai 1.9.0 (claude-cli/2.1.322),
+  # readiness transition logs, and hardened OAuth refresh + OpenBao hot-reload.
+  claude_image         = "registry.gitlab.home.shdr.ch/so/claude-bridge@sha256:1bf2d78620d0947f395107defed0885cc834a30bd05d4cda49c9692cc76da428"
   claude_host          = "claude.home.shdr.ch"
   claude_port          = 8080
   claude_ns            = module.namespace["claude"].name
