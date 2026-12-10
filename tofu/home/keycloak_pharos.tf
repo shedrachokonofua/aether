@@ -19,6 +19,7 @@ resource "keycloak_openid_client" "pharos" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://pharos.home.shdr.ch"
   base_url  = "https://pharos.home.shdr.ch"

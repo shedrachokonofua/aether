@@ -345,6 +345,7 @@ resource "keycloak_openid_client" "grafana" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = true
+  full_scope_allowed           = false
 
   root_url  = "https://grafana.home.shdr.ch"
   base_url  = "https://grafana.home.shdr.ch"
@@ -380,6 +381,7 @@ resource "keycloak_openid_client" "assay_cockpit" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://assay.home.shdr.ch"
   base_url  = "https://assay.home.shdr.ch"
@@ -415,6 +417,7 @@ resource "keycloak_openid_client" "openwebui" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://openwebui.home.shdr.ch"
   base_url  = "https://openwebui.home.shdr.ch"
@@ -468,6 +471,7 @@ resource "keycloak_openid_client" "immich" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://immich.home.shdr.ch"
   base_url  = "https://immich.home.shdr.ch"
@@ -523,6 +527,7 @@ resource "keycloak_openid_client" "nextcloud" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://nextcloud.shdr.ch"
   base_url  = "https://nextcloud.shdr.ch"
@@ -577,6 +582,8 @@ resource "keycloak_openid_client" "step_ca" {
   access_type                  = "PUBLIC"
   standard_flow_enabled        = true
   direct_access_grants_enabled = true
+  pkce_code_challenge_method   = "S256"
+  full_scope_allowed           = false
 
   oauth2_device_authorization_grant_enabled = true
 
@@ -618,6 +625,7 @@ resource "keycloak_openid_client" "gitlab" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://gitlab.home.shdr.ch"
   base_url  = "https://gitlab.home.shdr.ch"
@@ -680,6 +688,7 @@ resource "keycloak_openid_client" "jellyfin" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://tv.shdr.ch"
   base_url  = "https://tv.shdr.ch"
@@ -736,6 +745,7 @@ resource "keycloak_openid_client" "openbao" {
   implicit_flow_enabled                     = false
   direct_access_grants_enabled              = true
   oauth2_device_authorization_grant_enabled = true
+  full_scope_allowed                        = false
 
   root_url  = "https://bao.home.shdr.ch"
   base_url  = "https://bao.home.shdr.ch"
@@ -801,6 +811,7 @@ resource "keycloak_openid_client" "ceph_rgw" {
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
   consent_required             = false
+  full_scope_allowed           = false
 
   oauth2_device_authorization_grant_enabled = true
 }
@@ -859,6 +870,7 @@ resource "keycloak_openid_client" "toolbox" {
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
   consent_required             = false # Skip grant screen for trusted client
+  full_scope_allowed           = false
 
   # Device authorization grant - the key feature for CLI auth
   oauth2_device_authorization_grant_enabled = true
@@ -945,6 +957,7 @@ resource "keycloak_openid_client" "x_bridge" {
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
   consent_required             = false
+  full_scope_allowed           = false
 
   oauth2_device_authorization_grant_enabled = true
 }
@@ -988,6 +1001,7 @@ resource "keycloak_openid_client" "oauth2_proxy" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   # Callback URLs for each protected domain
   valid_redirect_uris = [
@@ -1037,6 +1051,7 @@ resource "keycloak_openid_client" "technitium_dns" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   client_secret = var.secrets["technitium.sso_client_secret"]
 
@@ -1116,6 +1131,7 @@ resource "keycloak_openid_client" "kubernetes" {
   standard_flow_enabled        = true
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
+  full_scope_allowed           = false
 
   # Device authorization grant for CLI auth (kubelogin)
   oauth2_device_authorization_grant_enabled = true
@@ -1190,6 +1206,7 @@ resource "keycloak_openid_client" "coder" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://coder.home.shdr.ch"
   base_url  = "https://coder.home.shdr.ch"
@@ -1241,6 +1258,7 @@ resource "keycloak_openid_client" "sourcegull" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://sourcegull.home.shdr.ch"
   base_url  = "https://sourcegull.home.shdr.ch"
@@ -1280,6 +1298,7 @@ resource "keycloak_openid_client" "orion" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
   # Orion's own identity (client credentials, `service-account-orion`) keeps
   # its Daimyo schedules and runner tasks; Daimyo maps it to Service
   # `svc:orion` in org personal, confined by policy `orion-service`.
@@ -1408,6 +1427,7 @@ resource "keycloak_openid_client" "deskplane" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://desktop.home.shdr.ch"
   base_url  = "https://desktop.home.shdr.ch"
@@ -1447,6 +1467,7 @@ resource "keycloak_openid_client" "karakeep" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://karakeep.home.shdr.ch"
   base_url  = "https://karakeep.home.shdr.ch"
@@ -1509,6 +1530,7 @@ resource "keycloak_openid_client" "memos" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://memos.home.shdr.ch"
   base_url  = "https://memos.home.shdr.ch"
@@ -1560,6 +1582,7 @@ resource "keycloak_openid_client" "snapotter" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://snapotter.home.shdr.ch"
   base_url  = "https://snapotter.home.shdr.ch"
@@ -1674,6 +1697,7 @@ resource "keycloak_openid_client" "nextexplorer" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://files.home.shdr.ch"
   base_url  = "https://files.home.shdr.ch"
@@ -1702,6 +1726,7 @@ resource "keycloak_openid_client" "seven30_kubernetes" {
   standard_flow_enabled        = true
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
+  full_scope_allowed           = false
 
   oauth2_device_authorization_grant_enabled = true
 
@@ -1750,6 +1775,7 @@ resource "keycloak_openid_client" "miniflux" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://miniflux.home.shdr.ch"
   base_url  = "https://miniflux.home.shdr.ch"
@@ -1789,6 +1815,7 @@ resource "keycloak_openid_client" "matrix" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url = "https://matrix.home.shdr.ch"
   base_url = "https://matrix.home.shdr.ch"
@@ -1832,6 +1859,7 @@ resource "keycloak_openid_client" "colony" {
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
   pkce_code_challenge_method   = "S256"
+  full_scope_allowed           = false
 
   root_url = "https://colony.home.shdr.ch"
   base_url = "https://colony.home.shdr.ch"
@@ -1879,6 +1907,7 @@ resource "keycloak_openid_client" "colony_operator" {
   standard_flow_enabled        = false
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 }
 
 resource "keycloak_openid_audience_protocol_mapper" "colony_operator_audience" {
@@ -1945,6 +1974,7 @@ resource "keycloak_openid_client" "colony_cli" {
   implicit_flow_enabled                     = false
   consent_required                          = false
   oauth2_device_authorization_grant_enabled = true
+  full_scope_allowed                        = false
 }
 resource "keycloak_openid_client_default_scopes" "colony_cli_default_scopes" {
   realm_id  = keycloak_realm.aether.id
@@ -1973,6 +2003,7 @@ resource "keycloak_openid_client" "daimyo" {
   implicit_flow_enabled                     = false
   consent_required                          = false
   oauth2_device_authorization_grant_enabled = true
+  full_scope_allowed                        = false
 }
 
 resource "keycloak_openid_client_default_scopes" "daimyo_default_scopes" {
@@ -2021,6 +2052,7 @@ resource "keycloak_openid_client" "daimyo_smoke" {
   standard_flow_enabled        = false
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 }
 
 resource "keycloak_openid_audience_protocol_mapper" "daimyo_smoke_audience" {
@@ -2047,6 +2079,7 @@ resource "keycloak_openid_client" "cicada" {
   standard_flow_enabled        = false
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 }
 
 resource "keycloak_openid_audience_protocol_mapper" "cicada_audience" {
@@ -2075,6 +2108,7 @@ resource "keycloak_openid_client" "cicada_operator" {
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
   pkce_code_challenge_method   = "S256"
+  full_scope_allowed           = false
 
   oauth2_device_authorization_grant_enabled = true
 
@@ -2153,6 +2187,7 @@ resource "keycloak_openid_client" "cicada_automation" {
   standard_flow_enabled        = false
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 }
 
 resource "keycloak_openid_audience_protocol_mapper" "cicada_automation_audience" {
@@ -2188,6 +2223,7 @@ resource "keycloak_openid_client" "foundry_cicada" {
   standard_flow_enabled        = false
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 }
 
 resource "keycloak_openid_audience_protocol_mapper" "foundry_cicada_audience" {
@@ -2264,6 +2300,7 @@ resource "keycloak_openid_client" "litellm_mcp_exchange" {
   direct_access_grants_enabled    = false
   implicit_flow_enabled           = false
   standard_token_exchange_enabled = true
+  full_scope_allowed              = false
 }
 
 resource "keycloak_openid_client_default_scopes" "litellm_mcp_exchange_default_scopes" {
@@ -2322,6 +2359,7 @@ resource "keycloak_openid_client" "colony_mcp" {
   implicit_flow_enabled        = false
   consent_required             = false
   pkce_code_challenge_method   = "S256"
+  full_scope_allowed           = false
 
   valid_redirect_uris = [
     "http://localhost:4401/callback",
@@ -2375,6 +2413,7 @@ resource "keycloak_openid_client" "meridian_mcp" {
   implicit_flow_enabled        = false
   consent_required             = false
   pkce_code_challenge_method   = "S256"
+  full_scope_allowed           = false
 
   valid_redirect_uris = [
     "http://localhost:4402/callback",
@@ -2452,11 +2491,12 @@ resource "keycloak_openid_client_default_scopes" "meridian_exchange_default_scop
 # pop as an audience Keycloak can name: an exchange asks for an audience by
 # client id. Nothing signs in with it.
 resource "keycloak_openid_client" "pop" {
-  realm_id    = keycloak_realm.aether.id
-  client_id   = "pop"
-  name        = "Pop (audience)"
-  enabled     = true
-  access_type = "BEARER-ONLY"
+  realm_id           = keycloak_realm.aether.id
+  client_id          = "pop"
+  name               = "Pop (audience)"
+  enabled            = true
+  access_type        = "BEARER-ONLY"
+  full_scope_allowed = false
 }
 
 # The audiences Meridian may request in an exchange.
@@ -2562,6 +2602,7 @@ resource "keycloak_openid_client" "colony_litellm" {
   standard_flow_enabled        = false
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
+  full_scope_allowed           = false
 }
 
 resource "keycloak_openid_client_default_scopes" "colony_litellm_default_scopes" {
@@ -2619,6 +2660,7 @@ resource "keycloak_openid_client" "pop_cli" {
   direct_access_grants_enabled              = false
   implicit_flow_enabled                     = false
   oauth2_device_authorization_grant_enabled = true
+  full_scope_allowed                        = false
 }
 
 resource "keycloak_openid_user_realm_role_protocol_mapper" "pop_cli_roles" {
@@ -2644,6 +2686,7 @@ resource "keycloak_openid_client" "pop_visitor" {
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
   pkce_code_challenge_method   = "S256"
+  full_scope_allowed           = false
   valid_redirect_uris = each.key == "aether" ? [
     "https://pop.home.shdr.ch/auth/aether/callback",
     "https://shdr.ch/_pop/callback",
@@ -2676,6 +2719,7 @@ resource "keycloak_openid_client" "pop_mcp" {
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
   pkce_code_challenge_method   = "S256"
+  full_scope_allowed           = false
   valid_redirect_uris          = ["http://127.0.0.1/*", "http://localhost/*"]
 }
 
@@ -2690,6 +2734,7 @@ resource "keycloak_openid_client" "pop_agent" {
   standard_flow_enabled        = false
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
+  full_scope_allowed           = false
 }
 
 resource "keycloak_openid_user_realm_role_protocol_mapper" "pop_agent_roles" {
@@ -2779,6 +2824,7 @@ resource "keycloak_openid_client" "turmeric" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   root_url  = "https://turmeric.home.shdr.ch"
   base_url  = "https://turmeric.home.shdr.ch/app/"

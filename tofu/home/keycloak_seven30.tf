@@ -92,6 +92,7 @@ resource "keycloak_openid_client" "seven30_broker" {
   standard_flow_enabled        = true
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 
   valid_redirect_uris = [
     "https://auth.shdr.ch/realms/seven30/broker/aether/endpoint",
@@ -224,6 +225,7 @@ resource "keycloak_openid_client" "seven30_cli" {
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
   consent_required             = false
+  full_scope_allowed           = false
 
   oauth2_device_authorization_grant_enabled = true
 }
@@ -288,6 +290,7 @@ resource "keycloak_openid_client" "seven30_kubernetes_runtime" {
   standard_flow_enabled        = true
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
+  full_scope_allowed           = false
 
   oauth2_device_authorization_grant_enabled = true
 
@@ -335,6 +338,7 @@ resource "keycloak_openid_client" "seven30_daimyo" {
   direct_access_grants_enabled              = false
   implicit_flow_enabled                     = false
   consent_required                          = false
+  full_scope_allowed                        = false
   oauth2_device_authorization_grant_enabled = true
 }
 

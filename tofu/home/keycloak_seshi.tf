@@ -17,6 +17,7 @@ resource "keycloak_openid_client" "seshi" {
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
   consent_required             = false
+  full_scope_allowed           = false
 
   oauth2_device_authorization_grant_enabled = true
 }

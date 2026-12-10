@@ -19,6 +19,7 @@ resource "keycloak_openid_client" "metatron" {
   standard_flow_enabled        = false
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
+  full_scope_allowed           = false
 }
 
 resource "keycloak_openid_audience_protocol_mapper" "metatron_daimyo_audience" {
@@ -50,6 +51,7 @@ resource "keycloak_openid_client" "metatron_operator" {
   direct_access_grants_enabled = false
   implicit_flow_enabled        = false
   pkce_code_challenge_method   = "S256"
+  full_scope_allowed           = false
 
   oauth2_device_authorization_grant_enabled = true
 

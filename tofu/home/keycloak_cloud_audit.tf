@@ -41,6 +41,7 @@ resource "keycloak_openid_client" "cloud_audit" {
   implicit_flow_enabled        = false
   direct_access_grants_enabled = false
   consent_required             = false
+  full_scope_allowed           = false
 
   # The lookup pin (DefaultClientAssertionStrategy): assertion sub must equal
   # jwt.credential.sub, and jwt.credential.issuer must name the IdP alias.
