@@ -110,8 +110,15 @@ let
     TO staff_reader_role;
 
     CREATE ROLE IF NOT EXISTS hyperdx_reader_role;
-    GRANT SELECT ON otel.* TO hyperdx_reader_role;
-    GRANT SELECT ON aether.* TO hyperdx_reader_role;
+    ${lib.concatMapStrings (db: ''
+    GRANT SELECT ON ${db}.* TO hyperdx_reader_role;
+    GRANT SHOW DATABASES ON ${db}.* TO hyperdx_reader_role;
+    GRANT SHOW TABLES ON ${db}.* TO hyperdx_reader_role;
+    GRANT SHOW COLUMNS ON ${db}.* TO hyperdx_reader_role;
+    '') grafanaDatabases}
+    -- dictGet is its own privilege; SELECT on the database does not cover it.
+    GRANT dictGet ON network.identity TO hyperdx_reader_role;
+    GRANT dictGet ON metatron.* TO hyperdx_reader_role;
     CREATE SETTINGS PROFILE OR REPLACE hyperdx_reader_profile SETTINGS
         readonly = 2 READONLY,
         max_execution_time = 60 MIN 1 MAX 120,

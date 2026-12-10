@@ -13,8 +13,14 @@ TO staff_reader_role;
 -- readonly=1 forbids. readonly=2 still blocks writes/DDL; resource settings
 -- stay pinned with READONLY constraints.
 CREATE ROLE IF NOT EXISTS hyperdx_reader_role;
-GRANT SELECT ON otel.* TO hyperdx_reader_role;
-GRANT SELECT ON aether.* TO hyperdx_reader_role;
+{% for database in clickhouse_grafana_databases + ['otel', 'aether'] %}
+GRANT SELECT ON {{ database }}.* TO hyperdx_reader_role;
+GRANT SHOW DATABASES ON {{ database }}.* TO hyperdx_reader_role;
+GRANT SHOW TABLES ON {{ database }}.* TO hyperdx_reader_role;
+GRANT SHOW COLUMNS ON {{ database }}.* TO hyperdx_reader_role;
+{% endfor %}
+GRANT dictGet ON network.identity TO hyperdx_reader_role;
+GRANT dictGet ON metatron.* TO hyperdx_reader_role;
 CREATE SETTINGS PROFILE OR REPLACE hyperdx_reader_profile SETTINGS
     readonly = 2 READONLY,
     max_execution_time = 60 MIN 1 MAX 120,
