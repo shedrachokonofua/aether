@@ -1285,7 +1285,12 @@ locals {
   # x-litellm-call-id -> synthetic model-{n}) plus modern MCP 2026-07-28 client lifecycle
   # (ClientLifecycleMode::Auto with 2025-11-25 fallback and version-gated mcp_skills).
   # Component pin unchanged at `37ed1304` (verified in job 77032 precompile log).
-  daimyo_molecule_tag             = "sha256:bffd087114c36f9459382009f4b5c74dbc6220d9be228aab969228f7ef16882d"
+  # 6d1cc667 (main pipeline 21354 build:daimyo-molecule job 77383, molecule pin ffcb204f):
+  # extract fenced/prose structured JSON in `result_of` / `validate_structured_answer`
+  # (matching `molecule::react::extract_answer_json`) and sanitize direct MCP/agent wire
+  # tool names to `^[a-zA-Z0-9_-]{1,64}$` with lossless reverse mapping in `model.rs`.
+  # Component pin unchanged at `37ed1304` (verified in job 77383 precompile log).
+  daimyo_molecule_tag             = "sha256:df92cb047dfc2e41b1efb004368c6e094b0b987f640c8f8a53d3e0fa9f03a47a"
   daimyo_molecule_agent_component = "molecule-agent@sha256:37ed13041042c437d82e5846a410eb5202b1969690d46d51c64bdd0f023b5ab8"
 }
 
