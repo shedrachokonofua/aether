@@ -382,6 +382,12 @@ suppressions versioned in SQL rather than live UI mutes.
   - **Validation:** purple-team drills and a pre-change dry-run simulator
     checked against declared invariants; scanning runs from dedicated LAN and
     OCI WAN vantage hosts under per-host write locks.
+  - **Autonomous pentesting:** nightly scoped, non-destructive engagements run
+    by CaMeL dual-LLM Daimyo agents inside a Kali sandbox class (sandbox
+    network policies, Cedar policy), with traffic captured by a recording
+    proxy. Findings count only after deterministic non-LLM proof oracles
+    (differential, out-of-band, timing, CORS, redirect) replay and confirm
+    them; a Kali-based assumed-breach probe runs inside the cluster.
   - **Response:** Daimyo agent swarms draft remediations as merge requests
     behind human approval.
 - **Edge WAF & mirrored network IDS:** **CrowdSec** protects the AWS Lightsail
