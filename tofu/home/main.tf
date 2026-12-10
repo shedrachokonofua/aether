@@ -163,6 +163,20 @@ variable "litellm_google_maps_enabled" {
   description = "Whether to deploy LiteLLM's Google Maps MCP server"
 }
 
+variable "morpheus_in_par_url" {
+  type        = string
+  sensitive   = true
+  default     = ""
+  description = "Scoped write-only OCI PAR URL for metatron-morpheus-in manifests"
+}
+
+variable "morpheus_out_par_url" {
+  type        = string
+  sensitive   = true
+  default     = ""
+  description = "Scoped list+read OCI PAR URL for metatron-morpheus-out sweep bundles"
+}
+
 locals {
   vm = yamldecode(file("${path.module}/../../config/vm.yml"))
 }

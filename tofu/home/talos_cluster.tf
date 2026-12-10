@@ -819,6 +819,8 @@ module "kubernetes" {
   pharos_oauth_client_secret          = keycloak_openid_client.pharos.client_secret
   metatron_oauth_client_secret        = keycloak_openid_client.metatron.client_secret
   metatron_clickhouse_password        = random_password.metatron_clickhouse_password.result
+  morpheus_in_par_url                 = var.morpheus_in_par_url
+  morpheus_out_par_url                = var.morpheus_out_par_url
   cloud_audit_tailscale_client_id     = var.cloud_audit_tailscale_client_id
   cloud_audit_tailscale_client_secret = var.cloud_audit_tailscale_client_secret
   litellm_mcp_url                     = "http://litellm.litellm.svc.cluster.local:4000/mcp"

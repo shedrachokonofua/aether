@@ -41,7 +41,6 @@ let
       bind.dnsutils # dig
       ssh-audit
       nuclei
-      prowler
       b3sum
       pqProbe
     ];
@@ -111,7 +110,7 @@ in
   };
 
   boot.loader.systemd-boot.enable = true;
-  boot.loader.efi.canTouchEfiVariables = true;
+  boot.loader.efi.canTouchEfiVariables = false;
   boot.growPartition = true;
   boot.kernelParams = [ "console=ttyAMA0,115200n8" "console=tty1" ];
   boot.initrd.availableKernelModules = [
@@ -147,6 +146,7 @@ in
   };
 
   # Dual-stack IPv4 + IPv6 for complete outside-in port/TLS/DNS visibility.
+  networking.useNetworkd = true;
   networking.useDHCP = lib.mkDefault true;
   networking.enableIPv6 = true;
   networking.tempAddresses = "disabled"; # Keep deterministic OCI GUA source IP
@@ -159,6 +159,7 @@ in
 
   # Stateless & zero-login: lock root, create only unprivileged service account.
   users.mutableUsers = false;
+  users.allowNoPasswordLogin = true;
   users.users.root.hashedPassword = "!";
 
   users.groups.metatron = { };
@@ -223,7 +224,6 @@ in
     pkgs.baddns
     pkgs.ssh-audit
     pkgs.nuclei
-    pkgs.prowler
     pkgs.oci-cli
     pkgs.openssl
     pkgs.b3sum
@@ -231,10 +231,11 @@ in
     pkgs.curl
   ];
 
-  # Static invariant suite + placeholder key paths (populated at image bake
-  # from Metatron Core's public ML-DSA-87/65 verification keys — NEVER private keys).
+  # Static invariant suite + pinned public ML-DSA-87 manifest verification key
+  # (public key ONLY — private signing key lives exclusively in OpenBao / Metatron Core).
   environment.etc = {
     "metatron/invariants.hurl".source = ./invariants.hurl;
+    "metatron/manifest-verify-mldsa.pub".source = ./manifest-verify-mldsa.pub;
     "metatron/README.md".source = ./README.md;
   };
 
@@ -298,6 +299,7 @@ in
     description = "Run Metatron hourly outside-in sweep";
     wantedBy = [ "timers.target" ];
     timerConfig = {
+      OnBootSec = "3m";
       OnCalendar = "hourly";
       RandomizedDelaySec = "3m";
       Persistent = false;

@@ -270,6 +270,15 @@
         morpheus = nixpkgsUnstable.lib.nixosSystem {
           system = "aarch64-linux";
           modules = [
+            {
+              nixpkgs.overlays = [
+                (final: prev: {
+                  oci-cli = prev.oci-cli.overridePythonAttrs (old: {
+                    pythonRelaxDeps = (old.pythonRelaxDeps or [ ]) ++ [ "setuptools" ];
+                  });
+                })
+              ];
+            }
             ./nix/hosts/morpheus
           ];
         };
@@ -286,19 +295,11 @@
             sshCaModule
           ];
         };
-        metatron-vantage = nixpkgs2511.lib.nixosSystem {
+        metatron-vantage = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;
           modules = [
-            {
-              nixpkgs.overlays = [
-                otelFixOverlay
-                # Pull Nuclei 3.11+ from unstable to avoid the 3.5.1 catalog deadlock.
-                (final: prev: {
-                  nuclei = nixpkgsUnstable.legacyPackages.${system}.nuclei;
-                })
-              ];
-            }
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             ./nix/hosts/metatron-vantage
             sshCaModule
           ];
@@ -430,6 +431,86 @@
             sshCaModule
           ];
         };
+
+        # Native x86_64 builder producing a bootable aarch64-linux UEFI GPT qcow2
+        # image for OCI VM.Standard.A1.Flex (zero double-QEMU emulation).
+        morpheus-image =
+          let
+            morpheusCfg = nixosConfigurations.morpheus.config;
+            toplevel = morpheusCfg.system.build.toplevel;
+            closure = pkgs.closureInfo { rootPaths = [ toplevel ]; };
+            efiBoot = "${morpheusCfg.systemd.package}/lib/systemd/boot/efi/systemd-bootaa64.efi";
+            kernelParams = builtins.concatStringsSep " " morpheusCfg.boot.kernelParams;
+          in
+          pkgs.runCommand "morpheus-oci-qcow2" {
+            nativeBuildInputs = with pkgs; [
+              coreutils
+              dosfstools
+              e2fsprogs
+              mtools
+              nix
+              parted
+              qemu
+            ];
+          } ''
+            set -euo pipefail
+            mkdir -p root/nix/store root/nix/var/nix/profiles root/nix/var/nix/db root/etc root/boot root/sbin
+            while IFS= read -r p; do
+              cp -a "$p" root/nix/store/
+            done < ${closure}/store-paths
+
+            NIX_STATE_DIR="$PWD/root/nix/var/nix" \
+              nix-store --load-db < ${closure}/registration
+
+            ln -s ${toplevel} root/nix/var/nix/profiles/system-1-link
+            ln -s system-1-link root/nix/var/nix/profiles/system
+            ln -s ${toplevel}/init root/sbin/init
+            touch root/etc/NIXOS
+
+            # Build 512 MiB FAT32 EFI System Partition (labeled ESP).
+            truncate -s 512M esp.img
+            mkfs.vfat -F 32 -n ESP esp.img
+            mmd -i esp.img ::/EFI ::/EFI/BOOT ::/EFI/systemd ::/EFI/nixos ::/loader ::/loader/entries
+            mcopy -i esp.img ${efiBoot} ::/EFI/BOOT/BOOTAA64.EFI
+            mcopy -i esp.img ${efiBoot} ::/EFI/systemd/systemd-bootaa64.efi
+            cp -L ${toplevel}/kernel ./kernel
+            cp -L ${toplevel}/initrd ./initrd
+            mcopy -i esp.img ./kernel ::/EFI/nixos/kernel
+            mcopy -i esp.img ./initrd ::/EFI/nixos/initrd
+            cat > loader.conf <<'EOF'
+            default nixos-generation-1.conf
+            timeout 2
+            console-mode keep
+            EOF
+            cat > entry.conf <<EOF
+            title NixOS (morpheus)
+            linux /EFI/nixos/kernel
+            initrd /EFI/nixos/initrd
+            options init=${toplevel}/init ${kernelParams}
+            EOF
+            mcopy -i esp.img loader.conf ::/loader/loader.conf
+            mcopy -i esp.img entry.conf ::/loader/entries/nixos-generation-1.conf
+
+            # Build ext4 root partition (labeled nixos) sized dynamically + 512 MiB headroom.
+            root_mb=$(du -sm root | awk '{print $1}')
+            ext4_mb=$((root_mb + 512))
+            truncate -s "''${ext4_mb}M" root.img
+            mkfs.ext4 -L nixos -d root -E lazy_itable_init=0,lazy_journal_init=0 root.img
+
+            # Assemble GPT raw disk (1 MiB align + 512 MiB ESP + root + 2 MiB backup GPT).
+            total_mb=$((1 + 512 + ext4_mb + 2))
+            truncate -s "''${total_mb}M" disk.raw
+            parted -s disk.raw mklabel gpt
+            parted -s disk.raw mkpart ESP fat32 1MiB 513MiB
+            parted -s disk.raw set 1 esp on
+            parted -s disk.raw mkpart nixos ext4 513MiB "$((513 + ext4_mb))MiB"
+            dd if=esp.img of=disk.raw bs=1M seek=1 conv=notrunc status=none
+            dd if=root.img of=disk.raw bs=1M seek=513 conv=notrunc status=none
+
+            mkdir -p "$out"
+            qemu-img convert -f raw -O qcow2 -c disk.raw "$out/morpheus-aarch64.qcow2"
+            qemu-img check "$out/morpheus-aarch64.qcow2"
+          '';
       };
     };
 }

@@ -85,6 +85,9 @@ let
     name = "lan-home"
     mode = "internal"
     source_ip = "${vm.ip}"
+    listen = "0.0.0.0:8090"
+    mac_key_file = "/etc/metatron-vantage/scan-mac-key"
+    sweep_interval_secs = 3600
     state_dir = "${stateDir}"
     runs_dir = "${runsDir}"
     artifacts_dir = "${artifactsDir}"
@@ -164,6 +167,19 @@ in
   system.stateVersion = "25.11";
 
   networking.hostName = lib.mkOverride 10 "metatron-vantage";
+
+  # Allow Metatron Core (Talos pods 10.244.0.0/16 & nodes 10.0.3.0/24 + VLAN 2 infra)
+  # to invoke authenticated /v1/probe & /healthz on port 8090.
+  networking.firewall.extraCommands = ''
+    iptables -A nixos-fw -p tcp -s 10.0.2.0/24 --dport 8090 -j nixos-fw-accept
+    iptables -A nixos-fw -p tcp -s 10.0.3.0/24 --dport 8090 -j nixos-fw-accept
+    iptables -A nixos-fw -p tcp -s 10.244.0.0/16 --dport 8090 -j nixos-fw-accept
+  '';
+  networking.firewall.extraStopCommands = ''
+    iptables -D nixos-fw -p tcp -s 10.0.2.0/24 --dport 8090 -j nixos-fw-accept || true
+    iptables -D nixos-fw -p tcp -s 10.0.3.0/24 --dport 8090 -j nixos-fw-accept || true
+    iptables -D nixos-fw -p tcp -s 10.244.0.0/16 --dport 8090 -j nixos-fw-accept || true
+  '';
 
   # Pin lab DNS strictly so public DoH/1.1.1.1 never returns Cloudflare tunnel
   # IPs for *.home.shdr.ch.

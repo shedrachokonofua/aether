@@ -261,6 +261,9 @@ let
     GRANT TRUNCATE ON metatron.* TO metatron_service_role;
     GRANT SYSTEM RELOAD DICTIONARY ON *.* TO metatron_service_role;
     GRANT INSERT ON estate_updates.* TO metatron_service_role;
+    GRANT INSERT ON estate_scan.scan_runs TO metatron_service_role;
+    GRANT INSERT ON estate_scan.assets TO metatron_service_role;
+    GRANT INSERT ON estate_scan.service_observations TO metatron_service_role;
     GRANT CREATE TEMPORARY TABLE ON *.* TO metatron_service_role;
     ${lib.concatMapStrings (t: ''
     CREATE ROW POLICY OR REPLACE metatron_rows ON otel.${t}

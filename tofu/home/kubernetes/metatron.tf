@@ -9,9 +9,9 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release           = "8e842e998b0e2f34cf952b7da89f58f3425d8cdd"
+  metatron_release           = "15842e0bebb17a6059049e808d9f34ea296b6613"
   metatron_image_repo        = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest      = "sha256:96c1bfd68ec2de8ebea645269a2cda78b360a0826609aa73ae4974f4b83e9ff7"
+  metatron_image_digest      = "sha256:dc881843e82bf7834284372be4a83a6ab95c90d77f6fa85e89265babbe71ccb7"
   metatron_kali_image_digest = "sha256:18d197c0ac6b4089db9fdceb140acf6bebbb8ce848f56b73f2cc01ed8442c188"
   metatron_ns                = module.namespace["metatron"].name
   metatron_probes_ns         = module.namespace["metatron-probes"].name
@@ -143,6 +143,11 @@ resource "kubectl_manifest" "metatron_db" {
   })
 }
 
+data "vault_kv_secret_v2" "metatron_morpheus" {
+  mount = "kv"
+  name  = "metatron/morpheus"
+}
+
 resource "kubernetes_secret_v1" "metatron_secrets" {
   depends_on = [module.namespace["metatron"]]
   metadata {
@@ -151,16 +156,23 @@ resource "kubernetes_secret_v1" "metatron_secrets" {
     labels    = local.metatron_labels
   }
   type = "Opaque"
-  data = {
-    "postgres_url"        = "postgres://metatron:${random_password.metatron_db_password.result}@${local.metatron_db_host}:5432/metatron?sslmode=disable"
-    "clickhouse_password" = var.metatron_clickhouse_password
-    "scan_mac_key"        = random_id.metatron_scan_mac_key.hex
-    "oidc_client_secret"  = var.metatron_oauth_client_secret
-    "s3_access_key"       = random_password.metatron_s3_access_key.result
-    "s3_secret_key"       = random_password.metatron_s3_secret_key.result
-    "session_secret"      = random_password.metatron_session_secret.result
-    "interactsh_token"    = random_password.metatron_interactsh_token.result
-  }
+  data = merge(
+    {
+      "postgres_url"        = "postgres://metatron:${random_password.metatron_db_password.result}@${local.metatron_db_host}:5432/metatron?sslmode=disable"
+      "clickhouse_password" = var.metatron_clickhouse_password
+      "scan_mac_key"        = random_id.metatron_scan_mac_key.hex
+      "oidc_client_secret"  = var.metatron_oauth_client_secret
+      "s3_access_key"       = random_password.metatron_s3_access_key.result
+      "s3_secret_key"       = random_password.metatron_s3_secret_key.result
+      "session_secret"      = random_password.metatron_session_secret.result
+      "interactsh_token"    = random_password.metatron_interactsh_token.result
+    },
+    var.morpheus_in_par_url != "" && var.morpheus_out_par_url != "" ? {
+      "morpheus_in_par_url"  = var.morpheus_in_par_url
+      "morpheus_out_par_url" = var.morpheus_out_par_url
+      "morpheus_mldsa_key"   = data.vault_kv_secret_v2.metatron_morpheus.data["mldsa_private_key"]
+    } : {}
+  )
 }
 
 # Scoped Postgres-only secret for metatron-recording-proxy in metatron-probes
@@ -262,6 +274,20 @@ resource "helm_release" "metatron" {
       cicada     = { enabled = true, baseUrl = "http://cicada.cicada.svc.cluster.local:8080", tokenUrl = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token", clientId = "metatron", clientSecretFile = "/var/run/secrets/metatron/oidc_client_secret", defaultHomeRepo = "so/aether/aether" }
       otel       = { enabled = true, endpoint = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318/v1/traces", bearerTokenFile = "", tlsEnabled = false }
       interactsh = { enabled = true, baseUrl = "http://interactsh-server.${local.metatron_probes_ns}.svc.cluster.local:8080", domain = local.metatron_oast_host, tokenFile = "/var/run/secrets/metatron/interactsh_token" }
+      vantage    = { enabled = true, baseUrl = "http://10.0.2.13:8090", timeoutSecs = 45 }
+      morpheus = {
+        enabled          = var.morpheus_in_par_url != "" && var.morpheus_out_par_url != ""
+        inParUrlFile     = "/var/run/secrets/metatron/morpheus_in_par_url"
+        outParUrlFile    = "/var/run/secrets/metatron/morpheus_out_par_url"
+        mldsaKeyFile     = "/var/run/secrets/metatron/morpheus_mldsa_key"
+        pollIntervalSecs = 300
+        manifestTtlSecs  = 7200
+        ipv4PortTargets  = ["54.221.83.85"]
+        pqTlsTargets     = ["shdr.ch:443", "auth.shdr.ch:443", "nextcloud.shdr.ch:443", "seven30.xyz:443", "attain.ing:443"]
+        pqSshTargets     = []
+        pqJwksUrls       = ["https://auth.shdr.ch/realms/aether/.well-known/openid-configuration", "https://k8s.seven30.xyz/.well-known/openid-configuration"]
+        dnsDomains       = ["shdr.ch", "seven30.xyz", "attain.ing"]
+      }
       daimyo = {
         enabled          = true
         baseUrl          = "http://${local.daimyo_svc_name}.${local.daimyo_ns}.svc.cluster.local:80"
@@ -283,6 +309,7 @@ resource "helm_release" "metatron" {
       observabilityNamespace = "observability"
       allowedTaskNamespaces  = [for org in local.daimyo_cicada_orgs : "${org}-tasks"]
       interactshNamespace    = local.metatron_probes_ns
+      egressFqdns            = ["objectstorage.ca-toronto-1.oraclecloud.com", "objectstorage.ca-toronto-1.oci.oraclecloud.com", "yz1sylxll0sf.objectstorage.ca-toronto-1.oci.customer-oci.com"]
     }
     interactsh = {
       enabled        = true

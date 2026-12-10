@@ -636,6 +636,31 @@ tasks:
     cmds:
       - ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.NODE_IP}} "qm shutdown {{.BUILDER_ID}} --timeout 60"
 
+  morpheus:image:build-and-upload:
+    desc: Build morpheus NixOS aarch64 UEFI qcow2 on nix-builder and upload content-addressed artifact to OCI Object Storage for oci_core_image.morpheus
+    cmds:
+      - task: nix:builder:start
+      - task: login:oci-renew
+      - |
+        set -euo pipefail
+        BUILD_IP=$(yq '.nix_builder.ip' config/vm.yml)
+        SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+        rsync -rltD --no-perms --delete --delete-excluded -e "ssh $SSH_OPTS" \
+          --exclude=.git --exclude=.claude --exclude=.direnv --exclude=tofu/.terraform --exclude=secrets --exclude=result \
+          ./ "root@${BUILD_IP}:/root/aether/"
+        IMG_DIR=$(ssh $SSH_OPTS "root@${BUILD_IP}" \
+          "cd /root/aether && touch /var/lib/nix-builder/last-use && nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths '.#packages.x86_64-linux.morpheus-image'")
+        TMPD=$(mktemp -d)
+        trap 'rm -rf "$TMPD"' EXIT
+        scp $SSH_OPTS "root@${BUILD_IP}:${IMG_DIR}/morpheus-aarch64.qcow2" "$TMPD/morpheus-aarch64.qcow2"
+        SHA12=$(shasum -a 256 "$TMPD/morpheus-aarch64.qcow2" | cut -c1-12)
+        OBJ="images/morpheus-aarch64-${SHA12}.qcow2"
+        NS=$(oci --auth security_token --profile oci-aether os ns get --query data --raw-output)
+        oci --auth security_token --profile oci-aether os object put \
+          --namespace "$NS" --bucket-name metatron-morpheus-in --name "$OBJ" \
+          --file "$TMPD/morpheus-aarch64.qcow2" --part-size 64 --parallel-upload-count 6 --force
+        echo "Uploaded ${OBJ} — set morpheus_image_object_name = \"${OBJ}\" in tofu/oci/morpheus.tf and run tofu apply."
+
   _nixos-deploy:
     internal: true
     desc: |

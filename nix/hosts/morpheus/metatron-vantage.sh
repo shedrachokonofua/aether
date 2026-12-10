@@ -257,9 +257,11 @@ run_hourly() {
       }
     }' >"$WORK_DIR/summary.json"
 
-  tar -C "$WORK_DIR" -cf - \
-    summary.json \
-    $(for f in pq-probe.jsonl dnsx.jsonl baddns.jsonl mail-auth.jsonl nmap-v4.xml nmap-v6.xml; do [[ -f "$WORK_DIR/$f" ]] && printf '%s ' "$f"; done) \
+  local tar_files=(summary.json)
+  for f in pq-probe.jsonl dnsx.jsonl baddns.jsonl mail-auth.jsonl nmap-v4.xml nmap-v6.xml; do
+    [[ -f "$WORK_DIR/$f" ]] && tar_files+=("$f")
+  done
+  tar -C "$WORK_DIR" -cf - "${tar_files[@]}" \
     | gzip -c >"$WORK_DIR/hourly-bundle.tar.gz"
 
   upload_result "sweeps/hourly/${DATE_PATH}/${RUN_ID}.tar.gz" "$WORK_DIR/hourly-bundle.tar.gz" "application/gzip"
@@ -297,13 +299,13 @@ run_daily() {
       -jsonl -o "$WORK_DIR/nuclei.jsonl" >/dev/null 2>"$WORK_DIR/nuclei.stderr" || true
   fi
 
-  # 2. Prowler OCI + Cloudflare posture sweeps (strictly read-only when enabled).
+  # 2. Prowler OCI + Cloudflare posture sweeps (strictly read-only when enabled & installed).
   mkdir -p "$WORK_DIR/prowler-out"
-  if [[ "$(jq -r '.prowler.oci_enabled // false' "$manifest")" == "true" ]]; then
+  if [[ "$(jq -r '.prowler.oci_enabled // false' "$manifest")" == "true" ]] && command -v prowler >/dev/null 2>&1; then
     prowler oci --output-formats json-ocsf --output-directory "$WORK_DIR/prowler-out" \
       >"$WORK_DIR/prowler-oci.log" 2>&1 || true
   fi
-  if [[ "$(jq -r '.prowler.cloudflare_enabled // false' "$manifest")" == "true" && -n "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+  if [[ "$(jq -r '.prowler.cloudflare_enabled // false' "$manifest")" == "true" && -n "${CLOUDFLARE_API_TOKEN:-}" ]] && command -v prowler >/dev/null 2>&1; then
     prowler cloudflare --output-formats json-ocsf --output-directory "$WORK_DIR/prowler-out" \
       >"$WORK_DIR/prowler-cf.log" 2>&1 || true
   fi
@@ -318,10 +320,11 @@ run_daily() {
       observed_at: $observed_at
     }' >"$WORK_DIR/summary.json"
 
-  tar -C "$WORK_DIR" -cf - \
-    summary.json \
-    prowler-out \
-    $(for f in nuclei.jsonl nuclei.stderr prowler-oci.log prowler-cf.log; do [[ -f "$WORK_DIR/$f" ]] && printf '%s ' "$f"; done) \
+  local tar_files=(summary.json prowler-out)
+  for f in nuclei.jsonl nuclei.stderr prowler-oci.log prowler-cf.log; do
+    [[ -f "$WORK_DIR/$f" ]] && tar_files+=("$f")
+  done
+  tar -C "$WORK_DIR" -cf - "${tar_files[@]}" \
     | gzip -c >"$WORK_DIR/daily-bundle.tar.gz"
 
   upload_result "sweeps/daily/${DATE_PATH}/${RUN_ID}.tar.gz" "$WORK_DIR/daily-bundle.tar.gz" "application/gzip"

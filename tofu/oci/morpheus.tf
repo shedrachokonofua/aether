@@ -66,7 +66,13 @@ variable "morpheus_vcn_cidr" {
 variable "morpheus_image_id" {
   type        = string
   default     = ""
-  description = "Optional custom NixOS aarch64 OCI image OCID built from nix/hosts/morpheus/. When empty, falls back to the latest Ubuntu 24.04 ARM image for initial image/console bootstrap."
+  description = "Optional explicit custom NixOS aarch64 OCI image OCID override. When empty, uses the OpenTofu-managed oci_core_image.morpheus imported from var.morpheus_image_object_name."
+}
+
+variable "morpheus_image_object_name" {
+  type        = string
+  default     = "images/morpheus-aarch64-fd9c195b8476.qcow2"
+  description = "Content-addressed NixOS aarch64 UEFI qcow2 object in metatron-morpheus-in managed by `task morpheus:image:build-and-upload` and imported declaratively via oci_core_image.morpheus."
 }
 
 variable "morpheus_in_bucket_name" {
@@ -159,9 +165,91 @@ resource "oci_core_subnet" "morpheus" {
   security_list_ids = [oci_core_security_list.morpheus_egress_only.id]
 }
 
+# --- Custom NixOS aarch64 OCI Image (IaC-managed import + UEFI + A1.Flex) ----
+
+data "oci_core_compute_global_image_capability_schemas" "global" {}
+
+resource "oci_core_image" "morpheus" {
+  count          = var.morpheus_image_id == "" && var.morpheus_image_object_name != "" ? 1 : 0
+  compartment_id = oci_identity_compartment.aether.id
+  display_name   = "metatron-morpheus-nixos-aarch64"
+  launch_mode    = "PARAVIRTUALIZED"
+
+  image_source_details {
+    source_type              = "objectStorageTuple"
+    namespace_name           = data.oci_objectstorage_namespace.aether.namespace
+    bucket_name              = oci_objectstorage_bucket.morpheus_in.name
+    object_name              = var.morpheus_image_object_name
+    source_image_type        = "QCOW2"
+    operating_system         = "Custom"
+    operating_system_version = "NixOS-26.11-aarch64"
+  }
+
+  timeouts {
+    create = "30m"
+  }
+}
+
+resource "oci_core_compute_image_capability_schema" "morpheus" {
+  count                                               = length(oci_core_image.morpheus)
+  compartment_id                                      = oci_identity_compartment.aether.id
+  image_id                                            = oci_core_image.morpheus[0].id
+  compute_global_image_capability_schema_version_name = data.oci_core_compute_global_image_capability_schemas.global.compute_global_image_capability_schemas[0].current_version_name
+  display_name                                        = "metatron-morpheus-aarch64-uefi"
+
+  schema_data = {
+    "Compute.Firmware" = jsonencode({
+      defaultValue   = "UEFI_64"
+      descriptorType = "enumstring"
+      source         = "IMAGE"
+      values         = ["UEFI_64"]
+    })
+    "Compute.LaunchMode" = jsonencode({
+      defaultValue   = "PARAVIRTUALIZED"
+      descriptorType = "enumstring"
+      source         = "IMAGE"
+      values         = ["PARAVIRTUALIZED"]
+    })
+    "Network.AttachmentType" = jsonencode({
+      defaultValue   = "PARAVIRTUALIZED"
+      descriptorType = "enumstring"
+      source         = "IMAGE"
+      values         = ["PARAVIRTUALIZED"]
+    })
+    "Storage.BootVolumeType" = jsonencode({
+      defaultValue   = "PARAVIRTUALIZED"
+      descriptorType = "enumstring"
+      source         = "IMAGE"
+      values         = ["PARAVIRTUALIZED"]
+    })
+    "Storage.ConsistentVolumeNaming" = jsonencode({
+      defaultValue   = true
+      descriptorType = "boolean"
+      source         = "IMAGE"
+    })
+    "Storage.ParaVirtualization.AttachmentVersion" = jsonencode({
+      defaultValue   = 2
+      descriptorType = "enuminteger"
+      source         = "IMAGE"
+      values         = [1, 2]
+    })
+  }
+}
+
+resource "oci_core_shape_management" "morpheus_a1" {
+  count          = length(oci_core_image.morpheus)
+  compartment_id = oci_identity_compartment.aether.id
+  image_id       = oci_core_image.morpheus[0].id
+  shape_name     = "VM.Standard.A1.Flex"
+}
+
 # --- Stateless Compute Instance (A1 Flex ARM64, zero SSH keys) ---------------
 
 resource "oci_core_instance" "morpheus" {
+  depends_on = [
+    oci_core_compute_image_capability_schema.morpheus,
+    oci_core_shape_management.morpheus_a1,
+  ]
   compartment_id      = oci_identity_compartment.aether.id
   availability_domain = local.ad
   display_name        = "metatron-morpheus"
@@ -182,7 +270,7 @@ resource "oci_core_instance" "morpheus" {
 
   source_details {
     source_type             = "image"
-    source_id               = var.morpheus_image_id != "" ? var.morpheus_image_id : data.oci_core_images.ubuntu_arm.images[0].id
+    source_id               = var.morpheus_image_id != "" ? var.morpheus_image_id : (length(oci_core_image.morpheus) > 0 ? oci_core_image.morpheus[0].id : data.oci_core_images.ubuntu_arm.images[0].id)
     boot_volume_size_in_gbs = var.morpheus_boot_volume_size_in_gbs
   }
 
@@ -260,6 +348,32 @@ resource "oci_objectstorage_object_lifecycle_policy" "morpheus_out_retention" {
   }
 }
 
+# Scoped Pre-Authenticated Requests (PARs) so Metatron Core on Talos can publish
+# ML-DSA-87 signed manifests to `metatron-morpheus-in` (write-only) and poll/ingest
+# sweep bundles from `metatron-morpheus-out` (list+read-only) with zero OCI API keys.
+resource "oci_objectstorage_preauthrequest" "morpheus_in_write" {
+  access_type  = "AnyObjectWrite"
+  bucket       = oci_objectstorage_bucket.morpheus_in.name
+  name         = "metatron-core-manifest-writer"
+  namespace    = data.oci_objectstorage_namespace.aether.namespace
+  time_expires = "2027-12-31T00:00:00Z"
+}
+
+resource "oci_objectstorage_preauthrequest" "morpheus_out_read" {
+  access_type           = "AnyObjectRead"
+  bucket_listing_action = "ListObjects"
+  bucket                = oci_objectstorage_bucket.morpheus_out.name
+  name                  = "metatron-core-results-reader"
+  namespace             = data.oci_objectstorage_namespace.aether.namespace
+  time_expires          = "2027-12-31T00:00:00Z"
+
+  lifecycle {
+    # OCI Terraform provider drops bucket_listing_action during state refresh
+    # even though OCI preserves ListObjects on the PAR.
+    ignore_changes = [bucket_listing_action]
+  }
+}
+
 # --- Instance Principal Dynamic Group + Least-Privilege IAM Policy -----------
 # This tenancy uses OCI Identity Domains (`Default`, see federation.tf).
 # Pin the Dynamic Resource Group strictly to the single morpheus instance OCID.
@@ -318,4 +432,16 @@ output "morpheus_out_bucket" {
 output "morpheus_object_storage_namespace" {
   value       = data.oci_objectstorage_namespace.aether.namespace
   description = "OCI Object Storage namespace hosting the morpheus In/Out buckets"
+}
+
+output "morpheus_in_par_url" {
+  value       = oci_objectstorage_preauthrequest.morpheus_in_write.full_path
+  sensitive   = true
+  description = "Scoped write-only OCI PAR URL for Metatron Core to publish ML-DSA-87 manifests to metatron-morpheus-in"
+}
+
+output "morpheus_out_par_url" {
+  value       = oci_objectstorage_preauthrequest.morpheus_out_read.full_path
+  sensitive   = true
+  description = "Scoped list+read OCI PAR URL for Metatron Core to ingest WAN sweeps from metatron-morpheus-out"
 }

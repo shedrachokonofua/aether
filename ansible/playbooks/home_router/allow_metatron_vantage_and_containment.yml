@@ -1,0 +1,68 @@
+---
+# Surgical VyOS update:
+#   1. SERVICES-to-TRUSTED rule 28: Talos Metatron Core -> metatron-vantage (10.0.2.13:8090/tcp)
+#   2. Metatron containment address-groups (BLOCKED_EXT_IPS, DOH_RESOLVER_IPS, QUARANTINE_HOSTS)
+#      and ZONES-to-WAN rules 5-8 + description matching configure_router.yml.
+- name: Reconcile Metatron containment groups and allow metatron-vantage API
+  hosts: router
+  gather_facts: false
+  roles:
+    - common
+  vars:
+    ansible_persistent_connect_timeout: 0
+  tasks:
+    - name: Assert estate_scanner and Talos facts are present
+      ansible.builtin.assert:
+        that:
+          - vm.estate_scanner.ip is string
+          - vm.estate_scanner.ip == "10.0.2.13"
+          - vm.talos_neo.ip is string
+        fail_msg: Refusing to modify VyOS firewall without verified estate_scanner / Talos facts.
+
+    - name: Apply Metatron containment address-groups, ZONES-to-WAN rules 5-8, and SERVICES-to-TRUSTED rule 28
+      vyos.vyos.vyos_config:
+        lines:
+          - set firewall group address-group QUARANTINE_HOSTS description 'Metatron quarantined internal hosts (instant IoT/host containment)'
+          - set firewall group address-group QUARANTINE_HOSTS address 192.0.2.254
+          - set firewall group address-group BLOCKED_EXT_IPS description 'Metatron blocked external C2/ThreatFox/Tor IPs'
+          - set firewall group address-group BLOCKED_EXT_IPS address 198.51.100.254
+          - set firewall group address-group DOH_RESOLVER_IPS description 'Public DoH resolver IPs blocked on IoT VLAN (prevents DNS bypass)'
+          - set firewall group address-group DOH_RESOLVER_IPS address 1.1.1.1
+          - set firewall group address-group DOH_RESOLVER_IPS address 1.0.0.1
+          - set firewall group address-group DOH_RESOLVER_IPS address 8.8.8.8
+          - set firewall group address-group DOH_RESOLVER_IPS address 8.8.4.4
+          - set firewall group address-group DOH_RESOLVER_IPS address 9.9.9.9
+          - set firewall group address-group DOH_RESOLVER_IPS address 149.112.112.112
+          - set firewall group address-group DOH_RESOLVER_IPS address 208.67.222.222
+          - set firewall group address-group DOH_RESOLVER_IPS address 208.67.220.220
+          - set firewall group address-group DOH_RESOLVER_IPS address 94.140.14.14
+          - set firewall group address-group DOH_RESOLVER_IPS address 94.140.15.15
+          - set firewall ipv4 name ZONES-to-WAN description 'Allow zones to access internet except quarantined/blocked/IoT DoH'
+          - set firewall ipv4 name ZONES-to-WAN rule 5 action drop
+          - set firewall ipv4 name ZONES-to-WAN rule 5 log
+          - set firewall ipv4 name ZONES-to-WAN rule 5 source group address-group QUARANTINE_HOSTS
+          - set firewall ipv4 name ZONES-to-WAN rule 5 description 'Metatron drop WAN egress from quarantined hosts'
+          - set firewall ipv4 name ZONES-to-WAN rule 6 action drop
+          - set firewall ipv4 name ZONES-to-WAN rule 6 log
+          - set firewall ipv4 name ZONES-to-WAN rule 6 destination group address-group BLOCKED_EXT_IPS
+          - set firewall ipv4 name ZONES-to-WAN rule 6 description 'Metatron drop egress to blocked external C2/ThreatFox IPs'
+          - set firewall ipv4 name ZONES-to-WAN rule 7 action drop
+          - set firewall ipv4 name ZONES-to-WAN rule 7 log
+          - set firewall ipv4 name ZONES-to-WAN rule 7 source address 10.0.6.0/24
+          - set firewall ipv4 name ZONES-to-WAN rule 7 protocol tcp_udp
+          - set firewall ipv4 name ZONES-to-WAN rule 7 destination port 853
+          - set firewall ipv4 name ZONES-to-WAN rule 7 description 'Block IoT VLAN DoT (853) DNS bypass'
+          - set firewall ipv4 name ZONES-to-WAN rule 8 action drop
+          - set firewall ipv4 name ZONES-to-WAN rule 8 log
+          - set firewall ipv4 name ZONES-to-WAN rule 8 source address 10.0.6.0/24
+          - set firewall ipv4 name ZONES-to-WAN rule 8 protocol tcp_udp
+          - set firewall ipv4 name ZONES-to-WAN rule 8 destination group address-group DOH_RESOLVER_IPS
+          - set firewall ipv4 name ZONES-to-WAN rule 8 destination port 443
+          - set firewall ipv4 name ZONES-to-WAN rule 8 description 'Block IoT VLAN DoH (443) DNS bypass to public resolvers'
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 28 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 28 protocol tcp
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 28 destination port 8090
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 28 destination address {{ vm.estate_scanner.ip }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 28 source group address-group TALOS-NODES
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 28 description 'Allow Talos Metatron Core to invoke authenticated LAN metatron-vantage API'
+        save: true

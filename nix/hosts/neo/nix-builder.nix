@@ -12,6 +12,9 @@
 
   networking.hostName = facts.vm.nix_builder.name;
 
+  # Enable binfmt_misc emulation for aarch64-linux OCI vantage (`morpheus`) image builds.
+  boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
+
   # Keep build pressure bounded below Neo's Talos/GPU workloads.
   nix = {
     settings = {
