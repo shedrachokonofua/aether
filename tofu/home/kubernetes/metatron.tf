@@ -9,9 +9,9 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release           = "ec3971d5fe5f757dce4dd5c417a0520aea14bd91"
+  metatron_release           = "60546468b16317c5a108ba464fc098b677684e73"
   metatron_image_repo        = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest      = "sha256:bae7ef5d2ba422d8ef3605cb4b98414c8e719bae494976bc4aef23d307ef65d5"
+  metatron_image_digest      = "sha256:5d8ebe81a3ea43c35bbe9031570746b90e962ea7514a1195604937b891bd0ef0"
   metatron_kali_image_digest = "sha256:18d197c0ac6b4089db9fdceb140acf6bebbb8ce848f56b73f2cc01ed8442c188"
   metatron_ns                = module.namespace["metatron"].name
   metatron_probes_ns         = module.namespace["metatron-probes"].name
@@ -159,6 +159,7 @@ resource "kubernetes_secret_v1" "metatron_secrets" {
     "s3_access_key"       = random_password.metatron_s3_access_key.result
     "s3_secret_key"       = random_password.metatron_s3_secret_key.result
     "session_secret"      = random_password.metatron_session_secret.result
+    "interactsh_token"    = random_password.metatron_interactsh_token.result
   }
 }
 
@@ -260,6 +261,7 @@ resource "helm_release" "metatron" {
       ntfy       = { enabled = true, baseUrl = "https://ntfy.home.shdr.ch", topic = nonsensitive(random_password.metatron_core_ntfy_topic.result), tokenFile = "" }
       cicada     = { enabled = true, baseUrl = "http://cicada.cicada.svc.cluster.local:8080", tokenUrl = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token", clientId = "metatron", clientSecretFile = "/var/run/secrets/metatron/oidc_client_secret", defaultHomeRepo = "so/aether/aether" }
       otel       = { enabled = true, endpoint = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318/v1/traces", bearerTokenFile = "", tlsEnabled = false }
+      interactsh = { enabled = true, baseUrl = "http://interactsh-server.${local.metatron_probes_ns}.svc.cluster.local:8080", domain = local.metatron_oast_host, tokenFile = "/var/run/secrets/metatron/interactsh_token" }
       daimyo = {
         enabled          = true
         baseUrl          = "http://${local.daimyo_svc_name}.${local.daimyo_ns}.svc.cluster.local:80"
