@@ -83,7 +83,10 @@ hardware.
 | **Home rack total** | **9 physical nodes** | **5 x86 + 4 ARM** | | **74 / 116** | **416 GB** | **28.5 TB NVMe · 56 TB HDD · 800 GB microSD** | **2 GPUs (96 GB + 6 GB VRAM)** | **10 GbE core** |
 
 Three offsite cloud nodes (`aws/link`, `gcp/vigilant`, `oci/rama`) add 6 vCPUs
-and 14 GB RAM across the WireGuard fabric.
+and 14 GB RAM across the WireGuard fabric. A fourth, `oci/morpheus` (1 OCPU /
+4 GB ARM), sits deliberately off the fabric as Metatron's stateless outside-in
+scan vantage: isolated VCN, zero inbound rules, and no SSH, WireGuard, or home
+credentials.
 
 **Kubernetes topology (`aether-k8s`):** Kubernetes `v1.36.5` on immutable Talos
 Linux `v1.14.2` across 8 nodes — three x86 control-plane VMs (`talos-trinity`,
