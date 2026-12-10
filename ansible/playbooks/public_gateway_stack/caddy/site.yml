@@ -22,6 +22,11 @@
     # plain crowdsec + appsec calls the gateway ran before the guard existed.
     # Turn on with -e metatron_pqc_guard_enabled=true or by changing this.
     metatron_pqc_guard_enabled: false
+    # Cloudflare Authenticated Origin Pulls (mTLS) on proxied vhosts (SG-E4).
+    # Rollout order: run `tofu apply` for cloudflare_authenticated_origin_pulls_settings
+    # first so Cloudflare presents client certs, then deploy this playbook.
+    # tv.shdr.ch and nextcloud.shdr.ch stay 100% direct (Barnacle #10).
+    cloudflare_aop_mtls_enabled: true
   roles:
     - common
   tasks:
@@ -81,6 +86,13 @@
         - /etc/caddy
         - /var/log/caddy
         - /var/lib/caddy
+
+    - name: Install Cloudflare Authenticated Origin Pulls CA certificate
+      copy:
+        src: ./cloudflare-origin-pull-ca.crt
+        dest: /etc/caddy/cloudflare-origin-pull-ca.crt
+        mode: "0644"
+      notify: Reload Caddy
 
     # Validated with the gateway's own binary before it replaces the live
     # file, then reloaded rather than restarted: a reload keeps open

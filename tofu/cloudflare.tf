@@ -22,6 +22,15 @@ resource "cloudflare_zone_setting" "shdrch_always_use_https" {
   value      = "on"
 }
 
+# Authenticated Origin Pulls (SG-E4): Cloudflare presents its origin-pull client
+# cert on proxied shdr.ch vhosts (auth.shdr.ch, shdr.ch, helios.shdr.ch, etc.).
+# Direct DNS-only records (tv.shdr.ch, nextcloud.shdr.ch, proxied = false) are
+# unaffected per Barnacle #10.
+resource "cloudflare_authenticated_origin_pulls_settings" "shdrch_aop" {
+  zone_id = cloudflare_zone.shdrch_domain.id
+  enabled = true
+}
+
 resource "cloudflare_zone" "seven30_domain" {
   provider = cloudflare.seven30
   account = {
@@ -47,6 +56,12 @@ resource "cloudflare_zone_setting" "seven30_always_use_https" {
   zone_id    = cloudflare_zone.seven30_domain.id
   setting_id = "always_use_https"
   value      = "on"
+}
+
+resource "cloudflare_authenticated_origin_pulls_settings" "seven30_aop" {
+  provider = cloudflare.seven30
+  zone_id  = cloudflare_zone.seven30_domain.id
+  enabled  = true
 }
 
 resource "cloudflare_dns_record" "aether_public_gateway_root" {
@@ -195,6 +210,11 @@ resource "cloudflare_zone_setting" "attaining_always_use_https" {
   zone_id    = cloudflare_zone.attaining_domain.id
   setting_id = "always_use_https"
   value      = "on"
+}
+
+resource "cloudflare_authenticated_origin_pulls_settings" "attaining_aop" {
+  zone_id = cloudflare_zone.attaining_domain.id
+  enabled = true
 }
 
 resource "cloudflare_dns_record" "aether_public_gateway_attaining_root" {

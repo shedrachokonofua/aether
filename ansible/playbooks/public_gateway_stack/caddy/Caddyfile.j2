@@ -164,7 +164,55 @@
 }
 
 {% endif %}
-# tv.shdr.ch - Direct access (bypasses Cloudflare proxy)
+# Cloudflare Authenticated Origin Pulls mTLS (SG-E4).
+# Applied strictly to Cloudflare-proxied vhosts (auth.shdr.ch, shdr.ch,
+# helios.shdr.ch, ai.shdr.ch, pdf.shdr.ch, attain.ing, *.attain.ing,
+# seven30.xyz, *.seven30.xyz). NEVER applied to direct vhosts (tv.shdr.ch,
+# nextcloud.shdr.ch — Barnacle #10) or to wildcard `*.shdr.ch` (which would
+# intercept the TLS handshake of direct `*.shdr.ch` subdomains).
+{% if cloudflare_aop_mtls_enabled | default(true) | bool %}
+(cloudflare_aop_mtls) {
+  tls {
+    client_auth {
+      mode require_and_verify
+      trust_pool file {
+        pem_file /etc/caddy/cloudflare-origin-pull-ca.crt
+      }
+    }
+  }
+}
+{% endif %}
+
+# Shared reverse-proxy body for Cloudflare-proxied vhosts.
+(cloudflare_proxied_route) {
+  import access_logs
+  # Block direct access: the connection itself must come from Cloudflare.
+  # Caddy sets the trusted_proxy var from the peer address (see
+  # trusted_proxies above), which no request header can influence.
+  @direct_access not vars trusted_proxy true
+
+  route {
+    # First inside route: directives here run in the order written. Beside
+    # route, Caddy orders route ahead of respond, so the proxy below
+    # answered before the guard was ever evaluated.
+    respond @direct_access "Access denied" 403
+{% if metatron_pqc_guard_enabled | default(false) | bool %}
+    import metatron_pqc_guard
+{% else %}
+    crowdsec
+    appsec
+{% endif %}
+    reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+      import home_origin_tls
+      header_up Host {host}
+      header_up X-Real-IP {client_ip}
+      header_up X-Forwarded-For {client_ip}
+      header_up X-Forwarded-Proto {scheme}
+    }
+  }
+}
+
+# tv.shdr.ch - Direct access (bypasses Cloudflare proxy; NO mTLS per Barnacle #10)
 {% if metatron_pqc_guard_enabled | default(false) | bool %}
 # Protected by CrowdSec bouncer + AppSec WAF (bypassed only by PQC-verified Metatron scans)
 {% else %}
@@ -212,86 +260,32 @@ nextcloud.shdr.ch {
 }
 
 seven30.xyz, *.seven30.xyz {
-  import access_logs
-  # Block direct access: the connection itself must come from Cloudflare.
-  # Caddy sets the trusted_proxy var from the peer address (see
-  # trusted_proxies above), which no request header can influence.
-  @direct_access not vars trusted_proxy true
-
-  route {
-    # First inside route: directives here run in the order written. Beside
-    # route, Caddy orders route ahead of respond, so the proxy below
-    # answered before the guard was ever evaluated.
-    respond @direct_access "Access denied" 403
-{% if metatron_pqc_guard_enabled | default(false) | bool %}
-    import metatron_pqc_guard
-{% else %}
-    crowdsec
-    appsec
+{% if cloudflare_aop_mtls_enabled | default(true) | bool %}
+  import cloudflare_aop_mtls
 {% endif %}
-    reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
-      import home_origin_tls
-      header_up Host {host}
-      header_up X-Real-IP {client_ip}
-      header_up X-Forwarded-For {client_ip}
-      header_up X-Forwarded-Proto {scheme}
-    }
-  }
+  import cloudflare_proxied_route
 }
 
 attain.ing, *.attain.ing {
-  import access_logs
-  # Block direct access: the connection itself must come from Cloudflare.
-  # Caddy sets the trusted_proxy var from the peer address (see
-  # trusted_proxies above), which no request header can influence.
-  @direct_access not vars trusted_proxy true
-
-  route {
-    # First inside route: directives here run in the order written. Beside
-    # route, Caddy orders route ahead of respond, so the proxy below
-    # answered before the guard was ever evaluated.
-    respond @direct_access "Access denied" 403
-{% if metatron_pqc_guard_enabled | default(false) | bool %}
-    import metatron_pqc_guard
-{% else %}
-    crowdsec
-    appsec
+{% if cloudflare_aop_mtls_enabled | default(true) | bool %}
+  import cloudflare_aop_mtls
 {% endif %}
-    reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
-      import home_origin_tls
-      header_up Host {host}
-      header_up X-Real-IP {client_ip}
-      header_up X-Forwarded-For {client_ip}
-      header_up X-Forwarded-Proto {scheme}
-    }
-  }
+  import cloudflare_proxied_route
 }
 
-# All other *.shdr.ch traffic - Must come through Cloudflare
-shdr.ch, *.shdr.ch {
-  import access_logs
-  # Block direct access: the connection itself must come from Cloudflare.
-  # Caddy sets the trusted_proxy var from the peer address (see
-  # trusted_proxies above), which no request header can influence.
-  @direct_access not vars trusted_proxy true
-
-  route {
-    # First inside route: directives here run in the order written. Beside
-    # route, Caddy orders route ahead of respond, so the proxy below
-    # answered before the guard was ever evaluated.
-    respond @direct_access "Access denied" 403
-{% if metatron_pqc_guard_enabled | default(false) | bool %}
-    import metatron_pqc_guard
-{% else %}
-    crowdsec
-    appsec
+# Explicit Cloudflare-proxied shdr.ch vhosts: enforce Cloudflare Authenticated
+# Origin Pulls mTLS per-vhost so direct subdomains (tv.shdr.ch, nextcloud.shdr.ch)
+# keep clean non-mTLS TLS handshakes (Barnacle #10).
+auth.shdr.ch, shdr.ch, helios.shdr.ch, ai.shdr.ch, pdf.shdr.ch {
+{% if cloudflare_aop_mtls_enabled | default(true) | bool %}
+  import cloudflare_aop_mtls
 {% endif %}
-    reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
-      import home_origin_tls
-      header_up Host {host}
-      header_up X-Real-IP {client_ip}
-      header_up X-Forwarded-For {client_ip}
-      header_up X-Forwarded-Proto {scheme}
-    }
-  }
+  import cloudflare_proxied_route
+}
+
+# Catch-all for any other proxied *.shdr.ch hostnames: enforce Cloudflare proxy
+# IP verification without a wildcard client_auth policy (which would hijack
+# tv.shdr.ch / nextcloud.shdr.ch TLS handshakes).
+*.shdr.ch {
+  import cloudflare_proxied_route
 }
