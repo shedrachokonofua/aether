@@ -33,7 +33,12 @@ resource "kubernetes_secret_v1" "gitlab_runner_auth" {
 }
 
 resource "helm_release" "gitlab_runner" {
-  depends_on = [kubernetes_secret_v1.gitlab_runner_auth, kubernetes_priority_class_v1.aether_batch]
+  depends_on = [
+    kubernetes_secret_v1.gitlab_runner_auth,
+    kubernetes_priority_class_v1.aether_batch,
+    kubectl_manifest.buildkit_client_cert,
+    kubectl_manifest.buildkitd_statefulset,
+  ]
 
   name             = local.gitlab_runner_release_name
   repository       = "https://charts.gitlab.io"

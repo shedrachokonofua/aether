@@ -449,12 +449,13 @@ resource "talos_machine_configuration_apply" "this" {
               "net.ipv6.conf.all.forwarding"    = "1"
               "net.ipv4.conf.all.rp_filter"     = "0"
               "net.ipv4.conf.default.rp_filter" = "0"
-              }, try(each.value.gpu_input, false) ? {
-              # Steam + its bubblewrap sandbox require user namespaces enabled
-              # (>=100). Talos disables them by default for hardening; scope the
-              # relaxation to the GPU game-server node (smith) only, via the same
-              # gpu_input flag that gates the input schematic/uinput.
+              }, try(each.value.gpu_input, false) || try(each.value.ci_disk_gb, null) != null ? {
+              # User namespaces (>=100) are required by Steam/bubblewrap on GPU
+              # nodes and by rootless BuildKit (`hostUsers: false` + rootlesskit)
+              # on the 4 x86 CI nodes (`ci_disk_gb != null`). Talos disables them
+              # by default; ARM nodes remain strictly at 0.
               "user.max_user_namespaces" = "15000"
+              } : {}, try(each.value.gpu_input, false) ? {
               # FM26's BepInEx (Il2CppInterop InjectorHelpers) enumerates process
               # modules through Wine, which needs ptrace-mode access; Talos' Yama
               # default (2) makes it fail with "Access denied" and the FM bridge

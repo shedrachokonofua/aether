@@ -55,7 +55,18 @@ runners:
       request_concurrency = 1
       builds_dir = "/ci/builds"
       cache_dir = "/ci/cache"
-      environment = ["FF_NETWORK_PER_BUILD=1", "STORAGE_DRIVER=overlay", "TMPDIR=/ci/tmp", "CACHE_COMPRESSION_FORMAT=tarzstd", "CACHE_COMPRESSION_LEVEL=fastest"]
+      environment = [
+        "FF_NETWORK_PER_BUILD=1",
+        "STORAGE_DRIVER=overlay",
+        "TMPDIR=/ci/tmp",
+        "CACHE_COMPRESSION_FORMAT=tarzstd",
+        "CACHE_COMPRESSION_LEVEL=fastest",
+        "BUILDKIT_HOST=tcp://buildkitd.${namespace}.svc.cluster.local:1234",
+        "BUILDCTL_CONNECT_RETRIES_MAX=5",
+        "BUILDKIT_TLS_CA_CERT=/etc/buildkit/certs/ca.crt",
+        "BUILDKIT_TLS_CLIENT_CERT=/etc/buildkit/certs/tls.crt",
+        "BUILDKIT_TLS_CLIENT_KEY=/etc/buildkit/certs/tls.key"
+      ]
 
       # TMPDIR=/ci/tmp must stay on the CI disk (virtio3); the previous
       # emptyDir overlay silently routed TMPDIR writes to the node root disk
@@ -149,4 +160,9 @@ runners:
           name = "ci"
           mount_path = "/ci"
           host_path = "/var/mnt/ci"
+
+        [[runners.kubernetes.volumes.secret]]
+          name = "buildkit-client-certs"
+          mount_path = "/etc/buildkit/certs"
+          read_only = true
 

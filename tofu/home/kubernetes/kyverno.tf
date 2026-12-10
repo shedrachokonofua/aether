@@ -1393,22 +1393,15 @@ locals {
   }
 
   namespace_resourcequota_gitlab_runner = {
-    # 8 managers plus 8 job pods. Sized for the worst mix seen: three Orion
-    # visual-QA pods (four QA stacks each: 4 CPU / 6Gi requested, 8 CPU / 12Gi
-    # limit, plus helper and one service) and five jobs with two service
-    # containers each (1.1 CPU / 2.1Gi requested, 8 CPU / 8.5Gi of limits).
-    # Limits are not binding on the nodes (they run overcommitted), but the
-    # quota counts them and rejects the pod that crosses it. Ephemeral storage
-    # is 33-35Gi of limits per job pod, and a finishing pod overlaps its
-    # successor for a few seconds: 320Gi rejected the ninth pod within an hour
-    # of going to eight slots (2026-11-22), so this allows eleven.
-    "requests.cpu"               = "32"
-    "requests.memory"            = "48Gi"
-    "requests.ephemeral-storage" = "128Gi"
-    "limits.cpu"                 = "96"
-    "limits.memory"              = "96Gi"
-    "limits.ephemeral-storage"   = "400Gi"
-    "pods"                       = "28"
+    # 8 managers plus 8 job pods plus 4 rootless buildkitd pods (one per x86
+    # node: 500m/1Gi req, 4 CPU/8Gi limit each). Sized for worst-case overlap.
+    "requests.cpu"               = "40"
+    "requests.memory"            = "64Gi"
+    "requests.ephemeral-storage" = "160Gi"
+    "limits.cpu"                 = "128"
+    "limits.memory"              = "128Gi"
+    "limits.ephemeral-storage"   = "512Gi"
+    "pods"                       = "40"
   }
 }
 
