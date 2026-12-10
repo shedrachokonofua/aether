@@ -363,7 +363,7 @@ backfilling their history.
 
 See [Monitoring](docs/monitoring.md).
 
-### 7. Defense in Depth & Security Posture
+### 7. Security Operations: Detection, Posture & Automated Response
 
 Security controls span edge, network, host, cluster, and cloud control planes,
 with every new page-class rule promoted through a 14-day digest soak and all
@@ -383,6 +383,18 @@ suppressions versioned in SQL rather than live UI mutes.
   against declared inventory into ClickHouse, paired with keyless multi-cloud
   control-plane audit ingestion across AWS, GCP, OCI, Tailscale, and
   Cloudflare.
+- **Metatron security control plane:** A self-built Rust service
+  (`metatron-server` + `metatron-edge`, deployed from its own OCI Helm chart via
+  [`tofu/home/kubernetes/metatron.tf`](tofu/home/kubernetes/metatron.tf)) that
+  turns the telemetry above into decisions: correlated NDR alerts over
+  Zeek/Suricata, an attack-path graph with ranked chokepoint fixes, agentless
+  patch and CVE triage prioritized by CISA KEV and EPSS, post-quantum crypto
+  posture (CBOM) from wire telemetry and active probes, Certificate
+  Transparency and SBOM monitoring, self-hosted Interactsh out-of-band
+  detection, purple-team drills, and a pre-change dry-run simulator checked
+  against declared invariants. Scanning runs from dedicated LAN and OCI WAN
+  vantage hosts under per-host write locks; Daimyo agent swarms draft
+  remediations as merge requests behind human approval.
 
 ### 8. Hybrid Declarative IaC & Leak-Guarded Delivery
 
