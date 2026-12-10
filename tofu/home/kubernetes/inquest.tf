@@ -23,7 +23,9 @@ locals {
   # workflow.swarmTimeout to 18m (3 phases x 6m memberTurnDeadline), resolve.swarmTimeout to 8m.
   # f1e29a7c (pipeline 21232): spring cleaning — drop unused Agent/inquest-planner, deduplicate
   # Helm/CEL helpers, align v3 metadata/docs (zero behavioral change to active swarm/workflow).
-  inquest_v2_release = "f1e29a7cb6984b1f7df0cbb9a307f8cad423536f"
+  # aaee26b2 (pipeline 21370): wire read-only inquest-kb memory on inquest-lead, open approvals
+  # pre-flight (fetch_open_approvals), and deterministic sanitized record_kb (?org=personal).
+  inquest_v2_release = "aaee26b2b6db6fcf5671f3b73b68889ee62d7050"
 }
 
 resource "helm_release" "inquest" {
