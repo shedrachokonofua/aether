@@ -190,6 +190,8 @@ locals {
   meridian_orion_skills_commit = "04a6e2cfbbab0c261d6b42422b52c45c2e81568d"
   # so/skills commit whose universal software-engineering skills are served.
   meridian_so_skills_commit = "3f98aac68c0acf87c596c42934ce801803e229fb"
+  # so/acta commit whose Agent Skill (skills/acta-history) is served.
+  meridian_acta_skills_commit = "40f40dac2cc0026634a4b849046cacbef9e63b80"
 
   meridian_sources = merge(
     {
@@ -304,6 +306,10 @@ locals {
       }
       so-skills = {
         skills = "https://gitlab.home.shdr.ch/so/skills.git#${local.meridian_so_skills_commit}"
+      }
+      acta-skills = {
+        skills = "https://gitlab.home.shdr.ch/so/acta.git#${local.meridian_acta_skills_commit}"
+        path   = "skills"
       }
     },
     {
