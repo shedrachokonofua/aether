@@ -6,6 +6,8 @@
     ../../modules/vm-common.nix
     ../../modules/base.nix
     ../../modules/step-ca-cert.nix
+    ../../modules/openbao-agent.nix
+    ./metatron-sbomnix.nix
   ];
 
   networking.hostName = facts.vm.nix_builder.name;
@@ -50,7 +52,7 @@
         exit 0
       fi
 
-      if ${pkgs.procps}/bin/pgrep -f 'nix (build|copy)|nix-store --serve|nix-daemon --stdio' >/dev/null; then
+      if ${pkgs.procps}/bin/pgrep -f 'nix (build|copy)|nix-store --serve|nix-daemon --stdio|metatron-sbomnix|sbomnix|vulnxscan' >/dev/null; then
         exit 0
       fi
 
@@ -71,5 +73,15 @@
     };
   };
 
-  aether.step-ca-cert.enable = true;
+  aether.step-ca-cert = {
+    enable = true;
+    onRenew = [ "vault-agent.service" ];
+  };
+
+  aether.openbao-agent = {
+    enable = true;
+    authRole = "nix-builder";
+  };
+
+  aether.metatron-sbomnix.enable = true;
 }

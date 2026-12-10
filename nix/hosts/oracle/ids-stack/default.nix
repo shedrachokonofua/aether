@@ -24,12 +24,13 @@
   ];
 
   # Metatron zero-FP lateral-movement & poisoning canaries:
-  # - sshesame listens on TCP 2222 (real sshd stays on 22)
+  # - sshesame listens strictly on the VLAN 2 LAN IP TCP 2222 (real sshd stays on 22)
   # - Responder runs strictly with -A (analyze-only, NEVER answering/poisoning)
   aether.metatron-canaries = {
     sshesame = {
       enable = true;
-      listenAddress = "0.0.0.0:2222";
+      listenAddress = "${facts.vm.ids_stack.ip}:2222";
+      metricsAddress = "127.0.0.1:9442";
       openFirewall = true;
     };
     responderAnalyze = {
@@ -47,7 +48,10 @@
   };
   
   # OpenBao agent for secrets management (osquery enroll secret)
-  aether.openbao-agent.enable = true;
+  aether.openbao-agent = {
+    enable = true;
+    authRole = "intrusion-detection-stack";
+  };
   aether.osquery-agent.enable = true;
 
   # Firewall - SSH only (opened by base.nix); the sensors listen on nothing.

@@ -26,15 +26,21 @@ let
       json: true
       timestamps: true
       debug: false
+      split_host_port: true
+      metrics_address: "${cfg.sshesame.metricsAddress}"
     auth:
       max_tries: 5
       no_auth: false
+      # sshesame's commands.go is 100% synthetic Go with zero OS execution:
+      # accepting password and public-key auth captures full post-auth attacker
+      # commands, lateral recon, and dropped payloads instead of bouncing them
+      # at the banner. Strictly LAN-bound (asserted below).
       password_auth:
         enabled: true
-        accepted: false
+        accepted: true
       public_key_auth:
         enabled: true
-        accepted: false
+        accepted: true
       keyboard_interactive_auth:
         enabled: true
         accepted: false
@@ -76,11 +82,17 @@ let
     ResponderConfigDump = /var/log/metatron-canaries/responder/Config-Responder.log
   '';
 
-  listenPort =
-    let
-      parts = lib.splitString ":" cfg.sshesame.listenAddress;
-    in
-    lib.toInt (lib.last parts);
+  listenParts = lib.splitString ":" cfg.sshesame.listenAddress;
+  listenHost = lib.concatStringsSep ":" (lib.init listenParts);
+  listenPort = lib.toInt (lib.last listenParts);
+  isLanOrLoopback = host:
+    lib.hasPrefix "10." host
+    || lib.hasPrefix "192.168." host
+    || lib.hasPrefix "127." host
+    || builtins.match "^172\\.(1[6-9]|2[0-9]|3[0-1])\\..*" host != null
+    || host == "[::1]";
+  isLoopbackAddr = addr:
+    lib.hasPrefix "127.0.0.1:" addr || lib.hasPrefix "[::1]:" addr;
 in
 {
   options.aether.metatron-canaries = {
@@ -89,10 +101,20 @@ in
 
       listenAddress = mkOption {
         type = types.str;
-        default = "0.0.0.0:2222";
+        default = "127.0.0.1:2222";
         description = ''
-          Address:port for the sshesame decoy SSH listener. Never use port 22
-          (reserved for the real OpenSSH daemon managed by base.nix).
+          LAN-bound address:port for the sshesame decoy SSH listener (must be an
+          RFC1918 LAN IP or loopback — never 0.0.0.0 or a WAN address, and never
+          port 22 which is reserved for the real OpenSSH daemon).
+        '';
+      };
+
+      metricsAddress = mkOption {
+        type = types.str;
+        default = "127.0.0.1:9442";
+        description = ''
+          Loopback-only address:port for sshesame Prometheus metrics
+          (scraped by the local OTel agent).
         '';
       };
 
@@ -136,6 +158,14 @@ in
         assertion = !cfg.sshesame.enable || listenPort != 22;
         message = "aether.metatron-canaries.sshesame.listenAddress must not use port 22 (collides with real sshd).";
       }
+      {
+        assertion = !cfg.sshesame.enable || isLanOrLoopback listenHost;
+        message = "aether.metatron-canaries.sshesame.listenAddress (${cfg.sshesame.listenAddress}) must bind strictly to an RFC1918 LAN IP or loopback (never 0.0.0.0 or WAN).";
+      }
+      {
+        assertion = !cfg.sshesame.enable || isLoopbackAddr cfg.sshesame.metricsAddress;
+        message = "aether.metatron-canaries.sshesame.metricsAddress (${cfg.sshesame.metricsAddress}) must bind strictly to localhost (127.0.0.1 or [::1]).";
+      }
     ];
 
     users.groups.metatron-canary = { };
@@ -168,6 +198,15 @@ in
         };
       };
     };
+
+    aether.otel-agent.prometheusScrapeConfigs = mkIf cfg.sshesame.enable (lib.mkAfter [
+      {
+        job_name = "metatron-sshesame";
+        scrape_interval = "30s";
+        metrics_path = "/metrics";
+        targets = [ cfg.sshesame.metricsAddress ];
+      }
+    ]);
 
     systemd.services.sshesame-canary = mkIf cfg.sshesame.enable {
       description = "Metatron sshesame SSH lateral-movement canary";
