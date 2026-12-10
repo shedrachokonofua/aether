@@ -141,3 +141,59 @@ resource "kubectl_manifest" "daimyo_inquest_triage_policy" {
     }
   })
 }
+
+# Org `personal`: least-privilege policy for Inquest v3's workflow service
+# identity (`svc:inquest-workflow`, Keycloak client `inquest-workflow`).
+# Permits ONLY reading open approvals assigned to `user:shdrch` (so firing runs
+# deduplicate against pending high-risk proposals) and writing sanitized
+# incident notes into Project `inquest`'s dedicated `inquest-kb` memory store.
+# The forbid overrides all baseline Service default permits (agents, tasks,
+# sessions, other stores, resolving approvals).
+resource "kubectl_manifest" "daimyo_inquest_workflow_policy" {
+  count = local.inquest_v2_chart_enabled ? 1 : 0
+
+  depends_on = [
+    kubectl_manifest.daimyo_org,
+    helm_release.inquest,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "daimyo.shdr.ch/v1alpha1"
+    kind       = "Policy"
+    metadata = {
+      name      = "inquest-workflow"
+      namespace = "org-personal"
+      labels    = local.daimyo_cr_labels
+    }
+    spec = {
+      text = <<-CEDAR
+        permit (
+          principal == Service::"svc:inquest-workflow",
+          action == Action::"approval::read",
+          resource is Approval
+        )
+        when {
+          resource.org == "personal" &&
+          resource.assignees.contains("user:shdrch")
+        };
+
+        permit (
+          principal == Service::"svc:inquest-workflow",
+          action == Action::"memory::write",
+          resource is MemoryStore
+        )
+        when {
+          resource.org == "personal" &&
+          resource in Project::"inquest" &&
+          resource.name == "inquest-kb"
+        };
+
+        forbid (principal == Service::"svc:inquest-workflow", action, resource)
+        unless {
+          (resource is Approval && action == Action::"approval::read" && resource.org == "personal" && resource.assignees.contains("user:shdrch")) ||
+          (resource is MemoryStore && action == Action::"memory::write" && resource.org == "personal" && resource in Project::"inquest" && resource.name == "inquest-kb")
+        };
+      CEDAR
+    }
+  })
+}

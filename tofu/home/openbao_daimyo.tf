@@ -187,6 +187,19 @@ resource "vault_kv_secret_v2" "daimyo_cicada_automation" {
   })
 }
 
+# OAuth2 client_credentials secret for Inquest v3 `Workflow/inquest-triage`
+# deterministic `call` steps targeting Daimyo's own API (read open approvals +
+# write sanitized incident notes into `inquest-kb`).
+resource "vault_kv_secret_v2" "daimyo_inquest_workflow" {
+  mount = local.daimyo_kv_mount
+  name  = "orgs/personal/inquest-workflow"
+
+  data_json = jsonencode({
+    client_id     = keycloak_openid_client.inquest_workflow.client_id
+    client_secret = keycloak_openid_client.inquest_workflow.client_secret
+  })
+}
+
 # The server presents its ServiceAccount token (created by the chart's rbac)
 # to the shared `kubernetes-aether` backend — the claude_bridge pattern.
 resource "vault_kubernetes_auth_backend_role" "daimyo_server" {

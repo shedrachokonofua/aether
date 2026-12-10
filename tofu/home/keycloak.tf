@@ -2253,6 +2253,34 @@ resource "vault_kv_secret_v2" "seven30_foundry_cicada" {
   })
 }
 
+# Least-privilege Daimyo API client for Inquest v3 `Workflow/inquest-triage`:
+# client credentials in realm aether with aud=daimyo ONLY. Admitted to org
+# `personal` as Service `svc:inquest-workflow` (daimyo.tf) and confined by
+# policy `inquest-workflow` (inquest.tf) strictly to `approval::read` (open
+# approvals assigned to user:shdrch) and `memory::write` on `inquest-kb`.
+resource "keycloak_openid_client" "inquest_workflow" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = "inquest-workflow"
+  name      = "Inquest (workflow Daimyo client)"
+  enabled   = true
+
+  access_type                  = "CONFIDENTIAL"
+  service_accounts_enabled     = true
+  standard_flow_enabled        = false
+  implicit_flow_enabled        = false
+  direct_access_grants_enabled = false
+  full_scope_allowed           = false
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "inquest_workflow_daimyo_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.inquest_workflow.id
+  name      = "daimyo-audience"
+
+  included_client_audience = keycloak_openid_client.daimyo.client_id
+  add_to_access_token      = true
+}
+
 # Open WebUI forwards the signed-in user's access token through LiteLLM's MCP
 # gateway to pop (litellm_config.yaml.tftpl `pop`, auth_type oauth_delegate;
 # kubernetes/openwebui.tf LiteLLM connection is system_oauth). pop's aether

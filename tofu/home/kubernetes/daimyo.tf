@@ -2523,6 +2523,12 @@ resource "kubectl_manifest" "daimyo_org" {
             principal      = { claim = "azp", prefix = "svc:" }
             requiredClaims = { azp = "meridian-exchange", preferred_username = "service-account-meridian-exchange" }
           },
+          {
+            issuer         = "https://auth.shdr.ch/realms/aether"
+            audiences      = ["daimyo"]
+            principal      = { claim = "azp", prefix = "svc:" }
+            requiredClaims = { azp = "inquest-workflow", preferred_username = "service-account-inquest-workflow" }
+          },
         ], local.daimyo_cicada_issuers)
       } : {},
       # personal: per-agent GitLab identities over the org's group grants and
