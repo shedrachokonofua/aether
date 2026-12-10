@@ -65,4 +65,25 @@
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 28 destination address {{ vm.estate_scanner.ip }}
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 28 source group address-group TALOS-NODES
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 28 description 'Allow Talos Metatron Core to invoke authenticated LAN metatron-vantage API'
+          - set firewall ipv4 name UNTRUSTED-to-SERVICES rule 5 action drop
+          - set firewall ipv4 name UNTRUSTED-to-SERVICES rule 5 log
+          - set firewall ipv4 name UNTRUSTED-to-SERVICES rule 5 source group address-group QUARANTINE_HOSTS
+          - set firewall ipv4 name UNTRUSTED-to-SERVICES rule 5 description 'Metatron drop quarantined IoT/guest host east-west to SERVICES'
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 5 action drop
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 5 log
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 5 source group address-group QUARANTINE_HOSTS
+          - set firewall ipv4 name UNTRUSTED-to-TRUSTED rule 5 description 'Metatron drop quarantined IoT/guest host east-west to TRUSTED'
+          - set nat destination rule 68 description 'VLAN6 IoT forced-DNS redirect (blocks hardcoded 8.8.8.8 bypass)'
+          - set nat destination rule 68 inbound-interface name eth1.6
+          - set nat destination rule 68 destination address '!10.0.6.1'
+          - set nat destination rule 68 destination port 53
+          - set nat destination rule 68 protocol tcp_udp
+          - set nat destination rule 68 translation address 10.53.0.1
+          - set nat source rule 104 description "Tailscale SNAT-off to Gigahub network"
+          - set nat source rule 104 source address 100.64.0.0/10
+          - set nat source rule 104 outbound-interface name eth0
+          - set nat source rule 104 destination address 192.168.2.0/24
+          - set nat source rule 104 translation address masquerade
+          - set protocols static route 100.64.0.0/10 next-hop 10.0.2.2
+          - set service dns forwarding allow-from 100.64.0.0/10
         save: true

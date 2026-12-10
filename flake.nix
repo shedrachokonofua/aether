@@ -95,7 +95,7 @@
           specialArgs = sharedSpecialArgs;
           modules = [
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
-            ./nix/hosts/oracle/adguard.nix
+            ./nix/hosts/adguard
             sshCaModule
           ];
         };
@@ -104,7 +104,7 @@
           specialArgs = sharedSpecialArgs;
           modules = [
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
-            ./nix/hosts/trinity/adguard-secondary.nix
+            ./nix/hosts/adguard-secondary
             sshCaModule
           ];
         };
@@ -113,7 +113,7 @@
           specialArgs = sharedSpecialArgs;
           modules = [
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
-            ./nix/hosts/oracle/bastion.nix
+            ./nix/hosts/bastion
             sshCaModule
           ];
         };
@@ -122,7 +122,7 @@
           specialArgs = sharedSpecialArgs;
           modules = [
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
-            ./nix/hosts/neo/nix-builder.nix
+            ./nix/hosts/nix-builder
             sshCaModule
           ];
         };
@@ -152,7 +152,7 @@
               ];
             }
             quadlet-nix.nixosModules.quadlet
-            ./nix/hosts/oracle/ids-stack
+            ./nix/hosts/ids-stack
             sshCaModule
           ];
         };
@@ -163,7 +163,7 @@
             # nixos-26.11 ships Nuclei 3.11.1 (the unstable override for the
             # 3.5.1 deadlock is no longer needed).
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
-            ./nix/hosts/neo/estate-scanner
+            ./nix/hosts/estate-scanner
             sshCaModule
           ];
         };
@@ -173,7 +173,7 @@
           modules = [
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             quadlet-nix.nixosModules.quadlet
-            ./nix/hosts/niobe/notifications-stack
+            ./nix/hosts/notifications-stack
             sshCaModule
           ];
         };
@@ -182,7 +182,7 @@
           specialArgs = sharedSpecialArgs;
           modules = [
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
-            ./nix/hosts/smith/network-file-server
+            ./nix/hosts/network-file-server
             sshCaModule
           ];
         };
@@ -193,7 +193,7 @@
           specialArgs = sharedSpecialArgs;
           modules = [
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
-            ./nix/hosts/oracle/step-ca
+            ./nix/hosts/step-ca
             sshCaModule
           ];
         };
@@ -203,7 +203,7 @@
           modules = [
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             quadlet-nix.nixosModules.quadlet
-            ./nix/hosts/niobe/iot-management-stack
+            ./nix/hosts/iot-management-stack
             sshCaModule
           ];
         };
@@ -216,7 +216,7 @@
           specialArgs = sharedSpecialArgs;
           modules = [
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
-            ./nix/hosts/oracle/openbao
+            ./nix/hosts/openbao
             sshCaModule
           ];
         };
@@ -229,7 +229,7 @@
                 otelFromPinOverlay
               ];
             }
-            ./nix/hosts/oracle/keycloak
+            ./nix/hosts/keycloak
             sshCaModule
           ];
         };
@@ -239,7 +239,7 @@
           modules = [
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             quadlet-nix.nixosModules.quadlet
-            ./nix/hosts/trinity/home-gateway-stack
+            ./nix/hosts/home-gateway-stack
             sshCaModule
           ];
         };
@@ -249,7 +249,7 @@
           modules = [
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             quadlet-nix.nixosModules.quadlet
-            ./nix/hosts/niobe/monitoring-stack
+            ./nix/hosts/monitoring-stack
             sshCaModule
           ];
         };
@@ -260,7 +260,7 @@
             # nixos-26.11 ships SeaweedFS 4.55, which has the STS endpoint
             # (AssumeRoleWithWebIdentity, 4.05+) the unstable override was for.
             { nixpkgs.overlays = [ otelFromPinOverlay ]; }
-            ./nix/hosts/smith/seaweedfs
+            ./nix/hosts/seaweedfs
             sshCaModule
           ];
         };

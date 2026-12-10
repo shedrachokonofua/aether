@@ -10,6 +10,25 @@ resource "vault_kv_secret_v2" "nix_builder_sbomnix" {
   })
 }
 
+# Scoped per-host ClickHouse credentials for daily metatron-podman-trivy timers
+# across the 5 Podman Quadlet NixOS VMs (uses existing per-host cert-auth subtrees).
+resource "vault_kv_secret_v2" "podman_trivy_clickhouse" {
+  for_each = toset([
+    "home-gateway-stack",
+    "monitoring-stack",
+    "notifications-stack",
+    "intrusion-detection-stack",
+    "iot-management-stack",
+  ])
+
+  mount = vault_mount.kv.path
+  name  = "aether/hosts/${each.key}/podman-trivy"
+
+  data_json = jsonencode({
+    clickhouse_password = random_password.metatron_clickhouse_password.result
+  })
+}
+
 # Generic NixOS remote builder. Build closures here, then copy them to the
 # destination VM so production services never compete with Nix evaluation.
 module "nix_builder_cloud_config" {

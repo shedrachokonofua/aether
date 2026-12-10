@@ -9,18 +9,19 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release           = "15842e0bebb17a6059049e808d9f34ea296b6613"
-  metatron_image_repo        = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest      = "sha256:dc881843e82bf7834284372be4a83a6ab95c90d77f6fa85e89265babbe71ccb7"
-  metatron_kali_image_digest = "sha256:18d197c0ac6b4089db9fdceb140acf6bebbb8ce848f56b73f2cc01ed8442c188"
-  metatron_ns                = module.namespace["metatron"].name
-  metatron_probes_ns         = module.namespace["metatron-probes"].name
-  metatron_host              = "metatron.home.shdr.ch"
-  metatron_port              = 8080
-  metatron_db_host           = "daimyo-pg-rw.daimyo-system.svc.cluster.local"
-  metatron_s3_endpoint       = "https://s3.seaweed.home.shdr.ch"
-  metatron_s3_region         = "us-east-1"
-  metatron_s3_bucket         = "metatron-artifacts"
+  metatron_release                 = "44db1ec6f1f0e62e263d11bcbe141d277c148023"
+  metatron_image_repo              = "${local.gitlab_registry_host}/so/metatron"
+  metatron_image_digest            = "sha256:3f4b4499dcecdd367b2acf9789e8c172e1168a9b9107deab6cea16d4cfc414b8"
+  metatron_interactsh_image_digest = "sha256:b635930764c12f106a03cdbf395d32c9425903fa1b4c035dfad7d251edfdcdd6"
+  metatron_kali_image_digest       = "sha256:18d197c0ac6b4089db9fdceb140acf6bebbb8ce848f56b73f2cc01ed8442c188"
+  metatron_ns                      = module.namespace["metatron"].name
+  metatron_probes_ns               = module.namespace["metatron-probes"].name
+  metatron_host                    = "metatron.home.shdr.ch"
+  metatron_port                    = 8080
+  metatron_db_host                 = "daimyo-pg-rw.daimyo-system.svc.cluster.local"
+  metatron_s3_endpoint             = "https://s3.seaweed.home.shdr.ch"
+  metatron_s3_region               = "us-east-1"
+  metatron_s3_bucket               = "metatron-artifacts"
 
   metatron_labels = {
     "app.kubernetes.io/name"       = "metatron"
@@ -312,11 +313,18 @@ resource "helm_release" "metatron" {
       egressFqdns            = ["objectstorage.ca-toronto-1.oraclecloud.com", "objectstorage.ca-toronto-1.oci.oraclecloud.com", "yz1sylxll0sf.objectstorage.ca-toronto-1.oci.customer-oci.com"]
     }
     interactsh = {
-      enabled        = true
-      namespace      = local.metatron_probes_ns
-      domain         = local.metatron_oast_host
-      loadBalancerIp = local.metatron_oast_vip
-      existingSecret = kubernetes_secret_v1.metatron_interactsh_auth.metadata[0].name
+      enabled          = true
+      namespace        = local.metatron_probes_ns
+      domain           = local.metatron_oast_host
+      loadBalancerIp   = local.metatron_oast_vip
+      existingSecret   = kubernetes_secret_v1.metatron_interactsh_auth.metadata[0].name
+      armOk            = false
+      imagePullSecrets = [{ name = kubernetes_secret_v1.metatron_probes_registry.metadata[0].name }]
+      image = {
+        repository = "${local.gitlab_registry_host}/so/metatron/interactsh-server"
+        tag        = local.metatron_interactsh_image_digest
+        pullPolicy = "IfNotPresent"
+      }
       networkPolicy = {
         enabled         = true
         dnsAllowedCidrs = ["10.0.2.0/24", "192.168.2.236/32", "192.168.2.237/32"]

@@ -891,7 +891,7 @@ tasks:
     cmds:
       - |
         set -euo pipefail
-        OUT=nix/hosts/neo/estate-scanner/inventory-declared.generated.json
+        OUT=nix/hosts/estate-scanner/inventory-declared.generated.json
         if [ ! -f secrets/tf-outputs.json ]; then
           echo "missing secrets/tf-outputs.json — run task tofu:refresh or tofu:apply" >&2
           exit 1

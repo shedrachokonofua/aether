@@ -60,3 +60,90 @@ resource "helm_release" "metatron_daimyo" {
     kyvernoSandboxHardening = { enabled = true }
   })]
 }
+
+# --- Default-deny egress CiliumNetworkPolicies for reserved Metatron namespaces ---
+# Closes the unsegmented-to-OpenBao (10.0.2.x:8200) OpenGraph path on both
+# `metatron-tasks` and `org-metatron` (Flight-Simulator verified: safe_to_apply=true,
+# 12/12 invariants preserved, 0 lost).
+resource "kubectl_manifest" "metatron_tasks_default_deny_egress" {
+  depends_on = [module.namespace["metatron-tasks"], helm_release.cilium]
+
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "metatron-tasks-default-deny-egress"
+      namespace = module.namespace["metatron-tasks"].name
+      labels    = local.metatron_labels
+    }
+    spec = {
+      endpointSelector = {}
+      egress = [
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = "kube-system"
+              "k8s-app"                     = "kube-dns"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "UDP" },
+              { port = "53", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.metatron_probes_ns
+              "app.kubernetes.io/name"      = "metatron-recording-proxy"
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = "8081", protocol = "TCP" }]
+          }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.metatron_ns
+              "app.kubernetes.io/name"      = "metatron"
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = tostring(local.metatron_port), protocol = "TCP" }]
+          }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.daimyo_ns
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = "80", protocol = "TCP" }]
+          }]
+        },
+      ]
+    }
+  })
+}
+
+resource "kubectl_manifest" "org_metatron_default_deny_egress" {
+  depends_on = [module.namespace["org-metatron"], helm_release.cilium]
+
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "org-metatron-default-deny-egress"
+      namespace = module.namespace["org-metatron"].name
+      labels    = local.metatron_labels
+    }
+    spec = {
+      endpointSelector = {}
+      egress           = [{}]
+    }
+  })
+}

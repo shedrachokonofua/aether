@@ -1,0 +1,439 @@
+# ClickHouse: the single telemetry store.
+#
+# The official image, 26.8 LTS (server 26.8.55.16, tag@index digest; VM 1003
+# ran 26.6.1.1193). While a rollback to 26.6 must stay possible, config.d
+# aether-telemetry-storage.xml keeps new parts in a format 26.6 reads
+# (packed_skip_index_max_bytes, auto_statistics_types). Same entrypoint, same users_xml admin identity (`aether`,
+# created by the entrypoint from CLICKHOUSE_USER/CLICKHOUSE_PASSWORD), same
+# config.d and users.d files (read from the playbook directory, so both hosts
+# use one copy until the Fedora guest is gone), same container paths. Host
+# network instead of the pod: every consumer on this host reached it on
+# localhost before and still does.
+#
+# Schema and access: the repo's SQL is mounted as /docker-entrypoint-initdb.d,
+# which the entrypoint runs only on an empty data directory (rehearsal). On
+# existing data nothing runs at start. `clickhouse-reconcile.service` is the
+# equivalent of `site.yml --tags clickhouse,clickhouse-otel,argos,estate-scan,
+# clickhouse-access,zeek-retention,address-identity` plus configure_vyos_observations.yml; it is
+# started only on demand (task configure:monitoring-stack-nix-schema), never by
+# boot or deploy, like the playbook.
+{ config, lib, pkgs, facts, ... }:
+
+let
+  rehearsal = config.aether.monitoring-stack.rehearsal;
+  vm = facts.vm;
+  ports = vm.monitoring_stack.ports;
+
+  playbook = ../../../ansible/playbooks/monitoring_stack;
+  sql = name: "${playbook}/clickhouse/${name}";
+
+  image = "docker.io/clickhouse/clickhouse-server:26.8.55.16@sha256:b183a9a48a572846da889d789c63645de57a3ee78b3bc2df72c723a42e2d3227";
+
+  dataRoot = "/var/lib/telemetry";
+  defaultDisk = "${dataRoot}/clickhouse-default"; # -> /var/lib/clickhouse (disk `default`)
+  telemetryDisk = "${dataRoot}/clickhouse"; # -> same path (disk `telemetry`)
+
+  # What the playbook copies into clickhouse/init/: every clickhouse/*.sql.
+  initdb = pkgs.runCommandLocal "clickhouse-initdb" { } ''
+    mkdir -p $out
+    cp ${playbook}/clickhouse/*.sql $out/
+  '';
+
+  tenants = (builtins.fromJSON (builtins.readFile (pkgs.runCommandLocal "tenants-json"
+    { nativeBuildInputs = [ pkgs.yq-go ]; }
+    "yq -o=json ${../../../config/tenants.yml} > $out"))).tenants;
+
+  kv = path: field: ''{{ with secret "kv/data/aether/${path}" }}{{ .Data.data.${field} }}{{ end }}'';
+  hash = path: field: ''{{ with secret "kv/data/aether/${path}" }}{{ .Data.data.${field} | sha256Hex }}{{ end }}'';
+  # ", sha256_hash BY '<previous>'" only while a rotation is in progress.
+  prevHash = field: ''{{ with secret "kv/data/aether/monitoring-stack" }}{{ if .Data.data.${field}_prev }}, sha256_hash BY '{{ .Data.data.${field}_prev | sha256Hex }}'{{ end }}{{ end }}'';
+
+  # Concurrent queries per reader user. Grafana's alert scheduler runs every
+  # rule of a group at the same tick (Infrastructure - Kubernetes has 28 rules
+  # on a 1m interval, Services 24, Security 22, Hosts 21, Network 20), all as
+  # grafana_readonly. At 8, ClickHouse answered the rest with
+  # TOO_MANY_SIMULTANEOUS_QUERIES ("Current: 8, maximum: 8"): 4961 such
+  # errors in the 48h to 2026-12-05 in Grafana's logs, every one of them at 8.
+  # grafana_readonly holds both grafana_readonly_role and staff_reader_role
+  # (and agent_reader/staff users hold staff_reader_role), and both carry the
+  # limit, so both use this one value; with different values the later role
+  # would win. Each query stays capped at 2 GB and the host has about 18 GB,
+  # but alert queries read a few MB; the server-wide max_concurrent_queries
+  # (not set here, default 100) still bounds the total.
+  readerConcurrentQueries = 32;
+
+  grafanaDatabases = [ "zeek" "suricata" "argos" "network" "estate_scan" "estate_updates" "metatron" "otel" "aether" ];
+  otelTables = [ "otel_logs" "otel_traces" "otel_metrics_gauge" "otel_metrics_sum" "otel_metrics_histogram" "otel_metrics_exponential_histogram" "otel_metrics_summary" "hyperdx_sessions" ];
+
+  # site.yml "Reconcile Grafana ClickHouse read-only access", then
+  # clickhouse-access/otel-access.sql.j2, argos/clickhouse-access.sql.j2 and
+  # estate_scan/clickhouse-access.sql.j2, in that order. __DEFAULT_GRANTEE__
+  # is filled in by the reconcile script, as the playbook's check of whether
+  # the `default` user exists.
+  accessSql = ''
+    CREATE ROLE OR REPLACE grafana_readonly_role SETTINGS
+      readonly = 1,
+      max_execution_time = 30 MIN 1 MAX 60 CHANGEABLE_IN_READONLY,
+      max_memory_usage = 2000000000,
+      max_threads = 4,
+      max_concurrent_queries_for_user = ${toString readerConcurrentQueries},
+      max_rows_to_read = 2000000000,
+      max_bytes_to_read = 100000000000,
+      max_result_rows = 200000,
+      result_overflow_mode = 'throw';
+    ${lib.concatMapStrings (db: ''
+    GRANT SELECT ON ${db}.* TO grafana_readonly_role;
+    GRANT SHOW DATABASES ON ${db}.* TO grafana_readonly_role;
+    GRANT SHOW TABLES ON ${db}.* TO grafana_readonly_role;
+    GRANT SHOW COLUMNS ON ${db}.* TO grafana_readonly_role;
+    '') grafanaDatabases}
+    -- dictGet is its own privilege; SELECT on the database does not cover it.
+    GRANT dictGet ON network.identity TO grafana_readonly_role;
+    GRANT dictGet ON metatron.* TO grafana_readonly_role;
+    CREATE USER IF NOT EXISTS grafana_readonly
+      IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_grafana_readonly_password"}'
+      HOST LOCAL, IP '10.0.2.2' GRANTEES NONE;
+    ALTER USER grafana_readonly
+      IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_grafana_readonly_password"}'${prevHash "clickhouse_grafana_readonly_password"}
+      HOST LOCAL, IP '10.0.2.2' GRANTEES NONE;
+    GRANT grafana_readonly_role TO grafana_readonly;
+    ALTER USER grafana_readonly DEFAULT ROLE grafana_readonly_role;
+
+    CREATE ROLE IF NOT EXISTS staff_reader_role;
+    GRANT SELECT ON otel.* TO staff_reader_role;
+    GRANT SELECT ON aether.* TO staff_reader_role;
+    CREATE SETTINGS PROFILE OR REPLACE staff_reader_profile SETTINGS
+        readonly = 1 READONLY,
+        max_execution_time = 60 MIN 1 MAX 60 CHANGEABLE_IN_READONLY,
+        max_memory_usage = 2000000000 READONLY,
+        max_concurrent_queries_for_user = ${toString readerConcurrentQueries} READONLY
+    TO staff_reader_role;
+
+    CREATE ROLE IF NOT EXISTS hyperdx_reader_role;
+    ${lib.concatMapStrings (db: ''
+    GRANT SELECT ON ${db}.* TO hyperdx_reader_role;
+    GRANT SHOW DATABASES ON ${db}.* TO hyperdx_reader_role;
+    GRANT SHOW TABLES ON ${db}.* TO hyperdx_reader_role;
+    GRANT SHOW COLUMNS ON ${db}.* TO hyperdx_reader_role;
+    '') grafanaDatabases}
+    -- dictGet is its own privilege; SELECT on the database does not cover it.
+    GRANT dictGet ON network.identity TO hyperdx_reader_role;
+    GRANT dictGet ON metatron.* TO hyperdx_reader_role;
+    CREATE SETTINGS PROFILE OR REPLACE hyperdx_reader_profile SETTINGS
+        readonly = 2 READONLY,
+        max_execution_time = 60 MIN 1 MAX 120,
+        max_memory_usage = 4000000000 READONLY,
+        max_threads = 4 READONLY,
+        max_concurrent_queries_for_user = 8 READONLY
+    TO hyperdx_reader_role;
+
+    ${lib.concatMapStrings ({ user, field, hosts }: ''
+    CREATE USER IF NOT EXISTS ${user} IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" field}' HOST ${hosts};
+    ALTER USER ${user} IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" field}'${prevHash field} HOST ${hosts} GRANTEES NONE;
+    ${if user == "hyperdx_reader" then ''
+    REVOKE staff_reader_role FROM ${user};
+    GRANT hyperdx_reader_role TO ${user};
+    ALTER USER ${user} DEFAULT ROLE hyperdx_reader_role;
+    '' else if user == "grafana_readonly" then ''
+    GRANT staff_reader_role TO ${user};
+    ALTER USER ${user} DEFAULT ROLE grafana_readonly_role, staff_reader_role;
+    '' else ''
+    GRANT staff_reader_role TO ${user};
+    ALTER USER ${user} DEFAULT ROLE staff_reader_role;
+    ''}'') [
+      { user = "grafana_readonly"; field = "clickhouse_grafana_readonly_password"; hosts = "LOCAL, IP '10.0.2.2'"; }
+      { user = "hyperdx_reader"; field = "clickhouse_hyperdx_password"; hosts = "IP '10.0.2.2'"; }
+      { user = "agent_reader"; field = "clickhouse_agent_reader_password"; hosts = "LOCAL, IP '10.0.2.2'"; }
+    ]}
+    ${lib.concatMapStrings (db: ''
+    GRANT SELECT ON ${db}.* TO agent_reader;
+    '') [ "zeek" "suricata" "network" "estate_updates" "metatron" ]}
+    -- dictGet is its own privilege; SELECT on the database does not cover it.
+    GRANT dictGet ON network.identity TO staff_reader_role;
+    GRANT dictGet ON network.identity TO agent_reader;
+    GRANT SELECT ON metatron.* TO staff_reader_role;
+    GRANT dictGet ON metatron.* TO staff_reader_role;
+    GRANT dictGet ON metatron.* TO agent_reader;
+
+    ${lib.concatMapStrings (t: ''
+    CREATE ROW POLICY OR REPLACE staff_rows ON otel.${t}
+    FOR SELECT USING 1 TO staff_reader_role, metatron_service_role, grafana_readonly, hyperdx_reader, agent_reader, aether__DEFAULT_GRANTEE__;
+    '') otelTables}
+
+    ${lib.concatMapStrings (tenant: let name = tenant.name; in ''
+    CREATE ROLE OR REPLACE tenant_${name}_role;
+    -- Only the raw tables that carry tenant row policies (otelTables). A wildcard
+    -- grant on otel.* also exposed every other otel table in full (e.g. the
+    -- openbao_audit and dns_querylog_minute rollups, which have no row policy).
+    ${lib.concatMapStrings (t: "GRANT SELECT ON otel.${t} TO tenant_${name}_role;\n") otelTables}    CREATE USER IF NOT EXISTS tenant_${name} IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_tenant_password_${name}"}' HOST IP '10.0.2.2';
+    ALTER USER tenant_${name} IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_tenant_password_${name}"}' HOST IP '10.0.2.2' GRANTEES NONE;
+    GRANT tenant_${name}_role TO tenant_${name};
+    ALTER USER tenant_${name} DEFAULT ROLE tenant_${name}_role;
+    CREATE SETTINGS PROFILE OR REPLACE tenant_${name}_profile SETTINGS
+        readonly = 1 READONLY,
+        max_execution_time = 60 MIN 1 MAX 60 CHANGEABLE_IN_READONLY,
+        max_memory_usage = 2000000000 READONLY,
+        max_concurrent_queries_for_user = 4 READONLY,
+        max_result_rows = 100000 READONLY,
+        result_overflow_mode = 'throw' READONLY
+    TO tenant_${name}_role;
+    CREATE QUOTA OR REPLACE tenant_${name}_quota
+    FOR INTERVAL 1 HOUR MAX queries = 3600, execution_time = 1800
+    TO tenant_${name};
+    ${lib.concatMapStrings (t: ''
+    CREATE ROW POLICY OR REPLACE tenant_${name}_rows ON otel.${t}
+    FOR SELECT USING ResourceAttributes['service.namespace'] = '${name}'${
+      if builtins.elem t [ "otel_logs" "hyperdx_sessions" ] then " OR startsWith(ServiceName, 'vc-${name}/')"
+      else if lib.hasPrefix "otel_metrics_" t then " OR Attributes['service_namespace'] = '${name}'"
+      else ""}
+    TO tenant_${name}_role;
+    '') otelTables}'') tenants}
+
+    CREATE ROLE OR REPLACE argos_detector_role SETTINGS
+      readonly = 0,
+      max_execution_time = 60,
+      max_memory_usage = 2000000000,
+      max_threads = 4,
+      max_concurrent_queries_for_user = 2,
+      max_rows_to_read = 100000000,
+      max_bytes_to_read = 5000000000,
+      max_result_rows = 100000,
+      result_overflow_mode = 'throw';
+    GRANT SELECT ON zeek.conn TO argos_detector_role;
+    GRANT SELECT ON argos.schema_migrations TO argos_detector_role;
+    GRANT SELECT ON argos.detector_checkpoint_history TO argos_detector_role;
+    GRANT SELECT ON argos.detector_checkpoint_current TO argos_detector_role;
+    GRANT SELECT ON argos.detector_runs_current TO argos_detector_role;
+    GRANT CREATE TEMPORARY TABLE ON *.* TO argos_detector_role;
+    GRANT INSERT ON argos.detector_checkpoint_history TO argos_detector_role;
+    GRANT INSERT ON argos.detector_runs TO argos_detector_role;
+    GRANT INSERT ON argos.network_pair_features TO argos_detector_role;
+    GRANT INSERT ON argos.findings TO argos_detector_role;
+    GRANT INSERT ON argos.finding_evidence TO argos_detector_role;
+    CREATE USER OR REPLACE argos
+      IDENTIFIED WITH sha256_hash BY '${hash "argos" "clickhouse_password"}'
+      HOST IP '127.0.0.1', '::1', '${vm.monitoring_stack.ip}' GRANTEES NONE;
+    GRANT argos_detector_role TO argos;
+    ALTER USER argos DEFAULT ROLE argos_detector_role;
+
+    CREATE ROLE OR REPLACE estate_scan_writer_role SETTINGS
+      readonly = 0,
+      max_execution_time = 60,
+      max_memory_usage = 1000000000,
+      max_threads = 2,
+      max_concurrent_queries_for_user = 4,
+      max_rows_to_read = 10000000,
+      max_bytes_to_read = 1000000000,
+      max_result_rows = 100000,
+      result_overflow_mode = 'throw';
+    ${lib.concatMapStrings (t: ''
+    GRANT INSERT ON estate_scan.${t} TO estate_scan_writer_role;
+    '') [ "scan_runs" "assets" "service_observations" "findings" "stage_artifacts" "probe_aggregates" "inventory_observations" "inventory_names" ]}
+    GRANT INSERT ON metatron.crypto_posture TO estate_scan_writer_role;
+    ${lib.concatMapStrings (t: ''
+    GRANT SELECT ON estate_scan.${t} TO estate_scan_writer_role;
+    '') [ "schema_migrations" "scan_runs" "assets" "service_observations" "findings" "stage_artifacts" "inventory_observations" "inventory_names" ]}
+    CREATE USER OR REPLACE estate_scan
+      IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "estate_scan_clickhouse_password"}'
+      HOST IP '${vm.estate_scanner.ip}' GRANTEES NONE;
+    GRANT estate_scan_writer_role TO estate_scan;
+    ALTER USER estate_scan DEFAULT ROLE estate_scan_writer_role;
+
+    CREATE ROLE OR REPLACE metatron_service_role SETTINGS
+      readonly = 0,
+      max_execution_time = 60,
+      max_memory_usage = 2000000000,
+      max_threads = 4,
+      max_concurrent_queries_for_user = 24,
+      max_rows_to_read = 2000000000,
+      max_bytes_to_read = 50000000000,
+      max_result_rows = 200000,
+      result_overflow_mode = 'throw';
+    ${lib.concatMapStrings (db: ''
+    GRANT SELECT ON ${db}.* TO metatron_service_role;
+    GRANT SHOW DATABASES ON ${db}.* TO metatron_service_role;
+    GRANT SHOW TABLES ON ${db}.* TO metatron_service_role;
+    GRANT SHOW COLUMNS ON ${db}.* TO metatron_service_role;
+    '') [ "zeek" "suricata" "network" "otel" "aether" "argos" "estate_scan" "estate_updates" "metatron" ]}
+    GRANT dictGet ON network.identity TO metatron_service_role;
+    GRANT dictGet ON metatron.* TO metatron_service_role;
+    GRANT INSERT ON metatron.* TO metatron_service_role;
+    GRANT TRUNCATE ON metatron.* TO metatron_service_role;
+    GRANT SYSTEM RELOAD DICTIONARY ON *.* TO metatron_service_role;
+    GRANT INSERT ON estate_updates.* TO metatron_service_role;
+    GRANT INSERT ON estate_scan.scan_runs TO metatron_service_role;
+    GRANT INSERT ON estate_scan.assets TO metatron_service_role;
+    GRANT INSERT ON estate_scan.service_observations TO metatron_service_role;
+    GRANT CREATE TEMPORARY TABLE ON *.* TO metatron_service_role;
+    ${lib.concatMapStrings (t: ''
+    CREATE ROW POLICY OR REPLACE metatron_rows ON otel.${t}
+    FOR SELECT USING 1 TO metatron_service_role;
+    '') otelTables}
+    CREATE USER OR REPLACE metatron
+      IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "metatron_clickhouse_password"}'
+      HOST IP '127.0.0.1', '::1', '10.0.2.2', '${vm.monitoring_stack.ip}', '${vm.nix_builder.ip}', '10.0.3.0/24', '10.244.0.0/16' GRANTEES NONE;
+    GRANT metatron_service_role TO metatron;
+    ALTER USER metatron DEFAULT ROLE metatron_service_role;
+  '';
+
+  # Immutable migration ledgers: SHA-256 of the exact file bytes, as the
+  # playbook's lookup('file', rstrip=False) | hash('sha256').
+  # Entries are applied strictly in order only when their migration_id is not
+  # yet recorded in `${db}.schema_migrations`, so already-applied schemas
+  # (e.g. 11-estate-scan-schema.sql / 19-estate-scan-service-observations.sql)
+  # are never re-applied after forward migrations (e.g. 40- drop legacy table).
+  ledgers = [
+    { db = "argos"; id = "001_initial"; file = "10-argos-schema.sql"; milestone = "A"; }
+    { db = "estate_scan"; id = "001_initial"; file = "11-estate-scan-schema.sql"; milestone = "phase0"; }
+    { db = "estate_scan"; id = "002_inventory"; file = "12-estate-scan-inventory.sql"; milestone = "phase2-inventory"; }
+    { db = "estate_scan"; id = "003_service_observations"; file = "19-estate-scan-service-observations.sql"; milestone = "service-history"; }
+    { db = "estate_scan"; id = "004_drop_legacy_services"; file = "40-estate-scan-drop-legacy-services.sql"; milestone = "drop-legacy-services"; }
+  ];
+
+  reconcile = pkgs.writeShellApplication {
+    name = "clickhouse-reconcile";
+    runtimeInputs = [ pkgs.podman pkgs.curl pkgs.gnused pkgs.coreutils ];
+    text = ''
+      ch() { podman exec -i clickhouse clickhouse-client --user aether "$@"; }
+      apply() { echo "apply $1"; ch --multiquery < "$1"; }
+
+      for _ in $(seq 60); do
+        [ "$(curl -fsS http://127.0.0.1:${toString ports.clickhouse}/ping || true)" = "Ok." ] && break
+        sleep 5
+      done
+
+      # site.yml, in playbook order.
+      for f in 13-qss-observations.sql 14-mac-first-seen.sql 15-mac-ip-history.sql 16-gigahub-observations.sql; do
+        apply "${playbook}/clickhouse/$f"
+      done
+      ch --query "INSERT INTO network.mac_first_seen SELECT lower(mac_address) AS mac, min(timestamp), max(timestamp), anyLast(hostname) FROM network.observations WHERE mac_address IS NOT NULL AND mac_address != ''' AND lower(substring(mac_address, 2, 1)) NOT IN ('1', '3', '5', '7', '9', 'b', 'd', 'f') GROUP BY mac"
+      ch --query "INSERT INTO network.mac_ip_history SELECT lower(mac_address) AS mac, lower(ip_address) AS ip, min(timestamp), max(timestamp), anyLast(hostname), source_type FROM network.observations WHERE mac_address IS NOT NULL AND mac_address != ''' AND ip_address IS NOT NULL AND ip_address != ''' AND source_type != ''' AND lower(substring(mac_address, 2, 1)) NOT IN ('1', '3', '5', '7', '9', 'b', 'd', 'f') GROUP BY mac, ip, source_type"
+      for f in 20-otel-schema.sql 02-typed-tables.sql 21-host-auth-events.sql 22-router-firewall-events.sql 23-tailnet-gateway-flows.sql 24-address-identity.sql 25-suricata-dns-v3.sql 26-estate-updates.sql 27-metatron.sql 28-metatron-zeek-pqc-enrichment.sql 29-k8s-flows.sql 31-tailnet-flow-logs.sql 32-proxmox-kernel-events.sql 33-neighbor-sightings.sql 34-alert-rollups.sql 35-openbao-audit.sql 36-alert-metric-slices.sql 37-alert-log-hits.sql 38-namespace-contract-view.sql 39-alert-counter-slices.sql 41-openbao-audit-v2.sql 42-metatron-ct-sbom.sql 30-zeek-sensor.sql 09-vyos-observations.sql; do
+        apply "${playbook}/clickhouse/$f"
+      done
+
+      ${lib.concatMapStrings (l: let sha = builtins.hashFile "sha256" (sql l.file); in ''
+      applied=0
+      if [ "$(ch --format TSVRaw --query "EXISTS TABLE ${l.db}.schema_migrations")" = 1 ]; then
+        applied=$(ch --format TSVRaw --query "SELECT count() FROM ${l.db}.schema_migrations WHERE migration_id = '${l.id}'")
+      fi
+      if [ "$applied" = 0 ]; then
+        apply "${playbook}/clickhouse/${l.file}"
+        ch --query "INSERT INTO ${l.db}.schema_migrations (migration_id, checksum, applied_at, milestone) SELECT '${l.id}', '${sha}', now64(3), '${l.milestone}' WHERE NOT EXISTS (SELECT 1 FROM ${l.db}.schema_migrations WHERE migration_id = '${l.id}')"
+      else
+        echo "skip already-recorded ${l.db} migration ${l.id} (${l.file})"
+      fi
+      conflict=$(ch --format TSVRaw --query "SELECT count() FROM ${l.db}.schema_migrations WHERE migration_id = '${l.id}' AND checksum != '${sha}'")
+      if [ "$conflict" != 0 ]; then
+        echo "${l.db} migration ${l.id} exists with a different checksum; do not replace committed migrations." >&2
+        exit 1
+      fi
+      '') ledgers}
+
+      # Access: Grafana, telemetry readers and tenants, Argos, estate_scan.
+      default_grantee=""
+      if [ "$(ch --format TSVRaw --query "SELECT count() FROM system.users WHERE name = 'default'")" = 1 ]; then
+        default_grantee=", default"
+      fi
+      sed "s/__DEFAULT_GRANTEE__/$default_grantee/" /run/secrets/clickhouse-access.sql | ch --multiquery
+
+      # configure_vyos_observations.yml. 17 is a bare CREATE TABLE (it fails on
+      # a second run under the playbook); applied only while its table is absent.
+      apply "${playbook}/clickhouse/09-vyos-observations.sql"
+      if [ "$(ch --format TSVRaw --query "EXISTS TABLE network.router_config_snapshots")" = 0 ]; then
+        apply "${playbook}/clickhouse/17-router-config-snapshots.sql"
+      fi
+      apply "${playbook}/clickhouse/18-router-config-declared.sql"
+      echo "reconciled"
+    '';
+  };
+
+  waitForSecret = file: pkgs.writeShellScript "wait-for-${baseNameOf file}" ''
+    for _ in $(${pkgs.coreutils}/bin/seq 60); do
+      [ -s ${file} ] && exit 0
+      ${pkgs.coreutils}/bin/sleep 2
+    done
+    echo "${file} not rendered by vault-agent" >&2
+    exit 1
+  '';
+
+  # Refuse to start on the root disk after the switch: an absent data disk
+  # would otherwise give an empty data directory, which the entrypoint
+  # initialises as a fresh database.
+  dataGuard = pkgs.writeShellScript "clickhouse-data-guard" ''
+    ${pkgs.util-linux}/bin/mountpoint -q ${dataRoot} || { echo "${dataRoot} is not mounted" >&2; exit 1; }
+    [ -d ${defaultDisk}/metadata ] || { echo "${defaultDisk} holds no ClickHouse data" >&2; exit 1; }
+    [ -d ${telemetryDisk}/store ] || { echo "${telemetryDisk} holds no ClickHouse data" >&2; exit 1; }
+  '';
+in
+{
+  aether.openbao-agent = {
+    enable = true;
+    templates."clickhouse.env" = {
+      contents = ''
+        CLICKHOUSE_USER=aether
+        CLICKHOUSE_PASSWORD=${kv "monitoring-stack" "clickhouse_password"}
+        CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1
+      '';
+      perms = "0400";
+      # No restart hook: a ClickHouse restart is an ingest outage. A new admin
+      # password applies at the next restart, as under the playbook.
+    };
+    templates."clickhouse-access.sql" = {
+      contents = accessSql;
+      perms = "0400";
+    };
+  };
+
+  systemd.tmpfiles.rules = lib.mkIf rehearsal [
+    "d ${dataRoot} 0755 root root -"
+    "d ${defaultDisk} 0750 101 101 -"
+    "d ${telemetryDisk} 0750 101 101 -"
+  ];
+
+  virtualisation.quadlet.containers.clickhouse = {
+    autoStart = true;
+    containerConfig = {
+      inherit image;
+      name = "clickhouse";
+      environmentFiles = [ "/run/secrets/clickhouse.env" ];
+      volumes = [
+        "${defaultDisk}:/var/lib/clickhouse"
+        "${telemetryDisk}:${telemetryDisk}"
+        "${initdb}:/docker-entrypoint-initdb.d:ro"
+        "${playbook}/clickhouse-config.d/aether-system-logs.xml:/etc/clickhouse-server/config.d/aether-system-logs.xml:ro"
+        "${playbook}/clickhouse-config.d/aether-telemetry-storage.xml:/etc/clickhouse-server/config.d/aether-telemetry-storage.xml:ro"
+        "${playbook}/clickhouse-users.d/aether-default-profile.xml:/etc/clickhouse-server/users.d/aether-default-profile.xml:ro"
+      ];
+      # What the rootless pod inherited on VM 1003.
+      ulimits = [ "nofile=524288:524288" ];
+      podmanArgs = [ "--network=host" ];
+    };
+    serviceConfig = {
+      Restart = "on-failure";
+      RestartSec = "30s";
+      TimeoutStartSec = "300s";
+      ExecStartPre = [ "${waitForSecret "/run/secrets/clickhouse.env"}" ] ++ lib.optional (!rehearsal) "${dataGuard}";
+    };
+    unitConfig = {
+      Description = "ClickHouse";
+      After = [ "vault-agent.service" ];
+      Wants = [ "vault-agent.service" ];
+      StartLimitIntervalSec = 0;
+    } // lib.optionalAttrs (!rehearsal) {
+      RequiresMountsFor = [ dataRoot ];
+    };
+  };
+
+  systemd.services.clickhouse-reconcile = {
+    description = "Reconcile ClickHouse schema and access (on demand only)";
+    after = [ "clickhouse.service" "vault-agent.service" ];
+    requires = [ "clickhouse.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${reconcile}/bin/clickhouse-reconcile";
+    };
+  };
+
+  environment.systemPackages = [ reconcile ];
+}

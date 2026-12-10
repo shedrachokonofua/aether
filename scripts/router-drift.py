@@ -142,11 +142,39 @@ def is_sensitive(line: str) -> bool:
     return bool(SENSITIVE_RE.match(line))
 
 
-def declared_lines() -> list[str]:
-    """Every `- set ...` / `- delete ...` under vyos_config lines."""
-    out = []
-    for m in re.finditer(r"^\s+- ((?:set|delete) .+)$", PLAYBOOK.read_text(), re.M):
-        out.append(m.group(1).strip())
+def declared_lines(ctx: dict) -> list[str]:
+    """Every `set ...` / `delete ...` line declared in active vyos_config tasks.
+
+    Skips tasks tagged `personal-wg` unless `vm.home_router.personal_wg_enabled`
+    is explicitly true so unprovisioned optional WireGuard legs do not cause
+    phantom drift.
+    """
+    import yaml
+
+    personal_wg_enabled = bool(
+        (ctx.get("vm") or {}).get("home_router", {}).get("personal_wg_enabled", False)
+    )
+    plays = yaml.safe_load(PLAYBOOK.read_text()) or []
+    out: list[str] = []
+    for play in plays:
+        if not isinstance(play, dict):
+            continue
+        for task in play.get("tasks") or []:
+            if not isinstance(task, dict):
+                continue
+            tags = task.get("tags") or []
+            if isinstance(tags, str):
+                tags = [tags]
+            if "personal-wg" in tags and not personal_wg_enabled:
+                continue
+            vc = task.get("vyos.vyos.vyos_config")
+            if not isinstance(vc, dict):
+                continue
+            for line in vc.get("lines") or []:
+                if isinstance(line, str):
+                    s = line.strip()
+                    if s.startswith(("set ", "delete ")):
+                        out.append(s)
     return out
 
 
@@ -212,7 +240,7 @@ def build_declared_from_repo(ctx):
     """(declared_exact, declared_secret_prefixes) rendered from the repo."""
     declared_exact: set[str] = set()
     declared_secret_prefixes: set[str] = set()
-    for raw in declared_lines():
+    for raw in declared_lines(ctx):
         if raw.startswith("delete "):
             continue
         if "secrets." in raw or ("tf_outputs." in raw and "tf_outputs" not in ctx):

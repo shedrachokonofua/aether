@@ -34,7 +34,7 @@
 
     - name: Copy Metatron Zeek Dockerfile for tailscale0 sensor
       ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../../../../nix/hosts/oracle/ids-stack/zeek.Dockerfile"
+        src: "{{ playbook_dir }}/../../../../nix/hosts/ids-stack/zeek.Dockerfile"
         dest: /etc/zeek-tailscale/build/Dockerfile
         mode: "0644"
       register: zeek_ts_dockerfile
@@ -42,7 +42,7 @@
 
     - name: Copy Metatron Zeek site policy script
       ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../../../../nix/hosts/oracle/ids-stack/metatron.zeek"
+        src: "{{ playbook_dir }}/../../../../nix/hosts/ids-stack/metatron.zeek"
         dest: /etc/zeek-tailscale/metatron.zeek
         mode: "0644"
       register: zeek_ts_policy

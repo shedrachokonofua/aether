@@ -168,7 +168,7 @@
           - set protocols static route 10.250.0.0/24 interface wg20
         save: true
       no_log: true
-      when: secrets.wireguard.vyos_personal_private_key is defined
+      when: (vm.home_router.personal_wg_enabled | default(false)) and (secrets.wireguard.vyos_personal_private_key is defined)
       tags: [site-wireguard, personal-wg]
 
     - name: Configure NAT
@@ -215,11 +215,6 @@
           - set nat source rule 104 outbound-interface name eth0
           - set nat source rule 104 destination address 192.168.2.0/24
           - set nat source rule 104 translation address masquerade
-          # PERSONAL_WG (10.250.0.0/24) internet egress via home WAN
-          - set nat source rule 105 description "PERSONAL_WG to WAN masquerade"
-          - set nat source rule 105 outbound-interface name pppoe0
-          - set nat source rule 105 source address 10.250.0.0/24
-          - set nat source rule 105 translation address masquerade
         save: true
 
     # 2026-12-05: the ARP check described below is replaced by a TCP check on
@@ -321,13 +316,6 @@
           - set nat destination rule 68 destination port 53
           - set nat destination rule 68 protocol tcp_udp
           - set nat destination rule 68 translation address 10.53.0.1
-          # PERSONAL_WG roaming devices (10.250.0.0/24) DNS -> Home anycast 10.53.0.1
-          - set nat destination rule 69 description 'PERSONAL_WG DNS -> DNS anycast 10.53.0.1'
-          - set nat destination rule 69 inbound-interface name wg20
-          - set nat destination rule 69 destination address 10.250.0.2/32
-          - set nat destination rule 69 destination port 53
-          - set nat destination rule 69 protocol tcp_udp
-          - set nat destination rule 69 translation address 10.53.0.1
         save: true
 
     - name: Configure DNS Forwarding
@@ -344,7 +332,6 @@
           - set service dns forwarding allow-from 10.0.0.0/16
           - set service dns forwarding allow-from 192.168.2.0/24
           - set service dns forwarding allow-from 100.64.0.0/10
-          - set service dns forwarding allow-from 10.250.0.0/24
           - set service dns forwarding cache-size 50000
           - set service dns forwarding negative-ttl 0
           - set service dns forwarding name-server {{ vm.adguard.ip }}
@@ -584,13 +571,6 @@
           - set firewall zone LOCAL local-zone
           - set firewall zone LOCAL description 'Router local zone'
           - set firewall zone LOCAL default-action drop
-
-          # Define PERSONAL_WG zone - isolated roaming personal phone/laptop via link
-          # Allowed: WAN + Home DNS (10.53.0.1) + personal apps (Caddy :443) ONLY.
-          # Hard-blocked: INFRA, Proxmox (MGMT), OpenBao, k8s control plane (SERVICES).
-          - set firewall zone PERSONAL_WG description 'Personal roaming WireGuard devices via link (Android + laptop)'
-          - set firewall zone PERSONAL_WG member interface wg20
-          - set firewall zone PERSONAL_WG default-action drop
 
           # Metatron dynamic containment & DoH bypass address groups.
           # Seeded with non-routable RFC 5737 TEST-NET sentinels because VyOS
@@ -1079,83 +1059,6 @@
           - set firewall ipv4 name UNTRUSTED-to-CLOUD rule 20 destination port 53
           - set firewall ipv4 name UNTRUSTED-to-CLOUD rule 20 description 'DNS to DNS anycast 10.53.0.1 via rama failover'
 
-          # ---------------------------------------------------------------------
-          # PERSONAL_WG zone policies (strict least privilege for roaming devices)
-          # Allowed: WAN + Home Technitium/AdGuard DNS (10.53.0.1:53) + personal
-          # web apps behind Home Caddy (10.0.2.2:443) ONLY.
-          # Hard-blocked: INFRA (VLAN 2), Proxmox/MGMT (192.168.2.0/24), OpenBao,
-          # Talos/k8s control plane (VLAN 3), Media, IoT/Guest, and peer-to-peer.
-          # ---------------------------------------------------------------------
-          - set firewall ipv4 name PERSONAL_WG-INTRA default-action drop
-          - set firewall ipv4 name PERSONAL_WG-INTRA description 'Isolate PERSONAL_WG devices from each other'
-          - set firewall ipv4 name PERSONAL_WG-INTRA rule 10 action accept
-          - set firewall ipv4 name PERSONAL_WG-INTRA rule 10 state established
-          - set firewall ipv4 name PERSONAL_WG-INTRA rule 10 state related
-          - set firewall zone PERSONAL_WG intra-zone-filtering firewall name PERSONAL_WG-INTRA
-
-          - set firewall ipv4 name PERSONAL_WG-to-LOCAL default-action drop
-          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 10 action accept
-          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 10 state established
-          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 10 state related
-          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 20 action accept
-          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 20 protocol tcp_udp
-          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 20 destination port 53
-          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 20 description 'Allow DNS fallback to router'
-
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED default-action drop
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 5 action drop
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 5 log
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 5 source group address-group QUARANTINE_HOSTS
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 5 description 'Metatron drop quarantined PERSONAL_WG host'
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 10 action accept
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 10 state established
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 10 state related
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 20 action accept
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 20 protocol tcp
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 20 destination address {{ vm.home_gateway_stack.ip }}
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 20 destination port {{ vm.home_gateway_stack.ports.caddy_https }}
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 20 description 'Allow PERSONAL_WG to Home Caddy personal apps (:443) only'
-
-          - set firewall ipv4 name PERSONAL_WG-to-MGMT default-action drop
-          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 10 action accept
-          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 10 state established
-          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 10 state related
-          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 20 action accept
-          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 20 protocol tcp_udp
-          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 20 destination address 10.53.0.1/32
-          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 20 destination port 53
-          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 20 description 'Allow PERSONAL_WG DNS to Home Technitium anycast 10.53.0.1 only'
-
-          - set firewall ipv4 name PERSONAL_WG-to-CLOUD default-action drop
-          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 10 action accept
-          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 10 state established
-          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 10 state related
-          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 20 action accept
-          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 20 protocol tcp_udp
-          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 20 destination address 10.53.0.1/32
-          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 20 destination port 53
-          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 20 description 'Allow PERSONAL_WG DNS failover to rama anycast 10.53.0.1 only'
-
-          - set firewall ipv4 name PERSONAL_WG-to-SERVICES default-action drop
-          - set firewall ipv4 name PERSONAL_WG-to-SERVICES rule 10 action accept
-          - set firewall ipv4 name PERSONAL_WG-to-SERVICES rule 10 state established
-          - set firewall ipv4 name PERSONAL_WG-to-SERVICES rule 10 state related
-
-          - set firewall ipv4 name PERSONAL_WG-to-MEDIA default-action drop
-          - set firewall ipv4 name PERSONAL_WG-to-MEDIA rule 10 action accept
-          - set firewall ipv4 name PERSONAL_WG-to-MEDIA rule 10 state established
-          - set firewall ipv4 name PERSONAL_WG-to-MEDIA rule 10 state related
-
-          - set firewall ipv4 name PERSONAL_WG-to-UNTRUSTED default-action drop
-          - set firewall ipv4 name PERSONAL_WG-to-UNTRUSTED rule 10 action accept
-          - set firewall ipv4 name PERSONAL_WG-to-UNTRUSTED rule 10 state established
-          - set firewall ipv4 name PERSONAL_WG-to-UNTRUSTED rule 10 state related
-
-          - set firewall ipv4 name ZONES-to-PERSONAL_WG-RETURN default-action drop
-          - set firewall ipv4 name ZONES-to-PERSONAL_WG-RETURN rule 10 action accept
-          - set firewall ipv4 name ZONES-to-PERSONAL_WG-RETURN rule 10 state established
-          - set firewall ipv4 name ZONES-to-PERSONAL_WG-RETURN rule 10 state related
-          - set firewall ipv4 name TRUSTED-to-PERSONAL_WG default-action accept
           # Default-drop logging: every drop policy logs its default verdict so
           # the detection stack (journal -> OTel -> Loki/ClickHouse) sees what
           # the firewall itself rejects - the eth2 mirror only taps eth1, so
@@ -1188,15 +1091,6 @@
           - set firewall ipv4 name UNTRUSTED-to-TRUSTED default-log
           - set firewall ipv4 name UNTRUSTED-to-MGMT default-log
           - set firewall ipv4 name UNTRUSTED-to-SERVICES default-log
-          - set firewall ipv4 name PERSONAL_WG-INTRA default-log
-          - set firewall ipv4 name PERSONAL_WG-to-LOCAL default-log
-          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED default-log
-          - set firewall ipv4 name PERSONAL_WG-to-MGMT default-log
-          - set firewall ipv4 name PERSONAL_WG-to-CLOUD default-log
-          - set firewall ipv4 name PERSONAL_WG-to-SERVICES default-log
-          - set firewall ipv4 name PERSONAL_WG-to-MEDIA default-log
-          - set firewall ipv4 name PERSONAL_WG-to-UNTRUSTED default-log
-          - set firewall ipv4 name ZONES-to-PERSONAL_WG-RETURN default-log
 
           # Apply WAN zone firewall policies
           - set firewall zone WAN from TRUSTED firewall name ZONES-to-WAN
@@ -1254,8 +1148,100 @@
           - set firewall zone TRUSTED from UNTRUSTED firewall name UNTRUSTED-to-TRUSTED
           - set firewall zone MGMT from UNTRUSTED firewall name UNTRUSTED-to-MGMT
           - set firewall zone SERVICES from UNTRUSTED firewall name UNTRUSTED-to-SERVICES
+      tags: [site-wireguard]
 
-          # Apply PERSONAL_WG zone firewall policies
+    # Optional roaming PERSONAL_WG zone, NAT, DNS, and strict firewall policies
+    # (enabled together with wg20 when vm.home_router.personal_wg_enabled=true
+    # and secrets.wireguard.vyos_personal_private_key is provisioned).
+    - name: Configure PERSONAL_WG NAT, DNS, and zone firewall policies
+      vyos.vyos.vyos_config:
+        save: true
+        lines:
+          - set nat source rule 105 description "PERSONAL_WG to WAN masquerade"
+          - set nat source rule 105 outbound-interface name pppoe0
+          - set nat source rule 105 source address 10.250.0.0/24
+          - set nat source rule 105 translation address masquerade
+          - set nat destination rule 69 description 'PERSONAL_WG DNS -> DNS anycast 10.53.0.1'
+          - set nat destination rule 69 inbound-interface name wg20
+          - set nat destination rule 69 destination address 10.250.0.2/32
+          - set nat destination rule 69 destination port 53
+          - set nat destination rule 69 protocol tcp_udp
+          - set nat destination rule 69 translation address 10.53.0.1
+          - set service dns forwarding allow-from 10.250.0.0/24
+          - set firewall zone PERSONAL_WG description 'Personal roaming WireGuard devices via link (Android + laptop)'
+          - set firewall zone PERSONAL_WG member interface wg20
+          - set firewall zone PERSONAL_WG default-action drop
+          - set firewall ipv4 name PERSONAL_WG-INTRA default-action drop
+          - set firewall ipv4 name PERSONAL_WG-INTRA description 'Isolate PERSONAL_WG devices from each other'
+          - set firewall ipv4 name PERSONAL_WG-INTRA rule 10 action accept
+          - set firewall ipv4 name PERSONAL_WG-INTRA rule 10 state established
+          - set firewall ipv4 name PERSONAL_WG-INTRA rule 10 state related
+          - set firewall zone PERSONAL_WG intra-zone-filtering firewall name PERSONAL_WG-INTRA
+          - set firewall ipv4 name PERSONAL_WG-to-LOCAL default-action drop
+          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 10 action accept
+          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 10 state established
+          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 10 state related
+          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 20 action accept
+          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 20 protocol tcp_udp
+          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 20 destination port 53
+          - set firewall ipv4 name PERSONAL_WG-to-LOCAL rule 20 description 'Allow DNS fallback to router'
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED default-action drop
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 5 action drop
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 5 log
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 5 source group address-group QUARANTINE_HOSTS
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 5 description 'Metatron drop quarantined PERSONAL_WG host'
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 10 action accept
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 10 state established
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 10 state related
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 20 action accept
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 20 protocol tcp
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 20 destination address {{ vm.home_gateway_stack.ip }}
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 20 destination port {{ vm.home_gateway_stack.ports.caddy_https }}
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED rule 20 description 'Allow PERSONAL_WG to Home Caddy personal apps (:443) only'
+          - set firewall ipv4 name PERSONAL_WG-to-MGMT default-action drop
+          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 10 action accept
+          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 10 state established
+          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 10 state related
+          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 20 action accept
+          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 20 protocol tcp_udp
+          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 20 destination address 10.53.0.1/32
+          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 20 destination port 53
+          - set firewall ipv4 name PERSONAL_WG-to-MGMT rule 20 description 'Allow PERSONAL_WG DNS to Home Technitium anycast 10.53.0.1 only'
+          - set firewall ipv4 name PERSONAL_WG-to-CLOUD default-action drop
+          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 10 action accept
+          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 10 state established
+          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 10 state related
+          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 20 action accept
+          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 20 protocol tcp_udp
+          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 20 destination address 10.53.0.1/32
+          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 20 destination port 53
+          - set firewall ipv4 name PERSONAL_WG-to-CLOUD rule 20 description 'Allow PERSONAL_WG DNS failover to rama anycast 10.53.0.1 only'
+          - set firewall ipv4 name PERSONAL_WG-to-SERVICES default-action drop
+          - set firewall ipv4 name PERSONAL_WG-to-SERVICES rule 10 action accept
+          - set firewall ipv4 name PERSONAL_WG-to-SERVICES rule 10 state established
+          - set firewall ipv4 name PERSONAL_WG-to-SERVICES rule 10 state related
+          - set firewall ipv4 name PERSONAL_WG-to-MEDIA default-action drop
+          - set firewall ipv4 name PERSONAL_WG-to-MEDIA rule 10 action accept
+          - set firewall ipv4 name PERSONAL_WG-to-MEDIA rule 10 state established
+          - set firewall ipv4 name PERSONAL_WG-to-MEDIA rule 10 state related
+          - set firewall ipv4 name PERSONAL_WG-to-UNTRUSTED default-action drop
+          - set firewall ipv4 name PERSONAL_WG-to-UNTRUSTED rule 10 action accept
+          - set firewall ipv4 name PERSONAL_WG-to-UNTRUSTED rule 10 state established
+          - set firewall ipv4 name PERSONAL_WG-to-UNTRUSTED rule 10 state related
+          - set firewall ipv4 name ZONES-to-PERSONAL_WG-RETURN default-action drop
+          - set firewall ipv4 name ZONES-to-PERSONAL_WG-RETURN rule 10 action accept
+          - set firewall ipv4 name ZONES-to-PERSONAL_WG-RETURN rule 10 state established
+          - set firewall ipv4 name ZONES-to-PERSONAL_WG-RETURN rule 10 state related
+          - set firewall ipv4 name TRUSTED-to-PERSONAL_WG default-action accept
+          - set firewall ipv4 name PERSONAL_WG-INTRA default-log
+          - set firewall ipv4 name PERSONAL_WG-to-LOCAL default-log
+          - set firewall ipv4 name PERSONAL_WG-to-TRUSTED default-log
+          - set firewall ipv4 name PERSONAL_WG-to-MGMT default-log
+          - set firewall ipv4 name PERSONAL_WG-to-CLOUD default-log
+          - set firewall ipv4 name PERSONAL_WG-to-SERVICES default-log
+          - set firewall ipv4 name PERSONAL_WG-to-MEDIA default-log
+          - set firewall ipv4 name PERSONAL_WG-to-UNTRUSTED default-log
+          - set firewall ipv4 name ZONES-to-PERSONAL_WG-RETURN default-log
           - set firewall zone WAN from PERSONAL_WG firewall name ZONES-to-WAN
           - set firewall zone PERSONAL_WG from WAN firewall name WAN-to-ZONES
           - set firewall zone LOCAL from PERSONAL_WG firewall name PERSONAL_WG-to-LOCAL
@@ -1272,7 +1258,8 @@
           - set firewall zone PERSONAL_WG from SERVICES firewall name ZONES-to-PERSONAL_WG-RETURN
           - set firewall zone PERSONAL_WG from MEDIA firewall name ZONES-to-PERSONAL_WG-RETURN
           - set firewall zone PERSONAL_WG from UNTRUSTED firewall name ZONES-to-PERSONAL_WG-RETURN
-      tags: [site-wireguard]
+      when: (vm.home_router.personal_wg_enabled | default(false)) and (secrets.wireguard.vyos_personal_private_key is defined)
+      tags: [site-wireguard, personal-wg]
 
     # link (AWS public gateway, 10.1.0.10) reaches home Caddy over TLS on
     # caddy_public_tls. Added 2026-12-07 for the link window (owner decision

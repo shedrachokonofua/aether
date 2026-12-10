@@ -1,0 +1,184 @@
+{
+  "address": ":443",
+  "authority": {
+    "backdate": "1m0s",
+    "provisioners": [
+      {
+        "claims": {
+          "enableSSHCA": true
+        },
+        "encryptedKey": "eyJhbGciOiJQQkVTMi1IUzI1NitBMTI4S1ciLCJjdHkiOiJqd2sranNvbiIsImVuYyI6IkEyNTZHQ00iLCJwMmMiOjYwMDAwMCwicDJzIjoiaW5pM21PUzE1YkdiX0hoWGdnaWZYQSJ9.EsaTDlc9_ubOkbO4uTP5m3DJCtXJs6aTwgYuM0mY2DPXbRYf_jLONQ.0yr36_rVPlqYEyk5.oUd7661IZxcLHrzOxGts1D06-Bav1PUgU-giAxq0aJe4T5VASh4XrI5sSxZZGG8iyyhKBiNXtLXH4IZXSCmIlp9E94sv-PLo1Syz_O6sxsaZo-VpUzHYtP8_2WFP-4tj7lYpeDLqX5O0580xXdIJQ3NzciQh-JBso0gBvVdOuk8q4Ln8K60WbR_anE41iW3FUqZpxvHu2bFZ8bf3zry6Q1a_lrg3ygXSfplXNX7NX2mVvvb4gM9Q9lWDlY-unmSOHGkYkz48g56xUIrTtA2oYqzoRNs2IxP2rlk0IlElTmZHjJmaKGDLtXT9w6txh0d_Y45KBSwnj-29gCUjlwM.Yzvu1roH55MeLo5jEo0beQ",
+        "key": {
+          "alg": "ES256",
+          "crv": "P-256",
+          "kid": "BvwQHPt_AGcxd8XdZaNt5bWJ7cEiTs9KwHhktjiY39k",
+          "kty": "EC",
+          "use": "sig",
+          "x": "qg9fr_FVzh0VWm6QKtyj4JdzYyRk6n_HH0UK-6IXBlE",
+          "y": "w3H3uHZRQyve6ccvDK_nRJ2-TA9l30napA_Ph3AGWE8"
+        },
+        "name": "machine-bootstrap",
+        "type": "JWK"
+      },
+      {
+        "claims": {
+          "enableSSHCA": true
+        },
+        "name": "sshpop",
+        "type": "SSHPOP"
+      },
+      {
+        "admins": [
+          "shdrch@shdr.ch"
+        ],
+        "claims": {
+          "allowRenewalAfterExpiry": false,
+          "disableRenewal": false,
+          "disableSmallstepExtensions": false,
+          "enableSSHCA": true
+        },
+        "clientID": "step-ca",
+        "clientSecret": "",
+        "configurationEndpoint": "https://auth.shdr.ch/realms/aether/.well-known/openid-configuration",
+        "listenAddress": ":10000",
+        "name": "keycloak",
+        "options": {
+          "ssh": {
+            "template": "{\n    \"type\": {{ toJson .Type }},\n    \"keyId\": {{ toJson .KeyID }},\n    {{- if .Token.email }}\n    \"principals\": {{ toJson (prepend .Token.roles .Token.email) }},\n    {{- else }}\n    \"principals\": {{ toJson .Token.roles }},\n    {{- end }}\n    {{- if has \"admin\" .Token.roles }}\n    \"extensions\": {\n        \"permit-pty\": \"\",\n        \"permit-user-rc\": \"\",\n        \"permit-agent-forwarding\": \"\",\n        \"permit-port-forwarding\": \"\",\n        \"permit-X11-forwarding\": \"\"\n    }\n    {{- else }}\n    \"extensions\": {\n        \"permit-pty\": \"\"\n    }\n    {{- end }}\n}\n\n"
+          },
+          "x509": {}
+        },
+        "type": "OIDC"
+      },
+      {
+        "claims": {
+          "allowRenewalAfterExpiry": false,
+          "disableRenewal": false,
+          "disableSmallstepExtensions": false,
+          "enableSSHCA": true
+        },
+        "clientID": "https://gitlab.home.shdr.ch",
+        "clientSecret": "",
+        "configurationEndpoint": "https://gitlab.home.shdr.ch/.well-known/openid-configuration",
+        "listenAddress": ":10002",
+        "name": "gitlab-ci",
+        "options": {
+          "ssh": {
+            "template": "{\n    \"type\": {{ toJson .Type }},\n    \"keyId\": {{ toJson .KeyID }},\n    {{- if .Token.project_path }}\n    \"principals\": [\n        {{ printf \"gitlab-ci/%s\" .Token.project_path | toJson }},\n        {{- if .Token.ref }}\n        {{ printf \"gitlab-ci/%s/%s\" .Token.project_path .Token.ref | toJson }},\n        {{- end }}\n        {{- if .Token.environment }}\n        {{ printf \"gitlab-ci/%s/env/%s\" .Token.project_path .Token.environment | toJson }},\n        {{- end }}\n        \"gitlab-ci\"\n    ],\n    {{- else }}\n    \"principals\": [\"gitlab-ci\"],\n    {{- end }}\n    \"extensions\": {\n        \"permit-pty\": \"\",\n        \"permit-agent-forwarding\": \"\"\n    }\n}\n"
+          },
+          "x509": {}
+        },
+        "type": "OIDC"
+      },
+      {
+        "admins": [
+          "shdrch@shdr.ch"
+        ],
+        "claims": {
+          "allowRenewalAfterExpiry": false,
+          "disableRenewal": false,
+          "disableSmallstepExtensions": false,
+          "enableSSHCA": true
+        },
+        "clientID": "toolbox",
+        "clientSecret": "",
+        "configurationEndpoint": "https://auth.shdr.ch/realms/aether/.well-known/openid-configuration",
+        "listenAddress": ":10001",
+        "name": "toolbox",
+        "options": {
+          "ssh": {
+            "template": "{\n    \"type\": {{ toJson .Type }},\n    \"keyId\": {{ toJson .KeyID }},\n    {{- if .Token.email }}\n    \"principals\": {{ toJson (prepend .Token.roles .Token.email) }},\n    {{- else }}\n    \"principals\": {{ toJson .Token.roles }},\n    {{- end }}\n    {{- if has \"admin\" .Token.roles }}\n    \"extensions\": {\n        \"permit-pty\": \"\",\n        \"permit-user-rc\": \"\",\n        \"permit-agent-forwarding\": \"\",\n        \"permit-port-forwarding\": \"\",\n        \"permit-X11-forwarding\": \"\"\n    }\n    {{- else }}\n    \"extensions\": {\n        \"permit-pty\": \"\"\n    }\n    {{- end }}\n}\n\n"
+          },
+          "x509": {}
+        },
+        "type": "OIDC"
+      }
+    ],
+    "template": {}
+  },
+  "commonName": "Step Online CA",
+  "crt": "/etc/step-ca/certs/intermediate_ca.crt",
+  "db": {
+    "badgerFileLoadingMode": "",
+    "dataSource": "/etc/step-ca/db",
+    "type": "badgerv2"
+  },
+  "dnsNames": [
+    "ca.shdr.ch",
+    "192.168.2.235"
+  ],
+  "federatedRoots": null,
+  "insecureAddress": "",
+  "key": "/etc/step-ca/secrets/intermediate_ca_key",
+  "logger": {
+    "format": "text"
+  },
+  "root": "/etc/step-ca/certs/root_ca.crt",
+  "ssh": {
+    "hostKey": "/etc/step-ca/secrets/ssh_host_ca_key",
+    "userKey": "/etc/step-ca/secrets/ssh_user_ca_key"
+  },
+  "templates": {
+    "ssh": {
+      "host": [
+        {
+          "comment": "#",
+          "name": "sshd_config.tpl",
+          "path": "/etc/ssh/sshd_config",
+          "requires": [
+            "Certificate",
+            "Key"
+          ],
+          "template": "templates/ssh/sshd_config.tpl",
+          "type": "snippet"
+        },
+        {
+          "comment": "#",
+          "name": "ca.tpl",
+          "path": "/etc/ssh/ca.pub",
+          "template": "templates/ssh/ca.tpl",
+          "type": "snippet"
+        }
+      ],
+      "user": [
+        {
+          "comment": "#",
+          "name": "config.tpl",
+          "path": "~/.ssh/config",
+          "template": "templates/ssh/config.tpl",
+          "type": "snippet"
+        },
+        {
+          "comment": "#",
+          "name": "step_includes.tpl",
+          "path": "${STEPPATH}/ssh/includes",
+          "template": "templates/ssh/step_includes.tpl",
+          "type": "prepend-line"
+        },
+        {
+          "comment": "#",
+          "name": "step_config.tpl",
+          "path": "ssh/config",
+          "template": "templates/ssh/step_config.tpl",
+          "type": "file"
+        },
+        {
+          "comment": "#",
+          "name": "known_hosts.tpl",
+          "path": "ssh/known_hosts",
+          "template": "templates/ssh/known_hosts.tpl",
+          "type": "file"
+        }
+      ]
+    }
+  },
+  "tls": {
+    "cipherSuites": [
+      "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+      "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+    ],
+    "maxVersion": 1.3,
+    "minVersion": 1.2,
+    "renegotiation": false
+  }
+}
