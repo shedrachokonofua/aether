@@ -369,6 +369,21 @@ Security controls span edge, network, host, cluster, and cloud control planes,
 with every new page-class rule promoted through a 14-day digest soak and all
 suppressions versioned in SQL rather than live UI mutes.
 
+- **Metatron security control plane:** A self-built Rust service
+  (`metatron-server` + `metatron-edge`, deployed from its own OCI Helm chart via
+  [`tofu/home/kubernetes/metatron.tf`](tofu/home/kubernetes/metatron.tf)) that
+  turns the telemetry below into decisions:
+  - **Detection:** correlated NDR alerts over Zeek/Suricata, Certificate
+    Transparency and SBOM monitoring, and self-hosted Interactsh out-of-band
+    detection.
+  - **Posture & prioritization:** an attack-path graph with ranked chokepoint
+    fixes, agentless patch and CVE triage prioritized by CISA KEV and EPSS, and
+    post-quantum crypto posture (CBOM) from wire telemetry and active probes.
+  - **Validation:** purple-team drills and a pre-change dry-run simulator
+    checked against declared invariants; scanning runs from dedicated LAN and
+    OCI WAN vantage hosts under per-host write locks.
+  - **Response:** Daimyo agent swarms draft remediations as merge requests
+    behind human approval.
 - **Edge WAF & mirrored network IDS:** **CrowdSec** protects the AWS Lightsail
   DMZ with automated home-WAN allowlist sync, while a dedicated NixOS VM runs
   **Suricata and Zeek** on an isolated mirrored bridge, streaming alerts and
@@ -383,18 +398,6 @@ suppressions versioned in SQL rather than live UI mutes.
   against declared inventory into ClickHouse, paired with keyless multi-cloud
   control-plane audit ingestion across AWS, GCP, OCI, Tailscale, and
   Cloudflare.
-- **Metatron security control plane:** A self-built Rust service
-  (`metatron-server` + `metatron-edge`, deployed from its own OCI Helm chart via
-  [`tofu/home/kubernetes/metatron.tf`](tofu/home/kubernetes/metatron.tf)) that
-  turns the telemetry above into decisions: correlated NDR alerts over
-  Zeek/Suricata, an attack-path graph with ranked chokepoint fixes, agentless
-  patch and CVE triage prioritized by CISA KEV and EPSS, post-quantum crypto
-  posture (CBOM) from wire telemetry and active probes, Certificate
-  Transparency and SBOM monitoring, self-hosted Interactsh out-of-band
-  detection, purple-team drills, and a pre-change dry-run simulator checked
-  against declared invariants. Scanning runs from dedicated LAN and OCI WAN
-  vantage hosts under per-host write locks; Daimyo agent swarms draft
-  remediations as merge requests behind human approval.
 
 ### 8. Hybrid Declarative IaC & Leak-Guarded Delivery
 
