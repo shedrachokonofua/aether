@@ -31,3 +31,24 @@ variable "morpheus_out_par_url" {
   default     = ""
   description = "Scoped list+read OCI PAR URL for Metatron Core to ingest morpheus WAN sweeps"
 }
+
+variable "metatron_proxy_auth_client_secret" {
+  type        = string
+  sensitive   = true
+  default     = ""
+  description = "Confidential Keycloak OIDC client secret for metatron-recording-proxy synthetic test auth profiles"
+}
+
+variable "metatron_pentest_user_a_password" {
+  type        = string
+  sensitive   = true
+  default     = ""
+  description = "Synthetic low-priv test user-a password mounted strictly into metatron-recording-proxy"
+}
+
+variable "metatron_pentest_user_b_password" {
+  type        = string
+  sensitive   = true
+  default     = ""
+  description = "Synthetic low-priv test user-b password mounted strictly into metatron-recording-proxy"
+}

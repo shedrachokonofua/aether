@@ -54,6 +54,7 @@ resource "helm_release" "metatron_daimyo" {
     tasksNamespace          = local.metatron_daimyo_tasks_ns
     daimyoNamespace         = local.daimyo_ns
     metatron                = { url = "http://metatron.${local.metatron_ns}.svc.cluster.local:${local.metatron_port}/mcp", audience = "metatron", namespace = local.metatron_ns, port = local.metatron_port }
+    sourcegull              = { enabled = true, url = "http://meridian.${local.meridian_namespace}.svc.cluster.local:8080/mcp", audience = "meridian", namespace = local.meridian_namespace, port = 8080 }
     recordingProxy          = { namespace = local.metatron_probes_ns, port = 8081 }
     sandboxClass            = { name = "metatron-kali", image = "${local.gitlab_registry_host}/so/metatron/metatron-kali@${local.metatron_kali_image_digest}", imageRepository = "" }
     cedarPolicies           = { enabled = true }

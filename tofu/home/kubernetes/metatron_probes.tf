@@ -7,7 +7,7 @@
 
 locals {
   metatron_enable_kubescape          = true
-  metatron_enable_active_probes      = false
+  metatron_enable_active_probes      = true
   metatron_oast_host                 = "oast.home.shdr.ch"
   metatron_oast_vip                  = "10.0.3.29"
   metatron_kubescape_ns              = module.namespace["kubescape"].name
@@ -110,4 +110,21 @@ resource "kubectl_manifest" "metatron_tailscale_guest_probe_secret" {
       data            = [{ secretKey = "TS_AUTHKEY", remoteRef = { key = "${local.eso_secret_path_prefix}/${local.metatron_probes_ns}/tailscale-guest-probe", property = "authkey" } }]
     }
   })
+}
+
+# Synthetic low-priv OIDC auth profile credentials mounted strictly into `metatron-recording-proxy`
+# (NEVER mounted into Kata Kali sandboxes — selected via `X-Metatron-Auth-Profile: user-a|user-b|anon`).
+resource "kubernetes_secret_v1" "metatron_recording_proxy_auth" {
+  depends_on = [module.namespace["metatron-probes"]]
+  metadata {
+    name      = "metatron-recording-proxy-auth"
+    namespace = local.metatron_probes_ns
+    labels    = merge(local.metatron_probe_labels, { "app.kubernetes.io/name" = "metatron-recording-proxy" })
+  }
+  type = "Opaque"
+  data = {
+    client_secret   = var.metatron_proxy_auth_client_secret
+    user_a_password = var.metatron_pentest_user_a_password
+    user_b_password = var.metatron_pentest_user_b_password
+  }
 }

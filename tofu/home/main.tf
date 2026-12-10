@@ -177,6 +177,13 @@ variable "morpheus_out_par_url" {
   description = "Scoped list+read OCI PAR URL for metatron-morpheus-out sweep bundles"
 }
 
+variable "metatron_tailscale_guest_oauth_secret" {
+  type        = string
+  sensitive   = true
+  default     = ""
+  description = "Tailscale OAuth client secret scoped to tag:metatron-guest for Metatron's active guest probe"
+}
+
 locals {
   vm = yamldecode(file("${path.module}/../../config/vm.yml"))
 }

@@ -38,6 +38,8 @@ resource "tailscale_acl" "tailnet_acl" {
       # and watch tailscale.state emit device.tagged + acl.changed. Remove with
       # the probe cleanup.
       "tag:vigil-probe" : local.tailscale_admin_sources,
+      # Metatron ephemeral Kata guest-isolation & PQ WireGuard probe (same ACL as co-founders).
+      "tag:metatron-guest" : local.tailscale_admin_sources,
     },
     acls : [
       // Admin can access own infrastructure and own devices only
@@ -52,10 +54,10 @@ resource "tailscale_acl" "tailnet_acl" {
           "192.168.0.0/16:*",
         ],
       },
-      // Shared users (co-founders via node sharing): HTTPS, DNS, GitLab SSH
+      // Shared users (co-founders via node sharing) & Metatron active guest probe: HTTPS, DNS, GitLab SSH
       {
         action : "accept",
-        src : ["autogroup:shared"],
+        src : ["autogroup:shared", "tag:metatron-guest"],
         dst : ["tag:home-gateway:443,53,2222"],
       },
       // Home gateway can access internal networks
@@ -117,6 +119,18 @@ resource "tailscale_oauth_client" "home_gateway_oauth_client" {
   description = "Home gateway shared node Tailscale OAuth client"
   scopes      = ["auth_keys"]
   tags        = ["tag:home-gateway"]
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# Metatron ephemeral Kata Tailscale guest-isolation probe (`tag:metatron-guest`).
+resource "tailscale_oauth_client" "metatron_guest_probe" {
+  description = "Metatron guest-isolation Tailscale probe"
+  scopes      = ["auth_keys"]
+  tags        = ["tag:metatron-guest"]
+  depends_on  = [tailscale_acl.tailnet_acl]
 
   lifecycle {
     create_before_destroy = true

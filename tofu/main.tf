@@ -145,6 +145,9 @@ module "home" {
   # Metatron morpheus OCI WAN vantage PAR URLs (write-only In, list+read Out)
   morpheus_in_par_url  = try(module.oci[0].morpheus_in_par_url, "")
   morpheus_out_par_url = try(module.oci[0].morpheus_out_par_url, "")
+
+  # Metatron ephemeral Tailscale guest-isolation probe OAuth secret -> OpenBao
+  metatron_tailscale_guest_oauth_secret = tailscale_oauth_client.metatron_guest_probe.key
 }
 
 # Bring the kubernetes-typed IdP (created during the cloud-audit acceptance

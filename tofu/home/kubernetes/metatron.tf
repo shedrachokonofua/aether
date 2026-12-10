@@ -9,9 +9,9 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release                 = "44db1ec6f1f0e62e263d11bcbe141d277c148023"
+  metatron_release                 = "7d627a3b3d0914165e6976f3e3ab6d9ae2dbdc78"
   metatron_image_repo              = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest            = "sha256:3f4b4499dcecdd367b2acf9789e8c172e1168a9b9107deab6cea16d4cfc414b8"
+  metatron_image_digest            = "sha256:217c6e3ff6b5d85c62e4cee7bc6d53410c4209226232fe0b7b6599dc85e43e6e"
   metatron_interactsh_image_digest = "sha256:b635930764c12f106a03cdbf395d32c9425903fa1b4c035dfad7d251edfdcdd6"
   metatron_kali_image_digest       = "sha256:18d197c0ac6b4089db9fdceb140acf6bebbb8ce848f56b73f2cc01ed8442c188"
   metatron_ns                      = module.namespace["metatron"].name
@@ -226,6 +226,7 @@ resource "helm_release" "metatron" {
     kubernetes_secret_v1.metatron_probes_registry,
     kubernetes_secret_v1.metatron_interactsh_auth,
     kubernetes_secret_v1.metatron_assumed_breach_registry,
+    kubernetes_secret_v1.metatron_recording_proxy_auth,
     kubectl_manifest.metatron_tailscale_guest_probe_secret,
     kubectl_manifest.metatron_db,
     terraform_data.metatron_bucket,
@@ -290,14 +291,17 @@ resource "helm_release" "metatron" {
         dnsDomains       = ["shdr.ch", "seven30.xyz", "attain.ing"]
       }
       daimyo = {
-        enabled          = true
-        baseUrl          = "http://${local.daimyo_svc_name}.${local.daimyo_ns}.svc.cluster.local:80"
-        org              = "personal"
-        project          = "metatron"
-        approvers        = ["user:shdrch"]
-        keycloakTokenUrl = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
-        clientId         = "metatron"
-        clientSecretFile = "/var/run/secrets/metatron/oidc_client_secret"
+        enabled                    = true
+        baseUrl                    = "http://${local.daimyo_svc_name}.${local.daimyo_ns}.svc.cluster.local:80"
+        org                        = "personal"
+        project                    = "metatron"
+        approvers                  = ["user:shdrch"]
+        defaultBudgetUsd           = 0
+        defaultMemberTurnBudgetUsd = 0
+        defaultTtl                 = "60m"
+        keycloakTokenUrl           = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+        clientId                   = "metatron"
+        clientSecretFile           = "/var/run/secrets/metatron/oidc_client_secret"
       }
     }
     resources = { requests = { cpu = "100m", memory = "256Mi" }, limits = { cpu = "2", memory = "2Gi" } }
@@ -335,6 +339,29 @@ resource "helm_release" "metatron" {
       enabled          = true
       namespace        = local.metatron_probes_ns
       imagePullSecrets = [{ name = kubernetes_secret_v1.metatron_probes_registry.metadata[0].name }]
+      authSecretName   = kubernetes_secret_v1.metatron_recording_proxy_auth.metadata[0].name
+      oidcAuthProfiles = {
+        "user-a" = {
+          tokenUrl         = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+          clientId         = "metatron-proxy-auth"
+          clientSecretFile = "/var/run/secrets/metatron-auth/client_secret"
+          username         = "metatron-pentest-a"
+          passwordFile     = "/var/run/secrets/metatron-auth/user_a_password"
+          scope            = "openid profile email"
+          allowedHosts     = ["metatron.home.shdr.ch", "daimyo.home.shdr.ch", "auth.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
+          allowedMethods   = ["GET", "HEAD", "OPTIONS", "POST"]
+        }
+        "user-b" = {
+          tokenUrl         = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+          clientId         = "metatron-proxy-auth"
+          clientSecretFile = "/var/run/secrets/metatron-auth/client_secret"
+          username         = "metatron-pentest-b"
+          passwordFile     = "/var/run/secrets/metatron-auth/user_b_password"
+          scope            = "openid profile email"
+          allowedHosts     = ["metatron.home.shdr.ch", "daimyo.home.shdr.ch", "auth.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
+          allowedMethods   = ["GET", "HEAD", "OPTIONS", "POST"]
+        }
+      }
       postgres = {
         secretName   = kubernetes_secret_v1.metatron_recording_proxy_pg.metadata[0].name
         secretKey    = "postgres_url"
@@ -347,7 +374,7 @@ resource "helm_release" "metatron" {
       namespace         = local.metatron_probes_ns
       otlpLogsUrl       = local.metatron_otlp_logs_url
       kyvernoRegression = { enabled = true }
-      assumedBreach     = { enabled = local.metatron_enable_active_probes, image = { tag = local.metatron_kali_image_digest } }
+      assumedBreach     = { enabled = local.metatron_enable_active_probes, defaultDenyCnp = false, image = { tag = local.metatron_kali_image_digest } }
       tailscaleGuest    = { enabled = local.metatron_enable_active_probes }
     }
     enrichment = {
