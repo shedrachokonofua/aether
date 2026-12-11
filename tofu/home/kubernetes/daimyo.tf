@@ -491,7 +491,10 @@ locals {
   # e19e69fd (main pipeline 21501 build:daimyo-server #78034 green, test fix 364f56b6):
   # NATS TLS/mTLS (`caFile`, `clientCertFile`, `clientKeyFile` for `verify_and_map: true`) and configurable
   # `[nats.streams]` (`replicas`, `tasksMaxAge`, `workflowsMaxAge`, `auditMaxAge`, `triggersMaxAge`). Zero DB migrations.
-  daimyo_server_tag = "sha256:db6a3ba47d0eca696eefefb0052107648ce515793e0ad68b8e70682765e809be"
+  # d152ae9b (main pipeline 21508 build:daimyo-server #78088 green):
+  # populate optional `GrantsFile.org` on minted workload grants for built-in workload `sandbox_*`
+  # MCP tools (WS-9 #2; paired with sidecar + molecule below). Zero DB migrations; zero CRD changes.
+  daimyo_server_tag = "sha256:20ebf44808a4b4402cc79a3d309c817be904ca6333e9c40d21f7f3da53493a41"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -548,7 +551,10 @@ locals {
   # (streaming zstd archive unpack, parallel file inputs, combined `bootstrap` init command,
   # `event_only` journal sync on CoW workspace PVCs) and cross-platform archive mode bits.
   # 6f809e39 (main pipeline 21238 build:daimyo-sidecar job 77031): optional `msg` on `AgentEvent::ToolCall`.
-  daimyo_sidecar_tag = "sha256:8da6f6ae4217e9d23e257f6ed1275429c5634d84943c6f576f846cfb9767e9e1"
+  # d152ae9b (main pipeline 21508 build:daimyo-sidecar #78089 green):
+  # expose built-in `sandbox_{create,exec,read_file,write_file,delete}` MCP tools on `/daimyo/mcp`
+  # when `GrantsFile.sandboxes` is non-empty (WS-9 #2; bounded SSE collection + per-op timeouts).
+  daimyo_sidecar_tag = "sha256:b9d06b1aded8c2a9756c19d6f7d3223f945506747aa9e8aaff621a5912c2d9b8"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1293,7 +1299,12 @@ locals {
   # (matching `molecule::react::extract_answer_json`) and sanitize direct MCP/agent wire
   # tool names to `^[a-zA-Z0-9_-]{1,64}$` with lossless reverse mapping in `model.rs`.
   # Component pin unchanged at `37ed1304` (verified in job 77383 precompile log).
-  daimyo_molecule_tag             = "sha256:df92cb047dfc2e41b1efb004368c6e094b0b987f640c8f8a53d3e0fa9f03a47a"
+  # d152ae9b (main pipeline 21508 build:daimyo-molecule #78090 green, molecule pin ffcb204f):
+  # expose built-in `mcp__daimyo__sandbox_{create,exec,read_file,write_file,delete}` meta-tools
+  # when `GrantsFile.sandboxes` is non-empty (WS-9 #2; Orchestration class, fenced via result_enrich,
+  # dedicated non-60s sandbox HTTP client for long-lived SSE exec streams).
+  # Component pin unchanged at `37ed1304` (verified in job 78090 precompile log).
+  daimyo_molecule_tag             = "sha256:c15b383d0584bf12f8cd547141521bfad99e3c3c65b46fde7984ea7cb61fbd7f"
   daimyo_molecule_agent_component = "molecule-agent@sha256:37ed13041042c437d82e5846a410eb5202b1969690d46d51c64bdd0f023b5ab8"
 }
 
