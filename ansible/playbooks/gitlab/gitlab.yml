@@ -17,7 +17,8 @@
       template:
         src: gitlab.rb.j2
         dest: ./gitlab/config/gitlab.rb
-        mode: "0755"
+        mode: "0600"
+      no_log: true
       tags: [gitlab-config]
 
     - name: Make ports unprivileged
@@ -37,6 +38,9 @@
           - "2222:22"
           - "3210:3210"
           - "5050:5050"
+          # Loopback-only host exposure for aether-otel-collector scrape (/metrics)
+          # and local health checks (/readyz); never exposed on the LAN.
+          - "127.0.0.1:9095:9095"
         restart_policy: on-failure
         recreate: true
         quadlet_options:

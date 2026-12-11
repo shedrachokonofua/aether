@@ -1,6 +1,6 @@
 # Shared Aether NATS Event Fabric & `so/gitlab-stream` Rollout Plan
 
-> **Status:** In progress — `aether-nats` live (`events` namespace) and Daimyo migrated (2026-12-11); `so/gitlab-stream` + downstream consumers next
+> **Status:** Phase 1 complete (2026-12-11) — `aether-nats`, Daimyo mTLS cutover, Technitium DNS (`nats.home.shdr.ch → 10.0.3.30`), and `so/gitlab-stream` sidecar on GitLab VM (`10.0.3.7`) all live; Phase 2 downstream consumers next
 > **Companion OSS repo:** `so/gitlab-stream` (`DESIGN.md` owns the generic Go PG CDC + Registry → NATS JetStream CloudEvents 1.0 bridge)
 > **Scope here:** Aether-specific infrastructure (`events` shared NATS JetStream cluster, GitLab VM `10.0.3.7` sidecar, Daimyo external-NATS cutover, and downstream Aether consumers)
 
@@ -64,22 +64,16 @@ flowchart LR
 
 ---
 
-## 3. GitLab VM Sidecar (`10.0.3.7`)
+## 3. GitLab VM Sidecar (`10.0.3.7`) — **Deployed (2026-12-11)**
 
-Verified live on `10.0.3.7` (2026-12-11): GitLab CE `19.6.2`, PostgreSQL `17.12`, `197 GB` free on `/`, currently `wal_level=minimal`, `listen_addresses=''` (Unix socket only).
-
-- **Timing note:** GitLab VM `1006` already has a planned single restart window (`docs/todos.md` P3: Puma `worker_processes=3`, `prometheus['enable']=false`, `19.6.3`, and upcoming NixOS `quadlet-nix` migration). Enabling `wal_level = 'logical'` + `registry['notifications']` can ride either the existing `ansible/playbooks/gitlab/` playbook now or the NixOS `quadlet-nix` cutover cleanly.
-- **`gitlab.rb` additions:**
-  - `postgresql['wal_level'] = 'logical'`
-  - `postgresql['max_replication_slots'] = 4`
-  - `postgresql['max_wal_senders'] = 4`
-  - `postgresql['max_slot_wal_keep_size'] = '2GB'`
-  - `postgresql['listen_address'] = '127.0.0.1'` + `postgresql['md5_auth_cidr_addresses'] = ['127.0.0.1/32']` (stays strictly pod-local; `gitlab.pod` does not publish port `5432`)
-  - `registry['notifications']` pointing at `http://127.0.0.1:9095/registry` with bearer secret
-- **Sidecar container inside `gitlab.pod`:**
-  - Image: `registry.gitlab.home.shdr.ch/so/gitlab-stream:<pinned-sha>`
-  - Runs `gitlab-stream bootstrap-sql` idempotently during deploy to provision role `gitlab_stream` + PG 17 column/row-filtered publication `gitlab_stream_events`
-  - Mounts `step-ca` root CA + mode-`0600` config/secrets; exposes `/metrics` for monitoring-stack scrape.
+Live on `10.0.3.7` via Ansible ([site.yml](../../ansible/playbooks/gitlab/site.yml), [gitlab.rb.j2](../../ansible/playbooks/gitlab/gitlab.rb.j2), [gitlab-stream.yml](../../ansible/playbooks/gitlab/gitlab-stream.yml)):
+- **PostgreSQL 17.12 logical replication:** `wal_level = 'logical'`, `max_replication_slots = 4`, `max_wal_senders = 4`, `max_slot_wal_keep_size = '2GB'`, `listen_address = '127.0.0.1'` (strictly pod-local; port `5432` is not published on `gitlab.pod`), `custom_pg_hba_entries` granting `scram-sha-256` on `127.0.0.1/32` solely to `gitlab_stream` for `gitlabhq_production` and `replication`, while keeping `gitlab_rails['db_host']` and `registry['database']['host']` pinned to `/var/opt/gitlab/postgresql` Unix socket peer auth.
+- **Container Registry notifications:** `registry['notifications']` pushes to `http://127.0.0.1:9095/registry` with SOPS-backed Bearer auth (`secrets.gitlab.stream_registry_bearer_token`), dropping `pull` events at the registry.
+- **`gitlab-stream` sidecar inside `gitlab.pod`:**
+  - Pinned image: `registry.gitlab.home.shdr.ch/so/gitlab-stream:861037f9@sha256:89d554125e32ea1ed60b01b73b1708f8d30ba0eeb76638d90b5a7881ca0b68ec` (`DropCapability=ALL`, `no-new-privileges`, `ReadOnly=true`, `512M` memory cap).
+  - Auto-renewed 24h `step-ca` mTLS client cert (`spiffe://aether.shdr.ch/nats/events/gitlab-stream`, renewed by user systemd unit `gitlab-stream-cert-renew.service`, hot-reloaded via `GetClientCertificate`).
+  - Publishes CloudEvents 1.0 to `tls://nats.home.shdr.ch:4222` (`GITLAB` JetStream stream, `R=3`, `S2` compression, `AllowDirect: true`, `30d` / `4GiB`).
+  - Loopback-only host exposure `127.0.0.1:9095:9095` scraped by `aether-otel-collector` (`ansible/inventory/hosts.yml`).
 
 ---
 
@@ -102,10 +96,10 @@ Verified in `so/daimyo`:
 - [x] Deploy shared `aether-nats` JetStream cluster in namespace `events` (`tofu/home/kubernetes/events_nats.tf`, `namespace_contracts.tf`, `cilium.tf` VIP `10.0.3.30`, `config/technitium-settings.json`, `otel_collector.tf`).
 - [x] Add mTLS (`caFile`/`clientCertFile`/`clientKeyFile`) + configurable `[nats.streams]` (`replicas`, per-stream `maxAge`) to `so/daimyo`, migrate Daimyo onto `aether-nats` (`nats.enabled = false`, 4 auto-rotated 24h `step-ca` client certs, `R=3` streams with `24h` `TASKS`/`AUDIT`, `30d` `WORKFLOWS`, `7d` `TRIGGERS`), and retire embedded `daimyo-nats` StatefulSet.
 - [x] Delete retired `daimyo-nats-js-daimyo-nats-{0,1,2}` PVCs (`3 × 10Gi ceph-rbd` reclaimed in `daimyo-system`).
-- [ ] Apply Technitium DNS config (`nats.home.shdr.ch -> 10.0.3.30` via `task configure:adguard-secondary` and `task configure:adguard`; currently resolves to wildcard `10.0.2.2`).
-- [ ] Implement & test `so/gitlab-stream` (Go, PG 15+/17 column+row filtered publication, CloudEvents 1.0, `/registry` receiver, Prometheus metrics, real PG 17 + `nats-server -js` integration tests, multi-arch BuildKit image).
-- [ ] Enable `wal_level = 'logical'` + `registry['notifications']` + `gitlab-stream` sidecar inside `gitlab.pod` (`10.0.3.7`).
-- [ ] Verify live events (`git.push`, `mr.opened`/`approved`/`merged`, `issue.closed`, `pipeline.failed`/`success`, `terraform.state_applied`, `registry.push`, `pat.new_ip`) via `gitlab-stream tail "gitlab.>"`.
+- [x] Apply Technitium DNS config (`nats.home.shdr.ch -> 10.0.3.30` via `task configure:adguard-secondary` and `task configure:adguard`).
+- [x] Implement, test, & publish `so/gitlab-stream` (`861037f9`, Go, PG 17 column-filtered publication with zero schema mismatches across 57 tables, CloudEvents 1.0, `/registry` receiver, Prometheus `/metrics`, `S2` compression + `AllowDirect`, mTLS cert hot-reload).
+- [x] Enable `wal_level = 'logical'` + `registry['notifications']` + `gitlab-stream` sidecar inside `gitlab.pod` (`10.0.3.7`) with 24h auto-renewed `step-ca` mTLS cert and `aether-otel-collector` scrape.
+- [x] Verify live Registry + PG CDC CloudEvents landing in `aether-nats` `GITLAB` stream (`R=3`, `S2`, TLS 1.3 mTLS).
 
 ### Phase 2 — Change Ledger, Instant Indexing & Keel Relief
 - [ ] **ClickHouse `aether.change_events` sink:** tiny K8s Deployment consuming `aether-nats` (`gitlab.>` and future `deploy.>`, `cicada.>`, `inquest.>`) into ClickHouse → automatic Grafana deploy/merge annotations + 1-query causality for Inquest and Turmeric.

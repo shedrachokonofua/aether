@@ -9,3 +9,7 @@
 - name: Deploy GitLab
   import_playbook: gitlab.yml
   tags: [gitlab]
+
+- name: Deploy gitlab-stream sidecar
+  import_playbook: gitlab-stream.yml
+  tags: [gitlab-stream]

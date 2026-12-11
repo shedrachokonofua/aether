@@ -68,3 +68,54 @@ gitlab_rails['omniauth_providers'] = [
 ]
 
 gitlab_kas['enable'] = true
+
+# PostgreSQL logical replication for pod-local gitlab-stream sidecar.
+# 127.0.0.1 stays strictly inside gitlab.pod (port 5432 is not published).
+# Keep gitlab_rails and registry on the Unix socket (peer auth); otherwise setting
+# postgresql['listen_address'] switches both to TCP 127.0.0.1 without a pg_hba rule.
+gitlab_rails['db_host'] = '/var/opt/gitlab/postgresql'
+registry['database'] = {
+  'enabled' => 'prefer',
+  'host' => '/var/opt/gitlab/postgresql'
+}
+postgresql['wal_level'] = 'logical'
+postgresql['max_replication_slots'] = 4
+postgresql['max_wal_senders'] = 4
+postgresql['max_slot_wal_keep_size'] = '2GB'
+postgresql['listen_address'] = '127.0.0.1'
+postgresql['custom_pg_hba_entries'] = {
+  'gitlab_stream' => [
+    {
+      'type' => 'host',
+      'database' => 'gitlabhq_production',
+      'user' => 'gitlab_stream',
+      'cidr' => '127.0.0.1/32',
+      'method' => 'scram-sha-256'
+    },
+    {
+      'type' => 'host',
+      'database' => 'replication',
+      'user' => 'gitlab_stream',
+      'cidr' => '127.0.0.1/32',
+      'method' => 'scram-sha-256'
+    }
+  ]
+}
+
+# Container Registry notifications -> pod-local gitlab-stream receiver (:9095).
+# Pull events are dropped inside the registry to avoid noisy pull traffic.
+registry['notifications'] = [
+  {
+    'name' => 'gitlab-stream',
+    'url' => 'http://127.0.0.1:9095/registry',
+    'headers' => {
+      'Authorization' => ['Bearer {{ secrets.gitlab.stream_registry_bearer_token }}']
+    },
+    'timeout' => '2s',
+    'maxretries' => 5,
+    'backoff' => '1s',
+    'ignore' => {
+      'actions' => ['pull']
+    }
+  }
+]

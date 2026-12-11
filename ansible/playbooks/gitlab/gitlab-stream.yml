@@ -1,0 +1,323 @@
+---
+- name: Deploy gitlab-stream sidecar
+  hosts: gitlab
+  gather_facts: true
+  vars:
+    gitlab_stream_image: "registry.gitlab.home.shdr.ch/so/gitlab-stream:861037f9@sha256:89d554125e32ea1ed60b01b73b1708f8d30ba0eeb76638d90b5a7881ca0b68ec"
+    gitlab_stream_dir: "/home/aether/gitlab-stream"
+    gitlab_stream_tls_dir: "/home/aether/gitlab-stream/tls"
+    gitlab_stream_step_dir: "/home/aether/gitlab-stream/step"
+    gitlab_stream_step_ca_url: "https://{{ vm.step_ca.ip }}:{{ vm.step_ca.ports.https }}"
+    gitlab_stream_step_ca_provisioner: "machine-bootstrap"
+    gitlab_stream_step_download_url: "https://dl.smallstep.com/cli/docs-ca-install/latest/step_linux_amd64.tar.gz"
+    gitlab_stream_spiffe_uri: "spiffe://aether.shdr.ch/nats/events/gitlab-stream"
+  tasks:
+    - name: Assert required secrets are present
+      ansible.builtin.assert:
+        that:
+          - secrets.gitlab.stream_pg_password is defined and (secrets.gitlab.stream_pg_password | length) > 0
+          - secrets.gitlab.stream_registry_bearer_token is defined and (secrets.gitlab.stream_registry_bearer_token | length) > 0
+          - secrets.step_ca.provisioner_password is defined and (secrets.step_ca.provisioner_password | length) > 0
+        fail_msg: "Missing required gitlab-stream or step-ca secrets in secrets/secrets.yml"
+        quiet: true
+
+    # --- step-cli & 24h auto-renewed mTLS client certificate -----------------
+
+    - name: Check for step-cli
+      ansible.builtin.stat:
+        path: /usr/bin/step
+      register: gitlab_stream_step_stat
+
+    - name: Install step-cli
+      when: not gitlab_stream_step_stat.stat.exists
+      become: true
+      block:
+        - name: Download step-cli
+          ansible.builtin.get_url:
+            url: "{{ gitlab_stream_step_download_url }}"
+            dest: /tmp/step_linux_amd64.tar.gz
+            mode: "0644"
+            timeout: 120
+
+        - name: Extract step-cli
+          ansible.builtin.unarchive:
+            src: /tmp/step_linux_amd64.tar.gz
+            dest: /tmp
+            remote_src: true
+
+        - name: Install step-cli binary
+          ansible.builtin.copy:
+            src: /tmp/step_linux_amd64/bin/step
+            dest: /usr/bin/step
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Clean up step-cli download artifacts
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /tmp/step_linux_amd64.tar.gz
+            - /tmp/step_linux_amd64
+
+    - name: Create gitlab-stream directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0700"
+      loop:
+        - "{{ gitlab_stream_dir }}"
+        - "{{ gitlab_stream_tls_dir }}"
+        - "{{ gitlab_stream_step_dir }}"
+        - "{{ ansible_facts['env']['HOME'] }}/.config/systemd/user"
+
+    - name: Fetch step-ca root certificate
+      ansible.builtin.get_url:
+        url: "{{ gitlab_stream_step_ca_url }}/roots.pem"
+        dest: "{{ gitlab_stream_tls_dir }}/ca.crt"
+        mode: "0644"
+        validate_certs: false
+
+    - name: Get step-ca root fingerprint
+      ansible.builtin.command:
+        cmd: step certificate fingerprint {{ gitlab_stream_tls_dir }}/ca.crt
+      register: gitlab_stream_ca_fingerprint
+      changed_when: false
+
+    - name: Bootstrap step-ca trust for gitlab-stream
+      ansible.builtin.command:
+        cmd: >
+          step ca bootstrap
+          --ca-url={{ gitlab_stream_step_ca_url }}
+          --fingerprint={{ gitlab_stream_ca_fingerprint.stdout }}
+          --force
+      environment:
+        STEPPATH: "{{ gitlab_stream_step_dir }}"
+      args:
+        creates: "{{ gitlab_stream_step_dir }}/certs/root_ca.crt"
+
+    # rc 0 = expired, 1 = still valid, 2 = missing
+    - name: Check whether gitlab-stream mTLS client certificate is missing or expired
+      ansible.builtin.command:
+        cmd: step certificate needs-renewal {{ gitlab_stream_tls_dir }}/client.crt --expires-in 0s
+      register: gitlab_stream_cert_expiry
+      changed_when: false
+      failed_when: false
+
+    - name: Issue gitlab-stream mTLS client certificate from step-ca
+      when: gitlab_stream_cert_expiry.rc != 1
+      block:
+        - name: Write temporary step-ca provisioner password
+          ansible.builtin.copy:
+            content: "{{ secrets.step_ca.provisioner_password }}"
+            dest: "{{ gitlab_stream_step_dir }}/provisioner-password.txt"
+            mode: "0600"
+          no_log: true
+
+        - name: Request mTLS client certificate with SPIFFE URI SAN
+          ansible.builtin.command:
+            cmd: >
+              step ca certificate
+              gitlab-stream
+              {{ gitlab_stream_tls_dir }}/client.crt
+              {{ gitlab_stream_tls_dir }}/client.key
+              --san={{ gitlab_stream_spiffe_uri }}
+              --provisioner={{ gitlab_stream_step_ca_provisioner }}
+              --provisioner-password-file={{ gitlab_stream_step_dir }}/provisioner-password.txt
+              --force
+          environment:
+            STEPPATH: "{{ gitlab_stream_step_dir }}"
+          no_log: true
+      always:
+        - name: Remove temporary step-ca provisioner password
+          ansible.builtin.file:
+            path: "{{ gitlab_stream_step_dir }}/provisioner-password.txt"
+            state: absent
+
+    - name: Enforce permissions on gitlab-stream client key
+      ansible.builtin.file:
+        path: "{{ gitlab_stream_tls_dir }}/client.key"
+        mode: "0600"
+
+    - name: Install user systemd service for automatic mTLS certificate renewal
+      ansible.builtin.copy:
+        dest: "{{ ansible_facts['env']['HOME'] }}/.config/systemd/user/gitlab-stream-cert-renew.service"
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Renew gitlab-stream NATS mTLS client certificate from step-ca
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=simple
+          Environment="STEPPATH={{ gitlab_stream_step_dir }}"
+          # Authenticates with the existing mTLS cert (zero password on disk).
+          # gitlab-stream reloads client.crt/client.key on every TLS handshake
+          # via GetClientCertificate, so no container restart is required.
+          ExecStart=/usr/bin/step ca renew --daemon \
+            --ca-url={{ gitlab_stream_step_ca_url }} \
+            --root={{ gitlab_stream_tls_dir }}/ca.crt \
+            --expires-in=8h \
+            {{ gitlab_stream_tls_dir }}/client.crt \
+            {{ gitlab_stream_tls_dir }}/client.key
+          Restart=on-failure
+          RestartSec=30
+
+          [Install]
+          WantedBy=default.target
+      register: gitlab_stream_renew_unit
+
+    # --- gitlab-stream config & pinned container image -----------------------
+
+    - name: Render gitlab-stream configuration
+      ansible.builtin.template:
+        src: gitlab-stream.yaml.j2
+        dest: "{{ gitlab_stream_dir }}/config.yaml"
+        mode: "0600"
+      no_log: true
+      register: gitlab_stream_config
+
+    # --- Wait for GitLab Omnibus boot/reconfigure before touching PG ---------
+
+    - name: Wait for GitLab Container Registry to finish booting
+      ansible.builtin.uri:
+        url: "https://registry.gitlab.home.shdr.ch/v2/"
+        status_code: [200, 401]
+      register: gitlab_registry_ready
+      until: gitlab_registry_ready.status in [200, 401]
+      retries: 60
+      delay: 5
+
+    - name: Wait for GitLab Omnibus reconfigure to write wal_level=logical
+      ansible.builtin.command:
+        cmd: podman exec gitlab grep -Eq "^wal_level\s*=\s*logical" /var/opt/gitlab/postgresql/data/postgresql.conf
+      register: gitlab_pg_conf_logical
+      until: gitlab_pg_conf_logical.rc == 0
+      retries: 30
+      delay: 3
+      changed_when: false
+
+    - name: Check live PostgreSQL wal_level and listen_addresses
+      ansible.builtin.command:
+        cmd: podman exec gitlab gitlab-psql -Atc "SELECT current_setting('wal_level') || '|' || current_setting('listen_addresses');"
+      register: gitlab_pg_live_settings
+      until: gitlab_pg_live_settings.rc == 0
+      retries: 30
+      delay: 3
+      changed_when: false
+
+    - name: Restart GitLab PostgreSQL once if postmaster settings require restart
+      ansible.builtin.command:
+        cmd: podman exec gitlab gitlab-ctl restart postgresql
+      when: (gitlab_pg_live_settings.stdout | trim) != "logical|127.0.0.1"
+
+    - name: Wait for GitLab PostgreSQL with wal_level=logical and listen_addresses=127.0.0.1
+      ansible.builtin.command:
+        cmd: podman exec gitlab gitlab-psql -Atc "SELECT current_setting('wal_level') || '|' || current_setting('listen_addresses');"
+      register: gitlab_pg_wal_level
+      until: gitlab_pg_wal_level.rc == 0 and (gitlab_pg_wal_level.stdout | trim) == "logical|127.0.0.1"
+      retries: 30
+      delay: 3
+      changed_when: false
+
+    - name: Pull pinned gitlab-stream container image
+      containers.podman.podman_image:
+        name: "{{ gitlab_stream_image }}"
+        state: present
+
+    - name: Render idempotent PostgreSQL bootstrap SQL from pinned gitlab-stream image
+      ansible.builtin.command:
+        cmd: "podman run --rm {{ gitlab_stream_image }} bootstrap-sql"
+      register: gitlab_stream_bootstrap_sql
+      changed_when: false
+
+    - name: Apply idempotent PostgreSQL role, column SELECT grants, and publication
+      ansible.builtin.command:
+        cmd: podman exec -i gitlab gitlab-psql -v ON_ERROR_STOP=1
+        stdin: "{{ gitlab_stream_bootstrap_sql.stdout }}"
+      changed_when: false
+
+    - name: Sync gitlab_stream PostgreSQL role password via stdin
+      ansible.builtin.command:
+        cmd: podman exec -i gitlab gitlab-psql -v ON_ERROR_STOP=1
+        stdin: |
+          ALTER ROLE "gitlab_stream" WITH PASSWORD '{{ secrets.gitlab.stream_pg_password }}';
+      no_log: true
+      changed_when: false
+
+    # --- Install gitlab-stream quadlet sidecar inside gitlab.pod -------------
+
+    - name: Install gitlab-stream sidecar quadlet
+      containers.podman.podman_container:
+        name: gitlab-stream
+        state: quadlet
+        image: "{{ gitlab_stream_image }}"
+        pull: missing
+        pod: gitlab.pod
+        # Inside rootless Podman userns, container UID 0 maps to unprivileged
+        # host user `aether` (UID 1000), allowing direct read of 0600 config &
+        # auto-renewed mTLS keys while dropping all Linux capabilities.
+        user: "0:0"
+        cap_drop:
+          - ALL
+        security_opt:
+          - no-new-privileges:true
+        read_only: true
+        command:
+          - serve
+          - --config
+          - /etc/gitlab-stream/config.yaml
+        volumes:
+          - "{{ gitlab_stream_dir }}/config.yaml:/etc/gitlab-stream/config.yaml:ro,z"
+          - "{{ gitlab_stream_tls_dir }}:/etc/gitlab-stream/tls:ro,z"
+        quadlet_options:
+          - |
+            [Unit]
+            After=gitlab.service gitlab-stream-cert-renew.service
+            Wants=gitlab.service gitlab-stream-cert-renew.service
+            [Service]
+            Restart=always
+            RestartSec=5
+            MemoryHigh=256M
+            MemoryMax=512M
+      register: gitlab_stream_quadlet
+
+    - name: Reload user systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: true
+        scope: user
+
+    - name: Enable and start gitlab-stream certificate renewal service
+      ansible.builtin.systemd:
+        name: gitlab-stream-cert-renew.service
+        enabled: true
+        state: "{{ 'restarted' if gitlab_stream_renew_unit.changed else 'started' }}"
+        scope: user
+
+    - name: Start or restart gitlab-stream sidecar
+      ansible.builtin.systemd:
+        name: gitlab-stream.service
+        state: "{{ 'restarted' if (gitlab_stream_config.changed or gitlab_stream_quadlet.changed) else 'started' }}"
+        scope: user
+
+    - name: Wait for gitlab-stream /readyz to report healthy
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:9095/readyz"
+        status_code: 200
+      register: gitlab_stream_readyz
+      until: gitlab_stream_readyz.status == 200
+      retries: 30
+      delay: 2
+
+    - name: Run read-only gitlab-stream preflight verification
+      ansible.builtin.command:
+        cmd: podman exec gitlab-stream /gitlab-stream verify --config /etc/gitlab-stream/config.yaml
+      register: gitlab_stream_verify
+      changed_when: false
+
+    - name: Display gitlab-stream verify summary
+      ansible.builtin.debug:
+        var: gitlab_stream_verify.stdout_lines
