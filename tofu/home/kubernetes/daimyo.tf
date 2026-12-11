@@ -3839,3 +3839,141 @@ resource "kubernetes_role_binding_v1" "daimyo_personal_token_request" {
     namespace = local.daimyo_ns
   }
 }
+
+# --- Isolated Conformance-Kit Namespace & CI Attestation RBAC ---------------------
+# Lets unprivileged GitLab CI jobs run `daimyoctl conformance --runtime kubernetes`
+# against a dedicated zero-egress Kata sandbox namespace (`daimyo-conformance`),
+# replacing nested privileged Podman (`--runtime docker`) with zero access to
+# live `<org>-tasks` namespaces or production secrets.
+
+resource "kubernetes_secret_v1" "daimyo_conformance_registry" {
+  depends_on = [module.namespace["daimyo-conformance"]]
+
+  metadata {
+    name      = "daimyo-gitlab-registry"
+    namespace = module.namespace["daimyo-conformance"].name
+    labels    = local.daimyo_labels
+  }
+
+  type = "kubernetes.io/dockerconfigjson"
+
+  data = {
+    ".dockerconfigjson" = jsonencode({
+      auths = {
+        (local.daimyo_registry_host) = {
+          username = var.secrets["gitlab.registry_pull_user"]
+          password = var.secrets["gitlab.registry_pull_token"]
+          auth     = base64encode("${var.secrets["gitlab.registry_pull_user"]}:${var.secrets["gitlab.registry_pull_token"]}")
+        }
+      }
+    })
+  }
+}
+
+resource "kubernetes_service_account_v1" "daimyo_conformance_ci" {
+  depends_on = [module.namespace["gitlab-runner"]]
+
+  metadata {
+    name      = "daimyo-conformance-ci"
+    namespace = module.namespace["gitlab-runner"].name
+    labels    = local.daimyo_labels
+  }
+}
+
+resource "kubernetes_role_v1" "daimyo_conformance" {
+  depends_on = [module.namespace["daimyo-conformance"]]
+
+  metadata {
+    name      = "daimyo-conformance"
+    namespace = module.namespace["daimyo-conformance"].name
+    labels    = local.daimyo_labels
+  }
+
+  rule {
+    api_groups = [""]
+    resources  = ["pods"]
+    verbs      = ["create", "get", "list", "watch", "delete"]
+  }
+
+  rule {
+    api_groups = [""]
+    resources  = ["pods/exec"]
+    verbs      = ["create", "get"]
+  }
+
+  rule {
+    api_groups = [""]
+    resources  = ["pods/log"]
+    verbs      = ["get"]
+  }
+
+  rule {
+    api_groups = [""]
+    resources  = ["configmaps"]
+    verbs      = ["create", "get", "list", "delete"]
+  }
+}
+
+resource "kubernetes_role_binding_v1" "daimyo_conformance_ci" {
+  depends_on = [
+    kubernetes_role_v1.daimyo_conformance,
+    kubernetes_service_account_v1.daimyo_conformance_ci,
+  ]
+
+  metadata {
+    name      = "daimyo-conformance-ci"
+    namespace = module.namespace["daimyo-conformance"].name
+    labels    = local.daimyo_labels
+  }
+
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "Role"
+    name      = kubernetes_role_v1.daimyo_conformance.metadata[0].name
+  }
+
+  subject {
+    kind      = "ServiceAccount"
+    name      = kubernetes_service_account_v1.daimyo_conformance_ci.metadata[0].name
+    namespace = module.namespace["gitlab-runner"].name
+  }
+}
+
+resource "kubernetes_manifest" "daimyo_conformance_network_policy" {
+  depends_on = [helm_release.cilium, module.namespace["daimyo-conformance"]]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "daimyo-conformance-policy"
+      namespace = module.namespace["daimyo-conformance"].name
+      labels    = local.daimyo_labels
+    }
+    spec = {
+      endpointSelector = {}
+      # Conformance pods talk only to their in-pod `daimyo-sidecar conformance`
+      # on loopback (127.0.0.1:15001/15003); deny all egress and admit ingress
+      # on :8080 strictly from conformance-kit CI pods in gitlab-runner.
+      enableDefaultDeny = {
+        egress  = true
+        ingress = true
+      }
+      ingress = [
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "daimyo.shdr.ch/conformance-kit" = "true"
+              "io.kubernetes.pod.namespace"    = module.namespace["gitlab-runner"].name
+            }
+          }]
+          toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
+        },
+      ]
+    }
+  }
+}

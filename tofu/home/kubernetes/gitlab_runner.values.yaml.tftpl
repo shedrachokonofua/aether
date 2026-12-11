@@ -57,7 +57,6 @@ runners:
       cache_dir = "/ci/cache"
       environment = [
         "FF_NETWORK_PER_BUILD=1",
-        "STORAGE_DRIVER=overlay",
         "TMPDIR=/ci/tmp",
         "CACHE_COMPRESSION_FORMAT=tarzstd",
         "CACHE_COMPRESSION_LEVEL=fastest",
@@ -94,7 +93,7 @@ runners:
       [runners.kubernetes]
         namespace = "${namespace}"
         image = "alpine:3.20"
-        privileged = true
+        privileged = false
         # neo ran at 95% CPU requested but 27% used (2026-10-31): a 2 CPU
         # request reserved cores jobs left idle. Request 1, keep the 2 CPU limit.
         cpu_request = "1"
@@ -127,6 +126,11 @@ runners:
         cpu_limit_overwrite_max_allowed = "8"
         memory_limit_overwrite_max_allowed = "16Gi"
         ephemeral_storage_limit_overwrite_max_allowed = "64Gi"
+        # Narrow per-job opt-ins so hardware KVM baking (deskplane) and Kata
+        # conformance tests (daimyo-conformance) run without privileged=true.
+        pod_annotations_overwrite_allowed = '^ci\.aether\.shdr\.ch/kvm=true$'
+        pod_labels_overwrite_allowed = '^daimyo\.shdr\.ch/conformance-kit=true$'
+        service_account_overwrite_allowed = '^daimyo-conformance-ci$'
         poll_timeout = 1800
         pull_policy = "if-not-present"
         priority_class_name = "${priority_class_name}"
