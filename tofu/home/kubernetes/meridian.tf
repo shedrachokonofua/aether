@@ -381,6 +381,11 @@ locals {
       "daimyo/inquest-lead"      = ["clickstack", "sourcegull"]
       "daimyo/inquest-telemetry" = ["clickstack", "turmeric", "metatron", "k8s-ro"]
       "daimyo/inquest-code"      = ["sourcegull"]
+      # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
+      "daimyo/metatron-recon"    = ["sourcegull"]
+      "daimyo/metatron-web"      = ["sourcegull"]
+      "daimyo/metatron-auth"     = ["sourcegull"]
+      "daimyo/metatron-verifier" = ["sourcegull"]
       "keycloak/shdrch"          = ["*"]
     }
     # Whoever may sign in to OpenWebUI (OAUTH_ALLOWED_ROLES, openwebui.tf)

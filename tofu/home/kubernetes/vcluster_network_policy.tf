@@ -49,9 +49,68 @@ resource "kubernetes_manifest" "seven30_egress_internal" {
           }]
         },
 
-        # Intra-cluster (pod-to-pod, pod-to-service, host API server)
+        # Intra-vcluster pod-to-pod ONLY (strictly scoped to vc-seven30; NEVER host cluster
+        # namespaces such as daimyo-system / daimyo-pg-rw:5432, metatron, cicada, etc.).
         {
-          toEntities = ["cluster"]
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.vcluster_namespace
+            }
+          }]
+        },
+      ]
+
+      # Explicit defense-in-depth deny against host-cluster CNPG Postgres (`daimyo-pg`).
+      egressDeny = [
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.daimyo_ns
+              "cnpg.io/cluster"             = "daimyo-pg"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "5432", protocol = "TCP" },
+            ]
+          }]
+        },
+      ]
+    }
+  }
+}
+
+# Policy 1b: Allow ONLY the vcluster control-plane pod (`seven30-0`) to reach the host
+# kube-apiserver (6443/TCP) for pod syncing; tenant workloads have zero host-API egress.
+resource "kubernetes_manifest" "seven30_vcluster_apiserver_egress" {
+  depends_on = [helm_release.cilium]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "seven30-vcluster-apiserver-egress"
+      namespace = local.vcluster_namespace
+    }
+    spec = {
+      endpointSelector = {
+        matchLabels = {
+          app     = "vcluster"
+          release = "seven30"
+        }
+      }
+      egress = [
+        {
+          toEntities = ["kube-apiserver"]
+          toPorts = [{
+            ports = [
+              { port = "6443", protocol = "TCP" },
+            ]
+          }]
         },
       ]
     }
@@ -126,6 +185,16 @@ resource "kubernetes_manifest" "seven30_egress_external" {
           toPorts = [{
             ports = [
               { port = "25", protocol = "TCP" },
+            ]
+          }]
+        },
+
+        # Talos NodeLocalDNS (169.254.116.108:53) used by vc-seven30 CoreDNS
+        {
+          toCIDR = ["169.254.116.108/32"]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "ANY" },
             ]
           }]
         },

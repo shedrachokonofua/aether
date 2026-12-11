@@ -9,9 +9,9 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release                 = "7d627a3b3d0914165e6976f3e3ab6d9ae2dbdc78"
+  metatron_release                 = "8fcd205ed4a241e65d0ab239a91c0084062db837"
   metatron_image_repo              = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest            = "sha256:217c6e3ff6b5d85c62e4cee7bc6d53410c4209226232fe0b7b6599dc85e43e6e"
+  metatron_image_digest            = "sha256:d78639f832304b5486c394a13b0e811b48f4eb71a6d15bb5bc7d804ddfe0c4c1"
   metatron_interactsh_image_digest = "sha256:b635930764c12f106a03cdbf395d32c9425903fa1b4c035dfad7d251edfdcdd6"
   metatron_kali_image_digest       = "sha256:18d197c0ac6b4089db9fdceb140acf6bebbb8ce848f56b73f2cc01ed8442c188"
   metatron_ns                      = module.namespace["metatron"].name
@@ -348,7 +348,7 @@ resource "helm_release" "metatron" {
           username         = "metatron-pentest-a"
           passwordFile     = "/var/run/secrets/metatron-auth/user_a_password"
           scope            = "openid profile email"
-          allowedHosts     = ["metatron.home.shdr.ch", "daimyo.home.shdr.ch", "auth.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
+          allowedHosts     = ["metatron.home.shdr.ch", "daimyo.home.shdr.ch", "auth.shdr.ch", "nextcloud.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
           allowedMethods   = ["GET", "HEAD", "OPTIONS", "POST"]
         }
         "user-b" = {
@@ -358,7 +358,7 @@ resource "helm_release" "metatron" {
           username         = "metatron-pentest-b"
           passwordFile     = "/var/run/secrets/metatron-auth/user_b_password"
           scope            = "openid profile email"
-          allowedHosts     = ["metatron.home.shdr.ch", "daimyo.home.shdr.ch", "auth.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
+          allowedHosts     = ["metatron.home.shdr.ch", "daimyo.home.shdr.ch", "auth.shdr.ch", "nextcloud.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
           allowedMethods   = ["GET", "HEAD", "OPTIONS", "POST"]
         }
       }

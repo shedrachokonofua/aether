@@ -97,3 +97,24 @@ resource "kubectl_manifest" "daimyo_seven30_foundry_service_policy" {
     }
   })
 }
+
+# Default-deny egress CNP for CRD-only namespace `org-seven30` (0 workloads;
+# mirrors `org_metatron_default_deny_egress` in metatron_daimyo.tf and severs
+# the unsegmented graph edge to OpenBao:8200 — verified SAFE 12/12 invariants).
+resource "kubectl_manifest" "org_seven30_default_deny_egress" {
+  depends_on = [module.namespace["org-seven30"], helm_release.cilium]
+
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "org-seven30-default-deny-egress"
+      namespace = module.namespace["org-seven30"].name
+      labels    = local.daimyo_cr_labels
+    }
+    spec = {
+      endpointSelector = {}
+      egress           = [{}]
+    }
+  })
+}
