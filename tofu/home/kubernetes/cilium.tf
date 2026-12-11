@@ -236,6 +236,11 @@ resource "kubernetes_manifest" "cilium_ip_pool" {
           start = local.metatron_oast_vip
           stop  = local.metatron_oast_vip
         },
+        # Shared Aether NATS JetStream event fabric VIP (nats.home.shdr.ch -> 10.0.3.30:4222)
+        {
+          start = local.events_nats_vip
+          stop  = local.events_nats_vip
+        },
       ]
     }
   }

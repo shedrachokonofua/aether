@@ -776,6 +776,36 @@ resource "helm_release" "otel_collector_deployment" {
                   targets = ["moira-poller-metrics.${local.litellm_ns}.svc.cluster.local:${local.moira_poller_metrics_port}"]
                 }]
               },
+              {
+                # Shared Aether NATS JetStream event fabric (`events` namespace):
+                # per-pod prometheus-nats-exporter sidecar on :7777 (port `prom-metrics`).
+                job_name        = "aether-nats"
+                scrape_interval = "30s"
+                kubernetes_sd_configs = [{
+                  role       = "pod"
+                  namespaces = { names = [local.events_ns] }
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_label_app_kubernetes_io_instance"]
+                    action        = "keep"
+                    regex         = "nats;aether-nats"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_container_port_name"]
+                    action        = "keep"
+                    regex         = "prom-metrics"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_namespace"]
+                    target_label  = "namespace"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_name"]
+                    target_label  = "pod"
+                  },
+                ]
+              },
             ]
           }
         }

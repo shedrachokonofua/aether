@@ -488,7 +488,10 @@ locals {
   # across `forked_from` / `parent_session` chains, cycle-guarded max depth 32). Zero DB migrations.
   # 6f809e39 (main pipeline 21238: all checks, rust-test, rust-test-engine #77054, build:daimyo-server #77030 green):
   # optional `msg` field on `AgentEvent::ToolCall` so trace consumers correlate tool-only turns directly to LiteLLM spend logs. Zero DB migrations.
-  daimyo_server_tag = "sha256:b7e271ce4c8cfdfd6ea2e67b7b900e9f3a39bf230ac2811b9c6b76d5cd5751d1"
+  # e19e69fd (main pipeline 21501 build:daimyo-server #78034 green, test fix 364f56b6):
+  # NATS TLS/mTLS (`caFile`, `clientCertFile`, `clientKeyFile` for `verify_and_map: true`) and configurable
+  # `[nats.streams]` (`replicas`, `tasksMaxAge`, `workflowsMaxAge`, `auditMaxAge`, `triggersMaxAge`). Zero DB migrations.
+  daimyo_server_tag = "sha256:db6a3ba47d0eca696eefefb0052107648ce515793e0ad68b8e70682765e809be"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -1348,6 +1351,113 @@ resource "kubernetes_persistent_volume_claim_v1" "daimyo_molecule_annas_download
   }
 }
 
+# --- Shared aether-nats mTLS identities (zero static NATS credentials) -------
+# Each Daimyo account (`DAIMYO` default + per-org `personal`/`seven30`/`qa`)
+# authenticates to `aether-nats` (`events` namespace) with its own auto-rotated
+# 24h `step-ca` client certificate carrying a distinct SPIFFE URI SAN mapped by
+# NATS `verify_and_map: true`.
+
+locals {
+  daimyo_nats_client_identities = merge(
+    {
+      default = local.events_nats_daimyo_default_uri
+    },
+    {
+      for org, uri in local.events_nats_daimyo_org_uris : "org-${org}" => uri
+    },
+  )
+}
+
+resource "kubernetes_config_map_v1" "daimyo_step_ca_root" {
+  depends_on = [module.namespace["daimyo-system"]]
+
+  metadata {
+    name      = "step-ca-root"
+    namespace = local.daimyo_ns
+    labels    = local.daimyo_labels
+  }
+
+  data = {
+    "ca.crt" = local.step_ca_root_pem
+  }
+}
+
+resource "kubernetes_secret_v1" "daimyo_step_ca_provisioner" {
+  depends_on = [module.namespace["daimyo-system"]]
+
+  metadata {
+    name      = "step-ca-provisioner"
+    namespace = local.daimyo_ns
+    labels    = local.daimyo_labels
+  }
+
+  data = {
+    password = var.secrets["step_ca.provisioner_password"]
+  }
+}
+
+resource "kubectl_manifest" "daimyo_step_issuer" {
+  depends_on = [
+    helm_release.step_issuer,
+    kubernetes_secret_v1.daimyo_step_ca_provisioner,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "certmanager.step.sm/v1beta1"
+    kind       = "StepIssuer"
+    metadata = {
+      name      = "step-ca"
+      namespace = local.daimyo_ns
+      labels    = local.daimyo_labels
+    }
+    spec = {
+      url      = local.step_ca_url
+      caBundle = base64encode(local.step_ca_root_pem)
+      provisioner = {
+        name = "machine-bootstrap"
+        kid  = local.machine_bootstrap_kid
+        passwordRef = {
+          name      = kubernetes_secret_v1.daimyo_step_ca_provisioner.metadata[0].name
+          key       = "password"
+          namespace = local.daimyo_ns
+        }
+      }
+    }
+  })
+}
+
+resource "kubectl_manifest" "daimyo_nats_client_certs" {
+  for_each   = local.daimyo_nats_client_identities
+  depends_on = [kubectl_manifest.daimyo_step_issuer]
+
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata = {
+      name      = "daimyo-nats-${each.key}-tls"
+      namespace = local.daimyo_ns
+      labels    = local.daimyo_labels
+    }
+    spec = {
+      secretName  = "daimyo-nats-${each.key}-tls"
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey = {
+        algorithm = "ECDSA"
+        size      = 256
+      }
+      usages     = ["client auth"]
+      commonName = "daimyo-nats-${each.key}"
+      uris       = [each.value]
+      issuerRef = {
+        name  = "step-ca"
+        kind  = "StepIssuer"
+        group = "certmanager.step.sm"
+      }
+    }
+  })
+}
+
 resource "helm_release" "daimyo" {
   depends_on = [
     terraform_data.daimyo_chart_present,
@@ -1372,6 +1482,10 @@ resource "helm_release" "daimyo" {
     kubernetes_secret_v1.daimyo_openbao,
     kubernetes_secret_v1.daimyo_s3,
     kubernetes_persistent_volume_claim_v1.daimyo_molecule_annas_downloads,
+    kubernetes_config_map_v1.daimyo_step_ca_root,
+    kubectl_manifest.daimyo_nats_client_certs,
+    helm_release.aether_nats,
+    kubernetes_manifest.events_nats_network_policy,
     helm_release.cnpg,
     helm_release.cnpg_barman_cloud,
     kubectl_manifest.cnpg_require_ceph_rbd_storage,
@@ -1583,8 +1697,27 @@ resource "helm_release" "daimyo" {
         engineUrl = "postgres://daimyo_engine:__DB_PASSWORD_engine__@daimyo-pg-rw:5432/daimyo"
       }
       nats = {
-        default = { url = "nats://daimyo-nats:4222" }
-        orgs    = {}
+        default = {
+          url            = local.events_nats_url
+          caFile         = "/var/run/daimyo/nats-ca/ca.crt"
+          clientCertFile = "/var/run/daimyo/nats-tls/default/tls.crt"
+          clientKeyFile  = "/var/run/daimyo/nats-tls/default/tls.key"
+        }
+        streams = {
+          replicas        = 3
+          tasksMaxAge     = "24h"
+          workflowsMaxAge = "30d"
+          auditMaxAge     = "24h"
+          triggersMaxAge  = "7d"
+        }
+        orgs = {
+          for org in sort(tolist(local.daimyo_orgs)) : org => {
+            url            = local.events_nats_url
+            caFile         = "/var/run/daimyo/nats-ca/ca.crt"
+            clientCertFile = "/var/run/daimyo/nats-tls/org-${org}/tls.crt"
+            clientKeyFile  = "/var/run/daimyo/nats-tls/org-${org}/tls.key"
+          }
+        }
       }
       signer = {
         kind    = "transit"
@@ -1726,28 +1859,45 @@ resource "helm_release" "daimyo" {
         }
       }
     }
-    devPostgres = { enabled = false }
-    nats = {
-      enabled = true
-      config = {
-        cluster   = { enabled = true, replicas = 3 }
-        jetstream = { enabled = true, fileStore = { pvc = { enabled = true, size = "10Gi" } } }
-      }
-      # A JetStream config change (e.g. the per-org accounts) must reach all
-      # three pods at once: a one-pod-at-a-time roll splits the cluster and
-      # the new pods never pass their JetStream health check. For such a
-      # change, first `kubectl patch sts daimyo-nats` to updateStrategy
-      # OnDelete (the chart leaves updateStrategy alone), apply, delete all
-      # NATS pods together, then patch back to RollingUpdate.
-      natsBox = { enabled = false }
-      # Measured p95 16m CPU / 37 MiB, max 36m / 87 MiB per pod.
-      container = {
-        resources = {
-          requests = { cpu = "25m", memory = "64Mi" }
-          limits   = { memory = "256Mi" }
+    devPostgres  = { enabled = false }
+    natsAccounts = { enabled = false }
+    nats         = { enabled = false }
+    # Direct whole-dir mounts for the step-ca root CA and auto-rotated 24h
+    # client mTLS certs so kubelet updates them atomically in place (no subPath).
+    extraVolumes = concat(
+      [
+        {
+          name = "nats-ca"
+          configMap = {
+            name = kubernetes_config_map_v1.daimyo_step_ca_root.metadata[0].name
+          }
+        },
+      ],
+      [
+        for key in sort(keys(local.daimyo_nats_client_identities)) : {
+          name = "nats-tls-${key}"
+          secret = {
+            secretName = "daimyo-nats-${key}-tls"
+          }
         }
-      }
-    }
+      ],
+    )
+    extraVolumeMounts = concat(
+      [
+        {
+          name      = "nats-ca"
+          mountPath = "/var/run/daimyo/nats-ca"
+          readOnly  = true
+        },
+      ],
+      [
+        for key in sort(keys(local.daimyo_nats_client_identities)) : {
+          name      = "nats-tls-${key}"
+          mountPath = "/var/run/daimyo/nats-tls/${key}"
+          readOnly  = true
+        }
+      ],
+    )
     # Measured per pod: CPU p50 30m / p99 119m, working set p50 25 MiB /
     # p99 75 MiB; bursts to ~400 MiB stream large workspace files.
     resources = {

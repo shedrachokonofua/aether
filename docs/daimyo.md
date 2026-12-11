@@ -41,8 +41,14 @@ into immutable, content-fingerprinted revisions.
   SeaweedFS S3, tuned TCP keepalives (drops dead leader-lock connections in
   ~90 s), `pgvector`, and row-level security separating `daimyo_api` and
   `daimyo_engine` roles per org.
-- **NATS JetStream & SeaweedFS S3:** Three-node JetStream cluster (`10Gi`
-  fileStore) carrying per-org CloudEvents streams and post-commit wake hints
+- **NATS JetStream & SeaweedFS S3:** Connects over TLS 1.3 mTLS
+  (`verify_and_map: true`, zero static credentials) to the shared 3-node
+  `aether-nats` JetStream cluster in namespace `events`
+  ([`tofu/home/kubernetes/events_nats.tf`](../tofu/home/kubernetes/events_nats.tf),
+  `20Gi` Ceph RBD per replica across distinct x86 Proxmox hosts) using
+  auto-rotated 24h `step-ca` client certificates (`DAIMYO`, `personal`,
+  `seven30`, `qa`) for per-org `R=3` CloudEvents streams (`TASKS`/`AUDIT` 24h,
+  `WORKFLOWS` 30d, `TRIGGERS` 7d work queue) and post-commit wake hints
   (avoiding PostgreSQL `NOTIFY` WAL lock serialization), paired with per-org
   SeaweedFS S3 buckets for zstd archives, artifacts, large `ConfigBundle`
   versions, and incremental session snapshots.

@@ -1591,6 +1591,25 @@ locals {
         "app.kubernetes.io/part-of"    = "metatron"
       }
     }
+    "events" = {
+      tier                    = "platform"
+      owner                   = "aether"
+      backup                  = "standard"
+      exposure                = "internal"
+      egress                  = "allowlist"
+      registry_access         = "dockerhub"
+      create_s3_backup_secret = false
+      description             = "Shared Aether NATS JetStream event fabric (step-ca mTLS, per-tenant accounts)"
+      source_file             = "tofu/home/kubernetes/events_nats.tf"
+      hostnames = [
+        "nats.home.shdr.ch",
+      ]
+      extra_labels = {
+        "app.kubernetes.io/managed-by"       = "opentofu"
+        "app.kubernetes.io/part-of"          = "events"
+        "pod-security.kubernetes.io/enforce" = "restricted"
+      }
+    }
     "kubescape" = {
       tier                    = "platform"
       owner                   = "aether"
@@ -1665,6 +1684,8 @@ locals {
     "espn-mcp.home.shdr.ch",
     "instacart-mcp.home.shdr.ch",
     "mcp.siren.home.shdr.ch",
+    # Raw TCP/mTLS NATS listener on :4222 (not an HTTP Gateway route).
+    "nats.home.shdr.ch",
   ])
 
   synthetic_probe_targets = distinct(flatten([

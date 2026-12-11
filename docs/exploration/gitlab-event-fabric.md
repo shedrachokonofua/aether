@@ -1,6 +1,6 @@
 # Shared Aether NATS Event Fabric & `so/gitlab-stream` Rollout Plan
 
-> **Status:** Planned (design approved 2026-12-11)
+> **Status:** In progress — `aether-nats` live (`events` namespace) and Daimyo migrated (2026-12-11); `so/gitlab-stream` + downstream consumers next
 > **Companion OSS repo:** `so/gitlab-stream` (`DESIGN.md` owns the generic Go PG CDC + Registry → NATS JetStream CloudEvents 1.0 bridge)
 > **Scope here:** Aether-specific infrastructure (`events` shared NATS JetStream cluster, GitLab VM `10.0.3.7` sidecar, Daimyo external-NATS cutover, and downstream Aether consumers)
 
@@ -46,27 +46,21 @@ flowchart LR
 
 ## 2. Shared NATS JetStream Cluster (`namespace: events`)
 
-### 2.1 Infrastructure Components (`so/aether/aether`)
+### 2.1 Infrastructure Components (`so/aether/aether`) — **Deployed**
 - **Namespace contract** (`tofu/home/kubernetes/namespace_contracts.tf`):
-  - Add `"events"` (`tier = "platform"`, `owner = "aether"`, `backup = "none"`, `exposure = "internal"`, `source_file = "tofu/home/kubernetes/events_nats.tf"`, `registry_access = "dockerhub"`).
+  - `"events"` (`tier = "platform"`, `owner = "aether"`, `backup = "standard"`, `exposure = "internal"`, PSS `restricted`, `source_file = "tofu/home/kubernetes/events_nats.tf"`, `registry_access = "dockerhub"`), with `nats.home.shdr.ch` excluded from HTTP blackbox probes.
 - **Cilium LoadBalancer VIP & DNS:**
-  - Reserve `events_nats_vip = "10.0.3.30"` in `cilium_ip_pool` (`tofu/home/kubernetes/cilium.tf`, directly after `metatron_oast_vip = 10.0.3.29`).
-  - Add `{ "domain": "nats.home.shdr.ch", "type": "A", "ttl": 60, "ipAddress": "10.0.3.30" }` in `config/technitium-settings.json`.
-- **TLS via `step-ca`:**
-  - `StepIssuer` (`step-ca`) + `Certificate` (`events-nats-tls`) in namespace `events` with SANs `nats.home.shdr.ch`, `aether-nats.events.svc.cluster.local`, `aether-nats.events.svc`, `10.0.3.30` (auto-rotated by `cert-manager`).
+  - `events_nats_vip = "10.0.3.30"` in `cilium_ip_pool` (`tofu/home/kubernetes/cilium.tf`, directly after `metatron_oast_vip = 10.0.3.29`), `externalTrafficPolicy: Local` preserving client source IPs.
+  - `{ "domain": "nats.home.shdr.ch", "type": "A", "ttl": 60, "ipAddress": "10.0.3.30" }` in `config/technitium-settings.json`.
+- **Zero-static-secret mTLS via `step-ca`:**
+  - Namespace-scoped `StepIssuer` (`step-ca`) + auto-rotated 24h ECDSA P-256 `Certificate`s (`aether-nats-server-tls` for `:4222`, `aether-nats-cluster-tls` for `:6222` route mTLS, `aether-nats-events-admin-tls` for cluster admin).
+  - NATS `tls { verify_and_map: true }` maps client SPIFFE URIs (`spiffe://aether.shdr.ch/nats/...`) and Keycloak OIDC human cert email (`shdrch@shdr.ch`) directly into per-tenant accounts (`SYS`, `EVENTS`, `DAIMYO`, `personal`, `seven30`, `qa`) with zero static passwords or NKeys.
 - **Helm release `aether-nats`** (`tofu/home/kubernetes/events_nats.tf`):
-  - Chart: `nats` `2.15.0` from `https://nats-io.github.io/k8s/helm/charts/` (same version used by Daimyo).
-  - `cluster.enabled = true`, `replicas = 3`, `jetstream.enabled = true`, `fileStore.pvc.size = "10Gi"`, `storageClassName = local.cnpg_storage_class`.
-  - LoadBalancer service annotated `"io.cilium/lb-ipam-ips" = "10.0.3.30"`.
-  - TLS required on client port `4222` (or dual listener if needed before Daimyo gets `caFile`).
-- **Credentials & ACLs (stored in OpenBao `kv/aether/events-nats` + K8s Secret):**
-  - `admin` — full JetStream/stream administration
-  - `gitlab-stream` — publish `gitlab.>` + `$JS.API.STREAM.{INFO,CREATE,UPDATE}.GITLAB`, subscribe `_INBOX.>`
-  - `observer` — read-only pull consumer on `gitlab.>` for debugging (`gitlab-stream tail`)
-  - Phase 2–4 dedicated per-consumer users: `clickhouse-ledger`, `cicada`, `sourcegull`, `metatron`, `orion`, plus per-org Daimyo accounts (`daimyo`, `org-personal`, `org-seven30`, `org-qa`, `org-cicada`).
-- **CiliumNetworkPolicy (`events-nats-network`):**
-  - Port `4222` ingress from cluster pods (`fromEntities: ["cluster"]`), GitLab VM (`10.0.3.7/32`), monitoring-stack (`10.0.2.3/32`), and trusted LAN (`192.168.2.0/24`) for operator CLI tailing.
-  - Port `8222` / Prometheus metrics scraped by observability stack.
+  - Chart: `nats` `2.15.0` from `https://nats-io.github.io/k8s/helm/charts/`.
+  - `cluster.enabled = true`, `replicas = 3` spread across distinct x86 Proxmox hosts (`topologySpreadConstraints` on `kubernetes.io/hostname`, `aether-platform` priority, PDB `maxUnavailable: 1`), `jetstream.enabled = true`, `fileStore.maxSize = "18Gi"`, `fileStore.pvc.size = "20Gi"`, `storageClassName = "ceph-rbd"`.
+  - `promExporter` sidecar (`:7777`) scraped per pod by `otel-cluster` (`otel_collector.tf`) into ClickHouse `otel`.
+- **CiliumNetworkPolicy (`aether-nats`):**
+  - Default-deny ingress & egress; `:4222` ingress strictly from `events` peers, `daimyo-server` pods in `daimyo-system`, GitLab VM (`10.0.3.7/32`), monitoring-stack (`10.0.2.3/32`), VLAN 2/4/management LAN, and Tailscale Admin GW; `:6222` peer-only; `:7777` `otel-cluster` only.
 
 ---
 
@@ -106,9 +100,10 @@ Verified in `so/daimyo`:
 ## 5. Phased Rollout Roadmap
 
 ### Phase 1 — Core Event Bus + `gitlab-stream` Live
-- [ ] Refresh `task login` (OpenBao/Tofu credentials).
+- [x] Deploy shared `aether-nats` JetStream cluster in namespace `events` (`tofu/home/kubernetes/events_nats.tf`, `namespace_contracts.tf`, `cilium.tf` VIP `10.0.3.30`, `config/technitium-settings.json`, `otel_collector.tf`).
+- [x] Add mTLS (`caFile`/`clientCertFile`/`clientKeyFile`) + configurable `[nats.streams]` (`replicas`, per-stream `maxAge`) to `so/daimyo`, migrate Daimyo onto `aether-nats` (`nats.enabled = false`, 4 auto-rotated 24h `step-ca` client certs, `R=3` streams with `24h` `TASKS`/`AUDIT`, `30d` `WORKFLOWS`, `7d` `TRIGGERS`), and retire embedded `daimyo-nats` StatefulSet.
+- [ ] Apply Technitium DNS config (`nats.home.shdr.ch -> 10.0.3.30`) and delete retired `daimyo-nats-js-daimyo-nats-{0,1,2}` PVCs after soak.
 - [ ] Implement & test `so/gitlab-stream` (Go, PG 15+/17 column+row filtered publication, CloudEvents 1.0, `/registry` receiver, Prometheus metrics, real PG 17 + `nats-server -js` integration tests, multi-arch BuildKit image).
-- [ ] Deploy shared `aether-nats` JetStream cluster in namespace `events` (`tofu/home/kubernetes/events_nats.tf`, `namespace_contracts.tf`, `cilium.tf` VIP `10.0.3.30`, `config/technitium-settings.json`).
 - [ ] Enable `wal_level = 'logical'` + `registry['notifications']` + `gitlab-stream` sidecar inside `gitlab.pod` (`10.0.3.7`).
 - [ ] Verify live events (`git.push`, `mr.opened`/`approved`/`merged`, `issue.closed`, `pipeline.failed`/`success`, `terraform.state_applied`, `registry.push`, `pat.new_ip`) via `gitlab-stream tail "gitlab.>"`.
 
