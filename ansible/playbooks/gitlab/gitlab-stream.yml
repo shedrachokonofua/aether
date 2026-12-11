@@ -3,7 +3,7 @@
   hosts: gitlab
   gather_facts: true
   vars:
-    gitlab_stream_image: "registry.gitlab.home.shdr.ch/so/gitlab-stream:861037f9@sha256:89d554125e32ea1ed60b01b73b1708f8d30ba0eeb76638d90b5a7881ca0b68ec"
+    gitlab_stream_image: "registry.gitlab.home.shdr.ch/so/gitlab-stream:d3d6e498@sha256:2ac7f107ba218177cac2916571ed9fdc87b31fe696d9401ea3e1a6b683395fc0"
     gitlab_stream_dir: "/home/aether/gitlab-stream"
     gitlab_stream_tls_dir: "/home/aether/gitlab-stream/tls"
     gitlab_stream_step_dir: "/home/aether/gitlab-stream/step"
