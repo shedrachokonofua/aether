@@ -24,6 +24,24 @@ gitlab_pages['enable'] = true
 pages_nginx['listen_port'] = 3210
 pages_nginx['listen_https'] = false
 
+# Memory tuning for an 8 GB VM (a few people plus agents). Measured 2026-12-10:
+# GitLab wanted ~9.4 GB in 7.7 GiB of RAM, so zram swapped ~4 MB/s both ways,
+# and the starved page cache re-read ~2 TB a week from Ceph.
+# Puma auto-sizes to min(CPUs, (RAM - 1.5 GB) / 1 GB) = 6 workers at ~950 MB
+# each (5.7 GB). Three workers x 4 threads is plenty: Puma averaged 0.28 of a core.
+puma['worker_processes'] = 3
+# Sidekiq showed "1 of 20 busy".
+sidekiq['concurrency'] = 10
+# The bundled Prometheus (~430 MB with Alertmanager) is read by nothing: Grafana
+# queries only ClickHouse. The exporters stay on for the planned collector.
+prometheus['enable'] = false
+alertmanager['enable'] = false
+# Hand freed jemalloc pages back sooner instead of letting them age into swap
+# (GitLab's memory-constrained guidance). Merged with the Omnibus default env.
+gitlab_rails['env'] = {
+  'MALLOC_CONF' => 'dirty_decay_ms:1000,muzzy_decay_ms:1000'
+}
+
 # SMTP configuration
 gitlab_rails['smtp_enable'] = true
 gitlab_rails['smtp_address'] = "{{ vm.notifications_stack.ip }}"
