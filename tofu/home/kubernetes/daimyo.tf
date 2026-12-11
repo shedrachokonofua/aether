@@ -2565,22 +2565,27 @@ resource "kubectl_manifest" "daimyo_org" {
     }
     spec = merge(
       {
-        # personal: only shdrch. qa: any aether-realm principal (the
-        # daimyo-smoke client drives the e2e campaign there).
+        # personal: only shdrch. qa: only shdrch + the daimyo-smoke service
+        # account (which drives the e2e campaign as user:service-account-daimyo-smoke),
+        # never arbitrary aether-realm accounts (e.g. unprivileged pentest users).
         # qa also trusts the memory eval's issuer (daimyo_memory_eval.tf): its
         # `sub` maps with the prefix `user:eval-`, so that key names only
         # `eval-…` persons.
-        issuers = concat(contains(["personal", "qa"], each.key) ? [
-          merge(
-            {
-              issuer    = "https://auth.shdr.ch/realms/aether"
-              audiences = ["daimyo"]
-              principal = { claim = "preferred_username", prefix = "user:" }
-              groups    = { claim = "groups" }
-            },
-            each.key == "personal" ? { requiredClaims = { preferred_username = "shdrch" } } : {},
-          ),
-          ] : [], each.key == "qa" ? [{
+        issuers = concat(
+          [
+            for username in(
+              each.key == "personal" ? tolist(["shdrch"]) :
+              each.key == "qa" ? tolist(["shdrch", "service-account-daimyo-smoke"]) :
+              tolist([])
+              ) : {
+              issuer         = "https://auth.shdr.ch/realms/aether"
+              audiences      = ["daimyo"]
+              principal      = { claim = "preferred_username", prefix = "user:" }
+              groups         = { claim = "groups" }
+              requiredClaims = { preferred_username = username }
+            }
+          ],
+          each.key == "qa" ? [{
             issuer    = local.memory_eval_issuer_url
             audiences = ["daimyo"]
             # Only the exact prefix `user:` yields a user; `user:eval-` made
@@ -2589,7 +2594,8 @@ resource "kubectl_manifest" "daimyo_org" {
             # required claim keeps the key to `eval-…` persons.
             principal      = { claim = "sub", prefix = "user:" }
             requiredClaims = { sub = "eval-*" }
-        }] : [])
+          }] : [],
+        )
         namespaces = { config = "org-${each.key}", tasks = "${each.key}-tasks" }
         # personal: 20 hot sessions (default 5). Orion threads, coordinators,
         # dev, trip-planner, rogue and Orion's spare session share the cap; at

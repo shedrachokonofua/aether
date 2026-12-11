@@ -383,8 +383,7 @@ locals {
       "daimyo/inquest-code"      = ["sourcegull"]
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
       "daimyo/metatron-recon"    = ["sourcegull"]
-      "daimyo/metatron-web"      = ["sourcegull"]
-      "daimyo/metatron-auth"     = ["sourcegull"]
+      "daimyo/metatron-appsec"   = ["sourcegull"]
       "daimyo/metatron-verifier" = ["sourcegull"]
       "keycloak/shdrch"          = ["*"]
     }
