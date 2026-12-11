@@ -92,8 +92,7 @@ Verified in `so/daimyo`:
   - `gitlab.so.>` → `daimyo.personal.ext.gitlab.so.>`
   - `gitlab.seven30.>` → `daimyo.seven30.ext.gitlab.seven30.>`
   directly inside NATS with **zero HTTP webhook bridge or translator daemon**.
-- **Small prerequisite in `so/daimyo`:** add optional `caFile` to `NatsConn` in `crates/daimyo-events/src/nats.rs` (~10 lines: `options.add_root_certificates(path)`) so Daimyo verifies `aether-nats`'s `step-ca` TLS cert end-to-end.
-- **Cutover safety:** Keep `daimyo-nats` running untouched during Phase 1; cut Daimyo over onto `aether-nats` in a dedicated step once `aether-nats` is proven, then retire `daimyo-nats`.
+- **Daimyo cutover complete (2026-12-11):** `NatsTls` (`caFile`, `clientCertFile`, `clientKeyFile`) and configurable `[nats.streams]` (`replicas`, per-stream `maxAge`) landed in `so/daimyo`, Daimyo now connects to `tls://aether-nats.events.svc.cluster.local:4222` with 4 auto-rotated 24h `step-ca` client certs (`DAIMYO`, `personal`, `seven30`, `qa`), and the embedded `daimyo-nats` StatefulSet and its 3 `10Gi` PVCs have been deleted.
 
 ---
 
@@ -102,7 +101,8 @@ Verified in `so/daimyo`:
 ### Phase 1 — Core Event Bus + `gitlab-stream` Live
 - [x] Deploy shared `aether-nats` JetStream cluster in namespace `events` (`tofu/home/kubernetes/events_nats.tf`, `namespace_contracts.tf`, `cilium.tf` VIP `10.0.3.30`, `config/technitium-settings.json`, `otel_collector.tf`).
 - [x] Add mTLS (`caFile`/`clientCertFile`/`clientKeyFile`) + configurable `[nats.streams]` (`replicas`, per-stream `maxAge`) to `so/daimyo`, migrate Daimyo onto `aether-nats` (`nats.enabled = false`, 4 auto-rotated 24h `step-ca` client certs, `R=3` streams with `24h` `TASKS`/`AUDIT`, `30d` `WORKFLOWS`, `7d` `TRIGGERS`), and retire embedded `daimyo-nats` StatefulSet.
-- [ ] Apply Technitium DNS config (`nats.home.shdr.ch -> 10.0.3.30`) and delete retired `daimyo-nats-js-daimyo-nats-{0,1,2}` PVCs after soak.
+- [x] Delete retired `daimyo-nats-js-daimyo-nats-{0,1,2}` PVCs (`3 × 10Gi ceph-rbd` reclaimed in `daimyo-system`).
+- [ ] Apply Technitium DNS config (`nats.home.shdr.ch -> 10.0.3.30` via `task configure:adguard-secondary` and `task configure:adguard`; currently resolves to wildcard `10.0.2.2`).
 - [ ] Implement & test `so/gitlab-stream` (Go, PG 15+/17 column+row filtered publication, CloudEvents 1.0, `/registry` receiver, Prometheus metrics, real PG 17 + `nats-server -js` integration tests, multi-arch BuildKit image).
 - [ ] Enable `wal_level = 'logical'` + `registry['notifications']` + `gitlab-stream` sidecar inside `gitlab.pod` (`10.0.3.7`).
 - [ ] Verify live events (`git.push`, `mr.opened`/`approved`/`merged`, `issue.closed`, `pipeline.failed`/`success`, `terraform.state_applied`, `registry.push`, `pat.new_ip`) via `gitlab-stream tail "gitlab.>"`.
@@ -112,8 +112,8 @@ Verified in `so/daimyo`:
 - [ ] **Sourcegull:** subscribe to `gitlab.>.git.push` for instant incremental re-indexing instead of polling/per-repo hooks.
 - [ ] **Keel relief:** use `registry.push` events (or direct Registry push notifications) to retire Keel's 5s registry polling (~70% of GitLab's current Rails request volume).
 
-### Phase 3 — Daimyo Cutover, Inquest Closed-Loop & Metatron Security Stream
-- [ ] Add `caFile` support to `so/daimyo` `NatsConn`, migrate Daimyo onto `aether-nats` with per-org accounts (`nats.enabled = false`), wire NATS stream sourcing `gitlab.so.>` → `daimyo.personal.ext.gitlab.so.>`.
+### Phase 3 — Daimyo Stream Sourcing, Inquest Closed-Loop & Metatron Security Stream
+- [ ] Wire NATS JetStream account exports/imports + stream sourcing `gitlab.so.>` → `daimyo.personal.ext.gitlab.so.>` (and `gitlab.seven30.>` → `daimyo.seven30.ext.gitlab.seven30.>`).
 - [ ] **Inquest triggers:**
   - `mr.merged` (carrying `closes_issues`) → wake keyed swarm / schedule soak check → verify live recovery in ClickStack → annotate/close incident in `so/aether/incidents` + update `inquest-kb`.
   - `so/aether/incidents` `issue.closed` / human `note.created` (`!is_bot`) → close keyed swarm + write human verdict to `inquest-kb`.
