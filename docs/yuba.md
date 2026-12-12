@@ -57,4 +57,4 @@ task configure:management-stack
 
 ## AI Agent Integration (Read-Only MCP)
 
-`yuba mcp` exposes a strictly read-only MCP server over stdio (`yuba_status`, `yuba_plan`, `yuba_runs`, `yuba_doctor`). Setting `YUBA_ACTOR_KIND=agent` also hard-blocks mutating CLI commands (`apply`, `reconcile`).
+`yuba mcp` exposes a strictly read-only MCP server over stdio (`yuba_status`, `yuba_provenance`, `yuba_check_branch`, `yuba_runs`). Setting `YUBA_ACTOR_KIND=agent` also hard-blocks mutating CLI commands (`apply`, `reconcile`).
