@@ -78,10 +78,10 @@ node is down (see [Networking](networking.md)).
 ## OpenTofu & yuba
 
 ```bash
-task yuba -- doctor            # check S3 ledger CAS, lockfiles, and creds
-task yuba -- status            # show mainline SHA, WIP leases, and drift
-task yuba -- plan kestra-flows # safe plan (supports --fast and --profile remote)
-task yuba -- apply kestra-flows
+yuba doctor                        # check S3 ledger CAS, lockfiles, and creds
+yuba status                        # show mainline SHA, WIP leases, and drift
+yuba plan kestra-flows             # safe plan (supports --fast and --profile remote)
+yuba apply kestra-flows
 ```
 
 See [yuba](yuba.md) for the full multiplayer workflow (WIP snapshots, remote execution on `management-stack`, and destructive-change gates). Direct OpenTofu targets remain available:

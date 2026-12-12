@@ -92,21 +92,6 @@ tasks:
       - sh ./scripts/create-tofu-state-config.sh
       - tofu -chdir=tofu init -backend-config=../config/tofu-state.config -upgrade -reconfigure
 
-  yuba:
-    desc: Run yuba with ledger env loaded from config/tofu-state.config (e.g. task yuba -- status)
-    cmds:
-      - |
-        set -euo pipefail
-        [ -f "{{.CACHE_DIR}}/aws-env" ] && set -a && . "{{.CACHE_DIR}}/aws-env" && set +a
-        [ -z "${SSH_AUTH_SOCK:-}" ] && [ -S "{{.CACHE_DIR}}/ssh/agent.sock" ] && export SSH_AUTH_SOCK="{{.CACHE_DIR}}/ssh/agent.sock"
-        if [ ! -s ./config/tofu-state.config ] || ! grep -q 'bucket.*=.*".\+"' ./config/tofu-state.config; then
-          sh ./scripts/create-tofu-state-config.sh
-        fi
-        export YUBA_LEDGER_BUCKET="$(awk -F'"' '/^bucket/ {print $2}' ./config/tofu-state.config)"
-        export YUBA_LEDGER_KMS_KEY="$(awk -F'"' '/^kms_key_id/ {print $2}' ./config/tofu-state.config)"
-        export YUBA_RUNNER_MANAGEMENT_STACK_HOST="${YUBA_RUNNER_MANAGEMENT_STACK_HOST:-$(yq '.management_stack.ip.gigahub' ./config/vm.yml)}"
-        yuba {{.CLI_ARGS}}
-
   tofu:write-outputs:
     desc: Write outputs to secrets/tf-outputs.json
     cmds:

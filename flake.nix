@@ -399,6 +399,16 @@
             # non-interactively still get the real CLI - no recursion.
             __aether_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
             alias oci="$__aether_root/scripts/aether-oci"
+
+            # Export yuba ledger/runner coordinates from local config so bare
+            # `yuba status|plan|apply` works directly without a wrapper task.
+            if [ -s "$__aether_root/config/tofu-state.config" ]; then
+              export YUBA_LEDGER_BUCKET="''${YUBA_LEDGER_BUCKET:-$(awk -F'"' '/^bucket/ {print $2}' "$__aether_root/config/tofu-state.config")}"
+              export YUBA_LEDGER_KMS_KEY="''${YUBA_LEDGER_KMS_KEY:-$(awk -F'"' '/^kms_key_id/ {print $2}' "$__aether_root/config/tofu-state.config")}"
+            fi
+            if [ -s "$__aether_root/config/vm.yml" ]; then
+              export YUBA_RUNNER_MANAGEMENT_STACK_HOST="''${YUBA_RUNNER_MANAGEMENT_STACK_HOST:-$(yq '.management_stack.ip.gigahub' "$__aether_root/config/vm.yml")}"
+            fi
           '' + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
             if ! colima status >/dev/null 2>&1; then
               echo "🐳 Starting colima (docker daemon for macOS)..."
