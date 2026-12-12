@@ -7,7 +7,7 @@
 # opens MRs only). Merging an MR triggers `yuba-apply` on `management-stack`.
 #
 # Secret prerequisite in OpenBao:
-#   kv/renovate/gitlab  ->  { token = "<glpat-...>" }
+#   kv/aether/kubernetes/renovate/gitlab  ->  { token = "<glpat-...>" }
 
 locals {
   renovate_ns    = local.namespaces["renovate"]
@@ -41,7 +41,7 @@ resource "kubectl_manifest" "renovate_gitlab_secret" {
         {
           secretKey = "RENOVATE_TOKEN"
           remoteRef = {
-            key      = "renovate/gitlab"
+            key      = "${local.eso_secret_path_prefix}/${local.renovate_ns}/gitlab"
             property = "token"
           }
         },
