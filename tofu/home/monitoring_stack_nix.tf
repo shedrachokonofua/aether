@@ -78,30 +78,9 @@ resource "vault_kv_secret_v2" "monitoring_stack_fleet" {
   })
 }
 
-# The blackbox HTTP probe list. The playbook renders it from the
-# synthetic_probe_targets output at deploy time; here vault-agent renders it
-# into a Prometheus file_sd file, so a change reaches the collector within a
-# minute without a redeploy. Not a secret; it rides the same path because the
-# Nix build cannot read tofu outputs. Kept apart from the secrets above so a
-# targeted plan of those does not pull in module.kubernetes.
-resource "vault_kv_secret_v2" "monitoring_stack_probes" {
-  mount = vault_mount.kv.path
-  name  = "aether/monitoring-stack-probes"
-
-  data_json = jsonencode({
-    http_targets = jsonencode([
-      for target in distinct(concat(module.kubernetes.synthetic_probe_targets, local.synthetic_probe_off_k8s_targets)) : {
-        targets = [target.url]
-        labels = {
-          probe_namespace   = target.namespace
-          probe_exposure    = target.exposure
-          probe_criticality = target.criticality
-          probe_hostname    = target.hostname
-        }
-      }
-    ])
-  })
-}
+# Note: vault_kv_secret_v2.monitoring_stack_probes (aether/monitoring-stack-probes)
+# now lives in tofu/kubernetes/main.tf so core/home has zero back-edges into
+# Kubernetes namespace contracts.
 
 module "monitoring_stack_nix_cloud_config" {
   source = "./modules/nixos_cloud_config"

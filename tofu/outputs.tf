@@ -252,7 +252,14 @@ output "cloudflare_aop_ca_cert_pem" {
   value       = tls_self_signed_cert.cloudflare_aop_ca.cert_pem
 }
 
-output "synthetic_probe_targets" {
-  description = "HTTP synthetic probe targets from Kubernetes namespace contracts and explicit off-Kubernetes services"
-  value       = module.home.synthetic_probe_targets
+output "kubernetes_config" {
+  description = "Non-sensitive cross-stack configuration from core to standalone tofu/kubernetes root"
+  value       = module.home.kubernetes_config
+  sensitive   = true
+}
+
+output "kubernetes_secrets" {
+  description = "Sensitive cross-stack secrets from core to standalone tofu/kubernetes root"
+  value       = module.home.kubernetes_secrets
+  sensitive   = true
 }

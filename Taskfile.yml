@@ -100,7 +100,7 @@ tasks:
         HOST="$(yq '.management_stack.ip.gigahub' config/vm.yml)"
         TMP_MIRROR="$(mktemp -d)"
         trap 'rm -rf "$TMP_MIRROR"' EXIT
-        for dir in tofu tofu/home/kestra-flows; do
+        for dir in tofu tofu/kubernetes tofu/home/kestra-flows; do
           echo "Mirroring linux_amd64 providers for $dir..."
           tofu -chdir="$dir" providers mirror -platform=linux_amd64 "$TMP_MIRROR"
         done
@@ -109,10 +109,27 @@ tasks:
           "$TMP_MIRROR/" "root@${HOST}:/var/cache/yuba/providers/"
         echo "✓ mirrored providers onto ${HOST}:/var/cache/yuba/providers"
 
-  tofu:write-outputs:
-    desc: Write outputs to secrets/tf-outputs.json
+  tofu:kubernetes:init:
+    desc: Init standalone tofu/kubernetes root (uses committed .terraform.lock.hcl)
     cmds:
-      - tofu -chdir=tofu output -json > ./secrets/tf-outputs.json
+      - sh ./scripts/create-tofu-state-config.sh
+      - tofu -chdir=tofu/kubernetes init -backend-config=../../config/tofu-state.config -backend-config="key=kubernetes.tfstate" -reconfigure
+
+  tofu:write-outputs:
+    desc: Merge outputs from core (tofu/) and kubernetes (tofu/kubernetes/) atomically into secrets/tf-outputs.json
+    cmds:
+      - |
+        set -euo pipefail
+        TMP_DIR="$(mktemp -d)"
+        trap 'rm -rf "$TMP_DIR"' EXIT
+        tofu -chdir=tofu output -json > "$TMP_DIR/core.json"
+        if [ -d tofu/kubernetes/.terraform ]; then
+          tofu -chdir=tofu/kubernetes output -json > "$TMP_DIR/k8s.json"
+          jq -s '.[0] * .[1]' "$TMP_DIR/core.json" "$TMP_DIR/k8s.json" > "$TMP_DIR/merged.json"
+        else
+          cp "$TMP_DIR/core.json" "$TMP_DIR/merged.json"
+        fi
+        mv "$TMP_DIR/merged.json" ./secrets/tf-outputs.json
 
   tofu:apply:
     desc: Apply + write outputs + export k8s auth
@@ -152,11 +169,9 @@ tasks:
   tofu:apply:gitlab-runner:
     desc: Apply only the k8s GitLab Runner (Helm) — avoids full stack plan
     cmds:
-      - task: tofu:apply
-        vars:
-          {
-            CLI_ARGS: "-target=module.home.module.kubernetes.helm_release.gitlab_runner -auto-approve",
-          }
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        tofu -chdir=tofu/kubernetes apply -target=module.kubernetes.helm_release.gitlab_runner -auto-approve
 
   tofu:unlock:
     desc: Unlock state

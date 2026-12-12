@@ -25,8 +25,9 @@ yuba-validate:
       sh scripts/ci-nix-run.sh bash yq-go -- bash -c '
         set -euo pipefail
         bash -n scripts/yuba-cred
-        yq -e ".version == 1 and .repo_id == \"aether\" and (.stacks | length >= 2)" yuba.yml >/dev/null
+        yq -e ".version == 1 and .repo_id == \"aether\" and (.stacks | length >= 3)" yuba.yml >/dev/null
         test -s tofu/.terraform.lock.hcl
+        test -s tofu/kubernetes/.terraform.lock.hcl
         test -s tofu/home/kestra-flows/.terraform.lock.hcl
       '
 

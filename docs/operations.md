@@ -93,13 +93,11 @@ task tofu:refresh
 task tofu:write-outputs
 ```
 
-- One root state lives under [`tofu/`](../tofu): cloud modules live under
-  `module.aws`, `module.google[0]`, and `module.oci[0]`; home resources begin
-  with `module.home` and Kubernetes resources with
-  `module.home.module.kubernetes`.
-- Aether-owned Kestra flow IaC uses a separate state under
-  `tofu/home/kestra-flows` (`task tofu:kestra-flows:plan`,
-  `task tofu:kestra-flows:apply`).
+- Three OpenTofu root stacks live in the repo (all coordinated via `yuba.yml`):
+  - [`tofu/`](../tofu) (`main`, state key `terraform.tfstate`): cloud modules (`module.aws`, `module.google[0]`, `module.oci[0]`), Cloudflare, Tailscale, and home VMs/Talos/Keycloak/OpenBao (`module.home`).
+  - [`tofu/kubernetes/`](../tofu/kubernetes) (`kubernetes`, state key `kubernetes.tfstate`): Kubernetes platform and workloads (`module.kubernetes`, reading core outputs via `terraform_remote_state`).
+  - [`tofu/home/kestra-flows/`](../tofu/home/kestra-flows) (`kestra-flows`, state key `kestra-flows.tfstate`): Aether-owned Kestra flows (runs remotely on `management-stack` by default).
+- `task tofu:write-outputs` atomically merges `tofu/` and `tofu/kubernetes/` outputs into `secrets/tf-outputs.json`.
 - Even a targeted plan parses all loaded root configuration — `-target` does
   not isolate syntax or provider errors elsewhere in the root.
 - **State locks:** Remote state uses S3 + DynamoDB. If a plan or apply hits a

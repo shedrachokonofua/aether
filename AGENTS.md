@@ -58,7 +58,7 @@ unset KUBECONFIG && task k8s:auth    # re-exports kubeconfig + talosconfig from 
 
 ## Multiplayer IaC with `yuba`
 
-All OpenTofu stacks declared in `yuba.yml` (`main`, `kestra-flows`) should be planned and applied through **`yuba`** (available directly inside `nix develop`, no wrapper task needed) rather than raw `tofu` / `task tofu:plan` / `task tofu:apply`:
+All OpenTofu stacks declared in `yuba.yml` (`main`, `kubernetes`, `kestra-flows`) should be planned and applied through **`yuba`** (available directly inside `nix develop`, no wrapper task needed) rather than raw `tofu` / `task tofu:plan` / `task tofu:apply`:
 
 - **Before editing or planning a stack**, run `yuba status` (or the read-only `yuba` MCP tools `yuba_status` / `yuba_check_branch`) to check for active WIP leases from other machines/worktrees or out-of-band state drift.
 - **Agents plan; humans approve:** set `YUBA_ACTOR_KIND=agent` for unattended/autonomous runs (the `yuba` binary itself hard-blocks `apply` and `reconcile` when `YUBA_ACTOR_KIND=agent`). Only run `yuba apply` when the user explicitly requests it.

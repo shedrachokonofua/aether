@@ -59,18 +59,16 @@ stacks:
       dynamodb_table: aether-bootstrap-tofu-remote-backend
     run: local
     watch:
-      - "tofu/**"
+      - "tofu/*.tf"
+      - "tofu/aws/**"
+      - "tofu/google/**"
+      - "tofu/oci/**"
+      - "tofu/home/*.tf"
+      - "tofu/home/modules/**"
       - "config/vm.yml"
       - "config/tenants.yml"
       - "config/authorized_keys"
       - "secrets/secrets.yml"
-    inputs:
-      - path: ../daimyo
-        require_clean: true
-      - path: ../pop
-        require_clean: true
-      - path: ../turmeric
-        require_clean: true
     credentials:
       plan: [aws, bao, gcp, oci]
       apply: [aws, bao, gcp, oci]
@@ -82,6 +80,43 @@ stacks:
       protect:
         - "module.home.proxmox_virtual_environment_vm.management_stack"
         - "module.home.module.management_stack_cloud_config.*"
+    hooks:
+      post_apply:
+        - on: client
+          run: [task, tofu:write-outputs]
+
+  kubernetes:
+    engine: tofu
+    dir: tofu/kubernetes
+    state_key: kubernetes.tfstate
+    backend_config:
+      bucket: ${YUBA_LEDGER_BUCKET}
+      key: kubernetes.tfstate
+      region: us-east-1
+      kms_key_id: ${YUBA_LEDGER_KMS_KEY}
+      dynamodb_table: aether-bootstrap-tofu-remote-backend
+    depends_on: [main]
+    run: local
+    watch:
+      - "tofu/kubernetes/**"
+      - "tofu/home/kubernetes/**"
+      - "config/tenants.yml"
+      - "secrets/secrets.yml"
+    inputs:
+      - path: ../daimyo
+        require_clean: true
+      - path: ../pop
+        require_clean: true
+      - path: ../turmeric
+        require_clean: true
+    credentials:
+      plan: [aws, bao]
+      apply: [aws, bao]
+    max_duration: 45m
+    gate:
+      allow_replace:
+        - "terraform_data"
+        - "null_resource"
     hooks:
       post_apply:
         - on: client
