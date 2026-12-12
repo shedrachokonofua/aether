@@ -15,7 +15,7 @@ Aether uses [yuba](https://github.com/shedrachokonofua/yuba) (pinned in [`flake.
 | Stack | Engine | Directory | State Key | Default Runner | Protected Resources |
 | --- | --- | --- | --- | --- | --- |
 | `main` | `tofu` | `tofu` | `terraform.tfstate` | `local` (`run: local`) | `management_stack` VM & cloud-config |
-| `kestra-flows` | `tofu` | `tofu/home/kestra-flows` | `kestra-flows.tfstate` | `local` (`--profile remote` uses `management-stack`) | — |
+| `kestra-flows` | `tofu` | `tofu/home/kestra-flows` | `kestra-flows.tfstate` | `management-stack` (`--local` for local override) | — |
 
 ## Day-to-Day Commands
 

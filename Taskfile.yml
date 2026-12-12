@@ -92,6 +92,23 @@ tasks:
       - sh ./scripts/create-tofu-state-config.sh
       - tofu -chdir=tofu init -backend-config=../config/tofu-state.config -upgrade -reconfigure
 
+  yuba:mirror-providers:
+    desc: Mirror pinned linux_amd64 OpenTofu providers onto management-stack (/var/cache/yuba/providers)
+    cmds:
+      - |
+        set -euo pipefail
+        HOST="$(yq '.management_stack.ip.gigahub' config/vm.yml)"
+        TMP_MIRROR="$(mktemp -d)"
+        trap 'rm -rf "$TMP_MIRROR"' EXIT
+        for dir in tofu tofu/home/kestra-flows; do
+          echo "Mirroring linux_amd64 providers for $dir..."
+          tofu -chdir="$dir" providers mirror -platform=linux_amd64 "$TMP_MIRROR"
+        done
+        rsync -a --chmod=Du=rwx,Dg=rx,Do=rx,Fu=rw,Fg=r,Fo=r \
+          -e "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" \
+          "$TMP_MIRROR/" "root@${HOST}:/var/cache/yuba/providers/"
+        echo "✓ mirrored providers onto ${HOST}:/var/cache/yuba/providers"
+
   tofu:write-outputs:
     desc: Write outputs to secrets/tf-outputs.json
     cmds:
