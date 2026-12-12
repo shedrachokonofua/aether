@@ -381,7 +381,7 @@ explicitly approved live patch follow `AGENTS.md`.
 
 The automated path is implemented by sibling
 [`inquest`](https://gitlab.home.shdr.ch/so/inquest): Grafana dual-delivers every actionable
-alert to Kestra, Inquest creates or updates `so/aether/incidents` issues, and
+alert to Kestra, Inquest creates or updates `so/incidents` issues, and
 Holmes posts a read-only RCA for human verification. Aether owns Kestra, Holmes,
 Grafana routing, secrets, and network policy; Inquest owns the flow IaC and
 incident lifecycle. This path is separate from, and not a prerequisite for,

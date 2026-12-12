@@ -10,7 +10,7 @@
 #
 # Artifact vs deploy ownership:
 #   - The .wasm is built + published as an OCI artifact by the
-#     aether-comfyui-reaper repo CI (so/aether/aether-comfyui-reaper).
+#     aether-comfyui-reaper repo CI (so/aether-comfyui-reaper).
 #   - Deployment is owned here — wasmcloud-system is platform-tier, aether-owned.
 #
 # Rollout: pin the tag, bump + `tofu apply`, rollback = revert. (Keel can't
@@ -27,7 +27,7 @@ locals {
   # operator to fetch this exact build). CI build 3d39840e: idle detection via
   # ComfyUI /queue + /history — the earlier DCGM GPU-utilization check counted
   # llama-swap activity on the shared GPU as comfyui activity and never reaped.
-  comfyui_reaper_image = "${local.wasmcloud_registry_host}/so/aether/aether-comfyui-reaper@sha256:a1b923463479e4f6514a665f2dc217d5b02ca40bf2350254aca427c4dad02533"
+  comfyui_reaper_image = "${local.wasmcloud_registry_host}/so/aether-comfyui-reaper@sha256:a1b923463479e4f6514a665f2dc217d5b02ca40bf2350254aca427c4dad02533"
 
   comfyui_reaper_labels = {
     "app.kubernetes.io/name"       = "aether-comfyui-reaper"

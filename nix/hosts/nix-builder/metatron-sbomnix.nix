@@ -1,7 +1,7 @@
 # Daily NixOS CycloneDX SBOM & Vulnerability Scanner (tiiuae/sbomnix + vulnxscan)
 #
 # Runs on nix-builder (where NixOS closures are already built and cached),
-# evaluates every x86_64-linux nixosConfiguration in so/aether/aether with
+# evaluates every x86_64-linux nixosConfiguration in so/aether with
 # `sbomnix --impure` + `vulnxscan --impure`, and publishes:
 #   - Content-addressed CycloneDX SBOMs -> ClickHouse `metatron.sbom_blobs`
 #   - Point-in-time ASOF-JOIN pointers  -> ClickHouse `metatron.sbom_snapshots`
@@ -29,7 +29,7 @@ let
 
     REPO_URL = os.environ.get(
         "METATRON_SBOMNIX_REPO_URL",
-        "https://gitlab.home.shdr.ch/so/aether/aether.git",
+        "https://gitlab.home.shdr.ch/so/aether.git",
     )
     STATE_DIR = pathlib.Path("/var/lib/metatron-sbomnix")
     REPO_DIR = STATE_DIR / "repo"
@@ -358,7 +358,7 @@ in
 
     repoUrl = lib.mkOption {
       type = lib.types.str;
-      default = "https://gitlab.home.shdr.ch/so/aether/aether.git";
+      default = "https://gitlab.home.shdr.ch/so/aether.git";
       description = "Git URL of the aether flake repository scanned by sbomnix/vulnxscan.";
     };
 

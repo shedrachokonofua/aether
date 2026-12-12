@@ -15,7 +15,7 @@
 #   - Protected GitLab runner (`tags = ["bell"]`, `main` only, manual Play).
 #   - Runner holds NO standing apply credentials; jobs exchange GitLab CI
 #     `id_token` for a short-lived OpenBao token via role `aether-bell-apply`,
-#     bound strictly to exact `project_path = "so/aether/aether"`,
+#     bound strictly to exact `project_path = "so/aether"`,
 #     `ref_protected = "true"`, and `user_login = "shdrch"`.
 
 module "management_stack_cloud_config" {
@@ -111,7 +111,7 @@ resource "proxmox_virtual_environment_vm" "management_stack" {
 # OpenBao Job-Scoped JWT Auth for Bell Apply Pipelines (R8, C11)
 # =============================================================================
 # Apply jobs on `management-stack` hold zero standing credentials. Each manual
-# Play job on `so/aether/aether` protected `main` exchanges its GitLab OIDC
+# Play job on `so/aether` protected `main` exchanges its GitLab OIDC
 # `id_token` for a 15-minute OpenBao token scoped strictly to apply paths.
 
 resource "vault_policy" "aether_bell_apply" {
@@ -153,7 +153,7 @@ resource "vault_jwt_auth_backend_role" "gitlab_aether_bell_apply" {
   bound_claims_type = "string"
   bound_claims = {
     # R8: Exact project path binding — never broad `so/*` wildcard.
-    "project_path"  = "so/aether/aether"
+    "project_path"  = "so/aether"
     "ref_protected" = "true"
     "user_login"    = "shdrch"
   }

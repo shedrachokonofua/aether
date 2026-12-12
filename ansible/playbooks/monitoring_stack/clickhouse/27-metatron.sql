@@ -53,7 +53,7 @@ ORDER BY (class_id, surface_kind, surface_pattern);
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS metatron.crypto_posture
 (
-    asset_key String COMMENT 'Stable asset endpoint/file key (e.g. host:home-gateway-stack:443, tunnel:wg:link, repo:so/aether/aether:tofu/oci/main.tf)',
+    asset_key String COMMENT 'Stable asset endpoint/file key (e.g. host:home-gateway-stack:443, tunnel:wg:link, repo:so/aether:tofu/oci/main.tf)',
     subject_name String DEFAULT '' COMMENT 'Optional join key to estate_updates / OpenGraph subject',
     target_name LowCardinality(String) DEFAULT '',
     detection_layer Enum8(

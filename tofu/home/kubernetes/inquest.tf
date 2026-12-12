@@ -25,7 +25,8 @@ locals {
   # Helm/CEL helpers, align v3 metadata/docs (zero behavioral change to active swarm/workflow).
   # aaee26b2 (pipeline 21370): wire read-only inquest-kb memory on inquest-lead, open approvals
   # pre-flight (fetch_open_approvals), and deterministic sanitized record_kb (?org=personal).
-  inquest_v2_release = "aaee26b2b6db6fcf5671f3b73b68889ee62d7050"
+  # 517841d3: update GitLab paths from so/aether/* to so/aether and so/incidents.
+  inquest_v2_release = "517841d38f82aa9fd795d0ca1529075f5f48c1fe"
 }
 
 resource "helm_release" "inquest" {

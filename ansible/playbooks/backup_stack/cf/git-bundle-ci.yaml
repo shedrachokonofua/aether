@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Lets the GitLab CI pipeline of so/aether/aether on main upload the repo's
+  Lets the GitLab CI pipeline of so/aether on main upload the repo's
   git bundle to the offsite bucket. No stored AWS key: the job gets a
   short-lived step-ca certificate for its GitLab identity and assumes this
   role through IAM Roles Anywhere.
@@ -19,7 +19,7 @@ Parameters:
     Type: String
     # step-ca's gitlab-ci provisioner puts the job token's `sub` claim in the
     # certificate CN. Only pipelines of this project on this branch get it.
-    Default: "project_path:so/aether/aether:ref_type:branch:ref:main"
+    Default: "project_path:so/aether:ref_type:branch:ref:main"
 
 Resources:
   rGitBundleCiProfile:

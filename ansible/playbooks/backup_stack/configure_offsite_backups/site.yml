@@ -74,7 +74,7 @@
 
     # --- Git bundle of the aether repo (private GitLab -> S3) ---
     git_bundle_state_dir: "/var/lib/aether-git-bundle"
-    git_bundle_repo_url: "ssh://git@ssh.gitlab.home.shdr.ch:2222/so/aether/aether.git"
+    git_bundle_repo_url: "ssh://git@ssh.gitlab.home.shdr.ch:2222/so/aether.git"
     git_bundle_s3_key: "git-bundles/aether.bundle"
     # Fallback only: the CI job offsite-bundle uploads on every push to main.
     git_bundle_schedule: "*-*-* 03:10:00"
@@ -969,7 +969,7 @@
       when: not ansible_check_mode
       tags: [git-bundle]
 
-    - name: Show the deploy public key (register it on GitLab so/aether/aether, read-only)
+    - name: Show the deploy public key (register it on GitLab so/aether, read-only)
       ansible.builtin.debug:
         msg: "{{ git_bundle_pubkey.content | b64decode | trim }}"
       when: not ansible_check_mode

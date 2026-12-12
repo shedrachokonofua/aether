@@ -273,7 +273,7 @@ resource "helm_release" "metatron" {
       clickhouse = { enabled = true, url = "https://clickhouse.home.shdr.ch", database = "metatron", username = "metatron", passwordFile = "/var/run/secrets/metatron/clickhouse_password" }
       pqcAuth    = { macKeyFile = "/var/run/secrets/metatron/scan_mac_key", maxTokenTtlSecs = 600 }
       ntfy       = { enabled = true, baseUrl = "https://ntfy.home.shdr.ch", topic = nonsensitive(random_password.metatron_core_ntfy_topic.result), tokenFile = "" }
-      cicada     = { enabled = true, baseUrl = "http://cicada.cicada.svc.cluster.local:8080", tokenUrl = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token", clientId = "metatron", clientSecretFile = "/var/run/secrets/metatron/oidc_client_secret", defaultHomeRepo = "so/aether/aether" }
+      cicada     = { enabled = true, baseUrl = "http://cicada.cicada.svc.cluster.local:8080", tokenUrl = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token", clientId = "metatron", clientSecretFile = "/var/run/secrets/metatron/oidc_client_secret", defaultHomeRepo = "so/aether" }
       otel       = { enabled = true, endpoint = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318/v1/traces", bearerTokenFile = "", tlsEnabled = false }
       interactsh = { enabled = true, baseUrl = "http://interactsh-server.${local.metatron_probes_ns}.svc.cluster.local:8080", domain = local.metatron_oast_host, tokenFile = "/var/run/secrets/metatron/interactsh_token" }
       vantage    = { enabled = true, baseUrl = "http://10.0.2.13:8090", timeoutSecs = 45 }

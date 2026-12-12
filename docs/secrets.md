@@ -216,7 +216,7 @@ This repo lives in three places, and only one of them is public:
 
 | Copy | Where | Holds |
 | ---- | ----- | ----- |
-| Canonical, private | GitLab `so/aether/aether` (`origin`) | Full history, the SOPS files, audit findings |
+| Canonical, private | GitLab `so/aether` (`origin`) | Full history, the SOPS files, audit findings |
 | Disaster recovery | `s3://aether-home-offsite-backup/git-bundles/aether.bundle` | Full history as a git bundle ([Backups](backups.md)) |
 | Public | GitHub `shedrachokonofua/aether` | Sanitized snapshots only |
 

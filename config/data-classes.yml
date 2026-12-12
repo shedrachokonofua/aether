@@ -54,7 +54,7 @@ surfaces:
     exposure_surface: offsite_backup
     description: "Proxmox Backup Server datastores and restic offsite encrypted backups (192.168.2.233)."
 
-  - pattern: "repo:so/aether/aether:secrets/*"
+  - pattern: "repo:so/aether:secrets/*"
     kind: secret
     data_class: backups_secrets_recovery
     exposure_surface: offsite_backup

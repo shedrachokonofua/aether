@@ -18,7 +18,7 @@
 #   - Protected GitLab runner (`tags = ["bell"]`, `main` only, manual Play only).
 #   - ZERO standing apply credentials on disk: every apply job exchanges its
 #     GitLab OIDC `id_token` with OpenBao `auth/jwt-gitlab/login` role
-#     `aether-bell-apply` (bound to exact `project_path=so/aether/aether`,
+#     `aether-bell-apply` (bound to exact `project_path=so/aether`,
 #     `ref_protected=true`, `user_login=shdrch`).
 #   - Only the GitLab runner auth token and Harmonia cache signing key are
 #     rendered into tmpfs `/run/secrets/` by vault-agent from

@@ -8,7 +8,7 @@
 locals {
   aether_k8s_arch_labeler_namespace = "aether-k8s-arch-labeler"
   aether_k8s_arch_labeler_name      = "aether-k8s-arch-labeler"
-  aether_k8s_arch_labeler_image     = "registry.gitlab.home.shdr.ch/so/aether/aether-k8s-arch-labeler:944ccf25"
+  aether_k8s_arch_labeler_image     = "registry.gitlab.home.shdr.ch/so/aether-k8s-arch-labeler:944ccf25"
 }
 
 resource "kubectl_manifest" "aether_k8s_arch_labeler_namespace" {

@@ -9,14 +9,14 @@
 # 1 replica, Recreate strategy. No HPA (SQLite is single-writer).
 #
 # Upstream: https://github.com/nexu-io/open-design
-# Image:    registry.gitlab.home.shdr.ch/so/aether/composer-api/open-design:0.11.0-amd64
+# Image:    registry.gitlab.home.shdr.ch/so/composer-api/open-design:0.11.0-amd64
 #          (built in-cluster via BuildKit on an amd64 node from deploy/Dockerfile
 #           @ open-design-v0.11.0, pushed to the composer-api project's container
 #           registry since upstream does not publish a public ghcr image.)
 
 
 locals {
-  od_image     = "registry.gitlab.home.shdr.ch/so/aether/composer-api/open-design:0.11.0-amd64"
+  od_image     = "registry.gitlab.home.shdr.ch/so/composer-api/open-design:0.11.0-amd64"
   od_host      = "open-design.home.shdr.ch"
   od_web_port  = 7456
   od_ns        = module.namespace["open-design"].name

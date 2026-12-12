@@ -93,7 +93,7 @@ resource "kubernetes_secret_v1" "kestra_inquest" {
   data = {
     # Non-secret flow vars: ENV_* → {{ envs.<lowercase> }}
     ENV_INQUEST_GITLAB_URL     = "https://gitlab.home.shdr.ch"
-    ENV_INQUEST_GITLAB_PROJECT = "so/aether/incidents"
+    ENV_INQUEST_GITLAB_PROJECT = "so/incidents"
     ENV_LITELLM_URL        = "https://litellm.home.shdr.ch"
     ENV_APPRISE_NOTIFY_URL = "https://apprise.home.shdr.ch/notify/aether"
     ENV_APPRISE_TAG        = "standard"

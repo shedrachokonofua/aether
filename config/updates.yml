@@ -31,7 +31,7 @@
 #   R3:    Subjects keyed by stable `subject_name`, NEVER Proxmox VMID.
 #   R6:    `metatron-probe` capped at MemoryMax=128M, CPUQuota=20%, Nice=19;
 #          pilot-verified on 512 MiB `step-ca` first.
-#   R8:    OpenBao JWT roles narrowed to exact project path `so/aether/aether`.
+#   R8:    OpenBao JWT roles narrowed to exact project path `so/aether`.
 
 version: 1
 

@@ -46,7 +46,7 @@ flowchart LR
 
 ## 2. Shared NATS JetStream Cluster (`namespace: events`)
 
-### 2.1 Infrastructure Components (`so/aether/aether`) — **Deployed**
+### 2.1 Infrastructure Components (`so/aether`) — **Deployed**
 - **Namespace contract** (`tofu/home/kubernetes/namespace_contracts.tf`):
   - `"events"` (`tier = "platform"`, `owner = "aether"`, `backup = "standard"`, `exposure = "internal"`, PSS `restricted`, `source_file = "tofu/home/kubernetes/events_nats.tf"`, `registry_access = "dockerhub"`), with `nats.home.shdr.ch` excluded from HTTP blackbox probes.
 - **Cilium LoadBalancer VIP & DNS:**
@@ -109,8 +109,8 @@ Verified in `so/daimyo`:
 ### Phase 3 — Daimyo Stream Sourcing, Inquest Closed-Loop & Metatron Security Stream
 - [ ] Wire NATS JetStream account exports/imports + stream sourcing `gitlab.so.>` → `daimyo.personal.ext.gitlab.so.>` (and `gitlab.seven30.>` → `daimyo.seven30.ext.gitlab.seven30.>`).
 - [ ] **Inquest triggers:**
-  - `mr.merged` (carrying `closes_issues`) → wake keyed swarm / schedule soak check → verify live recovery in ClickStack → annotate/close incident in `so/aether/incidents` + update `inquest-kb`.
-  - `so/aether/incidents` `issue.closed` / human `note.created` (`!is_bot`) → close keyed swarm + write human verdict to `inquest-kb`.
+  - `mr.merged` (carrying `closes_issues`) → wake keyed swarm / schedule soak check → verify live recovery in ClickStack → annotate/close incident in `so/incidents` + update `inquest-kb`.
+  - `so/incidents` `issue.closed` / human `note.created` (`!is_bot`) → close keyed swarm + write human verdict to `inquest-kb`.
   - `ref.broken` (`refs/heads/main`) and `mirror.failed` → instant triage without Grafana alert latency.
   - `@inquest` mentions (`actor.username == "shdrch" && !actor.is_bot` enforced in CEL) → on-demand swarm investigation from any issue/MR.
 - [ ] **Metatron:** consume `gitlab.security.>` + `gitlab.admin.>` (`pat.new_ip`, `job_token.cross_project`, `auth.*`, `protection.*`, `ci_variable.*`, `ci_settings.updated`, `runner.*`).

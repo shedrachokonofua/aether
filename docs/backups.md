@@ -140,7 +140,7 @@ S3 bucket for offsite backups with:
 
 ### Git bundle of this repo
 
-GitLab `so/aether/aether` is the canonical copy of this repo (see [Secrets](secrets.md), Public
+GitLab `so/aether` is the canonical copy of this repo (see [Secrets](secrets.md), Public
 mirror). The copy that survives losing the home site is a full-history git bundle — HEAD, every
 branch and tag, including the SOPS files — at
 `s3://aether-home-offsite-backup/git-bundles/aether.bundle`.
@@ -150,7 +150,7 @@ branch and tag, including the SOPS files — at
   upload is a failed pipeline.
 - **No stored AWS key.** The job sends its GitLab identity token to step-ca (provisioner
   `gitlab-ci`), gets a 24-hour certificate whose CN is the token's `sub`
-  (`project_path:so/aether/aether:ref_type:branch:ref:main`), and assumes the role `git-bundle-ci`
+  (`project_path:so/aether:ref_type:branch:ref:main`), and assumes the role `git-bundle-ci`
   through IAM Roles Anywhere. The role accepts only that CN and can only read and write under
   `git-bundles/`. Role and profile are the CloudFormation stack `aether-git-bundle-ci`
   (`ansible/playbooks/backup_stack/cf/git-bundle-ci.yaml`, deployed by

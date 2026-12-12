@@ -72,7 +72,7 @@ Completion: name the failing exchange and the authoritative configuration that c
 
 ## Inquest Pipeline or Incident Follow-Up
 
-1. Start from the Grafana alert fingerprint and `so/aether/incidents` issue
+1. Start from the Grafana alert fingerprint and `so/incidents` issue
    timeline; distinguish Grafana facts, Kestra state, Holmes analysis, and human
    comments.
 2. Run `grafana-read.bb contact-points` and confirm the alert's contact point has

@@ -66,7 +66,7 @@ FROM kalilinux/kali-rolling:latest
 
 LABEL org.opencontainers.image.title="metatron-kali" \
       org.opencontainers.image.description="Non-root hardened Kali offensive & posture-assessment sandbox for Daimyo Kata microVMs" \
-      org.opencontainers.image.source="https://gitlab.home.shdr.ch/so/aether/aether" \
+      org.opencontainers.image.source="https://gitlab.home.shdr.ch/so/aether" \
       org.opencontainers.image.vendor="aether" \
       io.aether.metatron.sandbox-class="metatron-kali" \
       io.aether.metatron.containment="kata+cilium+recording-proxy"

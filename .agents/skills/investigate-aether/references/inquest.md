@@ -4,7 +4,7 @@ Inquest is the unattended alert pipeline in sibling `../inquest`:
 
 ```text
 Grafana actionable-alert receiver -> Kestra alert-intake -> process-alert
-  -> GitLab so/aether/incidents -> Holmes RCA comment -> human review
+  -> GitLab so/incidents -> Holmes RCA comment -> human review
 ```
 
 It complements this interactive skill; it does not replace independent

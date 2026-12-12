@@ -8,7 +8,7 @@
 # Every role below uses exact string matching (`bound_claims_type = "string"`,
 # zero globs) and strictly isolated KV paths:
 #   - `inquest-ci`  -> project_path = "so/inquest"       -> kv/aether/{kestra,inquest} ONLY
-#   - `aether-ci`   -> project_path = "so/aether/aether" -> kv/aether/ci/* ONLY
+#   - `aether-ci`   -> project_path = "so/aether" -> kv/aether/ci/* ONLY
 #   - `metatron-ci` -> project_path = "so/metatron"      -> kv/metatron/* ONLY
 #
 # Note: when applying this change, update `so/inquest`'s `.gitlab-ci.yml` role
@@ -57,7 +57,7 @@ resource "vault_jwt_auth_backend_role" "gitlab_inquest_ci" {
 }
 
 # -----------------------------------------------------------------------------
-# 2. `aether-ci` — strictly bound to `so/aether/aether` (exact path, R8)
+# 2. `aether-ci` — strictly bound to `so/aether` (exact path, R8)
 # -----------------------------------------------------------------------------
 
 resource "vault_policy" "aether_ci" {
@@ -88,7 +88,7 @@ resource "vault_jwt_auth_backend_role" "gitlab_aether_ci" {
   user_claim        = "user_email"
   bound_claims_type = "string"
   bound_claims = {
-    "project_path" = "so/aether/aether"
+    "project_path" = "so/aether"
   }
   bound_audiences = ["https://bao.home.shdr.ch"]
 }
@@ -153,6 +153,6 @@ resource "vault_kv_secret_v2" "inquest" {
     webhook_key    = var.secrets["inquest.webhook_key"]
     gitlab_token   = var.secrets["inquest.gitlab_token"]
     gitlab_url     = "https://gitlab.home.shdr.ch"
-    gitlab_project = "so/aether/incidents"
+    gitlab_project = "so/incidents"
   })
 }

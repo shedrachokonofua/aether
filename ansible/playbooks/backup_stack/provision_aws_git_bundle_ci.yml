@@ -1,5 +1,5 @@
 ---
-# Creates the AWS role that the so/aether/aether CI pipeline uses to upload the
+# Creates the AWS role that the so/aether CI pipeline uses to upload the
 # repo's git bundle to the offsite bucket (job offsite-bundle in .gitlab-ci.yml).
 #
 # Usage: task ansible:playbook -- backup_stack/provision_aws_git_bundle_ci.yml
