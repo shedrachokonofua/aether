@@ -4,7 +4,7 @@ Use docs to learn intent and vocabulary. Use the authoritative paths to decide w
 
 | Question | Read first | Verify in |
 | --- | --- | --- |
-| Overall topology and workflows | `README.md`, `docs/nixos.md` | `flake.nix`, `flake.lock`, `Taskfile.yml`, repo roots |
+| Overall topology and workflows | `README.md`, `docs/nixos.md`, `docs/yuba.md` | `flake.nix`, `flake.lock`, `yuba.yml`, `Taskfile.yml`, repo roots |
 | Physical hardware | `docs/hosts.md` | `ansible/inventory/hosts.yml`; live Proxmox/Talos for current status |
 | VM/LXC placement and sizing | `docs/virtual-machines.md` | `config/vm.yml`, `tofu/home/*.tf`, provisioning playbooks |
 | Talos cluster | `docs/paas.md` | `tofu/home/talos_cluster.tf`, Talos entries in `config/vm.yml` |
@@ -37,7 +37,8 @@ Use docs to learn intent and vocabulary. Use the authoritative paths to decide w
 | `tofu/cloudflare.tf`, `tofu/tailscale.tf` | Root Cloudflare and Tailscale resources |
 | `ansible/playbooks/`, `ansible/roles/` | Host and service configuration still owned by Ansible |
 | `nix/hosts/`, `nix/modules/` | Declarative NixOS host and reusable module configuration |
-| `flake.nix` | Dev-shell tools and exposed NixOS configurations |
+| `flake.nix` | Dev-shell tools (including `yuba`), env hooks, and exposed NixOS configurations |
+| `yuba.yml`, `scripts/yuba-cred` | Multiplayer OpenTofu stack definitions, S3 ledger config, `management-stack` remote runner, and zero-standing-cred helpers |
 | `Taskfile.yml` | Supported compound workflows and environment setup |
 | `.sops.yaml`, `secrets/secrets.yml` | Encrypted secret declarations; never print values |
 

@@ -30,10 +30,13 @@ Repo-local agent skills live under `.agents/skills/`:
 - **`$investigate-aether`** performs read-only, evidence-first incident and
   health investigations through Grafana, ClickHouse, Kubernetes, Fleet,
   Talos, SSH, and service APIs.
+- **`$yuba`** guides safe multiplayer OpenTofu planning, drift/WIP/ancestry
+  checks, remote `management-stack` execution, and read-only `yuba mcp` usage.
 
-Use `$navigate-aether` first when placement or ownership is unclear, then
-`$investigate-aether` when the question requires current live evidence. The
-guardrails in this file still apply to both skills. The unattended alert path
+Use `$navigate-aether` first when placement or ownership is unclear,
+`$investigate-aether` when the question requires current live evidence, and
+`$yuba` for any OpenTofu plan/apply or multi-worktree coordination. The
+guardrails in this file still apply to all skills. The unattended alert path
 lives in sibling `../inquest`; treat its Holmes RCA as evidence to verify, not
 as a substitute for an interactive investigation.
 
@@ -52,6 +55,15 @@ unset KUBECONFIG && task k8s:auth    # re-exports kubeconfig + talosconfig from 
 ```
 
 `task k8s:auth` **overwrites** `~/.kube/config` rather than merging. A reachable cluster is not the same as the right cluster — verify the context, not just connectivity.
+
+## Multiplayer IaC with `yuba`
+
+All OpenTofu stacks declared in `yuba.yml` (`main`, `kestra-flows`) should be planned and applied through **`yuba`** (available directly inside `nix develop`, no wrapper task needed) rather than raw `tofu` / `task tofu:plan` / `task tofu:apply`:
+
+- **Before editing or planning a stack**, run `yuba status` (or the read-only `yuba` MCP tools `yuba_status` / `yuba_check_branch`) to check for active WIP leases from other machines/worktrees or out-of-band state drift.
+- **Agents plan; humans approve:** set `YUBA_ACTOR_KIND=agent` for unattended/autonomous runs (the `yuba` binary itself hard-blocks `apply` and `reconcile` when `YUBA_ACTOR_KIND=agent`). Only run `yuba apply` when the user explicitly requests it.
+- **Guardrails:** never pass `--take`, `--ack-revert`, `--allow`, or run `yuba reconcile` without explicit user confirmation.
+- **Execution:** `main` is pinned `run: local` (bootstrap protection for `management-stack`); `kestra-flows` runs on `management-stack` via `yuba` remote SSH (`step-ca` SSH CA, zero standing creds). Use `yuba plan --fast <stack>` for rapid targeted feedback. See `.agents/skills/yuba/SKILL.md` and `docs/yuba.md`.
 
 ## OpenTofu state locks — read this
 
