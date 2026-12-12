@@ -97,7 +97,7 @@ task tofu:write-outputs
   - [`tofu/identity/`](../tofu/identity) (`identity`, state key `identity.tfstate`, remote on `management-stack`): Keycloak realms/clients/scopes and shared OpenBao mounts/policies/auth/PKI.
   - [`tofu/`](../tofu) (`core`, state key `terraform.tfstate`, `run: local`): cloud modules (`module.aws`, `module.google[0]`, `module.oci[0]`), Cloudflare, Tailscale, Proxmox VMs/LXCs, Talos cluster, and VM/cloud OpenBao KV secrets.
   - [`tofu/k8s-platform/`](../tofu/k8s-platform) (`k8s-platform`, state key `k8s-platform.tfstate`, remote on `management-stack`): Kubernetes cluster plumbing (Cilium, Istio, Gateway, CSI, CNPG operator, Kyverno, cert-manager, ESO, Grafana, OTel, HyperDX, NATS, Temporal, Kestra, GitLab Runner, Nix Cache, vCluster, WasmCloud, namespaces).
-  - [`tofu/k8s-apps/`](../tofu/k8s-apps) (`k8s-apps`, state key `k8s-apps.tfstate`, `run: local`): Kubernetes applications, app CNPG backups, and SeaweedFS S3/IAM config rendering (reads sibling charts `../daimyo`, `../pop`, `../turmeric`).
+  - [`tofu/k8s-apps/`](../tofu/k8s-apps) (`k8s-apps`, state key `k8s-apps.tfstate`, remote on `management-stack`): Kubernetes applications (OCI charts from `registry.gitlab.home.shdr.ch`), app CNPG backups, and SeaweedFS S3/IAM config (`kv/aether/seaweedfs-config`).
   - [`tofu/home/kestra-flows/`](../tofu/home/kestra-flows) (`kestra-flows`, state key `kestra-flows.tfstate`, remote on `management-stack`): Aether-owned Kestra flows.
 - `task tofu:write-outputs` atomically merges outputs from `tofu/`, `tofu/identity/`, `tofu/k8s-platform/`, and `tofu/k8s-apps/` into `secrets/tf-outputs.json`.
 - Even a targeted plan parses all loaded root configuration — `-target` does

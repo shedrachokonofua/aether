@@ -192,11 +192,17 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
   lifecycle { prevent_destroy = true }
 }
 
+locals {
+  # Pinned so/pop main commit SHA whose CI published
+  # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
+  pop_chart_release = "d57ec2b041d5d8f4909a83fa9a11874ed99d2d11"
+}
+
 resource "terraform_data" "pop_chart" {
   lifecycle {
     precondition {
-      condition     = fileexists("${local.projects_root}/pop/deploy/helm/pop/Chart.yaml")
-      error_message = "Expected sibling pop/deploy/helm/pop chart checkout."
+      condition     = can(regex("^[0-9a-f]{40}$", local.pop_chart_release))
+      error_message = "pop_chart_release must be a 40-char commit SHA published by so/pop chart-publish CI."
     }
   }
 }
@@ -210,10 +216,14 @@ resource "kubernetes_config_map_v1" "pop_orgs" {
 }
 
 resource "helm_release" "pop" {
-  depends_on = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubectl_manifest.pop_apps_database, kubernetes_secret_v1.pop_apps_uri, kubectl_manifest.pop_apps_jwt_key, kubectl_manifest.pop_turmeric_key, kubectl_manifest.pop_turmeric_token]
-  name       = "pop"
-  chart      = "${local.projects_root}/pop/deploy/helm/pop"
-  namespace  = local.pop_namespace
+  depends_on          = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubectl_manifest.pop_apps_database, kubernetes_secret_v1.pop_apps_uri, kubectl_manifest.pop_apps_jwt_key, kubectl_manifest.pop_turmeric_key, kubectl_manifest.pop_turmeric_token]
+  name                = "pop"
+  repository          = "oci://${local.gitlab_registry_host}/so/pop/charts"
+  chart               = "pop"
+  version             = "0.1.0-g${local.pop_chart_release}"
+  repository_username = local.secrets["gitlab.registry_pull_user"]
+  repository_password = local.secrets["gitlab.registry_pull_token"]
+  namespace           = local.pop_namespace
   wait       = true
   lifecycle {
     precondition {

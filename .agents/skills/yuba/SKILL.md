@@ -17,7 +17,7 @@ Use `yuba` instead of raw `tofu` / `task tofu:plan` / `task tofu:apply` for ever
    - Never pass `--ack-revert` (acknowledges reverting mainline commits).
    - Never pass `--allow <addr>` (bypasses patch-mode delete/replace protection).
    - Never run `yuba reconcile` (allows structural deletes/replaces) or `yuba ledger repair`.
-5. **Respect bootstrap boundaries:** `core` is `run: local` (protects `management-stack` from modifying itself) and `k8s-apps` is `run: local` (sibling charts `../daimyo`, `../pop`, `../turmeric` + local SeaweedFS config files). Remote stacks (`identity`, `k8s-platform`, `kestra-flows`) run on `management-stack` (`192.168.2.241`) over `step-ca` SSH CA with zero standing credentials.
+5. **Respect bootstrap boundaries:** `core` is pinned `run: local` (protects `management-stack` from modifying itself). The other 4 stacks (`identity`, `k8s-platform`, `k8s-apps`, `kestra-flows`) default to `runner: management-stack` (`192.168.2.241`) over `step-ca` SSH CA with zero standing credentials (`--local` is break-glass only).
 
 ## Core Commands
 

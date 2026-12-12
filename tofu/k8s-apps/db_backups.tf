@@ -212,11 +212,8 @@ removed {
   }
 }
 
-resource "local_sensitive_file" "seaweedfs_s3_config" {
-  filename        = "${path.module}/../home/secrets/seaweedfs-s3.json"
-  file_permission = "0600"
-
-  content = jsonencode({
+locals {
+  seaweedfs_s3_config_json = jsonencode({
     identities = concat(
       [
         {
@@ -493,13 +490,8 @@ locals {
   # Kubernetes always emits an array, so such a condition silently fails.
   seaweedfs_oidc_audience = "seaweedfs"
   deskplane_traces_bucket = "deskplane-traces"
-}
 
-resource "local_sensitive_file" "seaweedfs_iam_config" {
-  filename        = "${path.module}/../home/secrets/seaweedfs-iam.json"
-  file_permission = "0600"
-
-  content = jsonencode({
+  seaweedfs_iam_config_json = jsonencode({
     sts = {
       tokenDuration    = "1h"
       maxSessionLength = "12h"
@@ -626,14 +618,9 @@ resource "local_sensitive_file" "seaweedfs_iam_config" {
       },
     ]
   })
-}
 
-# Retained only for access to the historical, inactive Thanos archive.
-resource "local_sensitive_file" "thanos_objstore_config" {
-  filename        = "${path.module}/../home/secrets/thanos-objstore.yml"
-  file_permission = "0600"
-
-  content = yamlencode({
+  # Retained only for access to the historical, inactive Thanos archive.
+  thanos_objstore_config_yml = yamlencode({
     type = "S3"
     config = {
       bucket             = local.thanos_metrics_bucket
@@ -646,6 +633,44 @@ resource "local_sensitive_file" "thanos_objstore_config" {
       bucket_lookup_type = "path"
     }
   })
+}
+
+# Rendered SeaweedFS S3 identities, OIDC->STS IAM config, and historical Thanos
+# objstore config stored in OpenBao KV (replaces local_sensitive_file so
+# k8s-apps runs cleanly on management-stack with zero laptop filesystem writes).
+# Consumed by ansible/playbooks/seaweedfs/{deploy_s3_config,provision_lxc}.yml.
+resource "vault_kv_secret_v2" "seaweedfs_config" {
+  mount = local.openbao_kv_mount_path
+  name  = "aether/seaweedfs-config"
+
+  data_json = jsonencode({
+    s3_json             = local.seaweedfs_s3_config_json
+    iam_json            = local.seaweedfs_iam_config_json
+    thanos_objstore_yml = local.thanos_objstore_config_yml
+  })
+}
+
+# Forget legacy local_sensitive_file resources without removing any existing
+# copies on disk; OpenBao kv/aether/seaweedfs-config is now authoritative.
+removed {
+  from = local_sensitive_file.seaweedfs_s3_config
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = local_sensitive_file.seaweedfs_iam_config
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = local_sensitive_file.thanos_objstore_config
+  lifecycle {
+    destroy = false
+  }
 }
 
 # Leave generated secrets on disk for recovery; stop managing their generation.

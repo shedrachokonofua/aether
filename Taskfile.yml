@@ -61,9 +61,11 @@ tasks:
       - AETHER_CACHE_DIR={{.CACHE_DIR}} ./scripts/login.bb --aws-renew
 
   seaweedfs:s3-identities:deploy:
-    desc: Deploy Tofu-generated scoped SeaweedFS S3 identities and restart only the S3 gateway
+    desc: Deploy Tofu-generated scoped SeaweedFS S3/IAM identities (from OpenBao kv/aether/seaweedfs-config) and restart only the S3 gateway
     cmds:
-      - ansible-playbook ansible/playbooks/seaweedfs/deploy_s3_config.yml {{.CLI_ARGS}}
+      - |
+        [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
+        ansible-playbook ansible/playbooks/seaweedfs/deploy_s3_config.yml {{.CLI_ARGS}}
 
   bao:
     desc: OpenBao CLI

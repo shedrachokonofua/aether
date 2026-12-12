@@ -17,7 +17,7 @@ Aether uses [yuba](https://github.com/shedrachokonofua/yuba) (pinned in [`flake.
 | `identity` | `tofu` | `tofu/identity` | `identity.tfstate` | — | `management-stack` | — |
 | `core` | `tofu` | `tofu` | `terraform.tfstate` | `identity` | `local` (`run: local`) | `management_stack` VM & cloud-config |
 | `k8s-platform` | `tofu` | `tofu/k8s-platform` | `k8s-platform.tfstate` | `identity`, `core` | `management-stack` | — |
-| `k8s-apps` | `tofu` | `tofu/k8s-apps` | `k8s-apps.tfstate` | `identity`, `core`, `k8s-platform` | `local` (`run: local`, sibling charts) | — |
+| `k8s-apps` | `tofu` | `tofu/k8s-apps` | `k8s-apps.tfstate` | `identity`, `core`, `k8s-platform` | `management-stack` | — |
 | `kestra-flows` | `tofu` | `tofu/home/kestra-flows` | `kestra-flows.tfstate` | `identity`, `k8s-platform` | `management-stack` | — |
 
 ## Day-to-Day Commands

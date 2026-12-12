@@ -22,7 +22,9 @@
 #      no Caddy change needed.
 
 locals {
-  daimyo_chart_path = "${local.projects_root}/daimyo/deploy/helm/daimyo"
+  # Pinned so/daimyo main commit SHA whose CI published
+  # oci://registry.gitlab.home.shdr.ch/so/daimyo/charts/daimyo:0.1.0-g<sha>.
+  daimyo_chart_release = "6e3343f18b25846830d70a72034f35167b256d2a"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -895,15 +897,12 @@ locals {
   inquest_v2_daimyo_webhooks = true
 }
 
-# --- Sibling-checkout precondition ------------------------------------------------
-# The chart is vendored from the sibling repo at apply
-# time, so a missing checkout must fail with an actionable message.
-
+# --- Chart release SHA precondition ------------------------------------------------
 resource "terraform_data" "daimyo_chart_present" {
   lifecycle {
     precondition {
-      condition     = fileexists("${local.daimyo_chart_path}/Chart.yaml")
-      error_message = "Daimyo chart not found at ${local.daimyo_chart_path}/Chart.yaml — clone the daimyo repo as a sibling of aether (next to ~/projects/aether) before running tofu apply."
+      condition     = can(regex("^[0-9a-f]{40}$", local.daimyo_chart_release))
+      error_message = "daimyo_chart_release must be a 40-char commit SHA published by so/daimyo chart-publish CI."
     }
   }
 }
@@ -1118,16 +1117,35 @@ resource "terraform_data" "daimyo_buckets" {
   }
 }
 
-# --- Helm release (chart from the sibling checkout) --------------------------------
-# helm_release with a local chart path (no repository): the chart directory
-# itself is the source. Helm installs CRDs only on release creation; manage
-# the Agent schema separately so grant and harness fields update on upgrades.
-# Values mirror the e2e gate's production stores.
+# --- Helm release + CRDs (from pinned so/daimyo OCI chart & GitLab raw SHA) --------
+# Helm installs CRDs only on release creation; manage the CRD schemas separately
+# from the exact immutable commit SHA so upgrades apply schema changes cleanly
+# without requiring a local sibling checkout.
+
+data "http" "daimyo_crd" {
+  for_each = toset([
+    "daimyo-agents.yaml",
+    "daimyo-sandboxclasses.yaml",
+    "daimyo-schedules.yaml",
+    "daimyo-orgs.yaml",
+    "daimyo-workflows.yaml",
+    "daimyo-configbundles.yaml",
+  ])
+
+  url = "https://gitlab.home.shdr.ch/api/v4/projects/so%2Fdaimyo/repository/files/deploy%2Fhelm%2Fdaimyo%2Fcrds%2F${each.key}/raw?ref=${local.daimyo_chart_release}"
+
+  lifecycle {
+    postcondition {
+      condition     = self.status_code == 200
+      error_message = "Failed to fetch Daimyo CRD ${each.key} at ref ${local.daimyo_chart_release} (HTTP ${self.status_code})."
+    }
+  }
+}
 
 resource "kubectl_manifest" "daimyo_agent_crd" {
   depends_on = [terraform_data.daimyo_chart_present]
 
-  yaml_body         = file("${local.daimyo_chart_path}/crds/daimyo-agents.yaml")
+  yaml_body         = data.http.daimyo_crd["daimyo-agents.yaml"].response_body
   server_side_apply = true
 }
 
@@ -1136,7 +1154,7 @@ resource "kubectl_manifest" "daimyo_agent_crd" {
 resource "kubectl_manifest" "daimyo_sandboxclass_crd" {
   depends_on = [terraform_data.daimyo_chart_present]
 
-  yaml_body         = file("${local.daimyo_chart_path}/crds/daimyo-sandboxclasses.yaml")
+  yaml_body         = data.http.daimyo_crd["daimyo-sandboxclasses.yaml"].response_body
   server_side_apply = true
   force_conflicts   = true
 }
@@ -1148,7 +1166,7 @@ resource "kubectl_manifest" "daimyo_sandboxclass_crd" {
 resource "kubectl_manifest" "daimyo_schedule_crd" {
   depends_on = [terraform_data.daimyo_chart_present]
 
-  yaml_body         = file("${local.daimyo_chart_path}/crds/daimyo-schedules.yaml")
+  yaml_body         = data.http.daimyo_crd["daimyo-schedules.yaml"].response_body
   server_side_apply = true
   force_conflicts   = true
 }
@@ -1160,7 +1178,7 @@ resource "kubectl_manifest" "daimyo_schedule_crd" {
 resource "kubectl_manifest" "daimyo_org_crd" {
   depends_on = [terraform_data.daimyo_chart_present]
 
-  yaml_body         = file("${local.daimyo_chart_path}/crds/daimyo-orgs.yaml")
+  yaml_body         = data.http.daimyo_crd["daimyo-orgs.yaml"].response_body
   server_side_apply = true
   force_conflicts   = true
 }
@@ -1171,7 +1189,7 @@ resource "kubectl_manifest" "daimyo_org_crd" {
 resource "kubectl_manifest" "daimyo_workflow_crd" {
   depends_on = [terraform_data.daimyo_chart_present]
 
-  yaml_body         = file("${local.daimyo_chart_path}/crds/daimyo-workflows.yaml")
+  yaml_body         = data.http.daimyo_crd["daimyo-workflows.yaml"].response_body
   server_side_apply = true
   force_conflicts   = true
 }
@@ -1182,7 +1200,7 @@ resource "kubectl_manifest" "daimyo_workflow_crd" {
 resource "kubectl_manifest" "daimyo_configbundle_crd" {
   depends_on = [terraform_data.daimyo_chart_present]
 
-  yaml_body         = file("${local.daimyo_chart_path}/crds/daimyo-configbundles.yaml")
+  yaml_body         = data.http.daimyo_crd["daimyo-configbundles.yaml"].response_body
   server_side_apply = true
   force_conflicts   = true
 }
@@ -1477,22 +1495,18 @@ resource "helm_release" "daimyo" {
     kubectl_manifest.daimyo_nats_client_certs,
   ]
 
-  name      = "daimyo"
-  chart     = local.daimyo_chart_path
-  namespace = local.daimyo_ns
-  wait      = true
-  atomic    = true
-  timeout   = 900
+  name                = "daimyo"
+  repository          = "oci://${local.gitlab_registry_host}/so/daimyo/charts"
+  chart               = "daimyo"
+  version             = "0.1.0-g${local.daimyo_chart_release}"
+  repository_username = local.secrets["gitlab.registry_pull_user"]
+  repository_password = local.secrets["gitlab.registry_pull_token"]
+  namespace           = local.daimyo_ns
+  wait                = true
+  atomic              = true
+  timeout             = 900
 
   values = [yamlencode({
-    # The chart is a local path at a fixed version, so a change to its files
-    # alone plans as "No changes" and never reaches the cluster: on 2026-11-18
-    # a new template section was applied as a no-op. This digest of the chart's
-    # files is a value the chart ignores; it only makes such a change a diff.
-    chartFilesSha1 = sha1(join("", [
-      for f in sort(fileset(local.daimyo_chart_path, "{Chart.yaml,values.yaml,templates/**,crds/**}")) :
-      filesha1("${local.daimyo_chart_path}/${f}")
-    ]))
     fullnameOverride = "daimyo"
     replicaCount     = 2
     imagePullSecrets = [{ name = kubernetes_secret_v1.daimyo_registry.metadata[0].name }]

@@ -17,7 +17,13 @@
     seaweedfs_mountpoint: "/mnt/hdd/seaweedfs"
     seaweedfs_s3_config_remote: "/mnt/hdd/seaweedfs/secrets/s3.json"
     seaweedfs_s3_generated_config_path: "{{ playbook_dir }}/../../../tofu/home/secrets/seaweedfs-s3.json"
-    seaweedfs_s3_generated_config: "{{ lookup('ansible.builtin.file', seaweedfs_s3_generated_config_path, errors='ignore') }}"
+    seaweedfs_s3_bao_config: >-
+      {{
+        lookup('ansible.builtin.pipe',
+          'VAULT_ADDR=${VAULT_ADDR:-https://bao.home.shdr.ch} VAULT_TOKEN=${VAULT_TOKEN:-$(cat ~/.aether-toolbox/bao/token 2>/dev/null || true)} bao kv get -field=s3_json kv/aether/seaweedfs-config 2>/dev/null || true',
+          errors='ignore') | default('', true)
+      }}
+    seaweedfs_s3_generated_config: "{{ (seaweedfs_s3_bao_config | trim | length > 0) | ternary(seaweedfs_s3_bao_config, lookup('ansible.builtin.file', seaweedfs_s3_generated_config_path, errors='ignore') | default('', true)) }}"
     seaweedfs_s3_admin_config: |
       {
         "identities": [

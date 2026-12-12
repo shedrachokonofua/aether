@@ -19,7 +19,9 @@
 #   6. Caddy edge module build + `turmeric { ... }` blocks for pilot UIs
 
 locals {
-  turmeric_chart_path = "${local.projects_root}/turmeric/deploy/helm/turmeric"
+  # Pinned so/turmeric main commit SHA whose CI published
+  # oci://registry.gitlab.home.shdr.ch/so/turmeric/charts/turmeric:0.1.0-g<sha>.
+  turmeric_chart_release = "0b4b4256e7f18fc7f9550aebd81eecce90dc7e22"
 
   turmeric_namespace = local.namespaces["turmeric"]
   turmeric_host      = "turmeric.home.shdr.ch"
@@ -54,8 +56,8 @@ locals {
 resource "terraform_data" "turmeric_chart_present" {
   lifecycle {
     precondition {
-      condition     = fileexists("${local.turmeric_chart_path}/Chart.yaml")
-      error_message = "Expected sibling turmeric Helm chart at ${local.turmeric_chart_path}/Chart.yaml."
+      condition     = can(regex("^[0-9a-f]{40}$", local.turmeric_chart_release))
+      error_message = "turmeric_chart_release must be a 40-char commit SHA published by so/turmeric chart-publish CI."
     }
   }
 }
@@ -429,17 +431,17 @@ resource "helm_release" "turmeric" {
     kubernetes_secret_v1.turmeric_oidc,
   ]
 
-  name      = "turmeric"
-  namespace = local.turmeric_namespace
-  chart     = local.turmeric_chart_path
-  wait      = true
-  timeout   = 300
+  name                = "turmeric"
+  namespace           = local.turmeric_namespace
+  repository          = "oci://${local.gitlab_registry_host}/so/turmeric/charts"
+  chart               = "turmeric"
+  version             = "0.1.0-g${local.turmeric_chart_release}"
+  repository_username = local.secrets["gitlab.registry_pull_user"]
+  repository_password = local.secrets["gitlab.registry_pull_token"]
+  wait                = true
+  timeout             = 300
 
   values = [yamlencode({
-    chartFilesSha1 = sha1(join("", [
-      for f in sort(fileset(local.turmeric_chart_path, "{Chart.yaml,values.yaml,templates/**}")) :
-      filesha1("${local.turmeric_chart_path}/${f}")
-    ]))
     image = {
       repository  = local.turmeric_image_repo
       digest      = local.turmeric_image_digest

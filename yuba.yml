@@ -154,17 +154,10 @@ stacks:
       kms_key_id: ${YUBA_LEDGER_KMS_KEY}
       dynamodb_table: aether-bootstrap-tofu-remote-backend
     depends_on: [identity, core, k8s-platform]
-    run: local
+    runner: management-stack
     watch:
       - "tofu/k8s-apps/**"
       - "secrets/secrets.yml"
-    inputs:
-      - path: ../daimyo
-        require_clean: true
-      - path: ../pop
-        require_clean: true
-      - path: ../turmeric
-        require_clean: true
     credentials:
       plan: [aws, bao]
       apply: [aws, bao]

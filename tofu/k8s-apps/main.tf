@@ -8,8 +8,8 @@
 # State key: k8s-apps.tfstate
 # Upstream stacks: identity (identity.tfstate), core (terraform.tfstate),
 #                  k8s-platform (k8s-platform.tfstate)
-# Runner: local (reads local sibling Helm charts ../daimyo, ../pop, ../turmeric
-#                and writes tofu/home/secrets/seaweedfs-*.json)
+# Runner: management-stack (OCI charts from registry.gitlab.home.shdr.ch;
+#                           SeaweedFS configs stored in OpenBao KV)
 
 terraform {
   backend "s3" {
@@ -42,9 +42,9 @@ terraform {
       source  = "hashicorp/vault"
       version = ">= 5.0.0"
     }
-    local = {
-      source  = "hashicorp/local"
-      version = ">= 2.5.0"
+    http = {
+      source  = "hashicorp/http"
+      version = ">= 3.0.0"
     }
     random = {
       source  = "hashicorp/random"
@@ -67,12 +67,6 @@ variable "state_bucket" {
   type        = string
   description = "Optional override for the S3 bucket holding upstream states (defaults to aether-bootstrap-tofu-<account-id>)"
   default     = ""
-}
-
-variable "projects_root" {
-  type        = string
-  default     = ""
-  description = "Parent directory containing sibling repos (daimyo, pop, turmeric); empty auto-detects from repo layout"
 }
 
 provider "aws" {
@@ -213,18 +207,6 @@ locals {
   temporal_pg_port                  = local.platform_cfg.temporal_pg_port
   vcluster_namespace                = local.platform_cfg.vcluster_namespace
   wasmcloud_registry_host           = local.platform_cfg.wasmcloud_registry_host
-
-  # Sibling repo root auto-detection (3 levels up from tofu/k8s-apps/)
-  projects_root = (
-    var.projects_root != ""
-    ? var.projects_root
-    : (
-      fileexists("${path.module}/../../../daimyo/deploy/helm/daimyo/Chart.yaml") ||
-      fileexists("${path.module}/../../../turmeric/deploy/helm/turmeric/Chart.yaml")
-      ? "${path.module}/../../.."
-      : "${path.module}/../../../.."
-    )
-  )
 
   # Shared cluster helpers
   cilium_gateway_service = "cilium-gateway-main-gateway.default.svc.cluster.local"

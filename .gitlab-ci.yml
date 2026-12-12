@@ -1,9 +1,10 @@
 stages:
   - test
   - drift
+  - apply
   - publish
 
-# MR pipelines need a job; the drift and publishing jobs intentionally exclude them.
+# MR pipelines need a job; the drift, apply, and publishing jobs intentionally exclude them.
 vm-hostmetrics-missing-test:
   stage: test
   image: python:3.13-alpine
@@ -25,21 +26,85 @@ yuba-validate:
       sh scripts/ci-nix-run.sh bash yq-go -- bash -c '
         set -euo pipefail
         bash -n scripts/yuba-cred
-        yq -e ".version == 1 and .repo_id == \"aether\" and (.stacks | length >= 5)" yuba.yml >/dev/null
-        test -s tofu/.terraform.lock.hcl
-        test -s tofu/identity/.terraform.lock.hcl
-        test -s tofu/k8s-platform/.terraform.lock.hcl
-        test -s tofu/k8s-apps/.terraform.lock.hcl
-        test -s tofu/home/kestra-flows/.terraform.lock.hcl
+        bash -n scripts/ci-yuba-env.sh
+        yq -e ".version == 1 and .repo_id == \"aether\" and (.stacks | length == 5)" yuba.yml >/dev/null
+        for d in tofu tofu/identity tofu/k8s-platform tofu/k8s-apps tofu/home/kestra-flows; do
+          test -s "$d/.terraform.lock.hcl"
+        done
       '
 
-nightly-tofu-drift:
+# Shared Bell-runner template for zero-standing-cred yuba jobs on management-stack.
+# Uses `--local` because the `bell` shell runner executes directly on management-stack.
+.yuba-bell:
+  tags: [bell]
+  id_tokens:
+    BAO_TOKEN:
+      aud: https://bao.home.shdr.ch
+    STEP_TOKEN:
+      aud: https://gitlab.home.shdr.ch
+  variables:
+    STEP_CA_URL: "https://ca.shdr.ch"
+    STEP_CA_FINGERPRINT: "0f905ab355cd4378d09a36797e8ced5b75aa424bcbbe6387d5e4bb15d3b4fedf"
+
+# Scheduled read-only drift check across all 4 server-side stacks (zero standing creds).
+nightly-yuba-drift:
+  extends: .yuba-bell
   stage: drift
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
+  variables:
+    YUBA_ACTOR_KIND: "agent"
+    AETHER_OPENBAO_JWT_ROLE: "aether-bell-plan"
   script:
-    - nix develop --command task tofu:init
-    - nix develop --command task tofu:plan -- -detailed-exitcode
+    - |
+      set -euo pipefail
+      source scripts/ci-yuba-env.sh
+      yuba doctor
+      yuba status
+      for stack in identity k8s-platform k8s-apps kestra-flows; do
+        echo "=== drift plan: $stack ==="
+        yuba plan --local "$stack"
+      done
+
+# Protected manual-Play apply jobs on main (patch mode — blocks deletes & replaces).
+.yuba-bell-apply:
+  extends: .yuba-bell
+  stage: apply
+  when: manual
+  allow_failure: true
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")'
+  variables:
+    AETHER_OPENBAO_JWT_ROLE: "aether-bell-apply"
+  script:
+    - |
+      set -euo pipefail
+      source scripts/ci-yuba-env.sh
+      yuba apply --local --yes "$YUBA_STACK"
+
+yuba-apply:identity:
+  extends: .yuba-bell-apply
+  resource_group: yuba-identity
+  variables:
+    YUBA_STACK: identity
+
+yuba-apply:k8s-platform:
+  extends: .yuba-bell-apply
+  resource_group: yuba-k8s-platform
+  variables:
+    YUBA_STACK: k8s-platform
+
+yuba-apply:k8s-apps:
+  extends: .yuba-bell-apply
+  resource_group: yuba-k8s-apps
+  variables:
+    YUBA_STACK: k8s-apps
+
+yuba-apply:kestra-flows:
+  extends: .yuba-bell-apply
+  resource_group: yuba-kestra-flows
+  variables:
+    YUBA_STACK: kestra-flows
 
 # This GitLab project is the private, canonical copy of the repo. Every push to
 # main does two things, independently of each other:
