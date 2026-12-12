@@ -375,6 +375,23 @@ resource "local_sensitive_file" "seaweedfs_s3_config" {
       ],
       [
         {
+          name = "x-bridge"
+          credentials = [{
+            accessKey = random_password.x_bridge_s3_access_key.result
+            secretKey = random_password.x_bridge_s3_secret_key.result
+          }]
+          actions = [
+            "Read:${local.x_bridge_s3_bucket}",
+            "Write:${local.x_bridge_s3_bucket}",
+            "List:${local.x_bridge_s3_bucket}",
+            "Read:${local.x_bridge_s3_bucket}/*",
+            "Write:${local.x_bridge_s3_bucket}/*",
+            "List:${local.x_bridge_s3_bucket}/*",
+          ]
+        }
+      ],
+      [
+        {
           name = "turmeric"
           credentials = [{
             accessKey = random_password.turmeric_s3_access_key.result

@@ -17,6 +17,10 @@
 # Single replica, Recreate: one worker per database (advisory lock) and one
 # browser session.
 #
+# Media: photos are copied to the SeaweedFS bucket `x-bridge-media` as tweets are
+# stored; `video` jobs add videos (yt-dlp, as a guest). The scoped S3 identity is
+# in db_backups.tf; after changing it run `task seaweedfs:s3-identities:deploy`.
+#
 # Image: :latest in the GitLab registry, rolled by Keel when CI pushes a new
 # digest (keel.tf), like instacart-mcp.
 
@@ -37,6 +41,8 @@ locals {
   x_bridge_deskplane_session = "x-bridge"
   x_bridge_oidc_issuer       = "https://auth.shdr.ch/realms/aether"
   x_bridge_oidc_audience     = "x-bridge"
+  x_bridge_s3_endpoint       = "https://s3.seaweed.home.shdr.ch"
+  x_bridge_s3_bucket         = "x-bridge-media"
   x_bridge_otlp_endpoint     = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
 }
 
@@ -105,6 +111,53 @@ resource "kubernetes_secret_v1" "x_bridge_mcp_token" {
   }
 }
 
+# --- Media bucket ------------------------------------------------------------
+
+resource "random_password" "x_bridge_s3_access_key" {
+  length  = 20
+  special = false
+}
+
+resource "random_password" "x_bridge_s3_secret_key" {
+  length  = 40
+  special = false
+}
+
+resource "kubernetes_secret_v1" "x_bridge_s3" {
+  depends_on = [module.namespace["x-bridge"]]
+
+  metadata {
+    name      = "x-bridge-s3"
+    namespace = local.x_bridge_ns
+    labels    = local.x_bridge_labels
+  }
+
+  type = "Opaque"
+  data = {
+    "access-key" = random_password.x_bridge_s3_access_key.result
+    "secret-key" = random_password.x_bridge_s3_secret_key.result
+  }
+}
+
+resource "terraform_data" "x_bridge_media_bucket" {
+  triggers_replace = [local.x_bridge_s3_bucket]
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      aws --endpoint-url "$S3_ENDPOINT" s3api head-bucket --bucket "$S3_BUCKET" >/dev/null 2>&1 || \
+        aws --endpoint-url "$S3_ENDPOINT" s3api create-bucket --bucket "$S3_BUCKET" >/dev/null
+    EOT
+    environment = {
+      AWS_ACCESS_KEY_ID         = var.secrets["seaweedfs.s3_admin_access_key"]
+      AWS_SECRET_ACCESS_KEY     = var.secrets["seaweedfs.s3_admin_secret_key"]
+      AWS_DEFAULT_REGION        = "us-east-1"
+      AWS_EC2_METADATA_DISABLED = "true"
+      S3_ENDPOINT               = local.x_bridge_s3_endpoint
+      S3_BUCKET                 = local.x_bridge_s3_bucket
+    }
+  }
+}
+
 # =============================================================================
 # Postgres (CNPG)
 # =============================================================================
@@ -160,6 +213,7 @@ resource "kubernetes_deployment_v1" "x_bridge" {
     kubectl_manifest.x_bridge_cnpg_cluster,
     kubernetes_secret_v1.x_bridge_gitlab_registry,
     kubernetes_secret_v1.x_bridge_deskplane_token,
+    terraform_data.x_bridge_media_bucket,
     helm_release.deskplane,
   ]
 
@@ -270,6 +324,32 @@ resource "kubernetes_deployment_v1" "x_bridge" {
             value = var.operator_oidc_subject
           }
           env {
+            name  = "XB_S3_ENDPOINT"
+            value = local.x_bridge_s3_endpoint
+          }
+          env {
+            name  = "XB_S3_BUCKET"
+            value = local.x_bridge_s3_bucket
+          }
+          env {
+            name = "XB_S3_ACCESS_KEY"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.x_bridge_s3.metadata[0].name
+                key  = "access-key"
+              }
+            }
+          }
+          env {
+            name = "XB_S3_SECRET_KEY"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.x_bridge_s3.metadata[0].name
+                key  = "secret-key"
+              }
+            }
+          }
+          env {
             name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
             value = local.x_bridge_otlp_endpoint
           }
@@ -328,7 +408,11 @@ resource "kubernetes_deployment_v1" "x_bridge" {
 
         volume {
           name = "tmp"
-          empty_dir {}
+          # Videos land here before upload: up to XB_VIDEO_MAX_BYTES (6 GB),
+          # twice over while ffmpeg repackages a livestream replay.
+          empty_dir {
+            size_limit = "14Gi"
+          }
         }
       }
     }
@@ -474,6 +558,19 @@ resource "kubernetes_manifest" "x_bridge_network" {
         # Keycloak: OIDC discovery and JWKS.
         {
           toFQDNs = [{ matchName = "auth.shdr.ch" }]
+          toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
+        },
+        # Media: X's guest API, its photo/video CDN and livestream replays, then
+        # the SeaweedFS bucket. The browser itself runs in Deskplane, not here.
+        {
+          toFQDNs = [
+            { matchName = "x.com" },
+            { matchName = "api.x.com" },
+            { matchName = "pbs.twimg.com" },
+            { matchName = "video.twimg.com" },
+            { matchPattern = "*.video.pscp.tv" },
+            { matchName = "s3.seaweed.home.shdr.ch" },
+          ]
           toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
         },
         # The namespace's CNPG cluster.
