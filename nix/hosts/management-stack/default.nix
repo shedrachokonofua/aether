@@ -271,9 +271,6 @@ in
       authenticationTokenConfigFile = "/run/secrets/gitlab-runner-management-stack.env";
       executor = "shell";
       limit = 1;
-      tagList = [ "management-stack" ];
-      protected = true;
-      runUntagged = false;
       environmentVariables = {
         # Point jobs at L2-adjacent OpenBao (no router hop needed) and explicit
         # yuba apply role. Jobs exchange GitLab OIDC id_tokens per run.
@@ -286,10 +283,25 @@ in
     };
   };
 
+  # Static unprivileged user so /var/lib/gitlab-runner is NOT mounted `noexec`
+  # under /var/lib/private (DynamicUser=true blocks executing scripts/yuba-cred
+  # and .terraform/providers/* binaries inside the build directory).
+  users.users.gitlab-runner = {
+    isSystemUser = true;
+    group = "gitlab-runner";
+    home = "/var/lib/gitlab-runner";
+  };
+  users.groups.gitlab-runner = {};
+
   systemd.services.gitlab-runner = {
     after = [ "vault-agent.service" "network-online.target" ];
     wants = [ "vault-agent.service" "network-online.target" ];
     unitConfig.ConditionPathExists = "/run/secrets/gitlab-runner-management-stack.env";
+    serviceConfig = {
+      DynamicUser = lib.mkForce false;
+      User = "gitlab-runner";
+      Group = "gitlab-runner";
+    };
   };
 
   # --- yuba Remote Runner (isolated SSH + DynamicUser systemd units) ---------
