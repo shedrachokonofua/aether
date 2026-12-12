@@ -41,7 +41,7 @@ yuba --profile remote apply kestra-flows
 
 # Inspect run history and ledger
 yuba runs list kestra-flows
-yuba runs show kestra-flows <run-id>
+yuba --profile remote runs show <run-id>
 
 # Resume a WIP snapshot from another machine or worktree
 yuba resume kestra-flows
