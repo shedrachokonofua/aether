@@ -22,26 +22,30 @@ groups:
               editorType: sql
               format: 1
               queryType: sql
-              # The same request can fail in both logs. Evaluate each
-              # independently so a single failure cannot count twice.
+              # The browser-facing host, upstream gateway host and ingest
+              # pod can all log the same failure. Threshold each separately.
               rawSql: |
-                SELECT greatest(countIf(ServiceName = 'home-gateway-stack'),
-                                countIf(ResourceAttributes['k8s.container.name'] = 'ingest')) AS value
-                FROM otel.otel_logs
-                WHERE Timestamp > now() - INTERVAL 5 MINUTE
-                  AND (
-                    (ServiceName = 'home-gateway-stack'
-                     AND JSONExtractInt(Body, 'status') BETWEEN 500 AND 599
-                     AND splitByChar('?', JSONExtractString(Body, 'request', 'uri'))[1]
-                         IN ('/_turmeric/e', '/_turmeric/r'))
-                    OR
-                    (ResourceAttributes['k8s.namespace.name'] = 'turmeric'
-                     AND ResourceAttributes['k8s.container.name'] = 'ingest'
-                     AND multiSearchAny(Body, ['ingest: quota admission failed',
-                                               'ingest: replay admission failed',
-                                               'ingest: quota publication failed',
-                                               'ingest: replay store failed']))
-                  )
+                SELECT maxOrDefault(failures) AS value
+                FROM (
+                  SELECT count() AS failures
+                  FROM otel.otel_logs
+                  WHERE Timestamp > now() - INTERVAL 5 MINUTE
+                    AND (
+                      (ServiceName = 'home-gateway-stack'
+                       AND JSONExtractInt(Body, 'status') BETWEEN 500 AND 599
+                       AND splitByChar('?', JSONExtractString(Body, 'request', 'uri'))[1]
+                           IN ('/_turmeric/e', '/_turmeric/r'))
+                      OR
+                      (ResourceAttributes['k8s.namespace.name'] = 'turmeric'
+                       AND ResourceAttributes['k8s.container.name'] = 'ingest'
+                       AND multiSearchAny(Body, ['ingest: quota admission failed',
+                                                 'ingest: replay admission failed',
+                                                 'ingest: quota publication failed',
+                                                 'ingest: replay store failed']))
+                    )
+                  GROUP BY if(ServiceName = 'home-gateway-stack',
+                              JSONExtractString(Body, 'request', 'host'), 'ingest')
+                )
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -68,4 +72,4 @@ groups:
           domain: monitoring
         annotations:
           summary: "Turmeric is failing to collect browser events or replays"
-          description: 'There were {{ $values.B.Value | printf "%.0f" }} failures in five minutes on the busier of the gateway and ingest logs. Check the Turmeric ingest pod for quota, ClickHouse, storage and publication errors. Analytics may undercount traffic.'
+          description: 'There were {{ $values.B.Value | printf "%.0f" }} failures in five minutes in the highest-count gateway host or ingest service. Check the Turmeric ingest pod for quota, ClickHouse, storage and publication errors. Analytics may undercount traffic.'
