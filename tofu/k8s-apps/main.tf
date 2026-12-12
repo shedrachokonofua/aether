@@ -244,6 +244,11 @@ provider "helm" {
     client_key             = try(base64decode(local.core_sec.kubernetes_client_key), null)
     cluster_ca_certificate = try(base64decode(local.kubernetes_ca_certificate), null)
   }
+  registries = [{
+    url      = "oci://registry.gitlab.home.shdr.ch"
+    username = local.secrets["gitlab.registry_pull_user"]
+    password = local.secrets["gitlab.registry_pull_token"]
+  }]
 }
 
 provider "kubectl" {
