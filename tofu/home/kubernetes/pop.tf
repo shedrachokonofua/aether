@@ -31,10 +31,11 @@ locals {
   # pop-api and pop-origin: so/pop main 012443f (first-class project domains,
   # direct Host routing, Turmeric origins sync, LAN consent=auto, and
   # authenticated deploy file-read endpoints/MCP/CLI).
+  # pop-origin since: so/pop main 73f2cb0 (012443f plus barnacle 0.4.0, comment on text).
   # The precondition on helm_release.pop keeps refusing to apply if either tag
   # is ever reset to null.
   pop_api_image_tag    = "sha256:65192157fba4cd24b2e29b363844029783010c2f38f59ac735932db2d2e2cb0c"
-  pop_origin_image_tag = "sha256:57ccc151136e8c8063b07f932da5f7256bc0550a9abea70554c704f521f7438c"
+  pop_origin_image_tag = "sha256:52b02b9ca2c4d5f6109586a085ce7f39d39d3e9e2b5ffccb042cebf4ac99e17d"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
