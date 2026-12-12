@@ -158,8 +158,10 @@ in
     facts.vm.adguard_secondary.ip
   ];
 
+  # Prefix 05-/06- so declarative NixOS units sort ahead of cloud-init's
+  # 10-cloud-init-eth*.network files in /etc/systemd/network/.
   systemd.network.networks = {
-    "10-gigahub" = {
+    "05-gigahub" = {
       matchConfig.Name = "en* eth0";
       matchConfig.Property = "ID_PATH=pci-0000:00:12.0";
       address = [ "${vm.ip.gigahub}/24" ];
@@ -176,7 +178,7 @@ in
       };
     };
 
-    "20-infra-vlan2" = {
+    "06-infra-vlan2" = {
       matchConfig.Name = "en* eth1";
       matchConfig.Property = "ID_PATH=pci-0000:00:13.0";
       address = [ "${vm.ip.vyos}/24" ];
