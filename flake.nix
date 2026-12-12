@@ -12,8 +12,7 @@
     nixos.url = "github:NixOS/nixpkgs/nixos-26.11";
     # The last 25.11 lock (2026-01-03), pinned by revision so it never moves,
     # for what cannot leave 25.11 yet: the OTel collector on every guest
-    # (otelFromPinOverlay) and metatron's management-stack and
-    # metatron-vantage. Drop it when both have moved.
+    # (otelFromPinOverlay). Drop it once nixos-26.11's otelcol-contrib builds.
     nixpkgs2511.url = "github:NixOS/nixpkgs/30a3c519afcf3f99e2c6df3b359aec5692054d92";
     nixpkgsUnstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
@@ -284,17 +283,15 @@
           ];
         };
 
-        # Flat Nix host layout (D2, D9). Still NixOS 25.11 (the `nixpkgs2511`
-        # pin): switch both to nixos.lib.nixosSystem + otelFromPinOverlay with
-        # metatron's rollout (26.11 merged on 2026-12-04).
-        management-stack = nixpkgs2511.lib.nixosSystem {
+        # Flat Nix host layout (D2, D9) on NixOS 26.11.
+        management-stack = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs // {
             yubaPkg = yuba.packages.${system}.default;
             opentofuUnstable = nixpkgsUnstable.legacyPackages.${system}.opentofu;
           };
           modules = [
-            { nixpkgs.overlays = [ otelFixOverlay ]; }
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
             yuba.nixosModules.runner
             ./nix/hosts/management-stack
             sshCaModule

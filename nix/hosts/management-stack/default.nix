@@ -134,9 +134,11 @@ in
 
   networking.hostName = vm.name;
   systemd.services.cloud-init-hostname.enable = false;
+  services.cloud-init.settings.preserve_hostname = true;
+  # VM 1045 has no serial device attached; silence /dev/ttyS0 getty respawn noise.
+  systemd.services."serial-getty@ttyS0".enable = false;
 
-  # Target NixOS 26.11 release (switched from nixpkgs to nixos input in
-  # flake.nix once nixos-drafts-2611 merges).
+  # Installed at 25.11; host runs NixOS 26.11 via nixos.lib.nixosSystem in flake.nix.
   system.stateVersion = "25.11";
 
   # --- Dual-homed deterministic networking (Gigahub + VLAN 2) ----------------
