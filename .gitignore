@@ -60,9 +60,6 @@ tfplan
 .terraformrc
 terraform.rc
 
-.terraform.lock.hcl
-
-
 *.retry
 
 *.pem

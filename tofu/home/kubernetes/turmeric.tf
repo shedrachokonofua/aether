@@ -19,12 +19,7 @@
 #   6. Caddy edge module build + `turmeric { ... }` blocks for pilot UIs
 
 locals {
-  # Works both from ~/projects/aether and from ~/projects/aether-wt/<name>.
-  turmeric_chart_path = (
-    fileexists("${path.module}/../../../../turmeric/deploy/helm/turmeric/Chart.yaml")
-    ? "${path.module}/../../../../turmeric/deploy/helm/turmeric"
-    : "${path.module}/../../../../../turmeric/deploy/helm/turmeric"
-  )
+  turmeric_chart_path = "${local.projects_root}/turmeric/deploy/helm/turmeric"
 
   turmeric_namespace = module.namespace["turmeric"].name
   turmeric_host      = "turmeric.home.shdr.ch"
@@ -102,7 +97,6 @@ resource "terraform_data" "turmeric_clickhouse_user" {
   provisioner "local-exec" {
     command = <<-EOT
       set -euo pipefail
-      PW_HASH=$(printf '%s' "$TURMERIC_CH_PASS" | shasum -a 256 | awk '{print $1}')
       run_ch() {
         curl -fsS --user "aether:$ADMIN_CH_PASS" --data-binary "$1" "${local.turmeric_clickhouse_url}/" >/dev/null
       }
@@ -119,8 +113,8 @@ resource "terraform_data" "turmeric_clickhouse_user" {
       run_ch "GRANT dictGet ON turmeric.* TO ${local.turmeric_clickhouse_user} WITH GRANT OPTION"
     EOT
     environment = {
-      ADMIN_CH_PASS    = var.secrets["clickhouse.password"]
-      TURMERIC_CH_PASS = random_password.turmeric_clickhouse_password.result
+      ADMIN_CH_PASS = var.secrets["clickhouse.password"]
+      PW_HASH       = sha256(random_password.turmeric_clickhouse_password.result)
     }
   }
 }

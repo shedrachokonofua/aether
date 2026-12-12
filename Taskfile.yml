@@ -81,10 +81,29 @@ tasks:
   # Tofu (only compound operations)
   # ===========================================================================
   tofu:init:
-    desc: Init with backend config
+    desc: Init with backend config (respects committed .terraform.lock.hcl)
+    cmds:
+      - sh ./scripts/create-tofu-state-config.sh
+      - tofu -chdir=tofu init -backend-config=../config/tofu-state.config -reconfigure
+
+  tofu:init:upgrade:
+    desc: Init and upgrade provider versions (re-lock with tofu providers lock afterwards)
     cmds:
       - sh ./scripts/create-tofu-state-config.sh
       - tofu -chdir=tofu init -backend-config=../config/tofu-state.config -upgrade -reconfigure
+
+  yuba:
+    desc: Run yuba with ledger env loaded from config/tofu-state.config (e.g. task yuba -- status)
+    cmds:
+      - |
+        set -euo pipefail
+        [ -f "{{.CACHE_DIR}}/aws-env" ] && set -a && . "{{.CACHE_DIR}}/aws-env" && set +a
+        if [ ! -s ./config/tofu-state.config ] || ! grep -q 'bucket.*=.*".\+"' ./config/tofu-state.config; then
+          sh ./scripts/create-tofu-state-config.sh
+        fi
+        export YUBA_LEDGER_BUCKET="$(awk -F'"' '/^bucket/ {print $2}' ./config/tofu-state.config)"
+        export YUBA_LEDGER_KMS_KEY="$(awk -F'"' '/^kms_key_id/ {print $2}' ./config/tofu-state.config)"
+        yuba {{.CLI_ARGS}}
 
   tofu:write-outputs:
     desc: Write outputs to secrets/tf-outputs.json
@@ -151,7 +170,7 @@ tasks:
         tofu -chdir=tofu/home/kestra-flows init \
           -backend-config=../../../config/tofu-state.config \
           -backend-config=backend.hcl \
-          -upgrade -reconfigure
+          -reconfigure
 
   tofu:kestra-flows:plan:
     desc: Plan Aether Kestra flow IaC

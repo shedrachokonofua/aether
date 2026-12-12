@@ -9,6 +9,7 @@ key            = "terraform.tfstate"
 region         = "${AWS_REGION}"
 kms_key_id     = "${TOFU_KMS_ARN}"
 dynamodb_table = "${TOFU_DDB_TABLE}"
+use_lockfile   = true
 EOF
 
 echo "Tofu state config written successfully."

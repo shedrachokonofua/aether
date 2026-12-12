@@ -197,7 +197,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 resource "terraform_data" "pop_chart" {
   lifecycle {
     precondition {
-      condition     = fileexists("${path.module}/../../../../pop/deploy/helm/pop/Chart.yaml")
+      condition     = fileexists("${local.projects_root}/pop/deploy/helm/pop/Chart.yaml")
       error_message = "Expected sibling pop/deploy/helm/pop chart checkout."
     }
   }
@@ -214,7 +214,7 @@ resource "kubernetes_config_map_v1" "pop_orgs" {
 resource "helm_release" "pop" {
   depends_on = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubernetes_secret_v1.pop_gitlab_registry, kubectl_manifest.pop_apps_database, kubernetes_secret_v1.pop_apps_uri, kubectl_manifest.pop_apps_jwt_key, kubectl_manifest.pop_turmeric_key, kubectl_manifest.pop_turmeric_token]
   name       = "pop"
-  chart      = "${path.module}/../../../../pop/deploy/helm/pop"
+  chart      = "${local.projects_root}/pop/deploy/helm/pop"
   namespace  = local.pop_namespace
   wait       = true
   lifecycle {

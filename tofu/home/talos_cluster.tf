@@ -787,6 +787,7 @@ module "kubernetes" {
   kubernetes_ca_certificate = talos_cluster_kubeconfig.this.kubernetes_client_configuration.ca_certificate
   openbao_kv_mount_path     = vault_mount.kv.path
   secrets                   = var.secrets
+  projects_root             = var.projects_root
 
   kubernetes_service_account_issuer = local.k8s_serviceaccount_issuer
 

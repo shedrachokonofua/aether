@@ -83,3 +83,9 @@ variable "aws_region" {
   description = "AWS region to deploy to"
   default     = "us-east-1"
 }
+
+variable "projects_root" {
+  type        = string
+  description = "Parent directory containing sibling repos (daimyo, pop, turmeric); empty auto-detects from repo layout"
+  default     = ""
+}

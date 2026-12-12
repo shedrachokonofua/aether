@@ -1,0 +1,76 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/shedrachokonofua/yuba/main/schemas/yuba.schema.json
+version: 1
+repo_id: aether
+
+ledger:
+  backend: s3
+  bucket: ${YUBA_LEDGER_BUCKET}
+  region: us-east-1
+  prefix: yuba/
+  sse_kms_key_id: ${YUBA_LEDGER_KMS_KEY}
+
+git:
+  remote: origin
+  mainline: main
+  wip:
+    ref_prefix: refs/yuba/wip/
+    ttl: 24h
+    scan: [gitleaks, protect, --staged, --redact]
+
+credentials:
+  aws:
+    helper: [scripts/yuba-cred, aws]
+  bao:
+    helper: [scripts/yuba-cred, bao]
+  gcp:
+    helper: [scripts/yuba-cred, gcp]
+  oci:
+    helper: [scripts/yuba-cred, oci]
+
+stacks:
+  main:
+    engine: tofu
+    dir: tofu
+    run: local
+    watch:
+      - "tofu/**"
+      - "config/vm.yml"
+      - "config/tenants.yml"
+      - "config/authorized_keys"
+      - "secrets/secrets.yml"
+    inputs:
+      - path: ../daimyo
+        require_clean: true
+      - path: ../pop
+        require_clean: true
+      - path: ../turmeric
+        require_clean: true
+    credentials:
+      plan: [aws, bao, gcp, oci]
+      apply: [aws, bao, gcp, oci]
+    max_duration: 45m
+    gate:
+      allow_replace:
+        - "terraform_data"
+        - "null_resource"
+    hooks:
+      post_apply:
+        - on: client
+          run: [task, tofu:write-outputs]
+
+  kestra-flows:
+    engine: tofu
+    dir: tofu/home/kestra-flows
+    run: local
+    watch:
+      - "tofu/home/kestra-flows/**"
+      - "kestra/flows/**"
+      - "scripts/router-drift.py"
+    credentials:
+      plan: [aws, bao]
+      apply: [aws, bao]
+    max_duration: 15m
+    gate:
+      allow_replace:
+        - "terraform_data"
+        - "null_resource"

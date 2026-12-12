@@ -22,8 +22,7 @@
 #      no Caddy change needed.
 
 locals {
-  # path.module is tofu/home/kubernetes: four levels up reaches ~/projects.
-  daimyo_chart_path = "${path.module}/../../../../daimyo/deploy/helm/daimyo"
+  daimyo_chart_path = "${local.projects_root}/daimyo/deploy/helm/daimyo"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline

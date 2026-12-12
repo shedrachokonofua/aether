@@ -30,9 +30,10 @@
       url = "github:Mic92/sops-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    yuba.url = "github:shedrachokonofua/yuba";
   };
 
-  outputs = { self, nixpkgs, nixos, nixpkgs2511, nixpkgsUnstable, flake-utils, nixos-generators, disko, quadlet-nix, sops-nix }:
+  outputs = { self, nixpkgs, nixos, nixpkgs2511, nixpkgsUnstable, flake-utils, nixos-generators, disko, quadlet-nix, sops-nix, yuba }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -353,8 +354,9 @@
             pre-commit
             gitleaks
             
-            # Task runner
+            # Task runner & IaC wrapper
             go-task
+            yuba.packages.${sys}.default
             
             # OpenBao CLI (Vault fork)
             openbao

@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# yuba credential helper for Aether (implements the yuba JSON helper protocol).
+# Reads short-lived tokens cached by `task login` in ~/.aether-toolbox/ — zero
+# static credentials.
+#
+# Usage: scripts/yuba-cred <aws|bao|gcp|oci>
+set -euo pipefail
+
+CACHE_DIR="${AETHER_CACHE_DIR:-$HOME/.aether-toolbox}"
+KIND="${1:-}"
+
+case "$KIND" in
+  aws)
+    ENV_FILE="$CACHE_DIR/aws-env"
+    if [ ! -f "$ENV_FILE" ]; then
+      echo "no cached AWS session ($ENV_FILE); run 'task login'" >&2
+      exit 1
+    fi
+    # shellcheck disable=SC1090
+    set -a && . "$ENV_FILE" && set +a
+    jq -n \
+      --arg ak "${AWS_ACCESS_KEY_ID:-}" \
+      --arg sk "${AWS_SECRET_ACCESS_KEY:-}" \
+      --arg st "${AWS_SESSION_TOKEN:-}" \
+      --arg rg "${AWS_REGION:-us-east-1}" \
+      --arg exp "${AWS_CREDENTIAL_EXPIRATION:-}" \
+      '
+      {
+        env: (
+          {
+            AWS_ACCESS_KEY_ID: $ak,
+            AWS_SECRET_ACCESS_KEY: $sk,
+            AWS_REGION: $rg
+          } + (if $st != "" then {AWS_SESSION_TOKEN: $st} else {} end)
+        )
+      } + (if $exp != "" then {expires_at: $exp} else {} end)
+      '
+    ;;
+
+  bao)
+    TOK_FILE="$CACHE_DIR/bao/token"
+    if [ ! -f "$TOK_FILE" ]; then
+      echo "no cached OpenBao token ($TOK_FILE); run 'task login'" >&2
+      exit 1
+    fi
+    TOK="$(cat "$TOK_FILE")"
+    jq -n \
+      --arg tok "$TOK" \
+      --arg addr "${VAULT_ADDR:-https://bao.home.shdr.ch}" \
+      '{ env: { VAULT_ADDR: $addr, VAULT_TOKEN: $tok } }'
+    ;;
+
+  gcp)
+    ENV_FILE="$CACHE_DIR/google-env"
+    if [ -f "$ENV_FILE" ]; then
+      # shellcheck disable=SC1090
+      set -a && . "$ENV_FILE" && set +a
+    fi
+    TOK="$(gcloud auth application-default print-access-token)"
+    EXP="$(date -u -v+50M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '+50 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+    jq -n \
+      --arg tok "$TOK" \
+      --arg exp "$EXP" \
+      '{ env: { GOOGLE_OAUTH_ACCESS_TOKEN: $tok }, expires_at: $exp }'
+    ;;
+
+  oci)
+    CFG_FILE="$HOME/.oci/config"
+    if [ ! -f "$CFG_FILE" ]; then
+      echo "missing $CFG_FILE; run 'task login'" >&2
+      exit 1
+    fi
+    # Extract [oci-aether] fields and materialize token + private key as relative files
+    # so both local and remote runs work without hardcoded laptop paths.
+    awk '
+      /^\[oci-aether\]/ { in_sec=1; next }
+      /^\[/ { in_sec=0 }
+      in_sec && /=/ { print }
+    ' "$CFG_FILE" > /tmp/yuba-oci-sec.$$
+    trap 'rm -f /tmp/yuba-oci-sec.$$' EXIT
+    get_kv() { awk -F= -v k="$1" '$1==k { sub(/^[^=]*=/, ""); print; exit }' /tmp/yuba-oci-sec.$$; }
+    KEY_FILE="$(get_kv key_file)"
+    TOK_FILE="$(get_kv security_token_file)"
+    FINGERPRINT="$(get_kv fingerprint)"
+    TENANCY="$(get_kv tenancy)"
+    REGION="$(get_kv region)"
+    KEY_FILE="${KEY_FILE/#\~/$HOME}"
+    TOK_FILE="${TOK_FILE/#\~/$HOME}"
+    if [ ! -f "$KEY_FILE" ] || [ ! -f "$TOK_FILE" ]; then
+      echo "OCI session key/token missing; run 'task login:oci-renew'" >&2
+      exit 1
+    fi
+    jq -n \
+      --arg key "$(cat "$KEY_FILE")" \
+      --arg tok "$(cat "$TOK_FILE")" \
+      --arg fp "$FINGERPRINT" \
+      --arg ten "$TENANCY" \
+      --arg reg "$REGION" \
+      '{
+        files: {
+          "oci/key.pem": { content: $key, mode: "0600" },
+          "oci/token": { content: $tok, mode: "0600" },
+          "oci/config": {
+            content: ("[oci-aether]\nfingerprint=" + $fp + "\ntenancy=" + $ten + "\nregion=" + $reg + "\nkey_file=oci/key.pem\nsecurity_token_file=oci/token\n"),
+            mode: "0600",
+            env: "OCI_CLI_CONFIG_FILE"
+          }
+        }
+      }'
+    ;;
+
+  *)
+    echo "usage: $0 <aws|bao|gcp|oci>" >&2
+    exit 2
+    ;;
+esac

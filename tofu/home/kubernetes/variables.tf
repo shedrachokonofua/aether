@@ -52,3 +52,22 @@ variable "metatron_pentest_user_b_password" {
   default     = ""
   description = "Synthetic low-priv test user-b password mounted strictly into metatron-recording-proxy"
 }
+
+variable "projects_root" {
+  type        = string
+  default     = ""
+  description = "Parent directory containing sibling repos (daimyo, pop, turmeric); empty auto-detects 4 or 5 levels up"
+}
+
+locals {
+  projects_root = (
+    var.projects_root != ""
+    ? var.projects_root
+    : (
+      fileexists("${path.module}/../../../../daimyo/deploy/helm/daimyo/Chart.yaml") ||
+      fileexists("${path.module}/../../../../turmeric/deploy/helm/turmeric/Chart.yaml")
+      ? "${path.module}/../../../.."
+      : "${path.module}/../../../../.."
+    )
+  )
+}

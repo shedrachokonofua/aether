@@ -157,6 +157,12 @@ variable "cloud_audit_cloudflare_account_id" {
   description = "Cloudflare account id for vigil's audit-log reads"
 }
 
+variable "projects_root" {
+  type        = string
+  default     = ""
+  description = "Parent directory containing sibling repos (daimyo, pop, turmeric); empty auto-detects from repo layout"
+}
+
 variable "litellm_google_maps_enabled" {
   type        = bool
   default     = false
