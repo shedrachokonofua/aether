@@ -57,7 +57,6 @@ stacks:
       region: us-east-1
       kms_key_id: ${YUBA_LEDGER_KMS_KEY}
       dynamodb_table: aether-bootstrap-tofu-remote-backend
-      use_lockfile: "true"
     run: local
     watch:
       - "tofu/**"
@@ -98,7 +97,6 @@ stacks:
       region: us-east-1
       kms_key_id: ${YUBA_LEDGER_KMS_KEY}
       dynamodb_table: aether-bootstrap-tofu-remote-backend
-      use_lockfile: "true"
     run: default
     watch:
       - "tofu/home/kestra-flows/**"
