@@ -17,9 +17,13 @@ fi
 export YUBA_RUNNER_MANAGEMENT_STACK_HOST="${YUBA_RUNNER_MANAGEMENT_STACK_HOST:-$(yq '.management_stack.ip.gigahub' config/vm.yml)}"
 export AWS_REGION="${AWS_REGION:-us-east-1}"
 
-# 1. OpenBao short-lived token via GitLab OIDC id_token
+# 1. OpenBao short-lived token via GitLab OIDC id_token.
+# Always talk to https://bao.home.shdr.ch using the system CA bundle (unset
+# VAULT_CACERT if the runner set it to step-ca-only for 10.0.2.9:8200, since
+# Tofu's vault provider targets https://bao.home.shdr.ch with a Let's Encrypt cert).
 if [ -n "${BAO_TOKEN:-}" ]; then
-  export VAULT_ADDR="${VAULT_ADDR:-https://bao.home.shdr.ch}"
+  unset VAULT_CACERT
+  export VAULT_ADDR="https://bao.home.shdr.ch"
   ROLE="${AETHER_OPENBAO_JWT_ROLE:-aether-yuba-apply}"
   VAULT_TOKEN="$(bao write -field=token auth/jwt-gitlab/login role="$ROLE" jwt="$BAO_TOKEN")"
   export VAULT_TOKEN
