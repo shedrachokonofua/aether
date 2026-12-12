@@ -431,15 +431,13 @@ resource "helm_release" "turmeric" {
     kubernetes_secret_v1.turmeric_oidc,
   ]
 
-  name                = "turmeric"
-  namespace           = local.turmeric_namespace
-  repository          = "oci://${local.gitlab_registry_host}/so/turmeric/charts"
-  chart               = "turmeric"
-  version             = "0.1.0-g${local.turmeric_chart_release}"
-  repository_username = local.secrets["gitlab.registry_pull_user"]
-  repository_password = local.secrets["gitlab.registry_pull_token"]
-  wait                = true
-  timeout             = 300
+  name       = "turmeric"
+  namespace  = local.turmeric_namespace
+  repository = "oci://${local.gitlab_registry_host}/so/turmeric/charts"
+  chart      = "turmeric"
+  version    = "0.1.0-g${local.turmeric_chart_release}"
+  wait       = true
+  timeout    = 300
 
   values = [yamlencode({
     image = {
@@ -484,11 +482,11 @@ resource "helm_release" "turmeric" {
             catalogServiceAccounts = ["service-account-meridian-exchange"]
           },
           {
-            issuer        = "https://daimyo.home.shdr.ch/orgs/personal"
-            audience      = "turmeric"
-            kind          = "workload"
-            orgs          = ["*"]
-            defaultRole   = "viewer"
+            issuer      = "https://daimyo.home.shdr.ch/orgs/personal"
+            audience    = "turmeric"
+            kind        = "workload"
+            orgs        = ["*"]
+            defaultRole = "viewer"
             defaultScopes = [
               "projects:read", "events:read", "replay:read",
               "query:read", "definition:read", "sql:read", "metering:read",

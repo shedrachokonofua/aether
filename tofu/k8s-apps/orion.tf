@@ -385,17 +385,15 @@ removed {
 }
 
 resource "helm_release" "orion" {
-  name                = "orion"
-  namespace           = local.orion_ns
-  repository          = "oci://registry.gitlab.home.shdr.ch/so/orion/charts"
-  chart               = "orion"
-  version             = "0.1.0-g${local.orion_release}"
-  repository_username = local.orion_registry_user
-  repository_password = local.orion_registry_pass
-  wait                = true
-  timeout             = 900
-  atomic              = false
-  cleanup_on_fail     = false
+  name            = "orion"
+  namespace       = local.orion_ns
+  repository      = "oci://registry.gitlab.home.shdr.ch/so/orion/charts"
+  chart           = "orion"
+  version         = "0.1.0-g${local.orion_release}"
+  wait            = true
+  timeout         = 900
+  atomic          = false
+  cleanup_on_fail = false
 
   values = [yamlencode(merge(local.orion_chart_values, {
     image       = { repository = "registry.gitlab.home.shdr.ch/so/orion/main", tag = "latest" }

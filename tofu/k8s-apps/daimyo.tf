@@ -935,7 +935,7 @@ resource "kubernetes_secret_v1" "daimyo_registry" {
 # Each tasks namespace needs its own copy: task pods reference it by name and
 # cross-namespace secret references do not exist.
 resource "kubernetes_secret_v1" "daimyo_tasks_registry" {
-  for_each   = local.daimyo_orgs
+  for_each = local.daimyo_orgs
 
   metadata {
     name      = "daimyo-gitlab-registry"
@@ -1495,16 +1495,14 @@ resource "helm_release" "daimyo" {
     kubectl_manifest.daimyo_nats_client_certs,
   ]
 
-  name                = "daimyo"
-  repository          = "oci://${local.gitlab_registry_host}/so/daimyo/charts"
-  chart               = "daimyo"
-  version             = "0.1.0-g${local.daimyo_chart_release}"
-  repository_username = local.secrets["gitlab.registry_pull_user"]
-  repository_password = local.secrets["gitlab.registry_pull_token"]
-  namespace           = local.daimyo_ns
-  wait                = true
-  atomic              = true
-  timeout             = 900
+  name       = "daimyo"
+  repository = "oci://${local.gitlab_registry_host}/so/daimyo/charts"
+  chart      = "daimyo"
+  version    = "0.1.0-g${local.daimyo_chart_release}"
+  namespace  = local.daimyo_ns
+  wait       = true
+  atomic     = true
+  timeout    = 900
 
   values = [yamlencode({
     fullnameOverride = "daimyo"

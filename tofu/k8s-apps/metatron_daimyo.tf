@@ -27,17 +27,15 @@ resource "helm_release" "metatron_daimyo" {
     kubectl_manifest.daimyo_workflow_crd,
   ]
 
-  name                = "metatron-daimyo"
-  namespace           = local.metatron_daimyo_org_ns
-  repository          = "oci://${local.gitlab_registry_host}/so/metatron/charts"
-  chart               = "metatron-daimyo"
-  version             = "0.1.0-g${local.metatron_release}"
-  repository_username = local.secrets["gitlab.registry_pull_user"]
-  repository_password = local.secrets["gitlab.registry_pull_token"]
-  create_namespace    = false
-  wait                = true
-  atomic              = true
-  timeout             = 300
+  name             = "metatron-daimyo"
+  namespace        = local.metatron_daimyo_org_ns
+  repository       = "oci://${local.gitlab_registry_host}/so/metatron/charts"
+  chart            = "metatron-daimyo"
+  version          = "0.1.0-g${local.metatron_release}"
+  create_namespace = false
+  wait             = true
+  atomic           = true
+  timeout          = 300
 
   lifecycle {
     precondition {

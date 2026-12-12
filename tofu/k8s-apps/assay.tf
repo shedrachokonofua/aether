@@ -366,17 +366,15 @@ resource "helm_release" "assay" {
     terraform_data.assay_artifact_bucket,
   ]
 
-  name                = "assay"
-  repository          = "oci://${local.assay_registry_repository}"
-  chart               = "assay"
-  namespace           = local.assay_namespace
-  version             = local.assay_chart_version
-  repository_username = local.secrets["gitlab.registry_pull_user"]
-  repository_password = local.secrets["gitlab.registry_pull_token"]
-  wait                = true
-  wait_for_jobs       = true
-  atomic              = true
-  timeout             = 900
+  name          = "assay"
+  repository    = "oci://${local.assay_registry_repository}"
+  chart         = "assay"
+  namespace     = local.assay_namespace
+  version       = local.assay_chart_version
+  wait          = true
+  wait_for_jobs = true
+  atomic        = true
+  timeout       = 900
 
   values = [yamlencode({
     platform = {

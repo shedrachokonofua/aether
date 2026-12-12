@@ -221,17 +221,15 @@ resource "helm_release" "metatron" {
     terraform_data.metatron_bucket,
   ]
 
-  name                = "metatron"
-  namespace           = local.metatron_ns
-  repository          = "oci://${local.gitlab_registry_host}/so/metatron/charts"
-  chart               = "metatron"
-  version             = "0.1.0-g${local.metatron_release}"
-  repository_username = local.secrets["gitlab.registry_pull_user"]
-  repository_password = local.secrets["gitlab.registry_pull_token"]
-  create_namespace    = false
-  atomic              = true
-  wait                = true
-  timeout             = 300
+  name             = "metatron"
+  namespace        = local.metatron_ns
+  repository       = "oci://${local.gitlab_registry_host}/so/metatron/charts"
+  chart            = "metatron"
+  version          = "0.1.0-g${local.metatron_release}"
+  create_namespace = false
+  atomic           = true
+  wait             = true
+  timeout          = 300
 
   lifecycle {
     precondition {

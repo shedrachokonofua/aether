@@ -40,17 +40,15 @@ resource "helm_release" "inquest" {
     kubectl_manifest.daimyo_org,
   ]
 
-  name                = "inquest"
-  namespace           = "org-personal"
-  repository          = "oci://${local.gitlab_registry_host}/so/inquest/charts"
-  chart               = "inquest"
-  version             = "0.1.0-g${local.inquest_v2_release}"
-  repository_username = local.secrets["gitlab.registry_pull_user"]
-  repository_password = local.secrets["gitlab.registry_pull_token"]
-  create_namespace    = false
-  wait                = true
-  atomic              = true
-  timeout             = 300
+  name             = "inquest"
+  namespace        = "org-personal"
+  repository       = "oci://${local.gitlab_registry_host}/so/inquest/charts"
+  chart            = "inquest"
+  version          = "0.1.0-g${local.inquest_v2_release}"
+  create_namespace = false
+  wait             = true
+  atomic           = true
+  timeout          = 300
 
   lifecycle {
     precondition {
