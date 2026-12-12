@@ -24,7 +24,7 @@
 locals {
   # Pinned so/daimyo main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/daimyo/charts/daimyo:0.1.0-g<sha>.
-  daimyo_chart_release = "6e3343f18b25846830d70a72034f35167b256d2a"
+  daimyo_chart_release = "4f8708b70c00aafd9412bfc039985c361c6fac39"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
