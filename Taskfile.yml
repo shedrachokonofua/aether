@@ -98,7 +98,7 @@ tasks:
       - |
         set -euo pipefail
         [ -f "{{.CACHE_DIR}}/aws-env" ] && set -a && . "{{.CACHE_DIR}}/aws-env" && set +a
-        [ -S "{{.CACHE_DIR}}/ssh/agent.sock" ] && export SSH_AUTH_SOCK="{{.CACHE_DIR}}/ssh/agent.sock"
+        [ -z "${SSH_AUTH_SOCK:-}" ] && [ -S "{{.CACHE_DIR}}/ssh/agent.sock" ] && export SSH_AUTH_SOCK="{{.CACHE_DIR}}/ssh/agent.sock"
         if [ ! -s ./config/tofu-state.config ] || ! grep -q 'bucket.*=.*".\+"' ./config/tofu-state.config; then
           sh ./scripts/create-tofu-state-config.sh
         fi
