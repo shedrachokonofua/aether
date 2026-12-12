@@ -1,0 +1,289 @@
+# =============================================================================
+# Renovate — Self-Hosted Dependency Update Bot (Nix, OpenTofu, Helm, k8s)
+# =============================================================================
+# Runs as a Kubernetes CronJob scanning GitLab `so/*` repositories that opt in
+# via a committed `renovate.json` (`requireConfig = "required"`). Holds ONLY a
+# Developer-scoped GitLab group access token (cannot push to protected `main`;
+# opens MRs only). Merging an MR triggers `yuba-apply` on `management-stack`.
+#
+# Secret prerequisite in OpenBao:
+#   kv/renovate/gitlab  ->  { token = "<glpat-...>" }
+
+locals {
+  renovate_ns    = local.namespaces["renovate"]
+  renovate_image = "ghcr.io/renovatebot/renovate:45.30.9-full"
+  renovate_labels = {
+    "app.kubernetes.io/name"       = "renovate"
+    "app.kubernetes.io/managed-by" = "OpenTofu"
+  }
+}
+
+resource "kubectl_manifest" "renovate_gitlab_secret" {
+  yaml_body = yamlencode({
+    apiVersion = "external-secrets.io/v1"
+    kind       = "ExternalSecret"
+    metadata = {
+      name      = "renovate-gitlab"
+      namespace = local.renovate_ns
+      labels    = local.renovate_labels
+    }
+    spec = {
+      refreshInterval = "15m"
+      secretStoreRef = {
+        kind = "SecretStore"
+        name = "openbao"
+      }
+      target = {
+        name           = "renovate-gitlab"
+        creationPolicy = "Owner"
+      }
+      data = [
+        {
+          secretKey = "RENOVATE_TOKEN"
+          remoteRef = {
+            key      = "renovate/gitlab"
+            property = "token"
+          }
+        },
+      ]
+    }
+  })
+}
+
+resource "kubernetes_secret_v1" "renovate_registry" {
+  metadata {
+    name      = "renovate-registry"
+    namespace = local.renovate_ns
+    labels    = local.renovate_labels
+  }
+
+  data = {
+    GITLAB_REGISTRY_USER  = local.secrets["gitlab.registry_pull_user"]
+    GITLAB_REGISTRY_TOKEN = local.secrets["gitlab.registry_pull_token"]
+  }
+}
+
+resource "kubernetes_config_map_v1" "renovate_step_ca_root" {
+  metadata {
+    name      = "renovate-step-ca-root"
+    namespace = local.renovate_ns
+    labels    = local.renovate_labels
+  }
+
+  data = {
+    "ca.crt" = local.step_ca_root_pem
+  }
+}
+
+resource "kubernetes_config_map_v1" "renovate_config" {
+  metadata {
+    name      = "renovate-config"
+    namespace = local.renovate_ns
+    labels    = local.renovate_labels
+  }
+
+  data = {
+    "config.js" = <<-JS
+      module.exports = {
+        platform: 'gitlab',
+        endpoint: 'https://gitlab.home.shdr.ch/api/v4',
+        autodiscover: true,
+        autodiscoverFilter: ['so/*'],
+        onboarding: false,
+        requireConfig: 'required',
+        binarySource: 'global',
+        gitAuthor: 'Renovate Bot <renovate@home.shdr.ch>',
+        persistRepoData: false,
+        hostRules: [
+          {
+            matchHost: 'registry.gitlab.home.shdr.ch',
+            username: process.env.GITLAB_REGISTRY_USER,
+            password: process.env.GITLAB_REGISTRY_TOKEN,
+          },
+        ],
+      };
+    JS
+    "nix.conf" = <<-CONF
+      experimental-features = nix-command flakes
+    CONF
+  }
+}
+
+resource "kubernetes_cron_job_v1" "renovate" {
+  depends_on = [
+    kubectl_manifest.renovate_gitlab_secret,
+    kubernetes_secret_v1.renovate_registry,
+    kubernetes_config_map_v1.renovate_config,
+    kubernetes_config_map_v1.renovate_step_ca_root,
+  ]
+
+  metadata {
+    name      = "renovate"
+    namespace = local.renovate_ns
+    labels    = local.renovate_labels
+  }
+
+  spec {
+    schedule                      = "0 */4 * * *"
+    timezone                      = "UTC"
+    concurrency_policy            = "Forbid"
+    successful_jobs_history_limit = 2
+    failed_jobs_history_limit     = 3
+
+    job_template {
+      metadata {
+        labels = local.renovate_labels
+      }
+
+      spec {
+        backoff_limit           = 0
+        active_deadline_seconds = 1800
+
+        template {
+          metadata {
+            labels = local.renovate_labels
+          }
+
+          spec {
+            restart_policy = "Never"
+            node_selector  = { "kubernetes.io/arch" = "amd64" }
+
+            security_context {
+              run_as_user     = 1000
+              run_as_group    = 1000
+              run_as_non_root = true
+              fs_group        = 1000
+              seccomp_profile {
+                type = "RuntimeDefault"
+              }
+            }
+
+            container {
+              name              = "renovate"
+              image             = local.renovate_image
+              image_pull_policy = "IfNotPresent"
+
+              command = ["/bin/sh", "-eu", "-c"]
+              args = [
+                <<-SH
+                  mkdir -p /tmp/home/.config/nix /tmp/renovate /tmp/ca
+                  cp /etc/renovate/nix.conf /tmp/home/.config/nix/nix.conf
+                  cat /etc/ssl/certs/ca-certificates.crt /etc/renovate-ca/ca.crt > /tmp/ca/ca-certificates.crt
+                  export SSL_CERT_FILE=/tmp/ca/ca-certificates.crt
+                  export GIT_SSL_CAINFO=/tmp/ca/ca-certificates.crt
+                  export NIX_SSL_CERT_FILE=/tmp/ca/ca-certificates.crt
+                  export NODE_EXTRA_CA_CERTS=/etc/renovate-ca/ca.crt
+                  exec renovate
+                SH
+              ]
+
+              env {
+                name  = "HOME"
+                value = "/tmp/home"
+              }
+              env {
+                name  = "RENOVATE_BASE_DIR"
+                value = "/tmp/renovate"
+              }
+              env {
+                name  = "RENOVATE_CONFIG_FILE"
+                value = "/etc/renovate/config.js"
+              }
+              env {
+                name  = "LOG_LEVEL"
+                value = "info"
+              }
+              env {
+                name  = "NIX_CONFIG"
+                value = "experimental-features = nix-command flakes"
+              }
+              env {
+                name  = "GIT_CONFIG_COUNT"
+                value = "1"
+              }
+              env {
+                name  = "GIT_CONFIG_KEY_0"
+                value = "safe.directory"
+              }
+              env {
+                name  = "GIT_CONFIG_VALUE_0"
+                value = "*"
+              }
+
+              env_from {
+                secret_ref {
+                  name = "renovate-gitlab"
+                }
+              }
+              env_from {
+                secret_ref {
+                  name = kubernetes_secret_v1.renovate_registry.metadata[0].name
+                }
+              }
+
+              volume_mount {
+                name       = "config"
+                mount_path = "/etc/renovate"
+                read_only  = true
+              }
+              volume_mount {
+                name       = "step-ca"
+                mount_path = "/etc/renovate-ca"
+                read_only  = true
+              }
+              volume_mount {
+                name       = "tmp"
+                mount_path = "/tmp"
+              }
+
+              resources {
+                requests = {
+                  cpu    = "250m"
+                  memory = "512Mi"
+                }
+                limits = {
+                  cpu    = "2"
+                  memory = "3Gi"
+                }
+              }
+
+              security_context {
+                allow_privilege_escalation = false
+                run_as_non_root            = true
+                capabilities {
+                  drop = ["ALL"]
+                }
+              }
+            }
+
+            volume {
+              name = "config"
+              config_map {
+                name = kubernetes_config_map_v1.renovate_config.metadata[0].name
+              }
+            }
+            volume {
+              name = "step-ca"
+              config_map {
+                name = kubernetes_config_map_v1.renovate_step_ca_root.metadata[0].name
+              }
+            }
+            volume {
+              name = "tmp"
+              empty_dir {
+                size_limit = "4Gi"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      metadata[0].annotations["kubernetes.io/change-cause"],
+      spec[0].job_template[0].spec[0].template[0].spec[0].priority_class_name,
+    ]
+  }
+}

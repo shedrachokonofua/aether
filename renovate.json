@@ -1,0 +1,90 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    ":semanticCommits"
+  ],
+  "timezone": "America/Toronto",
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 3,
+  "labels": [
+    "dependencies",
+    "renovate"
+  ],
+  "nix": {
+    "enabled": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "before 6am on monday"
+    ],
+    "commitMessageAction": "chore(nix): update flake.lock"
+  },
+  "terraform": {
+    "managerFilePatterns": [
+      "/^tofu/.*\\.tf$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Pinned third-party container images inside OpenTofu Kubernetes stacks (ignores mutable :latest/:main tags rolled by aether-k8s-roller)",
+      "managerFilePatterns": [
+        "/^tofu/(k8s-platform|k8s-apps)/.*\\.tf$/"
+      ],
+      "matchStrings": [
+        "image\\s*=\\s*\"(?<depName>(?:ghcr\\.io|quay\\.io|registry\\.k8s\\.io|docker\\.io|lscr\\.io|cr\\.step\\.sm|docker\\.hyperdx\\.io|reg\\.kyverno\\.io)/[a-z0-9._/-]+):(?<currentValue>v?[0-9]+\\.[0-9]+[^\"@\\s]*)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Group OpenTofu provider bumps per stack and remind operator to refresh multi-platform lockfiles + provider mirror",
+      "matchManagers": [
+        "terraform"
+      ],
+      "matchDepTypes": [
+        "required_provider"
+      ],
+      "groupName": "opentofu-providers",
+      "prBodyNotes": [
+        "After merging (or before merge), re-lock affected stacks for `darwin_arm64` + `linux_amd64` and run `task yuba:mirror-providers`."
+      ]
+    },
+    {
+      "description": "Group Helm chart minor/patch updates cleanly",
+      "matchManagers": [
+        "terraform"
+      ],
+      "matchDatasources": [
+        "helm"
+      ],
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "helm"
+    },
+    {
+      "description": "Label container image updates cleanly",
+      "matchDatasources": [
+        "docker"
+      ],
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "k8s-images"
+    },
+    {
+      "description": "Keep yuba flake input updates separate from weekly nixpkgs bumps",
+      "matchManagers": [
+        "nix"
+      ],
+      "matchPackageNames": [
+        "shedrachokonofua/yuba"
+      ],
+      "schedule": [
+        "at any time"
+      ],
+      "semanticCommitScope": "yuba"
+    }
+  ]
+}

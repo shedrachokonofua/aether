@@ -1510,6 +1510,16 @@ locals {
       source_file             = "tofu/home/kubernetes/topaz.tf"
       registry_access         = "gitlab"
     }
+    "renovate" = {
+      tier                    = "app"
+      owner                   = "aether"
+      backup                  = "none"
+      exposure                = "internal"
+      create_s3_backup_secret = false
+      description             = "Self-hosted Renovate bot: automated dependency MRs for Nix, OpenTofu, Helm, and container images across so/*"
+      source_file             = "tofu/k8s-apps/renovate.tf"
+      registry_access         = "github"
+    }
     "nix-cache" = {
       tier                    = "app"
       owner                   = "aether"
