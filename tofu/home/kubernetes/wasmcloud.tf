@@ -29,10 +29,12 @@ locals {
     "app.kubernetes.io/part-of"    = "wasmcloud"
   }
   wasmcloud_nats_certs = {
-    "wasmcloud-operator-tls" = local.events_nats_wasmcloud_operator_uri
-    "wasmcloud-runtime-tls"  = local.events_nats_wasmcloud_runtime_uri
-    "wasmcloud-data-tls"     = local.events_nats_wasmcloud_data_uri
-    "k8s-roller-nats-tls"    = local.events_nats_k8s_roller_uri
+    "wasmcloud-operator-tls"      = local.events_nats_wasmcloud_operator_uri
+    "wasmcloud-runtime-tls"       = local.events_nats_wasmcloud_runtime_uri
+    "wasmcloud-data-tls"          = local.events_nats_wasmcloud_data_uri
+    "k8s-roller-nats-tls"         = local.events_nats_k8s_roller_uri
+    "wasmcloud-ops-events-ro-tls" = local.events_nats_wasmcloud_ops_ro_uri
+    "wasmcloud-ops-events-rw-tls" = local.events_nats_wasmcloud_ops_rw_uri
   }
   pop_wasmcloud_nats_certs = {
     "wasmcloud-runtime-tls" = local.events_nats_wasmcloud_pop_runtime_uri
@@ -337,9 +339,12 @@ resource "helm_release" "wasmcloud" {
           volumes      = [{ name = "workspace", emptyDir = { sizeLimit = "2Gi" } }]
           volumeMounts = [{ name = "workspace", mountPath = "/var/molecule/workspace" }]
         },
-        # Event-driven cluster automation hostgroup (`aether-k8s-roller`, etc.).
-        # Isolated from `default` so only ops workloads hold the K8s API CA
-        # trust bundle and the read-only `EVENTS/GITLAB` NATS JetStream binding.
+        # Declarative NATS -> Wasm event-function platform (`hostgroup-ops`).
+        # Hosts cluster automation components deployed via `./modules/wasm_event_fn`
+        # (`aether-k8s-roller`, etc.). Isolated from `default` so only ops
+        # components hold the K8s API CA trust bundle and `EVENTS` NATS bindings:
+        #   - default / `events-ro`: read-only `EVENTS/GITLAB` (`gitlab.>`)
+        #   - `events-rw`: read `GITLAB` + publish derived `deploy.>`/`ops.>`/`aether.>`
         {
           name              = "ops"
           namespace         = "wasmcloud-system"
@@ -359,29 +364,58 @@ resource "helm_release" "wasmcloud" {
               configMap = { name = "kube-root-ca.crt" }
             },
             {
-              name = "k8s-roller-nats-tls"
+              name = "wasmcloud-ops-events-ro-tls"
               secret = {
-                secretName  = "k8s-roller-nats-tls"
+                secretName  = "wasmcloud-ops-events-ro-tls"
+                defaultMode = 288 # 0440; readable by host fsGroup 65532
+              }
+            },
+            {
+              name = "wasmcloud-ops-events-rw-tls"
+              secret = {
+                secretName  = "wasmcloud-ops-events-rw-tls"
                 defaultMode = 288 # 0440; readable by host fsGroup 65532
               }
             },
           ]
           volumeMounts = [
             { name = "k8s-ca", mountPath = "/k8s-ca", readOnly = true },
-            { name = "k8s-roller-nats-tls", mountPath = "/k8s-roller-nats-tls", readOnly = true },
+            { name = "wasmcloud-ops-events-ro-tls", mountPath = "/wasmcloud-ops-events-ro-tls", readOnly = true },
+            { name = "wasmcloud-ops-events-rw-tls", mountPath = "/wasmcloud-ops-events-rw-tls", readOnly = true },
           ]
           plugins = [
             {
               id                   = "wasmcloud-nats"
               allowedHosts         = ["${local.events_nats_service_fqdn}:4222"]
               allowedIpNameLookups = [local.events_nats_service_fqdn]
+              # Default binding for unnamed `wasmcloud:nats@0.1.4` workloads (read-only EVENTS/GITLAB).
               config = {
                 servers       = local.events_nats_url
-                tls-ca        = "/k8s-roller-nats-tls/ca.crt"
-                tls-cert      = "/k8s-roller-nats-tls/tls.crt"
-                tls-key       = "/k8s-roller-nats-tls/tls.key"
-                subject-allow = "gitlab.*.*.registry.push,gitlab.*.*.*.registry.push,gitlab.*.*.*.*.registry.push"
+                tls-ca        = "/wasmcloud-ops-events-ro-tls/ca.crt"
+                tls-cert      = "/wasmcloud-ops-events-ro-tls/tls.crt"
+                tls-key       = "/wasmcloud-ops-events-ro-tls/tls.key"
+                subject-allow = "gitlab.>"
                 stream-allow  = "GITLAB"
+              }
+              bindings = {
+                "events-ro" = {
+                  config = {
+                    tls-ca        = "/wasmcloud-ops-events-ro-tls/ca.crt"
+                    tls-cert      = "/wasmcloud-ops-events-ro-tls/tls.crt"
+                    tls-key       = "/wasmcloud-ops-events-ro-tls/tls.key"
+                    subject-allow = "gitlab.>"
+                    stream-allow  = "GITLAB"
+                  }
+                }
+                "events-rw" = {
+                  config = {
+                    tls-ca        = "/wasmcloud-ops-events-rw-tls/ca.crt"
+                    tls-cert      = "/wasmcloud-ops-events-rw-tls/tls.crt"
+                    tls-key       = "/wasmcloud-ops-events-rw-tls/tls.key"
+                    subject-allow = "gitlab.>,deploy.>,ops.>,aether.>"
+                    stream-allow  = "GITLAB"
+                  }
+                }
               }
             },
           ]

@@ -177,12 +177,14 @@ against `kube-root-ca.crt`, minimal ClusterRole limited to `get/list/patch` on
 Only our own CI-built images opt in: orion, helios, minos, mnemo, deskplane
 (controller, serve, mcp), frame-gallery, pharos, instacart-mcp, x-bridge,
 antigravity-bridge, acta, and the `espn`/`finviz` MCP servers. Third-party
-`:latest` sidecars are excluded via `roller.aether.sh/monitorContainers` (or
-legacy `keel.sh/monitorContainers`).
+`:latest` sidecars are excluded via `roller.aether.sh/containers` (or legacy
+`keel.sh/monitorContainers`).
 
-Opt-in is per-workload metadata — `roller.aether.sh/*` (preferred) or drop-in
-legacy `keel.sh/*` (`policy=force`, `matchTag=true`). Native Deployments carry
-the annotations inline; orion and pharos charts take them through values
+Opt-in is a single annotation — `roller.aether.sh/enabled: "true"` (rolls in
+place whenever the container's current tag receives a new digest; `"false"`
+explicitly opts out). Legacy `keel.sh/*` annotations remain accepted as a
+fallback for workloads not yet switched over. Native Deployments carry the
+annotations inline; orion and pharos charts take them through values
 (`deploymentMetadata` / `deploymentAnnotations`); mnemo/deskplane/frame-gallery
 get them via `kubernetes_annotations` because their charts expose no annotation
 passthrough. Orion, deskplane, frame-gallery and pharos pin only their chart
@@ -204,24 +206,45 @@ Matrix `#alerts`).
 ### WebAssembly (wasmCloud)
 
 WebAssembly components run on the **wasmCloud runtime-operator** (Helm chart,
-pinned `2.10.3`) in `wasmcloud-system`. The operator schedules components,
-declared as `WorkloadDeployment` CRs (`runtime.wasmcloud.dev/v1alpha1`), onto
-pools of shared **host pods**: `hostgroup-default` (2 replicas, 1Gi; aether's
-own components, pinned with `hostSelector: {hostgroup: default}`),
-`hostgroup-daimyo` (1 replica, 2Gi, `/var/molecule/workspace` volume; the
-molecule spike) and pop's `hostgroup-pop` (namespace `pop`). Host memory is
-mostly what its components cost: on 2.10.3 an idle host sits at 7–32Mi, a host
-with a 4.7MB component warm at ~315Mi (2.5.2 hosts idled near 400Mi). Each
-component's selector-less `Service` gets an operator-managed EndpointSlice
-(runtime-gateway disabled since 2.0.3); Istio Ambient provides mTLS.
+pinned `2.13.1`) in `wasmcloud-system`, backed by the shared `aether-nats`
+cluster (`events` namespace) with 24h auto-rotated `step-ca` mTLS certs. The
+operator schedules components, declared as `WorkloadDeployment` CRs
+(`runtime.wasmcloud.dev/v1alpha1`), onto pools of shared **host pods**:
+`hostgroup-default` (2 replicas, 1Gi; HTTP/cron aether components, pinned with
+`hostSelector: {hostgroup: default}`), `hostgroup-ops` (1 replica, 512Mi;
+declarative NATS → Wasm event functions with `wasmcloud-nats`,
+`component-model-async`, and `/k8s-ca/ca.crt` HTTP CA trust), `hostgroup-daimyo`
+(1 replica, 2Gi, `/var/molecule/workspace` volume; the molecule spike), and
+pop's `hostgroup-pop` (namespace `pop`). Each component's selector-less
+`Service` gets an operator-managed EndpointSlice (runtime-gateway disabled
+since 2.0.3); Istio Ambient provides mTLS.
+
+**Declarative NATS → Wasm event platform (`hostgroup-ops` + `./modules/wasm_event_fn`).**
+`hostgroup-ops` exposes two zero-static-secret mTLS bindings on the `EVENTS`
+NATS account (`wasmcloud.tf` / `events_nats.tf`):
+
+- **Default / `events-ro`** (`spiffe://aether.shdr.ch/nats/events/wasmcloud-ops-ro`):
+  read-only JetStream & core subscriptions on `EVENTS/GITLAB` (`gitlab.>`), zero
+  publish rights on event subjects.
+- **`events-rw`** (`spiffe://aether.shdr.ch/nats/events/wasmcloud-ops-rw`):
+  consumes `GITLAB` (`gitlab.>`) and may publish derived automation events to
+  `deploy.>`, `ops.>`, and `aether.>` (cannot forge `gitlab.>` or mutate
+  `GITLAB`).
+
+Event-driven Wasm functions deploy through the reusable module
+`tofu/home/kubernetes/modules/wasm_event_fn` (see `k8s_roller.tf` as the
+canonical example): pass a digest-pinned `@sha256:` OCI component image,
+declarative `jetstream_subscriptions` / `core_subscriptions` / `kv_watches`,
+deny-by-default `allowed_hosts`, `env`/`secret_from`, and optional minimal
+`k8s_rbac_rules` or `k8s_namespaced_rbac` (which auto-provisions a dedicated
+`ServiceAccount`, minimal `ClusterRole`/`Role`, token `Secret`, and
+`K8S_API_URL`).
 
 **Ownership split — artifact vs deploy.** Each component repo's CI builds and
-publishes the component as an **OCI `.wasm` artifact** (`wash oci push` to the
-home GitLab registry). Deployment is owned by **aether tofu**, inline per
-component (`Service` + `WorkloadDeployment` + optional `HTTPRoute`/trigger
-`CronJob`), following the repo's inline convention (arch-labeler, node
-remediator) — no shared module yet (revisit at a third component). Because
-`wasmcloud-system` is platform-tier and aether-owned, project repos are
+publishes the component as an **OCI `.wasm` artifact** (`oras push` with
+`application/vnd.wasm.config.v0+json` + `application/wasm` to the home GitLab
+registry). Deployment is owned by **aether tofu** (`tofu/kubernetes` stack).
+Because `wasmcloud-system` is platform-tier and aether-owned, project repos are
 artifact factories; the deployer owns the namespace.
 
 **Config surface (verified against the live CRD).** Component config lives under
@@ -233,24 +256,23 @@ artifact factories; the deployer owns the namespace.
   `wasi:http` outgoing-handler. **Without it, egress is denied** and a component
   that makes outbound calls is a silent no-op.
 - `hostInterfaces` declares capability **plugins** the host wires in
-  (`wasi:http` `incoming-handler` / `outgoing-handler`). `wasi:cli/environment`
-  is **host-native — do NOT declare it** as a hostInterface; doing so fails the
-  workload with `bind_plugins: no plugins found`. Env still arrives via
-  `localResources.environment`.
+  (`wasmcloud:nats@0.1.4`, `wasi:http` `incoming-handler` / `outgoing-handler`).
+  `wasi:cli/environment` is **host-native — do NOT declare it** as a
+  hostInterface; doing so fails the workload with `bind_plugins: no plugins found`.
+  Env still arrives via `localResources.environment`.
 - An HTTP-exposed component's `HTTPRoute` needs a `URLRewrite` filter rewriting
   the external hostname to the incoming-handler's registered host (the component
   name), on the gateway `http` section.
 
-**Rollout.** Pin the image tag (or digest); bump + `tofu apply`; rollback =
-revert. Set the component `imagePullPolicy: Always` — the wasmCloud host caches
-components, so `IfNotPresent` serves stale code even on a digest bump and the
-update only lands after a manual `kubectl rollout restart deploy/hostgroup-*`.
-Keel cannot watch the `WorkloadDeployment` CRD and components are low-churn, so
-there is no auto-roller.
+**Rollout.** Pin the image by `@sha256:` digest; bump + `yuba apply kubernetes`;
+rollback = revert. Set `imagePullPolicy: Always` — the wasmCloud host caches
+components, so `IfNotPresent` serves stale code even on a digest bump.
 
 Current components: `aether-wasm-hello` (canary, gateway-exposed —
-`aether_wasm_hello.tf`) and `aether-comfyui-reaper` (flushes idle GPU-resident
-ComfyUI model state, cron-triggered — `comfyui_reaper.tf`). Runtime owned by
+`aether_wasm_hello.tf`), `aether-comfyui-reaper` (flushes idle GPU-resident
+ComfyUI model state, cron-triggered — `comfyui_reaper.tf`), and
+`aether-k8s-roller` (event-driven K8s image roller on `hostgroup-ops` —
+`k8s_roller.tf`). Runtime owned by
 `tofu/home/kubernetes/wasmcloud.tf`.
 
 The ComfyUI reaper ticks every minute and unloads models plus the RAM weight

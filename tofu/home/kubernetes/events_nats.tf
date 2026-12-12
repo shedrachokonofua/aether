@@ -45,6 +45,8 @@ locals {
   events_nats_events_admin_uri          = "spiffe://aether.shdr.ch/nats/events/admin"
   events_nats_gitlab_stream_uri         = "spiffe://aether.shdr.ch/nats/events/gitlab-stream"
   events_nats_k8s_roller_uri            = "spiffe://aether.shdr.ch/nats/events/k8s-roller"
+  events_nats_wasmcloud_ops_ro_uri      = "spiffe://aether.shdr.ch/nats/events/wasmcloud-ops-ro"
+  events_nats_wasmcloud_ops_rw_uri      = "spiffe://aether.shdr.ch/nats/events/wasmcloud-ops-rw"
   events_nats_observer_uri              = "spiffe://aether.shdr.ch/nats/events/observer"
   events_nats_daimyo_default_uri        = "spiffe://aether.shdr.ch/nats/daimyo/default"
   events_nats_wasmcloud_operator_uri    = "spiffe://aether.shdr.ch/nats/wasmcloud/operator"
@@ -372,9 +374,71 @@ resource "helm_release" "aether_nats" {
                     }
                   }
                 },
-                # Read-only JetStream consumer for `so/aether-k8s-roller` (`wasmcloud-system` ops hostgroup).
+                # Read-only JetStream consumer for `wasmcloud-system` `hostgroup-ops`
+                # event functions (default `wasmcloud-nats` binding + named `events-ro`).
                 # `wasmcloud-nats` isolates per-workload inboxes as `_INBOX_<workload_id>.<nuid>.*`
                 # and enumerates streams via `$JS.API.STREAM.LIST` on bind.
+                {
+                  user = local.events_nats_wasmcloud_ops_ro_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.LIST",
+                        "$JS.API.STREAM.NAMES",
+                        "$JS.API.STREAM.INFO.GITLAB",
+                        "$JS.API.CONSUMER.LIST.GITLAB",
+                        "$JS.API.CONSUMER.NAMES.GITLAB",
+                        "$JS.API.CONSUMER.INFO.GITLAB.>",
+                        "$JS.API.CONSUMER.CREATE.GITLAB.>",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.GITLAB.>",
+                        "$JS.API.CONSUMER.MSG.NEXT.GITLAB.>",
+                        "$JS.ACK.GITLAB.>",
+                      ]
+                    }
+                    subscribe = {
+                      allow = [">"]
+                      deny = [
+                        "$JS.>",
+                        "$SYS.>",
+                      ]
+                    }
+                  }
+                },
+                # Read/write `EVENTS` binding (`events-rw`) for `hostgroup-ops` event
+                # functions that emit derived automation events (`deploy.>`, `ops.>`,
+                # `aether.>`) while remaining unable to forge `gitlab.>` or mutate `GITLAB`.
+                {
+                  user = local.events_nats_wasmcloud_ops_rw_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "deploy.>",
+                        "ops.>",
+                        "aether.>",
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.LIST",
+                        "$JS.API.STREAM.NAMES",
+                        "$JS.API.STREAM.INFO.GITLAB",
+                        "$JS.API.CONSUMER.LIST.GITLAB",
+                        "$JS.API.CONSUMER.NAMES.GITLAB",
+                        "$JS.API.CONSUMER.INFO.GITLAB.>",
+                        "$JS.API.CONSUMER.CREATE.GITLAB.>",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.GITLAB.>",
+                        "$JS.API.CONSUMER.MSG.NEXT.GITLAB.>",
+                        "$JS.ACK.GITLAB.>",
+                      ]
+                    }
+                    subscribe = {
+                      allow = [">"]
+                      deny = [
+                        "$JS.>",
+                        "$SYS.>",
+                      ]
+                    }
+                  }
+                },
+                # Legacy per-workload identity retained for zero-downtime hostgroup-ops rolling cutover.
                 {
                   user = local.events_nats_k8s_roller_uri
                   permissions = {
