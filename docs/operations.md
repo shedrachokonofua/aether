@@ -93,11 +93,13 @@ task tofu:refresh
 task tofu:write-outputs
 ```
 
-- Three OpenTofu root stacks live in the repo (all coordinated via `yuba.yml`):
-  - [`tofu/`](../tofu) (`main`, state key `terraform.tfstate`): cloud modules (`module.aws`, `module.google[0]`, `module.oci[0]`), Cloudflare, Tailscale, and home VMs/Talos/Keycloak/OpenBao (`module.home`).
-  - [`tofu/kubernetes/`](../tofu/kubernetes) (`kubernetes`, state key `kubernetes.tfstate`): Kubernetes platform and workloads (`module.kubernetes`, reading core outputs via `terraform_remote_state`).
-  - [`tofu/home/kestra-flows/`](../tofu/home/kestra-flows) (`kestra-flows`, state key `kestra-flows.tfstate`): Aether-owned Kestra flows (runs remotely on `management-stack` by default).
-- `task tofu:write-outputs` atomically merges `tofu/` and `tofu/kubernetes/` outputs into `secrets/tf-outputs.json`.
+- Five OpenTofu root stacks live in the repo (all coordinated via `yuba.yml` in a strict DAG):
+  - [`tofu/identity/`](../tofu/identity) (`identity`, state key `identity.tfstate`, remote on `management-stack`): Keycloak realms/clients/scopes and shared OpenBao mounts/policies/auth/PKI.
+  - [`tofu/`](../tofu) (`core`, state key `terraform.tfstate`, `run: local`): cloud modules (`module.aws`, `module.google[0]`, `module.oci[0]`), Cloudflare, Tailscale, Proxmox VMs/LXCs, Talos cluster, and VM/cloud OpenBao KV secrets.
+  - [`tofu/k8s-platform/`](../tofu/k8s-platform) (`k8s-platform`, state key `k8s-platform.tfstate`, remote on `management-stack`): Kubernetes cluster plumbing (Cilium, Istio, Gateway, CSI, CNPG operator, Kyverno, cert-manager, ESO, Grafana, OTel, HyperDX, NATS, Temporal, Kestra, GitLab Runner, Nix Cache, vCluster, WasmCloud, namespaces).
+  - [`tofu/k8s-apps/`](../tofu/k8s-apps) (`k8s-apps`, state key `k8s-apps.tfstate`, `run: local`): Kubernetes applications, app CNPG backups, and SeaweedFS S3/IAM config rendering (reads sibling charts `../daimyo`, `../pop`, `../turmeric`).
+  - [`tofu/home/kestra-flows/`](../tofu/home/kestra-flows) (`kestra-flows`, state key `kestra-flows.tfstate`, remote on `management-stack`): Aether-owned Kestra flows.
+- `task tofu:write-outputs` atomically merges outputs from `tofu/`, `tofu/identity/`, `tofu/k8s-platform/`, and `tofu/k8s-apps/` into `secrets/tf-outputs.json`.
 - Even a targeted plan parses all loaded root configuration — `-target` does
   not isolate syntax or provider errors elsewhere in the root.
 - **State locks:** Remote state uses S3 + DynamoDB. If a plan or apply hits a

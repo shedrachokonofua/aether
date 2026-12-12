@@ -135,7 +135,6 @@ module "home" {
   openbao_kv_mount_path                 = local.identity_cfg.kv_mount_path
   operator_oidc_subject                 = local.identity_cfg.keycloak_shdrch_user_id
   keycloak_oauth2_proxy_client_secret   = local.identity_sec.oauth2_proxy_client_secret
-  identity_secrets                      = local.identity_sec
   litellm_google_maps_api_key           = local.litellm_google_maps_api_key
   litellm_google_maps_enabled           = local.litellm_google_maps_enabled
 

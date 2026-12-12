@@ -1,6 +1,6 @@
 ---
 name: yuba
-description: Run multiplayer OpenTofu plans, status/drift/WIP/ancestry checks, remote management-stack runs, and read-only provenance lookups in Aether using yuba. Use whenever editing, planning, applying, or checking any OpenTofu stack in Aether (main, kestra-flows, or future split stacks), coordinating across multiple machines or worktrees, or investigating who last changed a resource.
+description: Run multiplayer OpenTofu plans, status/drift/WIP/ancestry checks, remote management-stack runs, and read-only provenance lookups in Aether using yuba. Use whenever editing, planning, applying, or checking any OpenTofu stack in Aether (identity, core, k8s-platform, k8s-apps, kestra-flows), coordinating across multiple machines or worktrees, or investigating who last changed a resource.
 ---
 
 # yuba — Multiplayer IaC in Aether
@@ -17,7 +17,7 @@ Use `yuba` instead of raw `tofu` / `task tofu:plan` / `task tofu:apply` for ever
    - Never pass `--ack-revert` (acknowledges reverting mainline commits).
    - Never pass `--allow <addr>` (bypasses patch-mode delete/replace protection).
    - Never run `yuba reconcile` (allows structural deletes/replaces) or `yuba ledger repair`.
-5. **Respect bootstrap boundaries:** `main` is `run: local` (protects `management-stack` from modifying itself). Remote-capable stacks (`kestra-flows`) run on `management-stack` (`192.168.2.241`) over `step-ca` SSH CA with zero standing credentials.
+5. **Respect bootstrap boundaries:** `core` is `run: local` (protects `management-stack` from modifying itself) and `k8s-apps` is `run: local` (sibling charts `../daimyo`, `../pop`, `../turmeric` + local SeaweedFS config files). Remote stacks (`identity`, `k8s-platform`, `kestra-flows`) run on `management-stack` (`192.168.2.241`) over `step-ca` SSH CA with zero standing credentials.
 
 ## Core Commands
 

@@ -12,11 +12,13 @@ Aether uses [yuba](https://github.com/shedrachokonofua/yuba) (pinned in [`flake.
 
 ## Stacks
 
-| Stack | Engine | Directory | State Key | Default Runner | Protected Resources |
-| --- | --- | --- | --- | --- | --- |
-| `main` | `tofu` | `tofu` | `terraform.tfstate` | `local` (`run: local`) | `management_stack` VM & cloud-config |
-| `kubernetes` | `tofu` | `tofu/kubernetes` | `kubernetes.tfstate` | `local` (`run: local`, depends on `main`) | — |
-| `kestra-flows` | `tofu` | `tofu/home/kestra-flows` | `kestra-flows.tfstate` | `management-stack` (`--local` for local override) | — |
+| Stack | Engine | Directory | State Key | Dependencies | Default Runner | Protected Resources |
+| --- | --- | --- | --- | --- | --- | --- |
+| `identity` | `tofu` | `tofu/identity` | `identity.tfstate` | — | `management-stack` | — |
+| `core` | `tofu` | `tofu` | `terraform.tfstate` | `identity` | `local` (`run: local`) | `management_stack` VM & cloud-config |
+| `k8s-platform` | `tofu` | `tofu/k8s-platform` | `k8s-platform.tfstate` | `identity`, `core` | `management-stack` | — |
+| `k8s-apps` | `tofu` | `tofu/k8s-apps` | `k8s-apps.tfstate` | `identity`, `core`, `k8s-platform` | `local` (`run: local`, sibling charts) | — |
+| `kestra-flows` | `tofu` | `tofu/home/kestra-flows` | `kestra-flows.tfstate` | `identity`, `k8s-platform` | `management-stack` | — |
 
 ## Day-to-Day Commands
 

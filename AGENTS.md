@@ -58,12 +58,12 @@ unset KUBECONFIG && task k8s:auth    # re-exports kubeconfig + talosconfig from 
 
 ## Multiplayer IaC with `yuba`
 
-All OpenTofu stacks declared in `yuba.yml` (`main`, `kubernetes`, `kestra-flows`) should be planned and applied through **`yuba`** (available directly inside `nix develop`, no wrapper task needed) rather than raw `tofu` / `task tofu:plan` / `task tofu:apply`:
+All OpenTofu stacks declared in `yuba.yml` (`identity`, `core`, `k8s-platform`, `k8s-apps`, `kestra-flows`) should be planned and applied through **`yuba`** (available directly inside `nix develop`, no wrapper task needed) rather than raw `tofu` / `task tofu:plan` / `task tofu:apply`:
 
 - **Before editing or planning a stack**, run `yuba status` (or the read-only `yuba` MCP tools `yuba_status` / `yuba_check_branch`) to check for active WIP leases from other machines/worktrees or out-of-band state drift.
 - **Agents plan; humans approve:** set `YUBA_ACTOR_KIND=agent` for unattended/autonomous runs (the `yuba` binary itself hard-blocks `apply` and `reconcile` when `YUBA_ACTOR_KIND=agent`). Only run `yuba apply` when the user explicitly requests it.
 - **Guardrails:** never pass `--take`, `--ack-revert`, `--allow`, or run `yuba reconcile` without explicit user confirmation.
-- **Execution:** `main` is pinned `run: local` (bootstrap protection for `management-stack`); `kestra-flows` runs on `management-stack` via `yuba` remote SSH (`step-ca` SSH CA, zero standing creds). Use `yuba plan --fast <stack>` for rapid targeted feedback. See `.agents/skills/yuba/SKILL.md` and `docs/yuba.md`.
+- **Execution:** `core` is pinned `run: local` (bootstrap protection for `management-stack`), and `k8s-apps` is `run: local` (sibling Helm charts `../daimyo`, `../pop`, `../turmeric` and local SeaweedFS config rendering). `identity`, `k8s-platform`, and `kestra-flows` default to `runner: management-stack` over `step-ca` SSH CA with zero standing creds. Use `yuba plan --fast <stack>` for rapid targeted feedback. See `.agents/skills/yuba/SKILL.md` and `docs/yuba.md`.
 
 ## OpenTofu state locks — read this
 

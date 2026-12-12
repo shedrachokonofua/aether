@@ -100,7 +100,7 @@ tasks:
         HOST="$(yq '.management_stack.ip.gigahub' config/vm.yml)"
         TMP_MIRROR="$(mktemp -d)"
         trap 'rm -rf "$TMP_MIRROR"' EXIT
-        for dir in tofu tofu/identity tofu/kubernetes tofu/home/kestra-flows; do
+        for dir in tofu tofu/identity tofu/k8s-platform tofu/k8s-apps tofu/home/kestra-flows; do
           echo "Mirroring linux_amd64 providers for $dir..."
           tofu -chdir="$dir" providers mirror -platform=linux_amd64 "$TMP_MIRROR"
         done
@@ -115,11 +115,17 @@ tasks:
       - sh ./scripts/create-tofu-state-config.sh
       - tofu -chdir=tofu/identity init -backend-config=../../config/tofu-state.config -backend-config="key=identity.tfstate" -reconfigure
 
-  tofu:kubernetes:init:
-    desc: Init standalone tofu/kubernetes root (uses committed .terraform.lock.hcl)
+  tofu:k8s-platform:init:
+    desc: Init standalone tofu/k8s-platform root (uses committed .terraform.lock.hcl)
     cmds:
       - sh ./scripts/create-tofu-state-config.sh
-      - tofu -chdir=tofu/kubernetes init -backend-config=../../config/tofu-state.config -backend-config="key=kubernetes.tfstate" -reconfigure
+      - tofu -chdir=tofu/k8s-platform init -backend-config=../../config/tofu-state.config -backend-config="key=k8s-platform.tfstate" -reconfigure
+
+  tofu:k8s-apps:init:
+    desc: Init standalone tofu/k8s-apps root (uses committed .terraform.lock.hcl)
+    cmds:
+      - sh ./scripts/create-tofu-state-config.sh
+      - tofu -chdir=tofu/k8s-apps init -backend-config=../../config/tofu-state.config -backend-config="key=k8s-apps.tfstate" -reconfigure
 
   tofu:write-outputs:
     desc: Merge outputs from all initialized OpenTofu roots atomically into secrets/tf-outputs.json
@@ -129,7 +135,7 @@ tasks:
         TMP_DIR="$(mktemp -d)"
         trap 'rm -rf "$TMP_DIR"' EXIT
         echo '{}' > "$TMP_DIR/merged.json"
-        for dir in tofu tofu/identity tofu/kubernetes; do
+        for dir in tofu tofu/identity tofu/k8s-platform tofu/k8s-apps; do
           if [ -d "$dir/.terraform" ]; then
             tofu -chdir="$dir" output -json > "$TMP_DIR/part.json"
             jq -s '.[0] * .[1]' "$TMP_DIR/merged.json" "$TMP_DIR/part.json" > "$TMP_DIR/next.json"
@@ -145,7 +151,7 @@ tasks:
         [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
         [ -f "{{.CACHE_DIR}}/google-env" ] && set -a && . "{{.CACHE_DIR}}/google-env" && set +a
         tofu -chdir=tofu apply {{.CLI_ARGS}}
-      - tofu -chdir=tofu output -json > ./secrets/tf-outputs.json
+      - task: tofu:write-outputs
       - task: k8s:auth
 
   tofu:plan:
@@ -163,7 +169,7 @@ tasks:
         [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
         [ -f "{{.CACHE_DIR}}/google-env" ] && set -a && . "{{.CACHE_DIR}}/google-env" && set +a
         tofu -chdir=tofu refresh {{.CLI_ARGS}}
-      - tofu -chdir=tofu output -json > ./secrets/tf-outputs.json
+      - task: tofu:write-outputs
 
   tofu:import:
     desc: Import existing resource into state
@@ -178,7 +184,7 @@ tasks:
     cmds:
       - |
         [ -f "{{.CACHE_DIR}}/bao/token" ] && export VAULT_ADDR=https://bao.home.shdr.ch VAULT_TOKEN=$(cat {{.CACHE_DIR}}/bao/token)
-        tofu -chdir=tofu/kubernetes apply -target=module.kubernetes.helm_release.gitlab_runner -auto-approve
+        tofu -chdir=tofu/k8s-platform apply -target=helm_release.gitlab_runner -auto-approve
 
   tofu:unlock:
     desc: Unlock state

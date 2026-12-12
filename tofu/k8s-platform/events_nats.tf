@@ -1,0 +1,855 @@
+# =============================================================================
+# Shared Aether NATS JetStream Event Fabric (`namespace: events`)
+# =============================================================================
+# Multi-tenant, zero-static-secret NATS JetStream cluster serving Aether's
+# internal event bus (`EVENTS`), Daimyo's isolated per-org accounts (`DAIMYO`,
+# `personal`, `seven30`, `qa`), Turmeric (`TURMERIC`), wasmCloud (`WASMCLOUD` +
+# isolated `POP_DATA`), and Daimyo dev tests (`DAIMYO_DEV`).
+#
+# Trust & identity model:
+#   - TLS 1.3 mTLS on both client (:4222, `verify_and_map: true`) and cluster
+#     routes (:6222, `verify: true`), rooted in Aether's `step-ca`.
+#   - Zero static passwords or NKeys: K8s clients get 24h auto-rotated certs
+#     via `cert-manager` -> namespace-scoped `StepIssuer` -> `step-ca`; VMs use
+#     24h `step-ca` host/service certs; human operators mint 24h certs via
+#     Keycloak OIDC (`step ca certificate shdrch@shdr.ch ... --provisioner=keycloak`).
+#   - `nats-server-config-reloader` hot-reloads both rotated certs and account
+#     config changes without dropping active connections.
+#   - Three replicas pinned to distinct x86 Proxmox hosts (`topologySpreadConstraints`
+#     on `kubernetes.io/hostname`, `aether-platform` priority, PDB `maxUnavailable: 1`,
+#     `20Gi` Ceph RBD PVCs with `18Gi` JetStream cap and `backup = "standard"`).
+
+locals {
+  events_ns                 = module.namespace["events"].name
+  events_nats_vip           = "10.0.3.30"
+  events_nats_hostname      = "nats.home.shdr.ch"
+  events_nats_chart_version = "2.15.0"
+  events_nats_service_fqdn  = "aether-nats.${local.events_ns}.svc.cluster.local"
+  events_nats_url           = "tls://${local.events_nats_service_fqdn}:4222"
+  events_nats_labels = {
+    "app.kubernetes.io/managed-by" = "opentofu"
+    "app.kubernetes.io/part-of"    = "events"
+  }
+
+  # JetStream file-store quota units (NATS JSON config requires integer bytes).
+  events_nats_mib = 1048576
+  events_nats_gib = 1073741824
+  events_nats_daimyo_org_max_file = {
+    personal = 3 * 1073741824
+    seven30  = 2 * 1073741824
+    qa       = 512 * 1048576
+  }
+
+  # SPIFFE-style client certificate URIs mapped by NATS `verify_and_map: true`.
+  events_nats_sys_admin_uri             = "spiffe://aether.shdr.ch/nats/sys/admin"
+  events_nats_events_admin_uri          = "spiffe://aether.shdr.ch/nats/events/admin"
+  events_nats_gitlab_stream_uri         = "spiffe://aether.shdr.ch/nats/events/gitlab-stream"
+  events_nats_k8s_roller_uri            = "spiffe://aether.shdr.ch/nats/events/k8s-roller"
+  events_nats_wasmcloud_ops_ro_uri      = "spiffe://aether.shdr.ch/nats/events/wasmcloud-ops-ro"
+  events_nats_wasmcloud_ops_rw_uri      = "spiffe://aether.shdr.ch/nats/events/wasmcloud-ops-rw"
+  events_nats_observer_uri              = "spiffe://aether.shdr.ch/nats/events/observer"
+  events_nats_daimyo_default_uri        = "spiffe://aether.shdr.ch/nats/daimyo/default"
+  events_nats_wasmcloud_operator_uri    = "spiffe://aether.shdr.ch/nats/wasmcloud/operator"
+  events_nats_wasmcloud_runtime_uri     = "spiffe://aether.shdr.ch/nats/wasmcloud/runtime"
+  events_nats_wasmcloud_data_uri        = "spiffe://aether.shdr.ch/nats/wasmcloud/data"
+  events_nats_wasmcloud_pop_runtime_uri = "spiffe://aether.shdr.ch/nats/wasmcloud/pop-runtime"
+  events_nats_wasmcloud_pop_data_uri    = "spiffe://aether.shdr.ch/nats/wasmcloud/pop-data"
+  events_nats_turmeric_ingest_uri       = "spiffe://aether.shdr.ch/nats/turmeric/ingest"
+  events_nats_turmeric_worker_uri       = "spiffe://aether.shdr.ch/nats/turmeric/worker"
+  events_nats_turmeric_api_uri          = "spiffe://aether.shdr.ch/nats/turmeric/api"
+  events_nats_daimyo_dev_client_uri     = "spiffe://aether.shdr.ch/nats/daimyo-dev/client"
+  events_nats_daimyo_org_uris = {
+    for org in local.daimyo_orgs : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}"
+  }
+
+  events_nats_restricted_security_context = {
+    allowPrivilegeEscalation = false
+    runAsNonRoot             = true
+    runAsUser                = 65532
+    runAsGroup               = 65532
+    capabilities = {
+      drop = ["ALL"]
+    }
+    seccompProfile = {
+      type = "RuntimeDefault"
+    }
+  }
+}
+
+# --- step-ca trust root & namespace-scoped StepIssuer ------------------------
+
+resource "kubernetes_config_map_v1" "events_step_ca_root" {
+  depends_on = [module.namespace["events"]]
+
+  metadata {
+    name      = "step-ca-root"
+    namespace = local.events_ns
+    labels    = local.events_nats_labels
+  }
+
+  data = {
+    "ca.crt" = local.step_ca_root_pem
+  }
+}
+
+resource "kubernetes_secret_v1" "events_step_ca_provisioner" {
+  depends_on = [module.namespace["events"]]
+
+  metadata {
+    name      = "step-ca-provisioner"
+    namespace = local.events_ns
+    labels    = local.events_nats_labels
+  }
+
+  data = {
+    password = local.secrets["step_ca.provisioner_password"]
+  }
+}
+
+resource "kubectl_manifest" "events_step_issuer" {
+  depends_on = [
+    helm_release.step_issuer,
+    kubernetes_secret_v1.events_step_ca_provisioner,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "certmanager.step.sm/v1beta1"
+    kind       = "StepIssuer"
+    metadata = {
+      name      = "step-ca"
+      namespace = local.events_ns
+      labels    = local.events_nats_labels
+    }
+    spec = {
+      url      = local.step_ca_url
+      caBundle = base64encode(local.step_ca_root_pem)
+      provisioner = {
+        name = "machine-bootstrap"
+        kid  = local.machine_bootstrap_kid
+        passwordRef = {
+          name      = kubernetes_secret_v1.events_step_ca_provisioner.metadata[0].name
+          key       = "password"
+          namespace = local.events_ns
+        }
+      }
+    }
+  })
+}
+
+# --- Auto-rotated 24h TLS certificates (server :4222, cluster :6222, admin) --
+
+resource "kubectl_manifest" "events_nats_server_cert" {
+  depends_on = [kubectl_manifest.events_step_issuer]
+
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata = {
+      name      = "aether-nats-server-tls"
+      namespace = local.events_ns
+      labels    = local.events_nats_labels
+    }
+    spec = {
+      secretName  = "aether-nats-server-tls"
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey = {
+        algorithm = "ECDSA"
+        size      = 256
+      }
+      usages     = ["server auth"]
+      commonName = local.events_nats_hostname
+      dnsNames = [
+        local.events_nats_hostname,
+        "aether-nats",
+        "aether-nats.${local.events_ns}",
+        "aether-nats.${local.events_ns}.svc",
+        local.events_nats_service_fqdn,
+        "*.aether-nats-headless.${local.events_ns}.svc.cluster.local",
+      ]
+      ipAddresses = [local.events_nats_vip]
+      issuerRef = {
+        name  = "step-ca"
+        kind  = "StepIssuer"
+        group = "certmanager.step.sm"
+      }
+    }
+  })
+}
+
+resource "kubectl_manifest" "events_nats_cluster_cert" {
+  depends_on = [kubectl_manifest.events_step_issuer]
+
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata = {
+      name      = "aether-nats-cluster-tls"
+      namespace = local.events_ns
+      labels    = local.events_nats_labels
+    }
+    spec = {
+      secretName  = "aether-nats-cluster-tls"
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey = {
+        algorithm = "ECDSA"
+        size      = 256
+      }
+      usages     = ["server auth", "client auth"]
+      commonName = "aether-nats-headless.${local.events_ns}.svc.cluster.local"
+      dnsNames = [
+        "aether-nats-headless.${local.events_ns}.svc.cluster.local",
+        "*.aether-nats-headless.${local.events_ns}.svc.cluster.local",
+        "aether-nats-0.aether-nats-headless.${local.events_ns}.svc.cluster.local",
+        "aether-nats-1.aether-nats-headless.${local.events_ns}.svc.cluster.local",
+        "aether-nats-2.aether-nats-headless.${local.events_ns}.svc.cluster.local",
+      ]
+      issuerRef = {
+        name  = "step-ca"
+        kind  = "StepIssuer"
+        group = "certmanager.step.sm"
+      }
+    }
+  })
+}
+
+resource "kubectl_manifest" "events_nats_admin_client_cert" {
+  depends_on = [kubectl_manifest.events_step_issuer]
+
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata = {
+      name      = "aether-nats-events-admin-tls"
+      namespace = local.events_ns
+      labels    = local.events_nats_labels
+    }
+    spec = {
+      secretName  = "aether-nats-events-admin-tls"
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey = {
+        algorithm = "ECDSA"
+        size      = 256
+      }
+      usages     = ["client auth"]
+      commonName = "aether-nats-events-admin"
+      uris       = [local.events_nats_events_admin_uri]
+      issuerRef = {
+        name  = "step-ca"
+        kind  = "StepIssuer"
+        group = "certmanager.step.sm"
+      }
+    }
+  })
+}
+
+# --- Shared 3-node NATS JetStream cluster ------------------------------------
+
+resource "helm_release" "aether_nats" {
+  depends_on = [
+    module.namespace["events"],
+    kubernetes_config_map_v1.events_step_ca_root,
+    kubectl_manifest.events_nats_server_cert,
+    kubectl_manifest.events_nats_cluster_cert,
+    kubernetes_manifest.cilium_ip_pool,
+    kubernetes_storage_class_v1.ceph_rbd,
+    kubernetes_priority_class_v1.aether_platform,
+  ]
+
+  name             = "aether-nats"
+  repository       = "https://nats-io.github.io/k8s/helm/charts/"
+  chart            = "nats"
+  version          = local.events_nats_chart_version
+  namespace        = local.events_ns
+  create_namespace = false
+  wait             = true
+  atomic           = true
+  timeout          = 600
+
+  values = [yamlencode({
+    tlsCA = {
+      enabled       = true
+      configMapName = kubernetes_config_map_v1.events_step_ca_root.metadata[0].name
+      key           = "ca.crt"
+      dir           = "/etc/nats-certs/ca"
+    }
+
+    config = {
+      nats = {
+        port = 4222
+        tls = {
+          enabled    = true
+          secretName = "aether-nats-server-tls"
+          dir        = "/etc/nats-certs/nats"
+          merge = {
+            verify_and_map = true
+          }
+        }
+      }
+
+      cluster = {
+        enabled  = true
+        replicas = 3
+        routeURLs = {
+          useFQDN = true
+        }
+        tls = {
+          enabled    = true
+          secretName = "aether-nats-cluster-tls"
+          dir        = "/etc/nats-certs/cluster"
+          merge = {
+            verify = true
+          }
+        }
+      }
+
+      jetstream = {
+        enabled = true
+        memoryStore = {
+          enabled = false
+        }
+        fileStore = {
+          enabled = true
+          maxSize = "18Gi"
+          pvc = {
+            enabled          = true
+            size             = "20Gi"
+            storageClassName = local.cnpg_storage_class
+          }
+        }
+      }
+
+      monitor = {
+        enabled = true
+        port    = 8222
+      }
+
+      # Multi-tenant accounts authenticated exclusively via `step-ca` mTLS
+      # (`verify_and_map: true`): zero passwords, zero NKeys, zero static secrets.
+      merge = {
+        system_account = "SYS"
+        accounts = merge(
+          {
+            SYS = {
+              users = [
+                { user = local.events_nats_sys_admin_uri },
+              ]
+            }
+            EVENTS = {
+              jetstream = {
+                max_mem  = 0
+                max_file = 6 * local.events_nats_gib
+              }
+              exports = [
+                {
+                  stream   = "gitlab.so.>"
+                  accounts = ["personal"]
+                },
+                {
+                  stream   = "gitlab.seven30.>"
+                  accounts = ["seven30"]
+                },
+              ]
+              users = [
+                # Human operator via Keycloak OIDC `step-ca` client certificate.
+                { user = "shdrch@shdr.ch" },
+                # Cluster-local admin cert for verification and stream operations.
+                { user = local.events_nats_events_admin_uri },
+                # Least-privilege GitLab CDC + Registry publisher (`so/gitlab-stream`).
+                {
+                  user = local.events_nats_gitlab_stream_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "gitlab.>",
+                        "$JS.API.STREAM.INFO.GITLAB",
+                        "$JS.API.STREAM.CREATE.GITLAB",
+                        "$JS.API.STREAM.UPDATE.GITLAB",
+                      ]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX.>"]
+                    }
+                  }
+                },
+                # Read-only JetStream consumer for `wasmcloud-system` `hostgroup-ops`
+                # event functions (default `wasmcloud-nats` binding + named `events-ro`).
+                # `wasmcloud-nats` isolates per-workload inboxes as `_INBOX_<workload_id>.<nuid>.*`
+                # and enumerates streams via `$JS.API.STREAM.LIST` on bind.
+                {
+                  user = local.events_nats_wasmcloud_ops_ro_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.LIST",
+                        "$JS.API.STREAM.NAMES",
+                        "$JS.API.STREAM.INFO.GITLAB",
+                        "$JS.API.CONSUMER.LIST.GITLAB",
+                        "$JS.API.CONSUMER.NAMES.GITLAB",
+                        "$JS.API.CONSUMER.INFO.GITLAB.>",
+                        "$JS.API.CONSUMER.CREATE.GITLAB.>",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.GITLAB.>",
+                        "$JS.API.CONSUMER.MSG.NEXT.GITLAB.>",
+                        "$JS.ACK.GITLAB.>",
+                      ]
+                    }
+                    subscribe = {
+                      allow = [">"]
+                      deny = [
+                        "$JS.>",
+                        "$SYS.>",
+                      ]
+                    }
+                  }
+                },
+                # Read/write `EVENTS` binding (`events-rw`) for `hostgroup-ops` event
+                # functions that emit derived automation events (`deploy.>`, `ops.>`,
+                # `aether.>`) while remaining unable to forge `gitlab.>` or mutate `GITLAB`.
+                {
+                  user = local.events_nats_wasmcloud_ops_rw_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "deploy.>",
+                        "ops.>",
+                        "aether.>",
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.LIST",
+                        "$JS.API.STREAM.NAMES",
+                        "$JS.API.STREAM.INFO.GITLAB",
+                        "$JS.API.CONSUMER.LIST.GITLAB",
+                        "$JS.API.CONSUMER.NAMES.GITLAB",
+                        "$JS.API.CONSUMER.INFO.GITLAB.>",
+                        "$JS.API.CONSUMER.CREATE.GITLAB.>",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.GITLAB.>",
+                        "$JS.API.CONSUMER.MSG.NEXT.GITLAB.>",
+                        "$JS.ACK.GITLAB.>",
+                      ]
+                    }
+                    subscribe = {
+                      allow = [">"]
+                      deny = [
+                        "$JS.>",
+                        "$SYS.>",
+                      ]
+                    }
+                  }
+                },
+                # Legacy per-workload identity retained for zero-downtime hostgroup-ops rolling cutover.
+                {
+                  user = local.events_nats_k8s_roller_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.LIST",
+                        "$JS.API.STREAM.NAMES",
+                        "$JS.API.STREAM.INFO.GITLAB",
+                        "$JS.API.CONSUMER.LIST.GITLAB",
+                        "$JS.API.CONSUMER.NAMES.GITLAB",
+                        "$JS.API.CONSUMER.INFO.GITLAB.>",
+                        "$JS.API.CONSUMER.CREATE.GITLAB.>",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.GITLAB.>",
+                        "$JS.API.CONSUMER.MSG.NEXT.GITLAB.>",
+                        "$JS.ACK.GITLAB.>",
+                      ]
+                    }
+                    subscribe = {
+                      allow = [">"]
+                      deny = [
+                        "gitlab.>",
+                        "$JS.>",
+                        "$SYS.>",
+                      ]
+                    }
+                  }
+                },
+                # Read-only event observer (`gitlab-stream tail`).
+                {
+                  user = local.events_nats_observer_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.INFO.>",
+                        "$JS.API.STREAM.LIST",
+                        "$JS.API.CONSUMER.>",
+                      ]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX.>"]
+                    }
+                  }
+                },
+              ]
+            }
+            DAIMYO = {
+              jetstream = {
+                max_mem  = 0
+                max_file = 512 * local.events_nats_mib
+              }
+              users = [
+                { user = local.events_nats_daimyo_default_uri },
+              ]
+            }
+            TURMERIC = {
+              jetstream = {
+                max_mem  = 0
+                max_file = 3 * local.events_nats_gib
+              }
+              users = [
+                { user = local.events_nats_turmeric_ingest_uri },
+                { user = local.events_nats_turmeric_worker_uri },
+                { user = local.events_nats_turmeric_api_uri },
+              ]
+            }
+            WASMCLOUD = {
+              jetstream = {
+                max_mem  = 0
+                max_file = 1 * local.events_nats_gib
+              }
+              users = [
+                { user = local.events_nats_wasmcloud_operator_uri },
+                { user = local.events_nats_wasmcloud_runtime_uri },
+                { user = local.events_nats_wasmcloud_data_uri },
+                { user = local.events_nats_wasmcloud_pop_runtime_uri },
+              ]
+            }
+            # Untrusted `pop` user functions get an isolated data-plane account
+            # separate from `WASMCLOUD`, while `pop`'s scheduler identity shares
+            # `WASMCLOUD` with `runtime-operator` for workload placement only.
+            POP_DATA = {
+              jetstream = {
+                max_mem  = 0
+                max_file = 128 * local.events_nats_mib
+              }
+              users = [
+                { user = local.events_nats_wasmcloud_pop_data_uri },
+              ]
+            }
+            DAIMYO_DEV = {
+              jetstream = {
+                max_mem     = 0
+                max_file    = 512 * local.events_nats_mib
+                max_streams = 2000
+              }
+              users = [
+                { user = local.events_nats_daimyo_dev_client_uri },
+              ]
+            }
+          },
+          {
+            for org, uri in local.events_nats_daimyo_org_uris : org => {
+              jetstream = {
+                max_mem  = 0
+                max_file = lookup(local.events_nats_daimyo_org_max_file, org, 512 * local.events_nats_mib)
+              }
+              users = [
+                { user = uri },
+              ]
+            }
+          }
+        )
+      }
+    }
+
+    service = {
+      enabled = true
+      merge = {
+        metadata = {
+          annotations = {
+            "io.cilium/lb-ipam-ips" = local.events_nats_vip
+          }
+        }
+        spec = {
+          type                  = "LoadBalancer"
+          externalTrafficPolicy = "Local"
+        }
+      }
+    }
+
+    podDisruptionBudget = {
+      enabled = true
+    }
+
+    podTemplate = {
+      topologySpreadConstraints = {
+        "kubernetes.io/hostname" = {
+          maxSkew           = 1
+          whenUnsatisfiable = "DoNotSchedule"
+        }
+      }
+      merge = {
+        spec = {
+          priorityClassName = local.aether_priority_classes.platform
+          nodeSelector = {
+            "kubernetes.io/arch" = "amd64"
+          }
+          securityContext = {
+            fsGroup = 65532
+            seccompProfile = {
+              type = "RuntimeDefault"
+            }
+          }
+        }
+      }
+    }
+
+    container = {
+      resources = {
+        requests = {
+          cpu    = "50m"
+          memory = "128Mi"
+        }
+        limits = {
+          memory = "512Mi"
+        }
+      }
+      merge = {
+        securityContext = local.events_nats_restricted_security_context
+      }
+    }
+
+    reloader = {
+      enabled = true
+      merge = {
+        resources = {
+          requests = {
+            cpu    = "10m"
+            memory = "16Mi"
+          }
+          limits = {
+            memory = "64Mi"
+          }
+        }
+        securityContext = local.events_nats_restricted_security_context
+      }
+    }
+
+    promExporter = {
+      enabled = true
+      port    = 7777
+      merge = {
+        resources = {
+          requests = {
+            cpu    = "10m"
+            memory = "32Mi"
+          }
+          limits = {
+            memory = "128Mi"
+          }
+        }
+        securityContext = local.events_nats_restricted_security_context
+      }
+    }
+
+    natsBox = {
+      enabled = false
+    }
+  })]
+}
+
+# --- Strict default-deny CiliumNetworkPolicy on `events` ---------------------
+
+resource "kubernetes_manifest" "events_nats_network_policy" {
+  depends_on = [
+    helm_release.cilium,
+    helm_release.aether_nats,
+    kubernetes_manifest.cilium_cluster_baseline_network,
+  ]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "aether-nats"
+      namespace = local.events_ns
+      labels    = local.events_nats_labels
+    }
+    spec = {
+      endpointSelector = {
+        matchLabels = {
+          "app.kubernetes.io/name"     = "nats"
+          "app.kubernetes.io/instance" = "aether-nats"
+        }
+      }
+      enableDefaultDeny = {
+        ingress = true
+        egress  = true
+      }
+      ingress = [
+        {
+          # Intra-namespace peers: Raft cluster routes (:6222), client/smoke (:4222), monitor (:8222).
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.events_ns
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+              { port = "6222", protocol = "TCP" },
+              { port = "8222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Daimyo control-plane servers only (never agent task/sandbox pods).
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.daimyo_ns
+              "app.kubernetes.io/name"      = "daimyo"
+              "app.kubernetes.io/component" = "server"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # wasmCloud runtime-operator + hostgroups in `wasmcloud-system` and `pop`.
+          fromEndpoints = [
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace" = "wasmcloud-system"
+                "wasmcloud.com/name"          = "runtime-operator"
+              }
+            },
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace" = "wasmcloud-system"
+                "wasmcloud.com/name"          = "hostgroup"
+              }
+            },
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace" = local.pop_namespace
+                "wasmcloud.com/name"          = "hostgroup"
+                "wasmcloud.com/hostgroup"     = "pop"
+              }
+            },
+          ]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Turmeric runtime roles (`ingest`, `worker`, `api`; never CNPG).
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.turmeric_namespace
+              "app.kubernetes.io/instance"  = "turmeric"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Daimyo dev test clients (Coder workspaces running under SA `default`,
+          # matching the `daimyo-dev-workspace` RoleBinding, plus pods in `daimyo-dev`).
+          fromEndpoints = [
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace"         = local.coder_namespace
+                "io.cilium.k8s.policy.serviceaccount" = "default"
+              }
+            },
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace" = module.namespace["daimyo-dev"].name
+              }
+            },
+          ]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # OTel cluster collector scraping `prometheus-nats-exporter` on :7777.
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = "observability"
+              "app.kubernetes.io/name"      = "opentelemetry-collector"
+              "app.kubernetes.io/instance"  = "otel-cluster"
+              "component"                   = "standalone-collector"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "7777", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Authorized off-cluster clients via Cilium L2 VIP 10.0.3.30:4222
+          # (`externalTrafficPolicy: Local` preserves client source IPs):
+          #   - 10.0.3.7/32    GitLab VM (`so/gitlab-stream` sidecar)
+          #   - 10.0.2.3/32    monitoring-stack (ClickHouse change-events sink)
+          #   - 10.0.2.0/24    VLAN 2 Infra
+          #   - 10.0.4.0/24    VLAN 4 Personal (operator CLI)
+          #   - 192.168.2.0/24 Management LAN
+          #   - 100.64.0.0/10  Tailscale Admin GW
+          fromCIDR = [
+            "10.0.3.7/32",
+            "10.0.2.3/32",
+            "10.0.2.0/24",
+            "10.0.4.0/24",
+            "192.168.2.0/24",
+            "100.64.0.0/10",
+          ]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+      ]
+      egress = [
+        {
+          # Intra-namespace cluster routes (:6222) and loopback/peer traffic.
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.events_ns
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+              { port = "6222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = "kube-system"
+              "k8s-app"                     = "kube-dns"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "UDP" },
+              { port = "53", protocol = "TCP" },
+            ]
+          }]
+        },
+      ]
+    }
+  }
+}

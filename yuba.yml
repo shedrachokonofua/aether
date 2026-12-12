@@ -75,7 +75,7 @@ stacks:
         - on: client
           run: [task, tofu:write-outputs]
 
-  main:
+  core:
     engine: tofu
     dir: tofu
     state_key: terraform.tfstate
@@ -95,13 +95,12 @@ stacks:
       - "tofu/home/*.tf"
       - "tofu/home/modules/**"
       - "config/vm.yml"
-      - "config/tenants.yml"
       - "config/authorized_keys"
       - "secrets/secrets.yml"
     credentials:
       plan: [aws, bao, gcp, oci]
       apply: [aws, bao, gcp, oci]
-    max_duration: 45m
+    max_duration: 30m
     gate:
       allow_replace:
         - "terraform_data"
@@ -114,22 +113,50 @@ stacks:
         - on: client
           run: [task, tofu:write-outputs]
 
-  kubernetes:
+  k8s-platform:
     engine: tofu
-    dir: tofu/kubernetes
-    state_key: kubernetes.tfstate
+    dir: tofu/k8s-platform
+    state_key: k8s-platform.tfstate
     backend_config:
       bucket: ${YUBA_LEDGER_BUCKET}
-      key: kubernetes.tfstate
+      key: k8s-platform.tfstate
       region: us-east-1
       kms_key_id: ${YUBA_LEDGER_KMS_KEY}
       dynamodb_table: aether-bootstrap-tofu-remote-backend
-    depends_on: [main]
+    depends_on: [identity, core]
+    runner: management-stack
+    watch:
+      - "tofu/k8s-platform/**"
+      - "tofu/home/modules/namespace/**"
+      - "config/tenants.yml"
+      - "secrets/secrets.yml"
+    credentials:
+      plan: [aws, bao]
+      apply: [aws, bao]
+    max_duration: 30m
+    gate:
+      allow_replace:
+        - "terraform_data"
+        - "null_resource"
+    hooks:
+      post_apply:
+        - on: client
+          run: [task, tofu:write-outputs]
+
+  k8s-apps:
+    engine: tofu
+    dir: tofu/k8s-apps
+    state_key: k8s-apps.tfstate
+    backend_config:
+      bucket: ${YUBA_LEDGER_BUCKET}
+      key: k8s-apps.tfstate
+      region: us-east-1
+      kms_key_id: ${YUBA_LEDGER_KMS_KEY}
+      dynamodb_table: aether-bootstrap-tofu-remote-backend
+    depends_on: [identity, core, k8s-platform]
     run: local
     watch:
-      - "tofu/kubernetes/**"
-      - "tofu/home/kubernetes/**"
-      - "config/tenants.yml"
+      - "tofu/k8s-apps/**"
       - "secrets/secrets.yml"
     inputs:
       - path: ../daimyo
@@ -141,7 +168,7 @@ stacks:
     credentials:
       plan: [aws, bao]
       apply: [aws, bao]
-    max_duration: 45m
+    max_duration: 30m
     gate:
       allow_replace:
         - "terraform_data"
@@ -161,6 +188,7 @@ stacks:
       region: us-east-1
       kms_key_id: ${YUBA_LEDGER_KMS_KEY}
       dynamodb_table: aether-bootstrap-tofu-remote-backend
+    depends_on: [identity, k8s-platform]
     runner: management-stack
     watch:
       - "tofu/home/kestra-flows/**"

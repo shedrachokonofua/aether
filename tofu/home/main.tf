@@ -42,12 +42,6 @@ variable "keycloak_oauth2_proxy_client_secret" {
   description = "Keycloak oauth2-proxy client secret from tofu/identity"
 }
 
-variable "identity_secrets" {
-  type        = map(string)
-  sensitive   = true
-  description = "Identity stack secrets forwarded to kubernetes_secrets"
-}
-
 variable "secrets" {
   type        = map(string)
   sensitive   = true
