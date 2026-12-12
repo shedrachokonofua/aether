@@ -100,7 +100,7 @@ tasks:
         HOST="$(yq '.management_stack.ip.gigahub' config/vm.yml)"
         TMP_MIRROR="$(mktemp -d)"
         trap 'rm -rf "$TMP_MIRROR"' EXIT
-        for dir in tofu tofu/kubernetes tofu/home/kestra-flows; do
+        for dir in tofu tofu/identity tofu/kubernetes tofu/home/kestra-flows; do
           echo "Mirroring linux_amd64 providers for $dir..."
           tofu -chdir="$dir" providers mirror -platform=linux_amd64 "$TMP_MIRROR"
         done
@@ -109,6 +109,12 @@ tasks:
           "$TMP_MIRROR/" "root@${HOST}:/var/cache/yuba/providers/"
         echo "✓ mirrored providers onto ${HOST}:/var/cache/yuba/providers"
 
+  tofu:identity:init:
+    desc: Init standalone tofu/identity root (uses committed .terraform.lock.hcl)
+    cmds:
+      - sh ./scripts/create-tofu-state-config.sh
+      - tofu -chdir=tofu/identity init -backend-config=../../config/tofu-state.config -backend-config="key=identity.tfstate" -reconfigure
+
   tofu:kubernetes:init:
     desc: Init standalone tofu/kubernetes root (uses committed .terraform.lock.hcl)
     cmds:
@@ -116,19 +122,20 @@ tasks:
       - tofu -chdir=tofu/kubernetes init -backend-config=../../config/tofu-state.config -backend-config="key=kubernetes.tfstate" -reconfigure
 
   tofu:write-outputs:
-    desc: Merge outputs from core (tofu/) and kubernetes (tofu/kubernetes/) atomically into secrets/tf-outputs.json
+    desc: Merge outputs from all initialized OpenTofu roots atomically into secrets/tf-outputs.json
     cmds:
       - |
         set -euo pipefail
         TMP_DIR="$(mktemp -d)"
         trap 'rm -rf "$TMP_DIR"' EXIT
-        tofu -chdir=tofu output -json > "$TMP_DIR/core.json"
-        if [ -d tofu/kubernetes/.terraform ]; then
-          tofu -chdir=tofu/kubernetes output -json > "$TMP_DIR/k8s.json"
-          jq -s '.[0] * .[1]' "$TMP_DIR/core.json" "$TMP_DIR/k8s.json" > "$TMP_DIR/merged.json"
-        else
-          cp "$TMP_DIR/core.json" "$TMP_DIR/merged.json"
-        fi
+        echo '{}' > "$TMP_DIR/merged.json"
+        for dir in tofu tofu/identity tofu/kubernetes; do
+          if [ -d "$dir/.terraform" ]; then
+            tofu -chdir="$dir" output -json > "$TMP_DIR/part.json"
+            jq -s '.[0] * .[1]' "$TMP_DIR/merged.json" "$TMP_DIR/part.json" > "$TMP_DIR/next.json"
+            mv "$TMP_DIR/next.json" "$TMP_DIR/merged.json"
+          fi
+        done
         mv "$TMP_DIR/merged.json" ./secrets/tf-outputs.json
 
   tofu:apply:

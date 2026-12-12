@@ -139,8 +139,8 @@ resource "vault_kv_secret_v2" "kestra" {
   name  = "aether/kestra"
 
   data_json = jsonencode({
-    basic_auth_username = var.secrets["kestra.basic_auth_username"]
-    basic_auth_password = var.secrets["kestra.basic_auth_password"]
+    basic_auth_username = local.secrets["kestra.basic_auth_username"]
+    basic_auth_password = local.secrets["kestra.basic_auth_password"]
     url                 = "https://kestra.home.shdr.ch"
   })
 }
@@ -150,8 +150,8 @@ resource "vault_kv_secret_v2" "inquest" {
   name  = "aether/inquest"
 
   data_json = jsonencode({
-    webhook_key    = var.secrets["inquest.webhook_key"]
-    gitlab_token   = var.secrets["inquest.gitlab_token"]
+    webhook_key    = local.secrets["inquest.webhook_key"]
+    gitlab_token   = local.secrets["inquest.gitlab_token"]
     gitlab_url     = "https://gitlab.home.shdr.ch"
     gitlab_project = "so/incidents"
   })

@@ -24,7 +24,7 @@ removed {
 }
 
 resource "vault_kv_secret_v2" "fleet" {
-  mount = vault_mount.kv.path
+  mount = var.openbao_kv_mount_path
   name  = "aether/fleet"
 
   data_json = jsonencode({
@@ -36,7 +36,7 @@ resource "vault_kv_secret_v2" "fleet" {
 # access to kv/data/aether/*. The Ansible bridge renders this only to the
 # root-owned systemd credential source; it never becomes an environment value.
 resource "vault_kv_secret_v2" "argos" {
-  mount = vault_mount.kv.path
+  mount = var.openbao_kv_mount_path
   name  = "aether/argos"
 
   data_json = jsonencode({

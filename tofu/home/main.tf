@@ -22,31 +22,30 @@ variable "authorized_keys" {
   type = list(string)
 }
 
-variable "keycloak_admin_password" {
-  type      = string
-  sensitive = true
-}
-
-variable "keycloak_admin_username" {
-  type    = string
-  default = "admin"
-}
-
-# Where the Keycloak provider talks to. Always https://auth.shdr.ch, except
-# to rehearse the NixOS move: a plan against the build guest through an SSH
-# tunnel (TF_VAR_keycloak_url=http://127.0.0.1:18080) must show no changes.
-variable "keycloak_url" {
-  type    = string
-  default = "https://auth.shdr.ch"
-}
-
 variable "keycloak_shdrch_email" {
   type = string
 }
 
-variable "keycloak_shdrch_initial_password" {
-  type      = string
-  sensitive = true
+variable "openbao_kv_mount_path" {
+  type        = string
+  description = "OpenBao KV v2 mount path from tofu/identity"
+}
+
+variable "operator_oidc_subject" {
+  type        = string
+  description = "Keycloak shdrch user subject ID from tofu/identity"
+}
+
+variable "keycloak_oauth2_proxy_client_secret" {
+  type        = string
+  sensitive   = true
+  description = "Keycloak oauth2-proxy client secret from tofu/identity"
+}
+
+variable "identity_secrets" {
+  type        = map(string)
+  sensitive   = true
+  description = "Identity stack secrets forwarded to kubernetes_secrets"
 }
 
 variable "secrets" {
@@ -201,11 +200,6 @@ terraform {
       version = "0.71.0"
     }
 
-    keycloak = {
-      source  = "keycloak/keycloak"
-      version = ">= 5.5.0"
-    }
-
     vault = {
       source  = "hashicorp/vault"
       version = ">= 4.0.0"
@@ -221,23 +215,9 @@ terraform {
       version = "3.0.1"
     }
 
-    helm = {
-      source  = "hashicorp/helm"
-      version = "3.1.1"
-    }
-
-    kubectl = {
-      source  = "gavinbunney/kubectl"
-      version = "1.18.0"
-    }
-
     local = {
       source  = "hashicorp/local"
       version = ">= 2.5.0"
-    }
-    grafana = {
-      source  = "grafana/grafana"
-      version = "4.49.0"
     }
   }
 }
@@ -255,11 +235,6 @@ provider "vault" {
   address = "https://bao.home.shdr.ch"
 }
 
-provider "grafana" {
-  url  = "https://grafana.home.shdr.ch"
-  auth = "admin:${var.secrets["grafana_password"]}"
-}
-
 locals {
   # The Kubernetes providers reach the API through the Talos VIP, not through the single control-plane
   # node the generated kubeconfig names (talos-trinity). When that node's API server is down, a plan
@@ -273,21 +248,4 @@ provider "kubernetes" {
   client_certificate     = try(base64decode(talos_cluster_kubeconfig.this.kubernetes_client_configuration.client_certificate), null)
   client_key             = try(base64decode(talos_cluster_kubeconfig.this.kubernetes_client_configuration.client_key), null)
   cluster_ca_certificate = try(base64decode(talos_cluster_kubeconfig.this.kubernetes_client_configuration.ca_certificate), null)
-}
-
-provider "helm" {
-  kubernetes = {
-    host                   = local.kubernetes_provider_host
-    client_certificate     = try(base64decode(talos_cluster_kubeconfig.this.kubernetes_client_configuration.client_certificate), null)
-    client_key             = try(base64decode(talos_cluster_kubeconfig.this.kubernetes_client_configuration.client_key), null)
-    cluster_ca_certificate = try(base64decode(talos_cluster_kubeconfig.this.kubernetes_client_configuration.ca_certificate), null)
-  }
-}
-
-provider "kubectl" {
-  host                   = local.kubernetes_provider_host
-  client_certificate     = try(base64decode(talos_cluster_kubeconfig.this.kubernetes_client_configuration.client_certificate), null)
-  client_key             = try(base64decode(talos_cluster_kubeconfig.this.kubernetes_client_configuration.client_key), null)
-  cluster_ca_certificate = try(base64decode(talos_cluster_kubeconfig.this.kubernetes_client_configuration.ca_certificate), null)
-  load_config_file       = false
 }

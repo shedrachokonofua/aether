@@ -11,7 +11,7 @@
 # config/vm.yml `usb`, by port for those two.
 
 resource "vault_kv_secret_v2" "iot_management_stack" {
-  mount = vault_mount.kv.path
+  mount = var.openbao_kv_mount_path
   name  = "aether/iot-management-stack"
 
   # The same SOPS entries the playbook reads (secrets.zwave.*,

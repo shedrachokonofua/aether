@@ -2,7 +2,7 @@
 # Written under kv/aether/hosts/nix-builder/sbomnix so the nix-builder machine
 # policy (openbao_machine_auth.tf) never needs access to kv/aether/monitoring-stack.
 resource "vault_kv_secret_v2" "nix_builder_sbomnix" {
-  mount = vault_mount.kv.path
+  mount = var.openbao_kv_mount_path
   name  = "aether/hosts/nix-builder/sbomnix"
 
   data_json = jsonencode({
@@ -21,7 +21,7 @@ resource "vault_kv_secret_v2" "podman_trivy_clickhouse" {
     "iot-management-stack",
   ])
 
-  mount = vault_mount.kv.path
+  mount = var.openbao_kv_mount_path
   name  = "aether/hosts/${each.key}/podman-trivy"
 
   data_json = jsonencode({

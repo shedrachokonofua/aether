@@ -17,7 +17,7 @@
 #   exists in that guest; only eth0 (untagged VLAN 2).
 
 resource "vault_kv_secret_v2" "home_gateway_stack" {
-  mount = vault_mount.kv.path
+  mount = var.openbao_kv_mount_path
   name  = "aether/home-gateway-stack"
 
   # The same sources the playbooks read: tf outputs cloudflare_caddy_home_token
@@ -31,7 +31,7 @@ resource "vault_kv_secret_v2" "home_gateway_stack" {
   data_json = jsonencode(merge(
     {
       cloudflare_dns_token        = var.home_gateway_cloudflare_dns_token
-      oauth2_proxy_client_secret  = keycloak_openid_client.oauth2_proxy.client_secret
+      oauth2_proxy_client_secret  = var.keycloak_oauth2_proxy_client_secret
       oauth2_proxy_cookie_secret  = var.secrets["oauth2_proxy.cookie_secret"]
       unifi_telemetry_user        = var.secrets["unifi.telemetry_user"]
       unifi_telemetry_password    = var.secrets["unifi.telemetry_password"]

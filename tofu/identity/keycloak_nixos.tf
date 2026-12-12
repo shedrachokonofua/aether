@@ -21,7 +21,7 @@ resource "vault_kv_secret_v2" "keycloak" {
     db_password = random_password.keycloak_db.result
     # The master realm admin the keycloak provider signs in as. It lives in
     # the database; these are only for recovery (kc.sh bootstrap-admin).
-    bootstrap_admin_user     = var.secrets["keycloak.bootstrap_admin_user"]
-    bootstrap_admin_password = var.secrets["keycloak.bootstrap_admin_password"]
+    bootstrap_admin_user     = local.secrets["keycloak.bootstrap_admin_user"]
+    bootstrap_admin_password = local.secrets["keycloak.bootstrap_admin_password"]
   })
 }

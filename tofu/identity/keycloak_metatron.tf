@@ -215,13 +215,6 @@ resource "keycloak_openid_user_realm_role_protocol_mapper" "metatron_proxy_auth_
   add_to_access_token = true
   add_to_userinfo     = false
 }
-
-# Ephemeral Tailscale OAuth secret (`tag:metatron-guest`) written to OpenBao so
-# `metatron-probes`'s ExternalSecret syncs `metatron-tailscale-guest-probe`.
-resource "vault_kv_secret_v2" "metatron_tailscale_guest_probe" {
-  mount = vault_mount.kv.path
-  name  = "aether/kubernetes/metatron-probes/tailscale-guest-probe"
-  data_json = jsonencode({
-    authkey = var.metatron_tailscale_guest_oauth_secret
-  })
-}
+# Note: `vault_kv_secret_v2.metatron_tailscale_guest_probe` lives in
+# `tofu/home/openbao_cloud_secrets.tf` (`core` stack) because it writes a
+# Tailscale OAuth secret minted by `core`'s Tailscale provider.

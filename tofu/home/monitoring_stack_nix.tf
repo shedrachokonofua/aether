@@ -24,7 +24,7 @@ resource "random_password" "metatron_clickhouse_password" {
 }
 
 resource "vault_kv_secret_v2" "monitoring_stack" {
-  mount = vault_mount.kv.path
+  mount = var.openbao_kv_mount_path
   name  = "aether/monitoring-stack"
 
   # The same SOPS entries ansible/playbooks/monitoring_stack reads. A
@@ -64,7 +64,7 @@ resource "vault_kv_secret_v2" "monitoring_stack" {
 
 # Fleet on its own path so dropping Fleet removes one resource and one import.
 resource "vault_kv_secret_v2" "monitoring_stack_fleet" {
-  mount = vault_mount.kv.path
+  mount = var.openbao_kv_mount_path
   name  = "aether/monitoring-stack-fleet"
 
   data_json = jsonencode({

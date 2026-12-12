@@ -185,37 +185,8 @@ output "google_tofu_service_account_email" {
 
 
 
-output "keycloak_grafana_client_secret" {
-  value     = module.home.keycloak_grafana_client_secret
-  sensitive = true
-}
-
-output "keycloak_openwebui_client_secret" {
-  value     = module.home.keycloak_openwebui_client_secret
-  sensitive = true
-}
-
-output "keycloak_gitlab_client_secret" {
-  value     = module.home.keycloak_gitlab_client_secret
-  sensitive = true
-}
-
-output "keycloak_oauth2_proxy_client_secret" {
-  value     = module.home.keycloak_oauth2_proxy_client_secret
-  sensitive = true
-}
-
-output "keycloak_cicada_client_secret" {
-  description = "Keycloak client secret for the cicada service account (client credentials, realm aether)"
-  value       = module.home.keycloak_cicada_client_secret
-  sensitive   = true
-}
-
-output "keycloak_cicada_automation_client_secret" {
-  description = "Keycloak client secret for the cicada-automation operator service account (client credentials, realm aether)"
-  value       = module.home.keycloak_cicada_automation_client_secret
-  sensitive   = true
-}
+# Keycloak client secret outputs now live in tofu/identity/outputs.tf and are
+# merged into secrets/tf-outputs.json by `task tofu:write-outputs`.
 
 # AWS OIDC Federation (for task login)
 output "keycloak_oidc_provider_arn" {

@@ -5,6 +5,11 @@ terraform {
   }
 
   required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+
     sops = {
       source  = "carlpett/sops"
       version = "~> 1.0"
@@ -13,11 +18,6 @@ terraform {
     cloudflare = {
       source  = "cloudflare/cloudflare"
       version = "~> 5.4"
-    }
-
-    keycloak = {
-      source  = "keycloak/keycloak"
-      version = ">= 5.5.0"
     }
 
     tailscale = {
@@ -42,12 +42,32 @@ terraform {
   }
 }
 
+provider "aws" {
+  region = var.aws_region
+}
+
+data "aws_caller_identity" "current" {}
+
+data "terraform_remote_state" "identity" {
+  backend = "s3"
+  config = {
+    bucket = var.identity_state_bucket != "" ? var.identity_state_bucket : "aether-bootstrap-tofu-${data.aws_caller_identity.current.account_id}"
+    key    = "identity.tfstate"
+    region = var.aws_region
+  }
+}
+
+locals {
+  identity_cfg = data.terraform_remote_state.identity.outputs.identity_config
+  identity_sec = data.terraform_remote_state.identity.outputs.identity_secrets
+}
+
 module "aws" {
   source                   = "./aws"
   aws_region               = var.aws_region
   aws_notification_email   = local.aws.notification_email
-  keycloak_shdrch_sub      = module.home.keycloak_shdrch_user_id
-  keycloak_cloud_audit_sub = module.home.cloud_audit_sub
+  keycloak_shdrch_sub      = local.identity_cfg.keycloak_shdrch_user_id
+  keycloak_cloud_audit_sub = local.identity_cfg.cloud_audit_sub
 }
 
 module "google" {
@@ -55,7 +75,7 @@ module "google" {
   source                   = "./google"
   project_id               = local.google.project_id
   keycloak_shdrch_email    = local.home.keycloak.shdrch_email
-  keycloak_cloud_audit_sub = module.home.cloud_audit_sub
+  keycloak_cloud_audit_sub = local.identity_cfg.cloud_audit_sub
   billing_account_id       = local.google.billing_account_id
 }
 
@@ -79,8 +99,8 @@ module "oci" {
   count                    = local.oci.tenancy_ocid != "" ? 1 : 0
   source                   = "./oci"
   tenancy_ocid             = local.oci.tenancy_ocid
-  keycloak_shdrch_sub      = module.home.keycloak_shdrch_user_id
-  keycloak_cloud_audit_sub = module.home.cloud_audit_sub
+  keycloak_shdrch_sub      = local.identity_cfg.keycloak_shdrch_user_id
+  keycloak_cloud_audit_sub = local.identity_cfg.cloud_audit_sub
   notification_email       = local.aws.notification_email
 }
 
@@ -109,15 +129,15 @@ module "home" {
   proxmox_endpoint                 = local.home.proxmox.endpoint
   proxmox_username                 = local.home.proxmox.username
   proxmox_password                 = local.home.proxmox.password
-  router_password                  = local.home.router_password
-  desktop_password                 = local.home.desktop_password
-  keycloak_url                     = var.keycloak_url
-  keycloak_admin_username          = local.home.keycloak.admin_username
-  keycloak_admin_password          = local.home.keycloak.admin_password
-  keycloak_shdrch_email            = local.home.keycloak.shdrch_email
-  keycloak_shdrch_initial_password = local.home.keycloak.shdrch_initial_password
-  litellm_google_maps_api_key      = local.litellm_google_maps_api_key
-  litellm_google_maps_enabled      = local.litellm_google_maps_enabled
+  router_password                       = local.home.router_password
+  desktop_password                      = local.home.desktop_password
+  keycloak_shdrch_email                 = local.home.keycloak.shdrch_email
+  openbao_kv_mount_path                 = local.identity_cfg.kv_mount_path
+  operator_oidc_subject                 = local.identity_cfg.keycloak_shdrch_user_id
+  keycloak_oauth2_proxy_client_secret   = local.identity_sec.oauth2_proxy_client_secret
+  identity_secrets                      = local.identity_sec
+  litellm_google_maps_api_key           = local.litellm_google_maps_api_key
+  litellm_google_maps_enabled           = local.litellm_google_maps_enabled
 
   # The home gateway's own DNS-01 token (cloudflare_caddy_tokens.tf) -> Bao
   # kv/aether/home-gateway-stack for the NixOS guest.
@@ -149,13 +169,6 @@ module "home" {
   metatron_tailscale_guest_oauth_secret = tailscale_oauth_client.metatron_guest_probe.key
 
   projects_root = var.projects_root
-}
-
-# Bring the kubernetes-typed IdP (created during the cloud-audit acceptance
-# investigation) under tofu management — see home/keycloak_cloud_audit.tf.
-import {
-  to = module.home.keycloak_oidc_identity_provider.talos_k8s
-  id = "aether/talos-k8s-fed"
 }
 
 provider "tailscale" {

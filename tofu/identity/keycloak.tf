@@ -1,7 +1,7 @@
 provider "keycloak" {
   client_id = "admin-cli"
-  username  = var.keycloak_admin_username
-  password  = var.keycloak_admin_password
+  username  = local.keycloak.admin_username
+  password  = local.keycloak.admin_password
   url       = var.keycloak_url
 }
 
@@ -18,7 +18,7 @@ resource "keycloak_user" "shdrch_master" {
   realm_id       = "master"
   username       = "shdrch"
   enabled        = true
-  email          = var.keycloak_shdrch_email
+  email          = local.keycloak.shdrch_email
   email_verified = true
   first_name     = "Shedrach"
   last_name      = "Okonofua"
@@ -27,7 +27,7 @@ resource "keycloak_user" "shdrch_master" {
   required_actions = ["CONFIGURE_TOTP"]
 
   initial_password {
-    value     = var.keycloak_shdrch_initial_password
+    value     = local.keycloak.shdrch_initial_password
     temporary = true
   }
 
@@ -292,7 +292,7 @@ resource "keycloak_user" "shdrch_aether" {
   realm_id       = keycloak_realm.aether.id
   username       = "shdrch"
   enabled        = true
-  email          = var.keycloak_shdrch_email
+  email          = local.keycloak.shdrch_email
   email_verified = true
   first_name     = "Shedrach"
   last_name      = "Okonofua"
@@ -301,7 +301,7 @@ resource "keycloak_user" "shdrch_aether" {
   required_actions = ["webauthn-register-passwordless", "CONFIGURE_TOTP"]
 
   initial_password {
-    value     = var.keycloak_shdrch_initial_password
+    value     = local.keycloak.shdrch_initial_password
     temporary = true
   }
 
@@ -1053,7 +1053,7 @@ resource "keycloak_openid_client" "technitium_dns" {
   direct_access_grants_enabled = false
   full_scope_allowed           = false
 
-  client_secret = var.secrets["technitium.sso_client_secret"]
+  client_secret = local.secrets["technitium.sso_client_secret"]
 
   valid_redirect_uris = [
     "https://dns.home.shdr.ch/sso/callback",

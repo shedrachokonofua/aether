@@ -47,6 +47,34 @@ profiles:
     approval: auto
 
 stacks:
+  identity:
+    engine: tofu
+    dir: tofu/identity
+    state_key: identity.tfstate
+    backend_config:
+      bucket: ${YUBA_LEDGER_BUCKET}
+      key: identity.tfstate
+      region: us-east-1
+      kms_key_id: ${YUBA_LEDGER_KMS_KEY}
+      dynamodb_table: aether-bootstrap-tofu-remote-backend
+    runner: management-stack
+    watch:
+      - "tofu/identity/**"
+      - "config/vm.yml"
+      - "secrets/secrets.yml"
+    credentials:
+      plan: [aws, bao]
+      apply: [aws, bao]
+    max_duration: 15m
+    gate:
+      allow_replace:
+        - "terraform_data"
+        - "null_resource"
+    hooks:
+      post_apply:
+        - on: client
+          run: [task, tofu:write-outputs]
+
   main:
     engine: tofu
     dir: tofu
@@ -57,6 +85,7 @@ stacks:
       region: us-east-1
       kms_key_id: ${YUBA_LEDGER_KMS_KEY}
       dynamodb_table: aether-bootstrap-tofu-remote-backend
+    depends_on: [identity]
     run: local
     watch:
       - "tofu/*.tf"

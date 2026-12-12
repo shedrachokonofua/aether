@@ -22,7 +22,7 @@ variable "notification_email" {
 }
 
 resource "vault_kv_secret_v2" "notifications_stack" {
-  mount = vault_mount.kv.path
+  mount = var.openbao_kv_mount_path
   name  = "aether/notifications-stack"
 
   data_json = jsonencode({

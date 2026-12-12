@@ -72,10 +72,10 @@ locals {
   }
 }
 
-variable "keycloak_url" {
+variable "identity_state_bucket" {
   type        = string
-  description = "Keycloak base URL for the keycloak provider; overridden only to rehearse a migration"
-  default     = "https://auth.shdr.ch"
+  description = "Optional override for the S3 bucket holding identity.tfstate (defaults to aether-bootstrap-tofu-<account-id>)"
+  default     = ""
 }
 
 variable "aws_region" {

@@ -49,18 +49,5 @@ resource "vault_jwt_auth_backend_role" "cloud_audit" {
   }
   bound_audiences = ["https://bao.home.shdr.ch"]
 }
-
-# The secret values land here via tofu (SOPS/provider outputs -> this resource),
-# never via a k8s Secret. Keys are the contract vigil's config documents.
-resource "vault_kv_secret_v2" "cloud_audit" {
-  mount = vault_mount.kv.path
-  name  = "aether/cloud-audit"
-
-  data_json = jsonencode({
-    tailscale_client_id              = var.cloud_audit_tailscale_client_id
-    tailscale_client_secret          = var.cloud_audit_tailscale_client_secret
-    cloudflare_api_token             = var.cloud_audit_cloudflare_api_token
-    oci_token_exchange_client_id     = var.cloud_audit_oci_token_exchange_client_id
-    oci_token_exchange_client_secret = var.cloud_audit_oci_token_exchange_client_secret
-  })
-}
+# Note: `vault_kv_secret_v2.cloud_audit` lives in `tofu/home/openbao_cloud_secrets.tf`
+# (`core` stack) because it writes tokens minted by Tailscale/Cloudflare/OCI providers.
