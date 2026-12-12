@@ -34,7 +34,7 @@ Resources:
       Enabled: true
       RoleArns:
         - !GetAtt rYubaCiRole.Arn
-      DurationSeconds: 1800
+      DurationSeconds: 3600
       AttributeMappings:
         - CertificateField: x509Subject
           MappingRules:
