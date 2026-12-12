@@ -73,7 +73,7 @@ stacks:
     hooks:
       post_apply:
         - on: client
-          run: [task, tofu:write-outputs]
+          run: [sh, -c, '[ -n "${GITLAB_CI:-}" ] || task tofu:write-outputs']
 
   core:
     engine: tofu
@@ -111,7 +111,7 @@ stacks:
     hooks:
       post_apply:
         - on: client
-          run: [task, tofu:write-outputs]
+          run: [sh, -c, '[ -n "${GITLAB_CI:-}" ] || task tofu:write-outputs']
 
   k8s-platform:
     engine: tofu
@@ -141,7 +141,7 @@ stacks:
     hooks:
       post_apply:
         - on: client
-          run: [task, tofu:write-outputs]
+          run: [sh, -c, '[ -n "${GITLAB_CI:-}" ] || task tofu:write-outputs']
 
   k8s-apps:
     engine: tofu
@@ -169,7 +169,7 @@ stacks:
     hooks:
       post_apply:
         - on: client
-          run: [task, tofu:write-outputs]
+          run: [sh, -c, '[ -n "${GITLAB_CI:-}" ] || task tofu:write-outputs']
 
   kestra-flows:
     engine: tofu

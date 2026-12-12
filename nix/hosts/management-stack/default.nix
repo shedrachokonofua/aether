@@ -257,6 +257,7 @@ in
       gawk
       git
       gnutar
+      go-task
       jq
       nix
       openbao
@@ -416,6 +417,7 @@ in
     curl
     gawk
     git
+    go-task
     harmoniaMirrorScript
     jq
     openbao
