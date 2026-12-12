@@ -30,7 +30,7 @@ locals {
   }
 
   turmeric_image_repo   = "${local.gitlab_registry_host}/so/turmeric/turmeric"
-  turmeric_image_digest = "sha256:b3a803b6b866af5052f91453dcc1953c8c0d1b409899548eb14079c249a75ccd"
+  turmeric_image_digest = "sha256:274d96c17703e42c631152492a964c9562b9ee32ee87330a4be338d8e9527195"
 
   turmeric_cnpg          = "turmeric-cnpg"
   turmeric_database      = "turmeric"
@@ -43,6 +43,12 @@ locals {
   turmeric_clickhouse_user = "turmeric"
 
   turmeric_otel_endpoint = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
+
+  turmeric_nats_certs = {
+    ingest = local.events_nats_turmeric_ingest_uri
+    worker = local.events_nats_turmeric_worker_uri
+    api    = local.events_nats_turmeric_api_uri
+  }
 }
 
 resource "terraform_data" "turmeric_chart_present" {
@@ -186,7 +192,7 @@ resource "kubernetes_secret_v1" "turmeric_secrets" {
   }
 }
 
-# In-chart NATS URLs per role (spec §8.2 / helm README).
+# Shared `aether-nats` URLs per role (mTLS via `step-ca` Certificates below).
 resource "kubernetes_secret_v1" "turmeric_nats" {
   depends_on = [module.namespace["turmeric"]]
 
@@ -198,10 +204,88 @@ resource "kubernetes_secret_v1" "turmeric_nats" {
 
   type = "Opaque"
   data = {
-    "ingest-url" = "nats://turmeric-nats.${local.turmeric_namespace}.svc.cluster.local:4222"
-    "worker-url" = "nats://turmeric-nats.${local.turmeric_namespace}.svc.cluster.local:4222"
-    "api-url"    = "nats://turmeric-nats.${local.turmeric_namespace}.svc.cluster.local:4222"
+    "ingest-url" = local.events_nats_url
+    "worker-url" = local.events_nats_url
+    "api-url"    = local.events_nats_url
   }
+}
+
+# --- step-ca issuer & 24h auto-rotated per-role NATS mTLS certificates -------
+
+resource "kubernetes_secret_v1" "turmeric_step_ca_provisioner" {
+  depends_on = [module.namespace["turmeric"]]
+
+  metadata {
+    name      = "step-ca-provisioner"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  data = {
+    password = var.secrets["step_ca.provisioner_password"]
+  }
+}
+
+resource "kubectl_manifest" "turmeric_step_issuer" {
+  depends_on = [
+    helm_release.step_issuer,
+    kubernetes_secret_v1.turmeric_step_ca_provisioner,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "certmanager.step.sm/v1beta1"
+    kind       = "StepIssuer"
+    metadata = {
+      name      = "step-ca"
+      namespace = local.turmeric_namespace
+      labels    = local.turmeric_labels
+    }
+    spec = {
+      url      = local.step_ca_url
+      caBundle = base64encode(local.step_ca_root_pem)
+      provisioner = {
+        name = "machine-bootstrap"
+        kid  = local.machine_bootstrap_kid
+        passwordRef = {
+          name      = kubernetes_secret_v1.turmeric_step_ca_provisioner.metadata[0].name
+          key       = "password"
+          namespace = local.turmeric_namespace
+        }
+      }
+    }
+  })
+}
+
+resource "kubectl_manifest" "turmeric_nats_certs" {
+  for_each   = local.turmeric_nats_certs
+  depends_on = [kubectl_manifest.turmeric_step_issuer]
+
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata = {
+      name      = "turmeric-${each.key}-nats-tls"
+      namespace = local.turmeric_namespace
+      labels    = local.turmeric_labels
+    }
+    spec = {
+      secretName  = "turmeric-${each.key}-nats-tls"
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey = {
+        algorithm = "ECDSA"
+        size      = 256
+      }
+      usages     = ["client auth"]
+      commonName = "turmeric-${each.key}-nats"
+      uris       = [each.value]
+      issuerRef = {
+        name  = "step-ca"
+        kind  = "StepIssuer"
+        group = "certmanager.step.sm"
+      }
+    }
+  })
 }
 
 # Version-2 ClickHouse project-reader manifest (spec §10). Bootstrapped empty
@@ -351,6 +435,9 @@ resource "helm_release" "turmeric" {
     kubernetes_secret_v1.turmeric_s3,
     kubernetes_secret_v1.turmeric_secrets,
     kubernetes_secret_v1.turmeric_nats,
+    kubectl_manifest.turmeric_nats_certs,
+    helm_release.aether_nats,
+    kubernetes_manifest.events_nats_network_policy,
     kubernetes_secret_v1.turmeric_project_readers,
     kubernetes_secret_v1.turmeric_registry,
     kubernetes_secret_v1.turmeric_oidc,
@@ -445,8 +532,16 @@ resource "helm_release" "turmeric" {
     turmeric = {
       nats = {
         existingSecret = kubernetes_secret_v1.turmeric_nats.metadata[0].name
-        cutover        = "in-chart"
+        cutover        = "external"
+        cutoverUrl     = local.events_nats_url
         streamReplicas = 3
+        tls = {
+          secrets = {
+            ingest = "turmeric-ingest-nats-tls"
+            worker = "turmeric-worker-nats-tls"
+            api    = "turmeric-api-nats-tls"
+          }
+        }
       }
       ingest = {
         replicas = 1
@@ -476,25 +571,9 @@ resource "helm_release" "turmeric" {
         }
       }
     }
+    # Consolidated onto shared `aether-nats` in `events` (`TURMERIC` account).
     nats = {
-      enabled = true
-      config = {
-        cluster = {
-          enabled  = true
-          replicas = 3
-        }
-        jetstream = {
-          enabled = true
-          fileStore = {
-            enabled = true
-            pvc = {
-              enabled          = true
-              storageClassName = local.cnpg_storage_class
-              size             = "10Gi"
-            }
-          }
-        }
-      }
+      enabled = false
     }
   })]
 }

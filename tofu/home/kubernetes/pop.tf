@@ -525,7 +525,7 @@ resource "kubernetes_manifest" "pop_egress" {
           toPorts     = [{ ports = [{ port = "53", protocol = "UDP" }, { port = "53", protocol = "TCP" }] }]
         },
         {
-          toEndpoints = [{ matchLabels = { "k8s:io.kubernetes.pod.namespace" = "wasmcloud-system", "k8s:wasmcloud.com/name" = "nats" } }]
+          toEndpoints = [{ matchLabels = { "k8s:io.kubernetes.pod.namespace" = local.events_ns, "k8s:app.kubernetes.io/instance" = "aether-nats" } }]
           toPorts     = [{ ports = [{ port = "4222", protocol = "TCP" }] }]
         },
         {
@@ -544,7 +544,7 @@ resource "kubernetes_manifest" "pop_egress" {
 # vcluster_network_policy.tf). Every other cluster and LAN destination stays
 # denied unless aether adds it here explicitly.
 resource "kubernetes_manifest" "pop_hostgroup" {
-  depends_on = [helm_release.wasmcloud]
+  depends_on = [helm_release.cilium, module.namespace["pop"], helm_release.aether_nats]
   field_manager { force_conflicts = true }
   manifest = {
     apiVersion = "cilium.io/v2"
@@ -593,9 +593,9 @@ resource "kubernetes_manifest" "pop_hostgroup" {
             rules = { dns = [{ matchPattern = "*" }] }
           }]
         },
-        # wasmCloud NATS lattice (scheduler + data plane).
+        # Shared `aether-nats` cluster (wasmCloud scheduler + isolated POP_DATA plane).
         {
-          toEndpoints = [{ matchLabels = { "k8s:io.kubernetes.pod.namespace" = "wasmcloud-system", "k8s:wasmcloud.com/name" = "nats" } }]
+          toEndpoints = [{ matchLabels = { "k8s:io.kubernetes.pod.namespace" = local.events_ns, "k8s:app.kubernetes.io/instance" = "aether-nats" } }]
           toPorts     = [{ ports = [{ port = "4222", protocol = "TCP" }] }]
         },
         # OTel collector for --wasi-otel function telemetry (gRPC + HTTP).

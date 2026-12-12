@@ -3,16 +3,17 @@
 # =============================================================================
 # K8s-native WebAssembly runtime. The chart installs:
 #   - operator         (CRD reconciler for WorkloadDeployment / Artifact / Host)
-#   - NATS             (intra-cluster scheduler + data-plane coordination only;
-#                       not the v1 user-facing lattice — that model is retired)
 #   - hostGroup-*      (Deployment per hostGroup, one wasmCloud host per replica)
 #
+# NATS coordination is consolidated onto the shared `aether-nats` cluster in
+# `events` (`nats.enabled = false`) with auto-rotated 24h `step-ca` mTLS client
+# certificates (`WASMCLOUD` account for operator/schedulers/default data plane,
+# isolated `POP_DATA` account for `pop`'s untrusted function data plane).
+#
 # CRDs installed (group: runtime.wasmcloud.dev / v1alpha1):
-#   Artifact, Host, Workload, WorkloadReplicaSet, WorkloadDeployment
+#   Artifact, Host, Workload, WorkloadDaemonSet, WorkloadReplicaSet, WorkloadDeployment
 #
 # Notes:
-#   - Istio Ambient handles mTLS, so global.tls.enabled is disabled (the chart
-#     would otherwise generate self-signed certs for NATS).
 #   - The deprecated runtime-gateway is disabled (operator now manages
 #     EndpointSlices for WorkloadDeployments via spec.kubernetes.service).
 #   - Pi-only host placement is NOT enforced here. The chart doesn't expose
@@ -20,26 +21,245 @@
 #     Kyverno mutate policy (see kyverno.tf) targeting Deployments named
 #     `hostgroup-*` in `wasmcloud-system`. Until then, hosts schedule freely.
 
+locals {
+  wasmcloud_chart_version = "2.13.1"
+  wasmcloud_ns            = "wasmcloud-system"
+  wasmcloud_labels = {
+    "app.kubernetes.io/managed-by" = "opentofu"
+    "app.kubernetes.io/part-of"    = "wasmcloud"
+  }
+  wasmcloud_nats_certs = {
+    "wasmcloud-operator-tls" = local.events_nats_wasmcloud_operator_uri
+    "wasmcloud-runtime-tls"  = local.events_nats_wasmcloud_runtime_uri
+    "wasmcloud-data-tls"     = local.events_nats_wasmcloud_data_uri
+  }
+  pop_wasmcloud_nats_certs = {
+    "wasmcloud-runtime-tls" = local.events_nats_wasmcloud_pop_runtime_uri
+    "wasmcloud-data-tls"    = local.events_nats_wasmcloud_pop_data_uri
+  }
+}
+
+# --- step-ca issuers & 24h auto-rotated NATS mTLS client certificates --------
+
+resource "kubernetes_secret_v1" "wasmcloud_step_ca_provisioner" {
+  depends_on = [module.namespace["wasmcloud-system"]]
+
+  metadata {
+    name      = "step-ca-provisioner"
+    namespace = local.wasmcloud_ns
+    labels    = local.wasmcloud_labels
+  }
+
+  data = {
+    password = var.secrets["step_ca.provisioner_password"]
+  }
+}
+
+resource "kubectl_manifest" "wasmcloud_step_issuer" {
+  depends_on = [
+    helm_release.step_issuer,
+    kubernetes_secret_v1.wasmcloud_step_ca_provisioner,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "certmanager.step.sm/v1beta1"
+    kind       = "StepIssuer"
+    metadata = {
+      name      = "step-ca"
+      namespace = local.wasmcloud_ns
+      labels    = local.wasmcloud_labels
+    }
+    spec = {
+      url      = local.step_ca_url
+      caBundle = base64encode(local.step_ca_root_pem)
+      provisioner = {
+        name = "machine-bootstrap"
+        kid  = local.machine_bootstrap_kid
+        passwordRef = {
+          name      = kubernetes_secret_v1.wasmcloud_step_ca_provisioner.metadata[0].name
+          key       = "password"
+          namespace = local.wasmcloud_ns
+        }
+      }
+    }
+  })
+}
+
+resource "kubectl_manifest" "wasmcloud_nats_certs" {
+  for_each   = local.wasmcloud_nats_certs
+  depends_on = [kubectl_manifest.wasmcloud_step_issuer]
+
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata = {
+      name      = each.key
+      namespace = local.wasmcloud_ns
+      labels    = local.wasmcloud_labels
+    }
+    spec = {
+      secretName  = each.key
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey = {
+        algorithm = "ECDSA"
+        size      = 256
+      }
+      usages     = ["client auth"]
+      commonName = each.key
+      uris       = [each.value]
+      issuerRef = {
+        name  = "step-ca"
+        kind  = "StepIssuer"
+        group = "certmanager.step.sm"
+      }
+    }
+  })
+}
+
+resource "kubernetes_secret_v1" "pop_step_ca_provisioner" {
+  depends_on = [module.namespace["pop"]]
+
+  metadata {
+    name      = "step-ca-provisioner"
+    namespace = local.pop_namespace
+    labels    = local.wasmcloud_labels
+  }
+
+  data = {
+    password = var.secrets["step_ca.provisioner_password"]
+  }
+}
+
+resource "kubectl_manifest" "pop_step_issuer" {
+  depends_on = [
+    helm_release.step_issuer,
+    kubernetes_secret_v1.pop_step_ca_provisioner,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "certmanager.step.sm/v1beta1"
+    kind       = "StepIssuer"
+    metadata = {
+      name      = "step-ca"
+      namespace = local.pop_namespace
+      labels    = local.wasmcloud_labels
+    }
+    spec = {
+      url      = local.step_ca_url
+      caBundle = base64encode(local.step_ca_root_pem)
+      provisioner = {
+        name = "machine-bootstrap"
+        kid  = local.machine_bootstrap_kid
+        passwordRef = {
+          name      = kubernetes_secret_v1.pop_step_ca_provisioner.metadata[0].name
+          key       = "password"
+          namespace = local.pop_namespace
+        }
+      }
+    }
+  })
+}
+
+resource "kubectl_manifest" "pop_wasmcloud_nats_certs" {
+  for_each   = local.pop_wasmcloud_nats_certs
+  depends_on = [kubectl_manifest.pop_step_issuer]
+
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata = {
+      name      = each.key
+      namespace = local.pop_namespace
+      labels    = local.wasmcloud_labels
+    }
+    spec = {
+      secretName  = each.key
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey = {
+        algorithm = "ECDSA"
+        size      = 256
+      }
+      usages     = ["client auth"]
+      commonName = "pop-${each.key}"
+      uris       = [each.value]
+      issuerRef = {
+        name  = "step-ca"
+        kind  = "StepIssuer"
+        group = "certmanager.step.sm"
+      }
+    }
+  })
+}
+
+# Helm never updates CRDs on `helm upgrade`; keep the chart's CRDs synced to
+# `wasmcloud_chart_version` via server-side apply before upgrading the release.
+resource "terraform_data" "wasmcloud_crds" {
+  triggers_replace = [local.wasmcloud_chart_version]
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      set -euo pipefail
+      TMP_DIR=$(mktemp -d)
+      trap 'rm -rf "$TMP_DIR"' EXIT
+      umask 077
+      printf '%s' "$KUBECONFIG_RAW" > "$TMP_DIR/kubeconfig"
+      helm pull oci://ghcr.io/wasmcloud/charts/runtime-operator \
+        --version "${local.wasmcloud_chart_version}" \
+        --untar --untardir "$TMP_DIR" >/dev/null
+      KUBECONFIG="$TMP_DIR/kubeconfig" kubectl apply --server-side --force-conflicts \
+        -f "$TMP_DIR/runtime-operator/crds/"
+    EOT
+    environment = {
+      KUBECONFIG_RAW = var.kubeconfig_raw
+    }
+  }
+}
+
 resource "helm_release" "wasmcloud" {
-  depends_on = [helm_release.cilium, module.namespace["pop"], kubernetes_secret_v1.pop_gitlab_registry]
+  depends_on = [
+    helm_release.cilium,
+    helm_release.aether_nats,
+    kubernetes_manifest.events_nats_network_policy,
+    module.namespace["pop"],
+    kubernetes_secret_v1.pop_gitlab_registry,
+    kubectl_manifest.wasmcloud_nats_certs,
+    kubectl_manifest.pop_wasmcloud_nats_certs,
+    terraform_data.wasmcloud_crds,
+  ]
 
   name             = "wasmcloud"
   repository       = "oci://ghcr.io/wasmcloud/charts"
   chart            = "runtime-operator"
-  namespace        = "wasmcloud-system"
+  namespace        = local.wasmcloud_ns
   create_namespace = false
-  version          = "2.10.3"
+  version          = local.wasmcloud_chart_version
   wait             = true
   timeout          = 600
 
   values = [yamlencode({
-    # Service mesh handles mTLS; disable the chart's self-signed NATS certs.
+    # Authenticate directly to shared `aether-nats` using `step-ca` mTLS certs.
     global = {
-      tls          = { enabled = false }
-      certificates = { generate = false }
+      nats = {
+        schedulerUrl = local.events_nats_url
+        dataUrl      = local.events_nats_url
+      }
+      tls = { enabled = true }
+      certificates = {
+        generate               = false
+        operatorCertSecretName = "wasmcloud-operator-tls"
+        runtimeCertSecretName  = "wasmcloud-runtime-tls"
+        dataCertSecretName     = "wasmcloud-data-tls"
+      }
       image = {
         pullSecrets = [{ name = "gitlab-registry" }]
       }
+    }
+
+    # Consolidated onto shared `aether-nats` in `events`.
+    nats = {
+      enabled = false
     }
 
     # Deprecated since 2.0.3 — operator routes via EndpointSlices instead.

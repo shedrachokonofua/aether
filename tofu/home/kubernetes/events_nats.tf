@@ -2,8 +2,9 @@
 # Shared Aether NATS JetStream Event Fabric (`namespace: events`)
 # =============================================================================
 # Multi-tenant, zero-static-secret NATS JetStream cluster serving Aether's
-# internal event bus (`EVENTS`) and Daimyo's isolated per-org accounts
-# (`DAIMYO`, `personal`, `seven30`, `qa`).
+# internal event bus (`EVENTS`), Daimyo's isolated per-org accounts (`DAIMYO`,
+# `personal`, `seven30`, `qa`), Turmeric (`TURMERIC`), wasmCloud (`WASMCLOUD` +
+# isolated `POP_DATA`), and Daimyo dev tests (`DAIMYO_DEV`).
 #
 # Trust & identity model:
 #   - TLS 1.3 mTLS on both client (:4222, `verify_and_map: true`) and cluster
@@ -30,12 +31,30 @@ locals {
     "app.kubernetes.io/part-of"    = "events"
   }
 
+  # JetStream file-store quota units (NATS JSON config requires integer bytes).
+  events_nats_mib = 1048576
+  events_nats_gib = 1073741824
+  events_nats_daimyo_org_max_file = {
+    personal = 3 * 1073741824
+    seven30  = 2 * 1073741824
+    qa       = 512 * 1048576
+  }
+
   # SPIFFE-style client certificate URIs mapped by NATS `verify_and_map: true`.
-  events_nats_sys_admin_uri      = "spiffe://aether.shdr.ch/nats/sys/admin"
-  events_nats_events_admin_uri   = "spiffe://aether.shdr.ch/nats/events/admin"
-  events_nats_gitlab_stream_uri  = "spiffe://aether.shdr.ch/nats/events/gitlab-stream"
-  events_nats_observer_uri       = "spiffe://aether.shdr.ch/nats/events/observer"
-  events_nats_daimyo_default_uri = "spiffe://aether.shdr.ch/nats/daimyo/default"
+  events_nats_sys_admin_uri             = "spiffe://aether.shdr.ch/nats/sys/admin"
+  events_nats_events_admin_uri          = "spiffe://aether.shdr.ch/nats/events/admin"
+  events_nats_gitlab_stream_uri         = "spiffe://aether.shdr.ch/nats/events/gitlab-stream"
+  events_nats_observer_uri              = "spiffe://aether.shdr.ch/nats/events/observer"
+  events_nats_daimyo_default_uri        = "spiffe://aether.shdr.ch/nats/daimyo/default"
+  events_nats_wasmcloud_operator_uri    = "spiffe://aether.shdr.ch/nats/wasmcloud/operator"
+  events_nats_wasmcloud_runtime_uri     = "spiffe://aether.shdr.ch/nats/wasmcloud/runtime"
+  events_nats_wasmcloud_data_uri        = "spiffe://aether.shdr.ch/nats/wasmcloud/data"
+  events_nats_wasmcloud_pop_runtime_uri = "spiffe://aether.shdr.ch/nats/wasmcloud/pop-runtime"
+  events_nats_wasmcloud_pop_data_uri    = "spiffe://aether.shdr.ch/nats/wasmcloud/pop-data"
+  events_nats_turmeric_ingest_uri       = "spiffe://aether.shdr.ch/nats/turmeric/ingest"
+  events_nats_turmeric_worker_uri       = "spiffe://aether.shdr.ch/nats/turmeric/worker"
+  events_nats_turmeric_api_uri          = "spiffe://aether.shdr.ch/nats/turmeric/api"
+  events_nats_daimyo_dev_client_uri     = "spiffe://aether.shdr.ch/nats/daimyo-dev/client"
   events_nats_daimyo_org_uris = {
     for org in local.daimyo_orgs : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}"
   }
@@ -318,7 +337,7 @@ resource "helm_release" "aether_nats" {
             EVENTS = {
               jetstream = {
                 max_mem  = 0
-                max_file = -1
+                max_file = 6 * local.events_nats_gib
               }
               exports = [
                 {
@@ -374,10 +393,55 @@ resource "helm_release" "aether_nats" {
             DAIMYO = {
               jetstream = {
                 max_mem  = 0
-                max_file = -1
+                max_file = 512 * local.events_nats_mib
               }
               users = [
                 { user = local.events_nats_daimyo_default_uri },
+              ]
+            }
+            TURMERIC = {
+              jetstream = {
+                max_mem  = 0
+                max_file = 3 * local.events_nats_gib
+              }
+              users = [
+                { user = local.events_nats_turmeric_ingest_uri },
+                { user = local.events_nats_turmeric_worker_uri },
+                { user = local.events_nats_turmeric_api_uri },
+              ]
+            }
+            WASMCLOUD = {
+              jetstream = {
+                max_mem  = 0
+                max_file = 1 * local.events_nats_gib
+              }
+              users = [
+                { user = local.events_nats_wasmcloud_operator_uri },
+                { user = local.events_nats_wasmcloud_runtime_uri },
+                { user = local.events_nats_wasmcloud_data_uri },
+                { user = local.events_nats_wasmcloud_pop_runtime_uri },
+              ]
+            }
+            # Untrusted `pop` user functions get an isolated data-plane account
+            # separate from `WASMCLOUD`, while `pop`'s scheduler identity shares
+            # `WASMCLOUD` with `runtime-operator` for workload placement only.
+            POP_DATA = {
+              jetstream = {
+                max_mem  = 0
+                max_file = 128 * local.events_nats_mib
+              }
+              users = [
+                { user = local.events_nats_wasmcloud_pop_data_uri },
+              ]
+            }
+            DAIMYO_DEV = {
+              jetstream = {
+                max_mem     = 0
+                max_file    = 512 * local.events_nats_mib
+                max_streams = 2000
+              }
+              users = [
+                { user = local.events_nats_daimyo_dev_client_uri },
               ]
             }
           },
@@ -385,7 +449,7 @@ resource "helm_release" "aether_nats" {
             for org, uri in local.events_nats_daimyo_org_uris : org => {
               jetstream = {
                 max_mem  = 0
-                max_file = -1
+                max_file = lookup(local.events_nats_daimyo_org_max_file, org, 512 * local.events_nats_mib)
               }
               users = [
                 { user = uri },
@@ -549,6 +613,71 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
               "app.kubernetes.io/component" = "server"
             }
           }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # wasmCloud runtime-operator + hostgroups in `wasmcloud-system` and `pop`.
+          fromEndpoints = [
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace" = "wasmcloud-system"
+                "wasmcloud.com/name"          = "runtime-operator"
+              }
+            },
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace" = "wasmcloud-system"
+                "wasmcloud.com/name"          = "hostgroup"
+              }
+            },
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace" = local.pop_namespace
+                "wasmcloud.com/name"          = "hostgroup"
+                "wasmcloud.com/hostgroup"     = "pop"
+              }
+            },
+          ]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Turmeric runtime roles (`ingest`, `worker`, `api`; never CNPG).
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.turmeric_namespace
+              "app.kubernetes.io/instance"  = "turmeric"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Daimyo dev test clients (Coder workspaces running under SA `default`,
+          # matching the `daimyo-dev-workspace` RoleBinding, plus pods in `daimyo-dev`).
+          fromEndpoints = [
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace"        = local.coder_namespace
+                "io.cilium.k8s.policy.serviceaccount" = "default"
+              }
+            },
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace" = module.namespace["daimyo-dev"].name
+              }
+            },
+          ]
           toPorts = [{
             ports = [
               { port = "4222", protocol = "TCP" },
