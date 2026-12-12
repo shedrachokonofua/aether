@@ -399,13 +399,17 @@ in
   ];
 
   environment.systemPackages = with pkgs; [
+    aws-signing-helper
+    curl
+    gawk
+    git
     harmoniaMirrorScript
+    jq
     openbao
     opentofuUnstable
-    step-cli
     sops
+    step-cli
     yq-go
-    git
     yubaPkg
   ];
 
