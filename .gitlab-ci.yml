@@ -1,9 +1,9 @@
 stages:
   - test
-  - apply
   - publish
+  - apply
 
-# MR pipelines need a job; apply and publishing jobs intentionally exclude them.
+# MR pipelines need a job; publish and apply jobs intentionally exclude them.
 vm-hostmetrics-missing-test:
   stage: test
   image: python:3.13-alpine
@@ -32,58 +32,38 @@ yuba-validate:
         done
       '
 
-# Shared Bell-runner template for zero-standing-cred yuba jobs on management-stack.
-# Uses `--local` because the `bell` shell runner executes directly on management-stack.
-.yuba-bell:
-  tags: [bell]
+# Single automatic patch-mode apply job on protected `main`, running on the
+# `management-stack` shell runner with zero standing credentials.
+# `yuba apply --changed --skip-local` checks each server-side stack's S3 ledger
+# head against HEAD in DAG order:
+#   - skips `core` (run: local)
+#   - skips untouched or already-applied stacks in <1s
+#   - auto-applies safe adds/updates for touched stacks (blocks deletes/replaces)
+yuba-apply:
+  stage: apply
+  tags: [management-stack]
+  resource_group: yuba-apply
+  needs: []
+  interruptible: false
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")'
   id_tokens:
     BAO_TOKEN:
       aud: https://bao.home.shdr.ch
     STEP_TOKEN:
       aud: https://gitlab.home.shdr.ch
   variables:
+    # Full history so yuba can diff <last_applied_sha>..HEAD accurately per stack.
+    GIT_DEPTH: "0"
     STEP_CA_URL: "https://ca.shdr.ch"
     STEP_CA_FINGERPRINT: "0f905ab355cd4378d09a36797e8ced5b75aa424bcbbe6387d5e4bb15d3b4fedf"
-
-# Protected manual-Play apply jobs on main (patch mode — blocks deletes & replaces).
-.yuba-bell-apply:
-  extends: .yuba-bell
-  stage: apply
-  when: manual
-  allow_failure: true
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")'
-  variables:
-    AETHER_OPENBAO_JWT_ROLE: "aether-bell-apply"
+    AETHER_OPENBAO_JWT_ROLE: "aether-yuba-apply"
   script:
     - |
       set -euo pipefail
       source scripts/ci-yuba-env.sh
-      yuba apply --local --yes "$YUBA_STACK"
-
-yuba-apply:identity:
-  extends: .yuba-bell-apply
-  resource_group: yuba-identity
-  variables:
-    YUBA_STACK: identity
-
-yuba-apply:k8s-platform:
-  extends: .yuba-bell-apply
-  resource_group: yuba-k8s-platform
-  variables:
-    YUBA_STACK: k8s-platform
-
-yuba-apply:k8s-apps:
-  extends: .yuba-bell-apply
-  resource_group: yuba-k8s-apps
-  variables:
-    YUBA_STACK: k8s-apps
-
-yuba-apply:kestra-flows:
-  extends: .yuba-bell-apply
-  resource_group: yuba-kestra-flows
-  variables:
-    YUBA_STACK: kestra-flows
+      yuba status
+      yuba apply --local --changed --skip-local --yes
 
 # This GitLab project is the private, canonical copy of the repo. Every push to
 # main does two things, independently of each other:

@@ -57,7 +57,8 @@ if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
     AWS_ACCESS_KEY_ID="$(jq -r .AccessKeyId <<<"$_creds")"
     AWS_SECRET_ACCESS_KEY="$(jq -r .SecretAccessKey <<<"$_creds")"
     AWS_SESSION_TOKEN="$(jq -r .SessionToken <<<"$_creds")"
-    export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+    AWS_CREDENTIAL_EXPIRATION="$(jq -r '.Expiration // empty' <<<"$_creds")"
+    export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_CREDENTIAL_EXPIRATION
     unset _creds
     echo "✓ AWS IAM Roles Anywhere login succeeded"
   else
