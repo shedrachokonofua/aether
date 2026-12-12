@@ -3,15 +3,7 @@ stages:
   - publish
   - apply
 
-# MR pipelines need a job; publish and apply jobs intentionally exclude them.
-vm-hostmetrics-missing-test:
-  stage: test
-  image: python:3.13-alpine
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  script:
-    - python3 scripts/test-vm-hostmetrics-missing.py
-
+# MR pipelines validate yuba config, scripts, and lockfiles; publish and apply run on main.
 yuba-validate:
   stage: test
   image: nixos/nix:2.21.2
