@@ -10,9 +10,8 @@ locals {
   # (403 permission_error, so LiteLLM falls back at once and Moira cools
   # Claude) for 15 min doubling to 4 h, instead of latching it until a restart.
   # 4b8a43e (pipeline 19538): reversible tool names and empty-argument replay.
-  # 8220678 (pipeline 21395): Fable 5.2, pi-ai 1.9.0 (claude-cli/2.1.322),
-  # readiness transition logs, and hardened OAuth refresh + OpenBao hot-reload.
-  claude_image         = "registry.gitlab.home.shdr.ch/so/claude-bridge@sha256:1bf2d78620d0947f395107defed0885cc834a30bd05d4cda49c9692cc76da428"
+  # Rolled automatically by aether-k8s-roller on so/claude-bridge:latest pushes.
+  claude_image         = "registry.gitlab.home.shdr.ch/so/claude-bridge:latest"
   claude_host          = "claude.home.shdr.ch"
   claude_port          = 8080
   claude_ns            = local.namespaces["claude"]
@@ -110,6 +109,9 @@ resource "kubernetes_deployment_v1" "claude" {
     name      = "claude-bridge"
     namespace = local.claude_ns
     labels    = local.claude_labels
+    annotations = {
+      "roller.aether.sh/enabled" = "true"
+    }
   }
 
   spec {
@@ -152,7 +154,7 @@ resource "kubernetes_deployment_v1" "claude" {
         container {
           name              = "claude-bridge"
           image             = local.claude_image
-          image_pull_policy = "IfNotPresent"
+          image_pull_policy = "Always"
 
           security_context {
             allow_privilege_escalation = false
@@ -254,6 +256,8 @@ resource "kubernetes_deployment_v1" "claude" {
 
   lifecycle {
     ignore_changes = [
+      metadata[0].annotations["kubernetes.io/change-cause"],
+      spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
       spec[0].template[0].spec[0].priority_class_name,
     ]
   }

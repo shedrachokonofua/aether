@@ -6,7 +6,8 @@
 # with an independent random bearer token. There is no API-key or PAYG fallback.
 
 locals {
-  grok_image         = "registry.gitlab.home.shdr.ch/so/grok-bridge@sha256:01210bbd5d937988d83d74ba2bc4cc06ceba1aeedc446b786b84480d01de329e"
+  # Rolled automatically by aether-k8s-roller on so/grok-bridge:latest pushes.
+  grok_image         = "registry.gitlab.home.shdr.ch/so/grok-bridge:latest"
   grok_host          = "grok.home.shdr.ch"
   grok_port          = 8080
   grok_ns            = local.namespaces["grok"]
@@ -104,6 +105,9 @@ resource "kubernetes_deployment_v1" "grok" {
     name      = "grok-bridge"
     namespace = local.grok_ns
     labels    = local.grok_labels
+    annotations = {
+      "roller.aether.sh/enabled" = "true"
+    }
   }
 
   spec {
@@ -146,7 +150,7 @@ resource "kubernetes_deployment_v1" "grok" {
         container {
           name              = "grok-bridge"
           image             = local.grok_image
-          image_pull_policy = "IfNotPresent"
+          image_pull_policy = "Always"
 
           security_context {
             allow_privilege_escalation = false
@@ -246,6 +250,8 @@ resource "kubernetes_deployment_v1" "grok" {
 
   lifecycle {
     ignore_changes = [
+      metadata[0].annotations["kubernetes.io/change-cause"],
+      spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
       spec[0].template[0].spec[0].priority_class_name,
     ]
   }

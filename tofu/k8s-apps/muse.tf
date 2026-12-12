@@ -6,7 +6,8 @@
 # with an independent random bearer token. There is no PAYG fallback.
 
 locals {
-  muse_image         = "registry.gitlab.home.shdr.ch/so/muse-bridge@sha256:c395f70659c097adbf06ef9abe916854a7ead79fb137392a90002e0be1efc302"
+  # Rolled automatically by aether-k8s-roller on so/muse-bridge:latest pushes.
+  muse_image         = "registry.gitlab.home.shdr.ch/so/muse-bridge:latest"
   muse_host          = "muse.home.shdr.ch"
   muse_port          = 8080
   muse_ns            = local.namespaces["muse"]
@@ -104,6 +105,9 @@ resource "kubernetes_deployment_v1" "muse" {
     name      = "muse-bridge"
     namespace = local.muse_ns
     labels    = local.muse_labels
+    annotations = {
+      "roller.aether.sh/enabled" = "true"
+    }
   }
 
   spec {
@@ -146,7 +150,7 @@ resource "kubernetes_deployment_v1" "muse" {
         container {
           name              = "muse-bridge"
           image             = local.muse_image
-          image_pull_policy = "IfNotPresent"
+          image_pull_policy = "Always"
 
           security_context {
             allow_privilege_escalation = false
@@ -246,6 +250,8 @@ resource "kubernetes_deployment_v1" "muse" {
 
   lifecycle {
     ignore_changes = [
+      metadata[0].annotations["kubernetes.io/change-cause"],
+      spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
       spec[0].template[0].spec[0].priority_class_name,
     ]
   }

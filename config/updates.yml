@@ -222,34 +222,54 @@ classes:
 # DECLARED_NOT_APPLIED drift alarms).
 exceptions:
   keel:
-    reason: "D7: In-house GitLab :latest images force-updated by Keel; CVEs and digests remain tracked in estate_updates."
+    reason: "D7: In-house GitLab mutable-tag images auto-rolled by aether-k8s-roller; CVEs and digests remain tracked in estate_updates."
     applies_to_namespaces:
-      - orion
-      - helios
-      - minos
-      - mnemo
+      - acta
+      - antigravity
+      - claude
       - deskplane
       - frame-gallery
-      - pharos
+      - grok
+      - helios
       - instacart-mcp
+      - litellm
       - mcp
-    workloads:
-      - orion
-      - helios
+      - meridian
       - minos
       - mnemo
-      - deskplane
-      - frame-gallery
+      - muse
+      - orion
       - pharos
-      - instacart-mcp
+      - topaz
       - x-bridge
+    workloads:
+      - acta
       - antigravity-bridge
+      - claude-bridge
+      - deskplane
       - espn-mcp
       - finviz-mcp
+      - frame-gallery
+      - grok-bridge
+      - helios
+      - instacart-mcp
+      - meridian
+      - minos
+      - mnemo
+      - moira
+      - moira-poller
+      - muse-bridge
+      - orion
+      - pharos
+      - topaz-collector
+      - x-bridge
     excluded_workloads:
       - cicada
       - metatron
       - daimyo
+      - vigil
+      - pop
+      - turmeric
 
 targets:
   # --- Physical Proxmox hosts (PVE 9 / Debian 13) ----------------------------

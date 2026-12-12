@@ -243,6 +243,12 @@ resource "kubernetes_deployment_v1" "litellm" {
     name      = "litellm"
     namespace = local.litellm_ns
     labels    = local.litellm_labels
+    annotations = {
+      # Roll only when the custom moira-chatgpt-usage sidecar pushes :latest
+      # (litellm itself remains digest-pinned).
+      "roller.aether.sh/enabled"    = "true"
+      "roller.aether.sh/containers" = "moira-chatgpt-usage"
+    }
   }
 
   spec {
@@ -627,9 +633,10 @@ resource "kubernetes_deployment_v1" "litellm" {
           }
         }
         container {
-          name  = "moira-chatgpt-usage"
-          image = local.moira_image
-          args  = ["chatgpt-usage"]
+          name              = "moira-chatgpt-usage"
+          image             = local.moira_image
+          image_pull_policy = "Always"
+          args              = ["chatgpt-usage"]
 
           # Same uid as LiteLLM, which owns auth.json (0600). The image's
           # non-numeric USER fails runAsNonRoot verification, so pin it.
@@ -719,6 +726,8 @@ resource "kubernetes_deployment_v1" "litellm" {
 
   lifecycle {
     ignore_changes = [
+      metadata[0].annotations["kubernetes.io/change-cause"],
+      spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
       # Kyverno owns priorityClassName via namespace-tier defaulting; ignoring only this field prevents perpetual Terraform rollouts and immutable Job replacements.
       spec[0].template[0].spec[0].priority_class_name,
       # Preserve operator-requested restarts without causing a second rollout.

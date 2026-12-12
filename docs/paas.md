@@ -174,21 +174,23 @@ matching Deployments and CronJobs directly over the Kubernetes API (TLS verified
 against `kube-root-ca.crt`, minimal ClusterRole limited to `get/list/patch` on
 `apps/deployments` and `batch/cronjobs` — zero `secrets` access).
 
-Only our own CI-built images opt in: orion, helios, minos, mnemo, deskplane
-(controller, serve, mcp), frame-gallery, pharos, instacart-mcp, x-bridge,
-antigravity-bridge, acta, and the `espn`/`finviz` MCP servers. Third-party
-`:latest` sidecars are excluded via `roller.aether.sh/containers` (or legacy
-`keel.sh/monitorContainers`).
+Only our own CI-built images opt in: acta, antigravity-bridge, claude-bridge,
+deskplane (controller, serve, mcp), frame-gallery, grok-bridge, helios,
+instacart-mcp, litellm (`moira-chatgpt-usage` sidecar only), meridian, minos,
+mnemo, moira (`moira`, `moira-poller`), muse-bridge, orion, pharos,
+topaz-collector, x-bridge, and the `espn`/`finviz` MCP servers. Multi-container
+pods restrict rolling to specific containers via `roller.aether.sh/containers`.
 
 Opt-in is a single annotation — `roller.aether.sh/enabled: "true"` (rolls in
 place whenever the container's current tag receives a new digest; `"false"`
 explicitly opts out). Legacy `keel.sh/*` annotations remain accepted as a
-fallback for workloads not yet switched over. Native Deployments carry the
-annotations inline; orion and pharos charts take them through values
-(`deploymentMetadata` / `deploymentAnnotations`); mnemo/deskplane/frame-gallery
-get them via `kubernetes_annotations` because their charts expose no annotation
-passthrough. Orion, deskplane, frame-gallery and pharos pin only their chart
-versions; their images run `:latest`.
+fallback for workloads not yet switched over. Native Deployments/CronJobs carry
+the annotations inline; orion and pharos charts take them through values
+(`deploymentMetadata` / `deploymentAnnotations`); mnemo/deskplane/frame-gallery/
+meridian get them via `kubernetes_annotations` because their charts expose no
+annotation passthrough. Orion, deskplane, frame-gallery, meridian and pharos pin
+only their chart versions; their images track `:latest` (and `topaz-collector`
+tracks `:main`).
 
 `aether-k8s-roller` owns the running build, not OpenTofu. It keeps the image
 string at `:latest` (no tofu image diff) and triggers rollouts by writing

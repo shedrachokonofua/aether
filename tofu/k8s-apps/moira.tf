@@ -11,10 +11,9 @@
 # the LiteLLM model_list).
 
 locals {
-  # 323e8d95 (moira main, CI pipeline 20255): cool down provider and unpin
-  # session on stream timeout reports ({model, reason: "timeout", session_id?}
-  # and 408/504).
-  moira_image = "registry.gitlab.home.shdr.ch/so/moira@sha256:2381188c94ba2cd2ba71304f84db0519809ea3464d0654ea6dacc8740a7cb034"
+  # Rolled automatically by aether-k8s-roller on so/moira:latest pushes
+  # (moira, moira-poller, and litellm's moira-chatgpt-usage sidecar).
+  moira_image = "registry.gitlab.home.shdr.ch/so/moira:latest"
 
   moira_ns                  = local.litellm_ns
   moira_labels              = { app = "moira" }
@@ -143,6 +142,9 @@ resource "kubernetes_deployment_v1" "moira" {
     name      = "moira"
     namespace = local.moira_ns
     labels    = local.moira_labels
+    annotations = {
+      "roller.aether.sh/enabled" = "true"
+    }
   }
 
   spec {
@@ -203,7 +205,7 @@ resource "kubernetes_deployment_v1" "moira" {
         container {
           name              = "moira"
           image             = local.moira_image
-          image_pull_policy = "IfNotPresent"
+          image_pull_policy = "Always"
           args              = ["serve"]
 
           security_context {
@@ -298,6 +300,8 @@ resource "kubernetes_deployment_v1" "moira" {
     }
 
     ignore_changes = [
+      metadata[0].annotations["kubernetes.io/change-cause"],
+      spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
       # Kyverno owns priorityClassName via namespace-tier defaulting.
       spec[0].template[0].spec[0].priority_class_name,
     ]
@@ -336,6 +340,9 @@ resource "kubernetes_deployment_v1" "moira_poller" {
     name      = "moira-poller"
     namespace = local.moira_ns
     labels    = local.moira_poller_labels
+    annotations = {
+      "roller.aether.sh/enabled" = "true"
+    }
   }
 
   spec {
@@ -378,7 +385,7 @@ resource "kubernetes_deployment_v1" "moira_poller" {
         container {
           name              = "moira-poller"
           image             = local.moira_image
-          image_pull_policy = "IfNotPresent"
+          image_pull_policy = "Always"
           args              = ["poll"]
 
           security_context {
@@ -573,6 +580,8 @@ resource "kubernetes_deployment_v1" "moira_poller" {
 
   lifecycle {
     ignore_changes = [
+      metadata[0].annotations["kubernetes.io/change-cause"],
+      spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
       # Kyverno owns priorityClassName via namespace-tier defaulting.
       spec[0].template[0].spec[0].priority_class_name,
     ]

@@ -13,8 +13,8 @@
 
 locals {
   topaz_ns = local.namespaces["topaz"]
-  # so/topaz b82287c (main pipeline 20277): skips projects with CI disabled.
-  topaz_collector_image = "${local.gitlab_registry_host}/so/topaz/collector@sha256:a72f8175aeeda878ad2bff6e958cf0cd3e6aa457f7e20fbee2f110edd6e86691"
+  # Rolled automatically by aether-k8s-roller on so/topaz/collector:main pushes.
+  topaz_collector_image = "${local.gitlab_registry_host}/so/topaz/collector:main"
   topaz_labels          = { app = "topaz-collector" }
 }
 
@@ -55,6 +55,9 @@ resource "kubernetes_cron_job_v1" "topaz_collector" {
     name      = "topaz-collector"
     namespace = local.topaz_ns
     labels    = local.topaz_labels
+    annotations = {
+      "roller.aether.sh/enabled" = "true"
+    }
   }
 
   spec {
@@ -95,8 +98,9 @@ resource "kubernetes_cron_job_v1" "topaz_collector" {
             }
 
             container {
-              name  = "collector"
-              image = local.topaz_collector_image
+              name              = "collector"
+              image             = local.topaz_collector_image
+              image_pull_policy = "Always"
 
               env {
                 name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
@@ -130,8 +134,8 @@ resource "kubernetes_cron_job_v1" "topaz_collector" {
               security_context {
                 allow_privilege_escalation = false
                 # The provider sends false when unset, overriding the pod's true.
-                run_as_non_root            = true
-                read_only_root_filesystem  = true
+                run_as_non_root           = true
+                read_only_root_filesystem = true
                 capabilities {
                   drop = ["ALL"]
                 }
@@ -152,5 +156,13 @@ resource "kubernetes_cron_job_v1" "topaz_collector" {
         }
       }
     }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      metadata[0].annotations["kubernetes.io/change-cause"],
+      spec[0].job_template[0].spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
+      spec[0].job_template[0].spec[0].template[0].spec[0].priority_class_name,
+    ]
   }
 }

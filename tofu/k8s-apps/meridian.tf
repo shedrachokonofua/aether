@@ -483,7 +483,8 @@ resource "helm_release" "meridian" {
   values = [yamlencode({
     image = {
       repository = "${local.gitlab_registry_host}/so/meridian/main"
-      tag        = local.meridian_release
+      tag        = "latest"
+      pullPolicy = "Always"
     }
     imagePullSecrets = [{ name = kubernetes_secret_v1.meridian_registry.metadata[0].name }]
     existingSecret   = kubernetes_secret_v1.meridian_env.metadata[0].name
@@ -495,6 +496,27 @@ resource "helm_release" "meridian" {
     }
     config = local.meridian_config
   })]
+}
+
+# The Meridian chart exposes no Deployment annotation passthrough, so opt into
+# aether-k8s-roller via server-side apply (same pattern as deskplane/mnemo).
+resource "kubernetes_annotations" "meridian_roller" {
+  depends_on = [helm_release.meridian]
+
+  api_version = "apps/v1"
+  kind        = "Deployment"
+
+  metadata {
+    name      = "meridian"
+    namespace = local.meridian_namespace
+  }
+
+  annotations = {
+    "roller.aether.sh/enabled" = "true"
+  }
+
+  field_manager = "roller-optin"
+  force         = true
 }
 
 # --- Private route -----------------------------------------------------------
