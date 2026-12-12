@@ -495,7 +495,9 @@ locals {
   # d152ae9b (main pipeline 21508 build:daimyo-server #78088 green):
   # populate optional `GrantsFile.org` on minted workload grants for built-in workload `sandbox_*`
   # MCP tools (WS-9 #2; paired with sidecar + molecule below). Zero DB migrations; zero CRD changes.
-  daimyo_server_tag = "sha256:20ebf44808a4b4402cc79a3d309c817be904ca6333e9c40d21f7f3da53493a41"
+  # 4ab4498b (main pipeline 21655, build:daimyo-server #78631): apply monthly
+  # project and organization limits to new session turns. No database migration.
+  daimyo_server_tag = "sha256:36e7dd1b1a2600425d0e9efb19382eb86b35662ed67327f4c18fa3d6ba07850b"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
