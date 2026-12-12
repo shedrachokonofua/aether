@@ -276,12 +276,10 @@ resource "helm_release" "pharos" {
       existingClaim = kubernetes_persistent_volume_claim_v1.pharos_data.metadata[0].name
     }
     # Secret rotation (session/MCP/OIDC/LiteLLM key) restarts the pod;
-    # Keel polls :latest and rolls the Deployment on every new digest.
+    # aether-k8s-roller rolls the Deployment on every new :latest push.
     deploymentAnnotations = {
       "reloader.stakater.com/auto" = "true"
-      "keel.sh/policy"             = "force"
-      "keel.sh/trigger"            = "poll"
-      "keel.sh/matchTag"           = "true"
+      "roller.aether.sh/enabled"   = "true"
     }
     config = {
       baseUrl         = local.pharos_base_url

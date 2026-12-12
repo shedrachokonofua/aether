@@ -791,9 +791,7 @@ resource "kubernetes_annotations" "deskplane_keel" {
   }
 
   annotations = {
-    "keel.sh/policy"   = "force"
-    "keel.sh/trigger"  = "poll"
-    "keel.sh/matchTag" = "true"
+    "roller.aether.sh/enabled" = "true"
   }
 
   field_manager = "keel-optin"

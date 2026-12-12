@@ -215,9 +215,7 @@ resource "kubernetes_deployment_v1" "x_bridge" {
     namespace = local.x_bridge_ns
     labels    = local.x_bridge_labels
     annotations = {
-      "keel.sh/policy"   = "force"
-      "keel.sh/trigger"  = "poll"
-      "keel.sh/matchTag" = "true"
+      "roller.aether.sh/enabled" = "true"
     }
   }
 

@@ -75,9 +75,7 @@ resource "kubernetes_deployment_v1" "antigravity" {
     namespace = local.antigravity_ns
     labels    = local.antigravity_labels
     annotations = {
-      "keel.sh/policy"   = "force"
-      "keel.sh/trigger"  = "poll"
-      "keel.sh/matchTag" = "true"
+      "roller.aether.sh/enabled" = "true"
     }
   }
 

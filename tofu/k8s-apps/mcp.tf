@@ -364,9 +364,7 @@ resource "kubernetes_deployment_v1" "mcp_finviz" {
     namespace = local.mcp_namespace
     labels    = { app = "finviz" }
     annotations = {
-      "keel.sh/policy"   = "force"
-      "keel.sh/trigger"  = "poll"
-      "keel.sh/matchTag" = "true"
+      "roller.aether.sh/enabled" = "true"
     }
   }
 
@@ -587,9 +585,7 @@ resource "kubernetes_deployment_v1" "mcp_espn" {
     namespace = local.mcp_namespace
     labels    = { app = "espn" }
     annotations = {
-      "keel.sh/policy"   = "force"
-      "keel.sh/trigger"  = "poll"
-      "keel.sh/matchTag" = "true"
+      "roller.aether.sh/enabled" = "true"
     }
   }
 

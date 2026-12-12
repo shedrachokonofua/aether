@@ -63,9 +63,7 @@ resource "kubernetes_deployment_v1" "instacart_mcp" {
     namespace = local.instacart_mcp_ns
     labels    = local.instacart_mcp_labels
     annotations = {
-      "keel.sh/policy"   = "force"
-      "keel.sh/trigger"  = "poll"
-      "keel.sh/matchTag" = "true"
+      "roller.aether.sh/enabled" = "true"
     }
   }
 

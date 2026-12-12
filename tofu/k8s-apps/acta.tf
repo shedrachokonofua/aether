@@ -190,9 +190,7 @@ resource "kubernetes_deployment_v1" "acta" {
     namespace = local.acta_ns
     labels    = local.acta_labels
     annotations = {
-      "keel.sh/policy"   = "force"
-      "keel.sh/trigger"  = "poll"
-      "keel.sh/matchTag" = "true"
+      "roller.aether.sh/enabled" = "true"
     }
   }
 

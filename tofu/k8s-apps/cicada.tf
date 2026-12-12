@@ -545,7 +545,7 @@ resource "kubernetes_deployment_v1" "cicada" {
     annotations = {
       # One replica, and a digest pin: a webhook lands on this process
       # (decision 42) and an unreviewed image must not roll it.
-      "keel.sh/policy" = "never"
+      "roller.aether.sh/enabled" = "false"
     }
   }
 

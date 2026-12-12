@@ -44,7 +44,6 @@ locals {
   events_nats_sys_admin_uri             = "spiffe://aether.shdr.ch/nats/sys/admin"
   events_nats_events_admin_uri          = "spiffe://aether.shdr.ch/nats/events/admin"
   events_nats_gitlab_stream_uri         = "spiffe://aether.shdr.ch/nats/events/gitlab-stream"
-  events_nats_k8s_roller_uri            = "spiffe://aether.shdr.ch/nats/events/k8s-roller"
   events_nats_wasmcloud_ops_ro_uri      = "spiffe://aether.shdr.ch/nats/events/wasmcloud-ops-ro"
   events_nats_wasmcloud_ops_rw_uri      = "spiffe://aether.shdr.ch/nats/events/wasmcloud-ops-rw"
   events_nats_observer_uri              = "spiffe://aether.shdr.ch/nats/events/observer"
@@ -432,35 +431,6 @@ resource "helm_release" "aether_nats" {
                     subscribe = {
                       allow = [">"]
                       deny = [
-                        "$JS.>",
-                        "$SYS.>",
-                      ]
-                    }
-                  }
-                },
-                # Legacy per-workload identity retained for zero-downtime hostgroup-ops rolling cutover.
-                {
-                  user = local.events_nats_k8s_roller_uri
-                  permissions = {
-                    publish = {
-                      allow = [
-                        "$JS.API.INFO",
-                        "$JS.API.STREAM.LIST",
-                        "$JS.API.STREAM.NAMES",
-                        "$JS.API.STREAM.INFO.GITLAB",
-                        "$JS.API.CONSUMER.LIST.GITLAB",
-                        "$JS.API.CONSUMER.NAMES.GITLAB",
-                        "$JS.API.CONSUMER.INFO.GITLAB.>",
-                        "$JS.API.CONSUMER.CREATE.GITLAB.>",
-                        "$JS.API.CONSUMER.DURABLE.CREATE.GITLAB.>",
-                        "$JS.API.CONSUMER.MSG.NEXT.GITLAB.>",
-                        "$JS.ACK.GITLAB.>",
-                      ]
-                    }
-                    subscribe = {
-                      allow = [">"]
-                      deny = [
-                        "gitlab.>",
                         "$JS.>",
                         "$SYS.>",
                       ]

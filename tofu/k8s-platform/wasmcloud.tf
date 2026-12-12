@@ -32,7 +32,6 @@ locals {
     "wasmcloud-operator-tls"      = local.events_nats_wasmcloud_operator_uri
     "wasmcloud-runtime-tls"       = local.events_nats_wasmcloud_runtime_uri
     "wasmcloud-data-tls"          = local.events_nats_wasmcloud_data_uri
-    "k8s-roller-nats-tls"         = local.events_nats_k8s_roller_uri
     "wasmcloud-ops-events-ro-tls" = local.events_nats_wasmcloud_ops_ro_uri
     "wasmcloud-ops-events-rw-tls" = local.events_nats_wasmcloud_ops_rw_uri
   }

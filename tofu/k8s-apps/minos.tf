@@ -52,9 +52,7 @@ resource "kubernetes_deployment_v1" "minos" {
     namespace = local.minos_ns
     labels    = local.minos_labels
     annotations = {
-      "keel.sh/policy"   = "force"
-      "keel.sh/trigger"  = "poll"
-      "keel.sh/matchTag" = "true"
+      "roller.aether.sh/enabled" = "true"
     }
   }
 

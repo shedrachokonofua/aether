@@ -734,9 +734,7 @@ resource "kubernetes_annotations" "mnemo_keel" {
   }
 
   annotations = {
-    "keel.sh/policy"   = "force"
-    "keel.sh/trigger"  = "poll"
-    "keel.sh/matchTag" = "true"
+    "roller.aether.sh/enabled" = "true"
   }
 
   field_manager = "keel-optin"
