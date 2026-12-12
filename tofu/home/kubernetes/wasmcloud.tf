@@ -32,6 +32,7 @@ locals {
     "wasmcloud-operator-tls" = local.events_nats_wasmcloud_operator_uri
     "wasmcloud-runtime-tls"  = local.events_nats_wasmcloud_runtime_uri
     "wasmcloud-data-tls"     = local.events_nats_wasmcloud_data_uri
+    "k8s-roller-nats-tls"    = local.events_nats_k8s_roller_uri
   }
   pop_wasmcloud_nats_certs = {
     "wasmcloud-runtime-tls" = local.events_nats_wasmcloud_pop_runtime_uri
@@ -335,6 +336,55 @@ resource "helm_release" "wasmcloud" {
           }
           volumes      = [{ name = "workspace", emptyDir = { sizeLimit = "2Gi" } }]
           volumeMounts = [{ name = "workspace", mountPath = "/var/molecule/workspace" }]
+        },
+        # Event-driven cluster automation hostgroup (`aether-k8s-roller`, etc.).
+        # Isolated from `default` so only ops workloads hold the K8s API CA
+        # trust bundle and the read-only `EVENTS/GITLAB` NATS JetStream binding.
+        {
+          name              = "ops"
+          namespace         = "wasmcloud-system"
+          replicas          = 1
+          service           = { type = "ClusterIP" }
+          http              = { enabled = true, port = 9191, tls = { enabled = false } }
+          webgpu            = { enabled = false }
+          wasmProposals     = ["component-model-async"]
+          httpClientCaPaths = ["/k8s-ca/ca.crt"]
+          resources = {
+            requests = { cpu = "50m", memory = "128Mi" }
+            limits   = { cpu = "500m", memory = "512Mi" }
+          }
+          volumes = [
+            {
+              name      = "k8s-ca"
+              configMap = { name = "kube-root-ca.crt" }
+            },
+            {
+              name = "k8s-roller-nats-tls"
+              secret = {
+                secretName  = "k8s-roller-nats-tls"
+                defaultMode = 288 # 0440; readable by host fsGroup 65532
+              }
+            },
+          ]
+          volumeMounts = [
+            { name = "k8s-ca", mountPath = "/k8s-ca", readOnly = true },
+            { name = "k8s-roller-nats-tls", mountPath = "/k8s-roller-nats-tls", readOnly = true },
+          ]
+          plugins = [
+            {
+              id                   = "wasmcloud-nats"
+              allowedHosts         = ["${local.events_nats_service_fqdn}:4222"]
+              allowedIpNameLookups = [local.events_nats_service_fqdn]
+              config = {
+                servers       = local.events_nats_url
+                tls-ca        = "/k8s-roller-nats-tls/ca.crt"
+                tls-cert      = "/k8s-roller-nats-tls/tls.crt"
+                tls-key       = "/k8s-roller-nats-tls/tls.key"
+                subject-allow = "gitlab.*.*.registry.push,gitlab.*.*.*.registry.push,gitlab.*.*.*.*.registry.push"
+                stream-allow  = "GITLAB"
+              }
+            },
+          ]
         },
       ]
     }

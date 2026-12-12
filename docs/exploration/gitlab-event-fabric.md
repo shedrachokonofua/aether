@@ -104,7 +104,7 @@ Verified in `so/daimyo`:
 ### Phase 2 — Change Ledger, Instant Indexing & Keel Relief
 - [ ] **ClickHouse `aether.change_events` sink:** tiny K8s Deployment consuming `aether-nats` (`gitlab.>` and future `deploy.>`, `cicada.>`, `inquest.>`) into ClickHouse → automatic Grafana deploy/merge annotations + 1-query causality for Inquest and Turmeric.
 - [ ] **Sourcegull:** subscribe to `gitlab.>.git.push` for instant incremental re-indexing instead of polling/per-repo hooks.
-- [ ] **Keel relief:** use `registry.push` events (or direct Registry push notifications) to retire Keel's 5s registry polling (~70% of GitLab's current Rails request volume).
+- [x] **Keel retirement (2026-12-12):** deployed event-driven `so/aether-k8s-roller` (`tofu/home/kubernetes/k8s_roller.tf`, 333 KB Rust `wasm32-wasip2` component on `wasmcloud-system` `hostgroup-ops`) consuming `EVENTS`/`GITLAB` `registry.push` events via `wasmcloud-nats` and retiring polling `helm_release.keel` + `keel` namespace (~70% reduction in GitLab Rails requests).
 
 ### Phase 3 — Daimyo Stream Sourcing, Inquest Closed-Loop & Metatron Security Stream
 - [ ] Wire NATS JetStream account exports/imports + stream sourcing `gitlab.so.>` → `daimyo.personal.ext.gitlab.so.>` (and `gitlab.seven30.>` → `daimyo.seven30.ext.gitlab.seven30.>`).

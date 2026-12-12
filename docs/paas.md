@@ -163,40 +163,43 @@ Upgrade side effects observed:
   image had been deleted upstream and only ran from node cache (moved to
   Docker Hub).
 
-### Image auto-updates (Keel)
+### Image auto-updates (`aether-k8s-roller`, retired polling Keel)
 
-Keel (`tofu/home/kubernetes/keel.tf`, namespace `keel`) force-updates a curated
-set of workloads when the digest behind their `:latest` tag changes in the
-private GitLab registry. Only our own CI-built images opt in: orion, helios,
-minos, mnemo, deskplane (controller, serve, mcp), frame-gallery, pharos,
-instacart-mcp, x-bridge and the `espn`/`finviz` MCP servers. Third-party
-`:latest` sidecars are excluded via `keel.sh/monitorContainers`.
+`so/aether-k8s-roller` (`tofu/home/kubernetes/k8s_roller.tf`, a 333 KB Rust
+`wasm32-wasip2` component on `wasmcloud-system` `hostgroup-ops`) replaces
+polling Keel. Instead of polling the GitLab registry every 5 s, it consumes
+`gitlab.*.*[.…].registry.push` CloudEvents 1.0 from `aether-nats`
+(`EVENTS`/`GITLAB` stream, fed by `so/gitlab-stream`) and Strategic-Merge-Patches
+matching Deployments and CronJobs directly over the Kubernetes API (TLS verified
+against `kube-root-ca.crt`, minimal ClusterRole limited to `get/list/patch` on
+`apps/deployments` and `batch/cronjobs` — zero `secrets` access).
 
-Opt-in is per-workload metadata — `keel.sh/policy=force`, `keel.sh/trigger=poll`,
-`keel.sh/matchTag=true`. Native Deployments carry the annotations inline; orion
-and pharos charts take them through values (`deploymentMetadata` /
-`deploymentAnnotations`); mnemo/deskplane/frame-gallery get them via
-`kubernetes_annotations` because their charts expose no annotation passthrough.
-Orion, deskplane, frame-gallery and pharos pin only their chart versions; their
-images run `:latest`.
-Keel polls every 5 seconds using each workload's existing image pull secret, so no
-cluster-wide registry credential is configured.
+Only our own CI-built images opt in: orion, helios, minos, mnemo, deskplane
+(controller, serve, mcp), frame-gallery, pharos, instacart-mcp, x-bridge,
+antigravity-bridge, acta, and the `espn`/`finviz` MCP servers. Third-party
+`:latest` sidecars are excluded via `roller.aether.sh/monitorContainers` (or
+legacy `keel.sh/monitorContainers`).
 
-Keel owns the running build, not OpenTofu. It keeps the image string at
-`:latest` (no tofu image diff) and triggers rollouts by writing
+Opt-in is per-workload metadata — `roller.aether.sh/*` (preferred) or drop-in
+legacy `keel.sh/*` (`policy=force`, `matchTag=true`). Native Deployments carry
+the annotations inline; orion and pharos charts take them through values
+(`deploymentMetadata` / `deploymentAnnotations`); mnemo/deskplane/frame-gallery
+get them via `kubernetes_annotations` because their charts expose no annotation
+passthrough. Orion, deskplane, frame-gallery and pharos pin only their chart
+versions; their images run `:latest`.
+
+`aether-k8s-roller` owns the running build, not OpenTofu. It keeps the image
+string at `:latest` (no tofu image diff) and triggers rollouts by writing
 `keel.sh/update-time` (pod template) and `kubernetes.io/change-cause`
-(Deployment); both are suppressed via `lifecycle.ignore_changes` on the native
-Deployments and fall outside the `kubernetes_annotations` field manager on the
-Helm ones, so Keel never fights tofu. Consequence: tofu state no longer records
-which digest is live, and rollback means repushing or repinning the tag rather
-than a tofu revert.
+(Deployment/CronJob, including the exact manifest digest for idempotency); both
+are suppressed via `lifecycle.ignore_changes` on the native Deployments and fall
+outside the `kubernetes_annotations` field manager on the Helm ones, so rollouts
+never fight tofu. Consequence: tofu state no longer records which digest is live,
+and rollback means repushing or repinning the tag rather than a tofu revert.
 
-Keel posts update notifications to the Apprise gateway
-(`notificationLevel: success` → one message per applied update, plus failures).
-Because Apprise reserves the `type` field for its severity enum and rejects
-Keel's `type="deployment update"`, the endpoint remaps it to the title
-(`&:type=title`) and feeds `message` to the body (`&:message=body`), routed to
-the `standard` group (ntfy `/alerts` push + Matrix `#alerts`).
+After each applied rollout, `aether-k8s-roller` posts a JSON notification
+(`{title, body}`) to the Apprise gateway (`tags=standard`: ntfy `/alerts` push +
+Matrix `#alerts`).
 
 ### WebAssembly (wasmCloud)
 

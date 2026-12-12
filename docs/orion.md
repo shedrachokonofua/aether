@@ -17,8 +17,9 @@ Run every command from the Aether root inside `nix develop --command`, after
 
 The release procedure (Coder gate, fast-forward pushes, CI artifacts, image
 pre-pull) is in the Orion repo's README, "Normal releases after adoption".
-The app image is not pinned: the Deployment runs `main:latest` and Keel
-(`keel.tf`, 5 s poll) rolls it as soon as CI pushes a new digest. Aether's pin
+The app image is not pinned: the Deployment runs `main:latest` and
+`aether-k8s-roller` (`k8s_roller.tf`, event-driven via `aether-nats`
+`registry.push`) rolls it as soon as CI pushes a new digest. Aether's pin
 covers the chart only (Deployment shape, Agents, prompts, grants,
 `orion-skills`): when a main commit changes the chart, change only
 `orion_release` in
