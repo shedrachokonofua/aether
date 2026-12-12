@@ -27,10 +27,37 @@ credentials:
   oci:
     helper: [scripts/yuba-cred, oci]
 
+runners:
+  management-stack:
+    ssh: yuba@${YUBA_RUNNER_MANAGEMENT_STACK_HOST}
+
+defaults:
+  runner: local
+  approval: prompt
+  approval_ttl: 15m
+  max_duration: 30m
+
+profiles:
+  remote:
+    runner: management-stack
+  ci:
+    match_env:
+      - "GITLAB_CI=true"
+    runner: local
+    approval: auto
+
 stacks:
   main:
     engine: tofu
     dir: tofu
+    state_key: terraform.tfstate
+    backend_config:
+      bucket: ${YUBA_LEDGER_BUCKET}
+      key: terraform.tfstate
+      region: us-east-1
+      kms_key_id: ${YUBA_LEDGER_KMS_KEY}
+      dynamodb_table: aether-bootstrap-tofu-remote-backend
+      use_lockfile: "true"
     run: local
     watch:
       - "tofu/**"
@@ -53,6 +80,9 @@ stacks:
       allow_replace:
         - "terraform_data"
         - "null_resource"
+      protect:
+        - "module.home.proxmox_virtual_environment_vm.management_stack"
+        - "module.home.module.management_stack_cloud_config.*"
     hooks:
       post_apply:
         - on: client
@@ -61,7 +91,15 @@ stacks:
   kestra-flows:
     engine: tofu
     dir: tofu/home/kestra-flows
-    run: local
+    state_key: kestra-flows.tfstate
+    backend_config:
+      bucket: ${YUBA_LEDGER_BUCKET}
+      key: kestra-flows.tfstate
+      region: us-east-1
+      kms_key_id: ${YUBA_LEDGER_KMS_KEY}
+      dynamodb_table: aether-bootstrap-tofu-remote-backend
+      use_lockfile: "true"
+    run: default
     watch:
       - "tofu/home/kestra-flows/**"
       - "kestra/flows/**"

@@ -289,9 +289,13 @@
         # metatron's rollout (26.11 merged on 2026-12-04).
         management-stack = nixpkgs2511.lib.nixosSystem {
           inherit system;
-          specialArgs = sharedSpecialArgs;
+          specialArgs = sharedSpecialArgs // {
+            yubaPkg = yuba.packages.${system}.default;
+            opentofuUnstable = nixpkgsUnstable.legacyPackages.${system}.opentofu;
+          };
           modules = [
             { nixpkgs.overlays = [ otelFixOverlay ]; }
+            yuba.nixosModules.runner
             ./nix/hosts/management-stack
             sshCaModule
           ];
@@ -373,7 +377,7 @@
 
             # Containers
             docker
-          ] ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [
+          ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
             colima          # Provides a Linux VM + docker daemon on macOS
           ];
 
@@ -398,7 +402,7 @@
             # non-interactively still get the real CLI - no recursion.
             __aether_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
             alias oci="$__aether_root/scripts/aether-oci"
-          '' + pkgs.lib.optionalString pkgs.stdenv.isDarwin ''
+          '' + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
             if ! colima status >/dev/null 2>&1; then
               echo "🐳 Starting colima (docker daemon for macOS)..."
               colima start --cpu 4 --memory 4

@@ -29,7 +29,7 @@
 #   - Local `harmonia` here mirrors ONLY the ~10-15 built NixOS host closures
 #     (last 2 generations per host) so DNS/identity hosts can pull or roll back
 #     even while Kubernetes or VyOS is mid-upgrade.
-{ config, lib, pkgs, facts, ... }:
+{ config, lib, pkgs, facts, yubaPkg, opentofuUnstable, ... }:
 
 let
   vm = facts.vm.management_stack;
@@ -241,9 +241,11 @@ in
       nix
       openbao
       openssh
+      opentofuUnstable
       sops
       step-cli
       yq-go
+      yubaPkg
     ];
     services.bell-apply = {
       authenticationTokenConfigFile = "/run/secrets/gitlab-runner-bell.env";
@@ -267,6 +269,29 @@ in
     after = [ "vault-agent.service" "network-online.target" ];
     wants = [ "vault-agent.service" "network-online.target" ];
     unitConfig.ConditionPathExists = "/run/secrets/gitlab-runner-bell.env";
+  };
+
+  # --- yuba Remote Runner (isolated SSH + DynamicUser systemd units) ---------
+  # Zero standing credentials: clients ship short-lived plan credentials over
+  # SSH ForceCommand (`yuba runner ssh`), review the redacted plan, and only
+  # send apply credentials after approval. Each run executes in an isolated
+  # `yuba-run@<id>.service` unit with PrivateTmp noswap tmpfs and SO_PEERCRED
+  # verification on its Unix control socket.
+  services.yuba-runner = {
+    enable = true;
+    package = yubaPkg;
+    opentofuPackage = opentofuUnstable;
+    authorizedPrincipals = [ "admin" ];
+    memoryMax = "3G";
+    extraPackages = with pkgs; [
+      ansible
+      curl
+      jq
+      openbao
+      sops
+      step-cli
+      yq-go
+    ];
   };
 
   # --- Local Harmonia Binary Cache (host-closures-only mirror, C8) -----------
@@ -355,10 +380,12 @@ in
   environment.systemPackages = with pkgs; [
     harmoniaMirrorScript
     openbao
+    opentofuUnstable
     step-cli
     sops
     yq-go
     git
+    yubaPkg
   ];
 
   # Firewall: SSH (base.nix) + Harmonia binary cache port 5000 on internal nets.
