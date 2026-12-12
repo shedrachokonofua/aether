@@ -6,8 +6,8 @@
     ":semanticCommits"
   ],
   "timezone": "America/Toronto",
-  "prConcurrentLimit": 5,
-  "prHourlyLimit": 3,
+  "prConcurrentLimit": 100,
+  "prHourlyLimit": 100,
   "labels": [
     "dependencies",
     "renovate"
@@ -20,7 +20,8 @@
     "schedule": [
       "before 6am on monday"
     ],
-    "commitMessageAction": "chore(nix): update flake.lock"
+    "commitMessagePrefix": "chore(nix):",
+    "commitMessageAction": "update flake.lock"
   },
   "terraform": {
     "managerFilePatterns": [
