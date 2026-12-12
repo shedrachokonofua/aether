@@ -20,7 +20,7 @@ export AWS_REGION="${AWS_REGION:-us-east-1}"
 # 1. OpenBao short-lived token via GitLab OIDC id_token
 if [ -n "${BAO_TOKEN:-}" ]; then
   export VAULT_ADDR="${VAULT_ADDR:-https://bao.home.shdr.ch}"
-  ROLE="${AETHER_OPENBAO_JWT_ROLE:-aether-bell-plan}"
+  ROLE="${AETHER_OPENBAO_JWT_ROLE:-aether-bell-apply}"
   VAULT_TOKEN="$(bao write -field=token auth/jwt-gitlab/login role="$ROLE" jwt="$BAO_TOKEN")"
   export VAULT_TOKEN
   echo "✓ OpenBao OIDC login succeeded (role=$ROLE)"

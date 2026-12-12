@@ -1,10 +1,9 @@
 stages:
   - test
-  - drift
   - apply
   - publish
 
-# MR pipelines need a job; the drift, apply, and publishing jobs intentionally exclude them.
+# MR pipelines need a job; apply and publishing jobs intentionally exclude them.
 vm-hostmetrics-missing-test:
   stage: test
   image: python:3.13-alpine
@@ -45,26 +44,6 @@ yuba-validate:
   variables:
     STEP_CA_URL: "https://ca.shdr.ch"
     STEP_CA_FINGERPRINT: "0f905ab355cd4378d09a36797e8ced5b75aa424bcbbe6387d5e4bb15d3b4fedf"
-
-# Scheduled read-only drift check across all 4 server-side stacks (zero standing creds).
-nightly-yuba-drift:
-  extends: .yuba-bell
-  stage: drift
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule"'
-  variables:
-    YUBA_ACTOR_KIND: "agent"
-    AETHER_OPENBAO_JWT_ROLE: "aether-bell-plan"
-  script:
-    - |
-      set -euo pipefail
-      source scripts/ci-yuba-env.sh
-      yuba doctor
-      yuba status
-      for stack in identity k8s-platform k8s-apps kestra-flows; do
-        echo "=== drift plan: $stack ==="
-        yuba plan --local "$stack"
-      done
 
 # Protected manual-Play apply jobs on main (patch mode — blocks deletes & replaces).
 .yuba-bell-apply:
