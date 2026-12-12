@@ -12,9 +12,9 @@
 #
 # Config: nix/hosts/management-stack/ (flat host folder, D9).
 # Security (R8 & zero standing creds):
-#   - Protected GitLab runner (`tags = ["bell"]`, `main` only, manual Play).
+#   - Protected GitLab runner (`tags = ["management-stack"]`, `main` only).
 #   - Runner holds NO standing apply credentials; jobs exchange GitLab CI
-#     `id_token` for a short-lived OpenBao token via role `aether-bell-apply`,
+#     `id_token` for a short-lived OpenBao token via role `aether-yuba-apply`,
 #     bound strictly to exact `project_path = "so/aether"`,
 #     `ref_protected = "true"`, and `user_login = "shdrch"`.
 

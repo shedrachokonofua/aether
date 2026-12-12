@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Source from GitLab CI `yuba` jobs on the `bell` runner (management-stack).
+# Source from GitLab CI `yuba` jobs on the `management-stack` runner.
 # Exchanges short-lived GitLab OIDC id_tokens for:
 #   1. OpenBao VAULT_TOKEN (via auth/jwt-gitlab/login, role $AETHER_OPENBAO_JWT_ROLE)
 #   2. AWS STS credentials (via step-ca + IAM Roles Anywhere when YUBA_CI_*_ARN
@@ -20,7 +20,7 @@ export AWS_REGION="${AWS_REGION:-us-east-1}"
 # 1. OpenBao short-lived token via GitLab OIDC id_token
 if [ -n "${BAO_TOKEN:-}" ]; then
   export VAULT_ADDR="${VAULT_ADDR:-https://bao.home.shdr.ch}"
-  ROLE="${AETHER_OPENBAO_JWT_ROLE:-aether-bell-apply}"
+  ROLE="${AETHER_OPENBAO_JWT_ROLE:-aether-yuba-apply}"
   VAULT_TOKEN="$(bao write -field=token auth/jwt-gitlab/login role="$ROLE" jwt="$BAO_TOKEN")"
   export VAULT_TOKEN
   echo "✓ OpenBao OIDC login succeeded (role=$ROLE)"

@@ -15,11 +15,12 @@
 #     through VyOS.
 #
 # Trust & credential boundaries:
-#   - Protected GitLab runner (`tags = ["bell"]`, `main` only, manual Play only).
+#   - Protected GitLab runner (`tags = ["management-stack"]`, `main` only).
 #   - ZERO standing apply credentials on disk: every apply job exchanges its
 #     GitLab OIDC `id_token` with OpenBao `auth/jwt-gitlab/login` role
-#     `aether-bell-apply` (bound to exact `project_path=so/aether`,
-#     `ref_protected=true`, `user_login=shdrch`).
+#     `aether-yuba-apply` (bound to exact `project_path=so/aether`,
+#     `ref_protected=true`, `user_login=shdrch`) and with AWS IAM Roles
+#     Anywhere via `step-ca` short-lived certs.
 #   - Only the GitLab runner auth token and Harmonia cache signing key are
 #     rendered into tmpfs `/run/secrets/` by vault-agent from
 #     `kv/data/aether/management-stack`.
@@ -207,10 +208,10 @@ in
 
   aether.openbao-agent = {
     enable = true;
-    templates."gitlab-runner-bell.env" = {
+    templates."gitlab-runner-management-stack.env" = {
       # Modern GitLab runner authentication token (glrt-...) created with:
-      #   tags: ["bell"], access_level: ref_protected, locked: true, run_untagged: false
-      # Holds ZERO apply credentials; CI jobs authenticate to OpenBao via id_token.
+      #   tags: ["management-stack"], access_level: ref_protected, locked: true, run_untagged: false
+      # Holds ZERO apply credentials; CI jobs authenticate to OpenBao & AWS via id_token.
       contents = ''
         CI_SERVER_URL=https://gitlab.home.shdr.ch
         CI_SERVER_TOKEN=${secret "gitlab_runner_token"}
@@ -226,19 +227,34 @@ in
     };
   };
 
-  # --- Protected Bell-network GitLab Runner (manual Play on main only) -------
+  # Local OpenTofu provider filesystem mirror for fast offline/CI init on management-stack.
+  environment.etc."yuba/tofu-mirror.tfrc".text = ''
+    provider_installation {
+      filesystem_mirror {
+        path    = "/var/cache/yuba/providers"
+        include = ["registry.opentofu.org/*/*", "registry.terraform.io/*/*"]
+      }
+      direct {
+        exclude = []
+      }
+    }
+  '';
+
+  # --- Protected Management-Stack GitLab Runner (main only) ------------------
   services.gitlab-runner = {
     enable = true;
     settings = {
-      # One disruptive apply at a time across the estate.
+      # One apply pipeline at a time across the estate.
       concurrent = 1;
       check_interval = 10;
     };
     extraPackages = with pkgs; [
       ansible
+      aws-signing-helper
       bash
       coreutils
       curl
+      gawk
       git
       gnutar
       jq
@@ -251,19 +267,20 @@ in
       yq-go
       yubaPkg
     ];
-    services.bell-apply = {
-      authenticationTokenConfigFile = "/run/secrets/gitlab-runner-bell.env";
+    services.management-stack = {
+      authenticationTokenConfigFile = "/run/secrets/gitlab-runner-management-stack.env";
       executor = "shell";
       limit = 1;
-      tagList = [ "bell" ];
+      tagList = [ "management-stack" ];
       protected = true;
       runUntagged = false;
       environmentVariables = {
         # Point jobs at L2-adjacent OpenBao (no router hop needed) and explicit
-        # Bell runner role. Jobs exchange $CI_JOB_JWT_V2 / id_token per run.
+        # yuba apply role. Jobs exchange GitLab OIDC id_tokens per run.
         VAULT_ADDR = "https://${facts.vm.openbao.ip}:${toString facts.vm.openbao.ports.https}";
         VAULT_CACERT = "/etc/ssl/certs/step-ca-root.crt";
-        AETHER_OPENBAO_JWT_ROLE = "aether-bell-apply";
+        AETHER_OPENBAO_JWT_ROLE = "aether-yuba-apply";
+        TF_CLI_CONFIG_FILE = "/etc/yuba/tofu-mirror.tfrc";
         AETHER_HARMONIA_LOCAL_URL = "http://127.0.0.1:${toString ports.harmonia}";
       };
     };
@@ -272,7 +289,7 @@ in
   systemd.services.gitlab-runner = {
     after = [ "vault-agent.service" "network-online.target" ];
     wants = [ "vault-agent.service" "network-online.target" ];
-    unitConfig.ConditionPathExists = "/run/secrets/gitlab-runner-bell.env";
+    unitConfig.ConditionPathExists = "/run/secrets/gitlab-runner-management-stack.env";
   };
 
   # --- yuba Remote Runner (isolated SSH + DynamicUser systemd units) ---------
@@ -370,7 +387,7 @@ in
     Gigahub IP: ${vm.ip.gigahub} (default route via ${vm.gateway.gigahub})
     VLAN 2 IP:  ${vm.ip.vyos} (L2-adjacent to OpenBao ${facts.vm.openbao.ip} & ClickHouse ${facts.vm.monitoring_stack.ip})
     Harmonia:   http://${vm.ip.gigahub}:${toString ports.harmonia} / http://${vm.ip.vyos}:${toString ports.harmonia}
-    Runner:     tags=[bell], protected=true (main only), manual Play only, zero standing creds.
+    Runner:     tags=[management-stack], protected=true (main only), zero standing creds.
   '';
 
   # Staging directory for detached systemd apply units (router/PVE upgrades

@@ -1,0 +1,112 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Lets the GitLab CI pipeline of so/aether on protected main run yuba applies
+  against the OpenTofu remote state bucket, yuba S3 CAS ledger, KMS key, and
+  DynamoDB lock table. Zero standing AWS keys: the job exchanges its GitLab
+  OIDC token for a short-lived step-ca certificate and assumes this role via
+  IAM Roles Anywhere.
+
+Parameters:
+  pTrustAnchorArn:
+    Type: String
+    Description: ARN of the step-ca Trust Anchor (from aether-step-ca-trust stack)
+  pStateBucket:
+    Type: String
+    Description: S3 bucket holding OpenTofu state files and the yuba/ CAS ledger
+  pKmsKeyArn:
+    Type: String
+    Description: KMS key ARN encrypting the OpenTofu state bucket and yuba/ ledger
+  pLockTable:
+    Type: String
+    Default: aether-bootstrap-tofu-remote-backend
+    Description: DynamoDB table for OpenTofu state locking
+  pCertificateCommonName:
+    Type: String
+    Default: "project_path:so/aether:ref_type:branch:ref:main"
+    Description: >-
+      Expected step-ca certificate CN minted from the GitLab CI job OIDC sub claim.
+
+Resources:
+  rYubaCiProfile:
+    Type: AWS::RolesAnywhere::Profile
+    Properties:
+      Name: aether-yuba-ci
+      Enabled: true
+      RoleArns:
+        - !GetAtt rYubaCiRole.Arn
+      DurationSeconds: 1800
+      AttributeMappings:
+        - CertificateField: x509Subject
+          MappingRules:
+            - Specifier: CN
+      Tags:
+        - Key: Name
+          Value: aether-yuba-ci
+
+  rYubaCiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: aether-yuba-ci
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: rolesanywhere.amazonaws.com
+            Action:
+              - sts:AssumeRole
+              - sts:TagSession
+              - sts:SetSourceIdentity
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !Ref pTrustAnchorArn
+              StringEquals:
+                aws:PrincipalTag/x509Subject/CN: !Ref pCertificateCommonName
+      Policies:
+        - PolicyName: yuba-state-and-ledger
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: StateAndLedgerBucketList
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                Resource: !Sub "arn:aws:s3:::${pStateBucket}"
+              - Sid: StateAndLedgerObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                  - s3:PutObject
+                Resource: !Sub "arn:aws:s3:::${pStateBucket}/*"
+              - Sid: StateAndLedgerKMS
+                Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:Encrypt
+                  - kms:GenerateDataKey
+                  - kms:GenerateDataKeyWithoutPlaintext
+                  - kms:DescribeKey
+                Resource: !Ref pKmsKeyArn
+              - Sid: StateLockTable
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:DescribeTable
+                Resource: !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${pLockTable}"
+              - Sid: CallerIdentity
+                Effect: Allow
+                Action:
+                  - sts:GetCallerIdentity
+                Resource: "*"
+
+Outputs:
+  ProfileArn:
+    Description: IAM Roles Anywhere Profile ARN
+    Value: !GetAtt rYubaCiProfile.ProfileArn
+  RoleArn:
+    Description: IAM Role ARN for yuba CI runs on protected main
+    Value: !GetAtt rYubaCiRole.Arn
