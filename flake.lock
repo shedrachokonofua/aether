@@ -223,11 +223,11 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "lastModified": 1797079617,
-        "narHash": "sha256-I7zpOKXS048Pb/SvPWhXWCrBQHZg37n3OsXXS5MVcOo=",
+        "lastModified": 1797080138,
+        "narHash": "sha256-LYaix6sVuf4aU75Fe64GrEFl8P79jccGdFO/N8E4Fx4=",
         "owner": "shedrachokonofua",
         "repo": "yuba",
-        "rev": "a934a63ad3700a9d416d32f34f0023faa79a885b",
+        "rev": "bc1ad2fffb29577ae1465823ea09d3b920f7111d",
         "type": "github"
       },
       "original": {
