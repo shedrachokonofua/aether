@@ -884,6 +884,8 @@ model_list:
   # cache_policy injects up to 4 ephemeral 1h breakpoints (last tool, first/last
   # system block, tail) while preserving caller markers verbatim; claude-bridge
   # maps ttl: "1h" to cacheRetention: "long" and suppresses its auto-5m markers.
+  # LiteLLM prices cache reads, 5m writes and 1h writes separately from
+  # ordinary input. Explicit zeroes keep subscription traffic off USD budgets.
   - model_name: "claude/sonnet-5-5"
     litellm_params:
       model: "anthropic/claude-sonnet-5-5"
@@ -893,6 +895,9 @@ model_list:
     model_info:
       input_cost_per_token: 0
       output_cost_per_token: 0
+      cache_read_input_token_cost: 0
+      cache_creation_input_token_cost: 0
+      cache_creation_input_token_cost_above_1hr: 0
       mode: chat
       max_input_tokens: 1000000
       max_output_tokens: 128000
@@ -910,6 +915,9 @@ model_list:
     model_info:
       input_cost_per_token: 0
       output_cost_per_token: 0
+      cache_read_input_token_cost: 0
+      cache_creation_input_token_cost: 0
+      cache_creation_input_token_cost_above_1hr: 0
       mode: chat
       max_input_tokens: 1000000
       max_output_tokens: 128000
@@ -928,6 +936,9 @@ model_list:
     model_info:
       input_cost_per_token: 0
       output_cost_per_token: 0
+      cache_read_input_token_cost: 0
+      cache_creation_input_token_cost: 0
+      cache_creation_input_token_cost_above_1hr: 0
       mode: chat
       max_input_tokens: 1000000
       max_output_tokens: 128000
@@ -945,6 +956,9 @@ model_list:
     model_info:
       input_cost_per_token: 0
       output_cost_per_token: 0
+      cache_read_input_token_cost: 0
+      cache_creation_input_token_cost: 0
+      cache_creation_input_token_cost_above_1hr: 0
       mode: chat
       max_input_tokens: 1000000
       max_output_tokens: 128000

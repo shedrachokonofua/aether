@@ -453,6 +453,11 @@ resource "kubernetes_deployment_v1" "seshi_mcp" {
       }
     }
   }
+
+  # Kyverno sets priorityClassName from the namespace tier.
+  lifecycle {
+    ignore_changes = [spec[0].template[0].spec[0].priority_class_name]
+  }
 }
 
 resource "kubernetes_service_v1" "seshi_mcp" {
