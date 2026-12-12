@@ -101,14 +101,17 @@ tasks:
         set -euo pipefail
         HOST="$(yq '.management_stack.ip.gigahub' config/vm.yml)"
         TMP_MIRROR="$(mktemp -d)"
+        chmod 0755 "$TMP_MIRROR"
         trap 'rm -rf "$TMP_MIRROR"' EXIT
         for dir in tofu tofu/identity tofu/k8s-platform tofu/k8s-apps tofu/home/kestra-flows; do
           echo "Mirroring linux_amd64 providers for $dir..."
           tofu -chdir="$dir" providers mirror -platform=linux_amd64 "$TMP_MIRROR"
         done
-        rsync -a --chmod=Du=rwx,Dg=rx,Do=rx,Fu=rw,Fg=r,Fo=r \
+        rsync -rltp --no-o --no-g --chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r \
           -e "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" \
           "$TMP_MIRROR/" "root@${HOST}:/var/cache/yuba/providers/"
+        ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "root@${HOST}" \
+          "chown -R root:root /var/cache/yuba/providers && chmod -R a+rX /var/cache/yuba/providers"
         echo "✓ mirrored providers onto ${HOST}:/var/cache/yuba/providers"
 
   tofu:identity:init:
@@ -235,6 +238,11 @@ tasks:
   # ===========================================================================
   # Talos
   # ===========================================================================
+  talos:profile-kubelet:
+    desc: Capture 60s of kubelet CPU as OTel Profiles (task talos:profile-kubelet -- talos-mouse [--publish])
+    cmds:
+      - python3 scripts/profile-kubelet.py {{.CLI_ARGS}}
+
   talos:schematics:
     desc: Generate Talos Image Factory schematic IDs for Talos VM images
     cmds:

@@ -407,6 +407,7 @@ in
   systemd.tmpfiles.rules = [
     "d /var/lib/management-stack 0750 root wheel -"
     "d /var/lib/management-stack/apply-runs 0750 root wheel -"
+    "d /var/cache/yuba/providers 0755 root root -"
     "d /nix/var/nix/gcroots/per-user/root/harmonia-mirror 0755 root root -"
   ];
 
