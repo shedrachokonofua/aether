@@ -1,0 +1,60 @@
+# yuba — Multiplayer IaC Workflow
+
+Aether uses [yuba](https://github.com/shedrachokonofua/yuba) (pinned in [`flake.nix`](../flake.nix), configured in [`yuba.yml`](../yuba.yml)) as a thin multiplayer wrapper over OpenTofu so multiple machines, worktrees, AI agents, and CI can coordinate without clobbering each other's changes or storing standing credentials.
+
+## Architecture
+
+- **Ledger (Layer 0):** Reuses the existing `aether-bootstrap-tofu` S3 bucket and KMS key under `prefix: yuba/` with S3 conditional-write CAS locks (`If-None-Match` / `If-Match`) and monotonic fencing tokens. Bucket and KMS key ARN are expanded at runtime from `config/tofu-state.config` by `task yuba -- ...` (never committed in `yuba.yml`).
+- **Zero standing credentials:** [`scripts/yuba-cred`](../scripts/yuba-cred) reads short-lived tokens cached by `task login` in `~/.aether-toolbox/` (or CI environment variables when running in GitLab CI) and returns them via yuba's JSON credential-helper protocol.
+- **Drift & ancestry safety:** Each stack records its last mainline commit SHA, per-resource provenance, active WIP lease (`refs/yuba/wip/<stack>` on GitLab, excluded from the public GitHub mirror), and S3 state object fingerprint (`state_key`) to flag out-of-band state changes.
+- **Destructive-change gate:** `yuba apply` runs in Formae-inspired `patch` mode by default (blocks `delete` and un-allowlisted `replace`); `yuba reconcile` requires a clean `HEAD == origin/main` and explicit `--allow-delete` / `--allow-replace`.
+- **Server-side remote runner:** [`nix/hosts/management-stack/default.nix`](../nix/hosts/management-stack/default.nix) enables `services.yuba-runner` on `management-stack` (dual-homed NixOS VM `1045` on `niobe`, local disk, outside Kubernetes/Ceph/VyOS). Clients authenticate as `yuba@<management-stack>` using their `step-ca` SSH user certificate (`admin` principal), hit `ForceCommand yuba runner ssh`, and execute each run inside an isolated `DynamicUser` `yuba-run@<id>.service` unit with `PrivateTmp` `noswap` tmpfs, `SO_PEERCRED` peer checks, and phase-split plan/apply credentials.
+
+## Stacks
+
+| Stack | Engine | Directory | State Key | Default Runner | Protected Resources |
+| --- | --- | --- | --- | --- | --- |
+| `main` | `tofu` | `tofu` | `terraform.tfstate` | `local` (`run: local`) | `management_stack` VM & cloud-config |
+| `kestra-flows` | `tofu` | `tofu/home/kestra-flows` | `kestra-flows.tfstate` | `local` (`--profile remote` uses `management-stack`) | — |
+
+## Day-to-Day Commands
+
+Run after `task login`:
+
+```bash
+# Health check (S3 CAS, lockfiles, git remote, credential helpers)
+task yuba -- doctor
+
+# Show stack status, WIP leases, and out-of-band drift
+task yuba -- status
+
+# Plan (auto-detects stack from git diff, or pass stack name)
+task yuba -- plan kestra-flows
+task yuba -- plan --fast kestra-flows      # 2-phase targeted plan (falls back to full on schema mismatch)
+
+# Apply (patch mode — safe by default; auto-WIP snapshot if tree is dirty/unpushed)
+task yuba -- apply kestra-flows
+
+# Remote execution on management-stack (requires management-stack deployed via `task configure:management-stack`)
+task yuba -- --profile remote plan kestra-flows
+task yuba -- --profile remote apply kestra-flows
+
+# Inspect run history and ledger
+task yuba -- runs list kestra-flows
+task yuba -- runs show kestra-flows <run-id>
+
+# Resume a WIP snapshot from another machine or worktree
+task yuba -- resume kestra-flows
+```
+
+## Deploying the Remote Runner
+
+`management-stack` runs the server-side `services.yuba-runner` module from `yuba.nixosModules.runner`. Build and activate it via:
+
+```bash
+task configure:management-stack
+```
+
+## AI Agent Integration (Read-Only MCP)
+
+`yuba mcp` exposes a strictly read-only MCP server over stdio (`yuba_status`, `yuba_plan`, `yuba_runs`, `yuba_doctor`). Setting `YUBA_ACTOR_KIND=agent` also hard-blocks mutating CLI commands (`apply`, `reconcile`).

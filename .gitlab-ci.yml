@@ -12,6 +12,24 @@ vm-hostmetrics-missing-test:
   script:
     - python3 scripts/test-vm-hostmetrics-missing.py
 
+yuba-validate:
+  stage: test
+  image: nixos/nix:2.21.2
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - |
+      set -eu
+      sh scripts/ci-nix-run.sh bash yq-go -- bash -c '
+        set -euo pipefail
+        bash -n scripts/yuba-cred
+        yq -e ".version == 1 and .repo_id == \"aether\" and (.stacks | length >= 2)" yuba.yml >/dev/null
+        test -s tofu/.terraform.lock.hcl
+        test -s tofu/home/kestra-flows/.terraform.lock.hcl
+      '
+
 nightly-tofu-drift:
   stage: drift
   rules:

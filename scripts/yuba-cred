@@ -12,12 +12,13 @@ KIND="${1:-}"
 case "$KIND" in
   aws)
     ENV_FILE="$CACHE_DIR/aws-env"
-    if [ ! -f "$ENV_FILE" ]; then
-      echo "no cached AWS session ($ENV_FILE); run 'task login'" >&2
+    if [ -f "$ENV_FILE" ]; then
+      # shellcheck disable=SC1090
+      set -a && . "$ENV_FILE" && set +a
+    elif [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+      echo "no cached AWS session ($ENV_FILE) and no AWS_ACCESS_KEY_ID in env; run 'task login'" >&2
       exit 1
     fi
-    # shellcheck disable=SC1090
-    set -a && . "$ENV_FILE" && set +a
     jq -n \
       --arg ak "${AWS_ACCESS_KEY_ID:-}" \
       --arg sk "${AWS_SECRET_ACCESS_KEY:-}" \
@@ -39,11 +40,14 @@ case "$KIND" in
 
   bao)
     TOK_FILE="$CACHE_DIR/bao/token"
-    if [ ! -f "$TOK_FILE" ]; then
-      echo "no cached OpenBao token ($TOK_FILE); run 'task login'" >&2
+    if [ -f "$TOK_FILE" ]; then
+      TOK="$(cat "$TOK_FILE")"
+    elif [ -n "${VAULT_TOKEN:-}" ]; then
+      TOK="$VAULT_TOKEN"
+    else
+      echo "no cached OpenBao token ($TOK_FILE) and no VAULT_TOKEN in env; run 'task login'" >&2
       exit 1
     fi
-    TOK="$(cat "$TOK_FILE")"
     jq -n \
       --arg tok "$TOK" \
       --arg addr "${VAULT_ADDR:-https://bao.home.shdr.ch}" \

@@ -75,7 +75,16 @@ OpenTofu's Kubernetes providers already target the Talos API VIP
 a single control-plane node; pass `--server=https://10.0.3.20:6443` when that
 node is down (see [Networking](networking.md)).
 
-## OpenTofu
+## OpenTofu & yuba
+
+```bash
+task yuba -- doctor            # check S3 ledger CAS, lockfiles, and creds
+task yuba -- status            # show mainline SHA, WIP leases, and drift
+task yuba -- plan kestra-flows # safe plan (supports --fast and --profile remote)
+task yuba -- apply kestra-flows
+```
+
+See [yuba](yuba.md) for the full multiplayer workflow (WIP snapshots, remote execution on `management-stack`, and destructive-change gates). Direct OpenTofu targets remain available:
 
 ```bash
 task tofu:plan
