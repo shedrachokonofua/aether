@@ -339,8 +339,8 @@ resource "helm_release" "wasmcloud" {
           volumes      = [{ name = "workspace", emptyDir = { sizeLimit = "2Gi" } }]
           volumeMounts = [{ name = "workspace", mountPath = "/var/molecule/workspace" }]
         },
-        # Declarative NATS -> Wasm event-function platform (`hostgroup-ops`).
-        # Hosts cluster automation components deployed via `./modules/wasm_event_fn`
+        # Declarative NATS -> Wasm workload platform (`hostgroup-ops`).
+        # Hosts cluster automation components deployed via `./modules/wasm_workload`
         # (`aether-k8s-roller`, etc.). Isolated from `default` so only ops
         # components hold the K8s API CA trust bundle and `EVENTS` NATS bindings:
         #   - default / `events-ro`: read-only `EVENTS/GITLAB` (`gitlab.>`)

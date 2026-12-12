@@ -1,5 +1,5 @@
 # =============================================================================
-# Declarative NATS -> wasmCloud Event Function Module
+# Declarative wasmCloud Workload Module (NATS / HTTP / minimal K8s RBAC)
 # =============================================================================
 # Deploys a digest-pinned Rust/WASI WebAssembly component onto a wasmCloud 2.13+
 # hostgroup (default: `hostgroup-ops`) with declarative NATS JetStream/core/KV
@@ -41,7 +41,12 @@ locals {
 
   jetstream_sub_strings = [
     for s in var.jetstream_subscriptions :
-    "${s.stream}:${s.subject}:${s.deliver_policy}:${s.durable}"
+    "${s.stream}:${s.subject}:${s.deliver_policy}:${coalesce(
+      s.group,
+      length(var.jetstream_subscriptions) == 1
+      ? var.name
+      : "${var.name}-${substr(sha256("${s.stream}:${s.subject}"), 0, 8)}"
+    )}"
   ]
 
   derived_nats_interfaces = distinct(concat(

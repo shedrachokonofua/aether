@@ -60,12 +60,12 @@ variable "nats_binding" {
 }
 
 variable "jetstream_subscriptions" {
-  description = "Declarative NATS JetStream push consumers bound to wasmcloud:nats/jetstream-handler@0.1.4."
+  description = "Declarative NATS JetStream push consumers bound to wasmcloud:nats/jetstream-handler@0.1.4. `group` (deliver_group + durable prefix) defaults to var.name."
   type = list(object({
     stream         = string
     subject        = string
     deliver_policy = optional(string, "new")
-    durable        = string
+    group          = optional(string)
   }))
   default = []
 

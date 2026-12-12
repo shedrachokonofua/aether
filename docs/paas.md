@@ -212,14 +212,14 @@ operator schedules components, declared as `WorkloadDeployment` CRs
 (`runtime.wasmcloud.dev/v1alpha1`), onto pools of shared **host pods**:
 `hostgroup-default` (2 replicas, 1Gi; HTTP/cron aether components, pinned with
 `hostSelector: {hostgroup: default}`), `hostgroup-ops` (1 replica, 512Mi;
-declarative NATS → Wasm event functions with `wasmcloud-nats`,
+declarative NATS → Wasm workloads with `wasmcloud-nats`,
 `component-model-async`, and `/k8s-ca/ca.crt` HTTP CA trust), `hostgroup-daimyo`
 (1 replica, 2Gi, `/var/molecule/workspace` volume; the molecule spike), and
 pop's `hostgroup-pop` (namespace `pop`). Each component's selector-less
 `Service` gets an operator-managed EndpointSlice (runtime-gateway disabled
 since 2.0.3); Istio Ambient provides mTLS.
 
-**Declarative NATS → Wasm event platform (`hostgroup-ops` + `./modules/wasm_event_fn`).**
+**Declarative NATS → Wasm workloads (`hostgroup-ops` + `./modules/wasm_workload`).**
 `hostgroup-ops` exposes two zero-static-secret mTLS bindings on the `EVENTS`
 NATS account (`wasmcloud.tf` / `events_nats.tf`):
 
@@ -231,8 +231,8 @@ NATS account (`wasmcloud.tf` / `events_nats.tf`):
   `deploy.>`, `ops.>`, and `aether.>` (cannot forge `gitlab.>` or mutate
   `GITLAB`).
 
-Event-driven Wasm functions deploy through the reusable module
-`tofu/home/kubernetes/modules/wasm_event_fn` (see `k8s_roller.tf` as the
+Event-driven Wasm workloads deploy through the reusable module
+`tofu/k8s-platform/modules/wasm_workload` (see `k8s_roller.tf` as the
 canonical example): pass a digest-pinned `@sha256:` OCI component image,
 declarative `jetstream_subscriptions` / `core_subscriptions` / `kv_watches`,
 deny-by-default `allowed_hosts`, `env`/`secret_from`, and optional minimal
