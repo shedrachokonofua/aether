@@ -105,6 +105,17 @@ resource "kubernetes_secret_v1" "mnemo_env" {
     OTEL_SERVICE_NAME           = "mnemo"
     OTEL_EXPORTER_OTLP_ENDPOINT = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
     OTEL_RESOURCE_ATTRIBUTES    = "service.namespace=mnemo,deployment.environment.name=home"
+
+    # Delphi unified search & RAG (least-privilege OIDC client_credentials).
+    # Dual-write sync runs immediately; read flags flip after backfill verification.
+    DELPHI_URL                 = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
+    DELPHI_COLLECTION          = "mnemo"
+    DELPHI_TOKEN_URL           = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+    DELPHI_CLIENT_ID           = "mnemo-delphi"
+    DELPHI_CLIENT_SECRET       = local.id_sec.delphi_service_client_secrets["mnemo"]
+    DELPHI_SYNC_ENABLED        = "true"
+    DELPHI_SEARCH_READ_ENABLED = "false"
+    DELPHI_RAG_READ_ENABLED    = "false"
   }
 
   type = "Opaque"
