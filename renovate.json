@@ -110,6 +110,13 @@
         "at any time"
       ],
       "semanticCommitScope": "yuba"
+    },
+    {
+      "description": "Keep live infrastructure MRs on so/aether review-before-merge (overrides global so/* automerge)",
+      "matchPackageNames": [
+        "/.*/"
+      ],
+      "automerge": false
     }
   ]
 }

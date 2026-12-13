@@ -1,10 +1,11 @@
 # =============================================================================
 # Renovate — Self-Hosted Dependency Update Bot (Nix, OpenTofu, Helm, k8s)
 # =============================================================================
-# Runs as a Kubernetes CronJob scanning GitLab `so/*` repositories that opt in
-# via a committed `renovate.json` (`requireConfig = "required"`). Holds ONLY a
-# Developer-scoped GitLab group access token (cannot push to protected `main`;
-# opens MRs only). Merging an MR triggers `yuba-apply` on `management-stack`.
+# Runs as a Kubernetes CronJob scanning all GitLab `so/*` repositories
+# (`requireConfig = "optional"`). Holds a Maintainer-scoped GitLab group access
+# token so minor/patch/pin/digest MRs automerge via GitLab MWPS once CI passes;
+# major bumps stay manual, and `so/aether` pins `automerge = false` in its own
+# `renovate.json` so live infrastructure changes always get human review.
 #
 # Secret prerequisite in OpenBao:
 #   kv/aether/kubernetes/renovate/gitlab  ->  { token = "<glpat-...>" }
@@ -109,6 +110,20 @@ resource "kubernetes_config_map_v1" "renovate_config" {
             matchHost: 'registry.gitlab.home.shdr.ch',
             username: process.env.GITLAB_REGISTRY_USER,
             password: process.env.GITLAB_REGISTRY_TOKEN,
+          },
+        ],
+        packageRules: [
+          {
+            description: 'Automerge minor, patch, pin, and digest updates across so/* once CI passes (so/aether overrides to manual in renovate.json)',
+            matchUpdateTypes: ['minor', 'patch', 'pin', 'digest'],
+            automerge: true,
+            automergeType: 'pr',
+            platformAutomerge: true,
+          },
+          {
+            description: 'Keep major updates manual across all so/* repos',
+            matchUpdateTypes: ['major'],
+            automerge: false,
           },
         ],
       };
