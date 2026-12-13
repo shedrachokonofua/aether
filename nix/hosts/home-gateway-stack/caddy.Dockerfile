@@ -8,7 +8,7 @@
 # below). The NixOS guest builds it locally (caddy-image.service); it cannot be
 # built by Nix because the Turmeric module needs Go >= 1.26.10, newer than
 # nixpkgs has.
-FROM docker.io/library/caddy@sha256:cda07fe9d82728c7ac44d844306d435e98131423dc7b114f05a8a8ecfff94707 AS builder
+FROM docker.io/library/caddy:2.11.9-builder@sha256:8e55b867a920d1aa86d7889e73a4e06740443d6d8d7c85580f648af860c6169c AS builder
 
 COPY turmeric-edge-caddy /src/turmeric-edge-caddy
 
@@ -16,6 +16,6 @@ RUN xcaddy build v2.11.9 \
     --with github.com/caddy-dns/cloudflare@v0.2.4 \
     --with gitlab.home.shdr.ch/so/turmeric/edge/caddy=/src/turmeric-edge-caddy
 
-FROM docker.io/library/caddy@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+FROM docker.io/library/caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
 
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy

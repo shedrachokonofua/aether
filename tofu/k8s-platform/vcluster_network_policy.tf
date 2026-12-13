@@ -117,6 +117,46 @@ resource "kubernetes_manifest" "seven30_vcluster_apiserver_egress" {
   }
 }
 
+# Policy 1c: Allow ONLY the vc-seven30 CoreDNS pod to reach Talos HostDNS
+# (169.254.116.108:53 on node lo, which Cilium classifies as `reserved:host`,
+# not a CIDR/world identity — `toCIDR` never matches `reserved:host`).
+resource "kubernetes_manifest" "seven30_coredns_host_dns_egress" {
+  depends_on = [helm_release.cilium]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "seven30-coredns-host-dns-egress"
+      namespace = local.vcluster_namespace
+    }
+    spec = {
+      endpointSelector = {
+        matchLabels = {
+          "k8s-app"                     = "vcluster-kube-dns"
+          "vcluster.loft.sh/managed-by" = "seven30"
+          "vcluster.loft.sh/namespace"  = "kube-system"
+        }
+      }
+      egress = [
+        {
+          toEntities = ["host"]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "UDP" },
+              { port = "53", protocol = "TCP" },
+            ]
+          }]
+        },
+      ]
+    }
+  }
+}
+
 # Policy 2: CIDR rules (Aether services, internet)
 resource "kubernetes_manifest" "seven30_egress_external" {
   depends_on = [helm_release.cilium]
@@ -185,16 +225,6 @@ resource "kubernetes_manifest" "seven30_egress_external" {
           toPorts = [{
             ports = [
               { port = "25", protocol = "TCP" },
-            ]
-          }]
-        },
-
-        # Talos NodeLocalDNS (169.254.116.108:53) used by vc-seven30 CoreDNS
-        {
-          toCIDR = ["169.254.116.108/32"]
-          toPorts = [{
-            ports = [
-              { port = "53", protocol = "ANY" },
             ]
           }]
         },

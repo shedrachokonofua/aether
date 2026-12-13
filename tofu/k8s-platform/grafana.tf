@@ -137,7 +137,14 @@ resource "kubernetes_config_map_v1" "grafana_alert_rule" {
     name      = "grafana-alert-${substr(sha256(each.value), 0, 16)}"
     namespace = local.grafana_namespace
   }
-  data = { (each.value) = file("${path.module}/grafana_assets/alerting/rules/${each.value}") }
+  # Inject the same query used by task ctl -- cpu. Preserve YAML block indentation.
+  data = {
+    (each.value) = replace(
+      file("${path.module}/grafana_assets/alerting/rules/${each.value}"),
+      "__FLEET_SQL__",
+      indent(20, trimsuffix(trimspace(file("${path.module}/grafana_assets/sql/workload-regressions.sql")), ";"))
+    )
+  }
 }
 
 resource "kubernetes_config_map_v1" "grafana_policies" {

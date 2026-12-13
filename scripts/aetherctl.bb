@@ -202,7 +202,7 @@
   (System/exit 0))
 
 (defn cpu-command [token as-json]
-  (let [sql (slurp (io/file @repo-root "scripts" "workload-regressions.sql"))
+  (let [sql (slurp (io/file @repo-root "tofu/k8s-platform/grafana_assets/sql/workload-regressions.sql"))
         rows (when token (query-clickhouse token sql))]
     (when-not (seq rows)
       (binding [*out* *err*]

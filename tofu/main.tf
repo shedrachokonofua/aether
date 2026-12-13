@@ -7,7 +7,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 5.0"
+      version = "~> 6.0"
     }
 
     sops = {
@@ -27,12 +27,12 @@ terraform {
 
     google = {
       source  = "hashicorp/google"
-      version = "~> 7.0"
+      version = "~> 8.0"
     }
 
     oci = {
       source  = "oracle/oci"
-      version = "~> 7.0"
+      version = "~> 9.0"
     }
 
     tls = {

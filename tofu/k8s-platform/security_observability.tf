@@ -99,9 +99,21 @@ resource "helm_release" "tetragon" {
 
     tetragon = {
       clusterName       = local.cluster_name
-      # Tetragon 1.8.0 defaults privileged=false and injects an un-resourced mount-bpf-fs
-      # initContainer that fails arm-pool-guardrails; keep privileged=true (matching 1.7.0).
-      securityContext   = { privileged = true }
+      # Tetragon 1.8.0 defaults privileged=false (injecting an un-resourced mount-bpf-fs
+      # initContainer that fails arm-pool-guardrails) and allowPrivilegeEscalation=false;
+      # set both true so Helm strategic-merge patches override any prior false value.
+      securityContext   = { privileged = true, allowPrivilegeEscalation = true }
+      # Tetragon 1.8.0 added a 30s default startupProbe (3x10s) which kills the agent
+      # mid-/procRoot scan on busy nodes; allow up to 5m for initial procfs ingestion.
+      startupProbe = {
+        grpc = {
+          port    = 6789
+          service = "startup"
+        }
+        periodSeconds    = 10
+        failureThreshold = 30
+        timeoutSeconds   = 60
+      }
       enableProcessCred = true
       enableProcessNs   = true
       exportRateLimit   = 1200

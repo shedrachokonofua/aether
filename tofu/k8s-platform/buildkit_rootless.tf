@@ -12,7 +12,8 @@
 #   - Mutual TLS (mTLS) between buildctl CI jobs and buildkitd via a dedicated
 #     cert-manager CA + server/client certificates in the gitlab-runner namespace.
 #   - CiliumNetworkPolicy restricts TCP/1234 ingress strictly to gitlab-runner pods.
-#   - Per-node NVMe cache persisted at /var/mnt/ci/buildkit (40 GiB GC cap).
+#   - Per-node NVMe cache persisted at /var/mnt/ci/buildkit (percentage-based
+#     GC: 15% reserved floor, 75% max used, 25% min free space on /var/mnt/ci).
 
 locals {
   buildkit_image            = "docker.io/moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585"
@@ -179,14 +180,20 @@ resource "kubernetes_config_map_v1" "buildkitd_config" {
         rootless = true
         noProcessSandbox = true
         gc = true
-        gckeepstorage = 40000
+        reservedSpace = "15%"
+        maxUsedSpace = "75%"
+        minFreeSpace = "25%"
         [[worker.oci.gcpolicy]]
-          keepBytes = 40000000000
-          keepDuration = 604800
+          reservedSpace = "15%"
+          maxUsedSpace = "70%"
+          minFreeSpace = "25%"
+          keepDuration = "168h"
           filters = ["type==source.local", "type==exec.cachemount", "type==source.git.checkout"]
         [[worker.oci.gcpolicy]]
           all = true
-          keepBytes = 45000000000
+          reservedSpace = "15%"
+          maxUsedSpace = "75%"
+          minFreeSpace = "25%"
 
       [registry."${local.gitlab_registry_host}"]
         ca = ["/etc/buildkit/step-ca-root.crt"]
@@ -285,6 +292,9 @@ resource "kubectl_manifest" "buildkitd_statefulset" {
           labels = {
             "app.kubernetes.io/name"      = "buildkitd"
             "app.kubernetes.io/component" = "rootless-builder"
+          }
+          annotations = {
+            "aether.sh/config-sha256" = sha256(kubernetes_config_map_v1.buildkitd_config.data["buildkitd.toml"])
           }
         }
         spec = {

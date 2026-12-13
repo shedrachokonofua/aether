@@ -309,6 +309,14 @@ exporter even if their profiles are missing. It cannot discover a node
 absent from both sources. Missing PSI stays unknown. The command exits
 nonzero if no node is covered or the query fails.
 
+Grafana evaluates the same query every minute. The warning
+**Sustained Workload CPU Increase Under Node Pressure** requires a known
+baseline, at least 100 additional millicores in both windows and at least
+10% node CPU wait over ten minutes. It must persist for two evaluations
+after the first match (two minutes). The warning identifies the node,
+namespace, workload and smaller increase. It uses the standard notification
+route. Missing data does not trigger this warning. Check coverage separately.
+
 Inspect a sustained change against deployments, backups and batch jobs.
 Check service errors and latency before escalating. CPU wait measures
 contention across the node. It does not prove which workload caused it.

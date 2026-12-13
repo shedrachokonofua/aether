@@ -345,6 +345,79 @@ class ProfileCorrelationTest(unittest.TestCase):
         self.assertFalse(report2["checks"]["profile_span_correlation"]["passed"])
 
 
+class ProfileLinkStrictnessTest(unittest.TestCase):
+    def _profile(self, fix):
+        return fix["resourceProfiles"][0]["scopeProfiles"][0]["profiles"][0]["samples"]
+
+    def test_right_span_id_wrong_trace_id_fails(self):
+        fix = harness["build_synthetic_fixture"]()
+        other = fix["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"]
+        link = fix["dictionary"]["linkTable"][1]
+        if other == link["traceId"]:
+            other = "e" * 32
+        link["traceId"] = other
+        check = eval_fixture(fix)["checks"]["profile_span_correlation"]
+        self.assertFalse(check["passed"])
+        self.assertEqual(check["metrics"]["samples_by_evidence"]["exact_span"], 0)
+
+    def test_span_id_without_trace_id_fails(self):
+        fix = harness["build_synthetic_fixture"]()
+        fix["dictionary"]["linkTable"][1].pop("traceId")
+        check = eval_fixture(fix)["checks"]["profile_span_correlation"]
+        self.assertFalse(check["passed"])
+        self.assertEqual(check["metrics"]["samples_by_evidence"]["exact_span"], 0)
+
+    def test_out_of_range_link_index_fails(self):
+        for bad in (99, -1):
+            fix = harness["build_synthetic_fixture"]()
+            self._profile(fix)[0]["linkIndex"] = bad
+            check = eval_fixture(fix)["checks"]["profile_span_correlation"]
+            self.assertFalse(check["passed"])
+            self.assertTrue(any("out of bounds" in f for f in check["failures"]))
+
+    def test_sample_ids_conflicting_with_link_table_fail(self):
+        fix = harness["build_synthetic_fixture"]()
+        self._profile(fix)[0]["spanId"] = "1111111111111111"
+        check = eval_fixture(fix)["checks"]["profile_span_correlation"]
+        self.assertFalse(check["passed"])
+        self.assertTrue(any("conflicts with linkTable" in f for f in check["failures"]))
+        self.assertEqual(check["metrics"]["samples_by_evidence"]["exact_span"], 0)
+
+    def test_disjoint_half_links_never_form_an_exact_match(self):
+        for field in ("spanId", "traceId"):
+            with self.subTest(field=field):
+                fix = harness["build_synthetic_fixture"]()
+                self._profile(fix)[0][field] = fix["dictionary"]["linkTable"][1].pop(field)
+                check = eval_fixture(fix)["checks"]["profile_span_correlation"]
+                self.assertFalse(check["passed"])
+                self.assertEqual(check["metrics"]["samples_by_evidence"]["exact_span"], 0)
+
+    def test_sample_before_span_start_is_not_exact(self):
+        fix = harness["build_synthetic_fixture"]()
+        s = self._profile(fix)[0]
+        s["timestampsUnixNano"] = [str(int(s["timestampsUnixNano"][0]) - 2_000_000_000)]
+        check = eval_fixture(fix)["checks"]["profile_span_correlation"]
+        self.assertFalse(check["passed"])
+        self.assertEqual(check["metrics"]["samples_by_evidence"]["exact_span"], 0)
+
+    def test_trace_only_stale_link_fails(self):
+        fix = harness["build_synthetic_fixture"]()
+        fix["dictionary"]["linkTable"][1].pop("spanId")
+        s = self._profile(fix)[0]
+        s["attributeIndices"] = []
+        s["timestampsUnixNano"] = [str(int(s["timestampsUnixNano"][0]) + 3600 * 1_000_000_000)]
+        check = eval_fixture(fix)["checks"]["profile_span_correlation"]
+        self.assertFalse(check["passed"])
+        self.assertTrue(any("stale trace link" in f for f in check["failures"]))
+
+    def test_approximate_evidence_never_counts_as_exact(self):
+        fix = harness["build_synthetic_fixture"]()
+        m = eval_fixture(fix)["checks"]["profile_span_correlation"]["metrics"]
+        self.assertEqual(m["samples_by_evidence"]["exact_span"], 1)
+        self.assertEqual(m["spans_with_exact_profile"], 1)
+        self.assertEqual(m["spans_with_approx_profile_only"], 1)
+
+
 class IdentityValidationTest(unittest.TestCase):
     def test_missing_pod_uid_and_workload_fail(self):
         fix = harness["build_synthetic_fixture"]()

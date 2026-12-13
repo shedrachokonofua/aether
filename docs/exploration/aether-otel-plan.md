@@ -1,5 +1,7 @@
 # Aether observability plan
 
+For current implementation status, remaining work and acceptance tests, start with the [fleet handoff](agy-otel-handoff.md). This original proposal preserves the initial measurements.
+
 **Proposed 12 December 2026 · One fleet release · No deployment implied**
 
 The operator should be able to open an alert, see what changed, find a representative request, read its logs and identify where CPU went. Every link should explain its evidence. A sampled stack attributed to the active span is stronger evidence than a stack observed on the same pod in the same minute.

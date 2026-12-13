@@ -252,7 +252,7 @@ resource "kubernetes_deployment_v1" "aiometadata" {
 
         container {
           name  = "redis"
-          image = "redis:7.4.12-alpine"
+          image = "redis:8.12.2-alpine"
 
           command = ["redis-server"]
           args    = ["--appendonly", "yes", "--save", "3600", "1", "--dir", "/data"]

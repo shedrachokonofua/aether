@@ -7,7 +7,8 @@ import unittest
 
 
 IMAGE = "clickhouse/clickhouse-server@sha256:b183a9a48a572846da889d789c63645de57a3ee78b3bc2df72c723a42e2d3227"
-QUERY = Path(__file__).with_name("workload-regressions.sql").read_text()
+ASSETS = Path(__file__).resolve().parents[1] / "tofu/k8s-platform/grafana_assets"
+QUERY = (ASSETS / "sql/workload-regressions.sql").read_text()
 FIXTURE = """
 CREATE DATABASE otel;
 CREATE TABLE otel.profile_cpu_by_workload
@@ -41,15 +42,7 @@ INSERT INTO otel.otel_metrics_sum VALUES
 
 class Triage(unittest.TestCase):
     def test_windows_and_missing_data(self):
-        sql = QUERY.replace("now()", "toDateTime('2026-01-01 01:02:00')").strip().rstrip(";")
-        run = subprocess.run(
-            ["docker", "run", "--rm", "-i", "--pull=never", "--network=none",
-             "--entrypoint", "clickhouse", IMAGE, "local", "--multiquery"],
-            input=FIXTURE + sql + " FORMAT JSONEachRow;", text=True, capture_output=True,
-            timeout=45,
-        )
-        self.assertEqual(run.returncode, 0, run.stderr[:600])
-        rows = [json.loads(line) for line in run.stdout.splitlines()]
+        rows = run_sql(FIXTURE, QUERY)
         eligible = [r for r in rows if r["workload"]]
         self.assertEqual(len(eligible), 6)
         self.assertEqual({r["node"] for r in eligible}, {"talos-ok", "talos-no-psi"})
@@ -63,6 +56,62 @@ class Triage(unittest.TestCase):
             if r["workload"] == "known":
                 self.assertEqual(r["delta_w2_mcpu"], 200)
         self.assertEqual({r["node"] for r in rows if not r["covered"]}, {"talos-gap", "talos-missing"})
+
+
+ALERT = subprocess.check_output(
+    ["yq", "-r", ".groups[0].rules[0].data[0].model.rawSql", ASSETS / "alerting/rules/workload-cpu.yml"],
+    text=True,
+)
+SCHEMA = FIXTURE.split("-- The test clock")[0]
+# Extra talos-ok workloads; mcpu = seconds per minute * 1000 / 60. Baseline is 100m.
+ALERT_FIXTURE = FIXTURE + """
+INSERT INTO otel.profile_cpu_by_workload
+SELECT 'talos-ok', toDateTime('2026-01-01 00:35:00') + toIntervalMinute(number),
+       'test', spec.1, multiIf(number<15, 6.0, number<20, spec.2, spec.3), 100, 'ebpf'
+FROM numbers(25)
+ARRAY JOIN [('edge100',12.0,12.0),('edge99',11.94,11.94),
+            ('w2low',15.0,11.94),('lower',15.0,12.0)] AS spec;
+-- Covered node with only 5% CPU PSI wait.
+INSERT INTO otel.profile_cpu_by_workload
+SELECT 'talos-low-psi', toDateTime('2026-01-01 00:35:00') + toIntervalMinute(number),
+       if(job='host','','test'), job, if(number<15, 6.0, 18.0), 100, 'ebpf'
+FROM numbers(25) AS ticks CROSS JOIN (SELECT arrayJoin(['host','known']) AS job) AS jobs;
+INSERT INTO otel.otel_metrics_sum
+SELECT toDateTime('2026-01-01 00:50:00') + toIntervalSecond(30*number),
+       'node-exporter', 'node_pressure_cpu_waiting_seconds_total',
+       map('node','talos-low-psi'), number*1.5 FROM numbers(20);
+"""
+
+
+def run_sql(fixture, sql):
+    sql = sql.replace("now()", "toDateTime('2026-01-01 01:02:00')").strip().rstrip(";")
+    run = subprocess.run(
+        ["docker", "run", "--rm", "-i", "--pull=never", "--network=none",
+         "--entrypoint", "clickhouse", IMAGE, "local", "--multiquery"],
+        input=fixture + sql + " FORMAT JSONEachRow;", text=True, capture_output=True,
+        timeout=45,
+    )
+    assert run.returncode == 0, run.stderr[:600]
+    return [json.loads(line) for line in run.stdout.splitlines()]
+
+
+class Alert(unittest.TestCase):
+    def wrapped(self):
+        self.assertEqual(ALERT.count("__FLEET_SQL__"), 1)
+        return ALERT.replace("__FLEET_SQL__", QUERY.strip().rstrip(";"))
+
+    def test_alert_rows(self):
+        rows = run_sql(ALERT_FIXTURE, self.wrapped())
+        # Excluded: new, sparse, burst, flat, too_few, snapshot, host rows, edge99,
+        # w2low (min 99), uncovered talos-gap, no-PSI node and 5% PSI node.
+        self.assertEqual(rows, [
+            {"node": "talos-ok", "namespace": "test", "workload": "known", "value": 200},
+            {"node": "talos-ok", "namespace": "test", "workload": "edge100", "value": 100},
+            {"node": "talos-ok", "namespace": "test", "workload": "lower", "value": 100},
+        ])
+
+    def test_no_data_is_healthy(self):
+        self.assertEqual(run_sql(SCHEMA, self.wrapped()), [])
 
 
 if __name__ == "__main__":

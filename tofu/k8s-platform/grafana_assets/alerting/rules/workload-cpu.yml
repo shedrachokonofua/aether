@@ -1,0 +1,69 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: Workload CPU pressure
+    folder: Alerts
+    interval: 1m
+    rules:
+      - uid: talos-workload-cpu-pressure
+        title: Sustained Workload CPU Increase Under Node Pressure
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT
+                    toString(node) AS node,
+                    toString(namespace) AS namespace,
+                    toString(workload) AS workload,
+                    toFloat64(round(least(delta_w1_mcpu, delta_w2_mcpu), 1)) AS value
+                FROM (
+                    __FLEET_SQL__
+                )
+                WHERE covered
+                    AND ifNull(position, 0) > 0
+                    AND workload != ''
+                    AND baseline_status = 'known_baseline'
+                    AND ifNull(node_cpu_wait_pct, 0) >= 10
+                    AND delta_w1_mcpu >= 100
+                    AND delta_w2_mcpu >= 100
+                ORDER BY value DESC, node, namespace, workload
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?var-target={{ $labels.node }}'
+          summary: '{{ $labels.namespace }}/{{ $labels.workload }} gained at least {{ $values.B.Value | printf "%.0f" }} mCPU on {{ $labels.node }} while CPU wait reached 10% or more'
+          description: 'Both five-minute windows exceeded the prior 15-minute baseline by at least 100 mCPU and reached 1.5 times baseline. Run task ctl -- cpu to compare workloads on this node. Check recent deployments, batch jobs, request latency and errors before intervening. Node pressure alone cannot identify the cause.'

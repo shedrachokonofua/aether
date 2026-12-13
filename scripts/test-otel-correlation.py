@@ -750,8 +750,19 @@ def check_profile_correlation(bundle: TelemetryBundle, clock_skew_ns: int) -> Ch
                             if not (0 <= lidx < len(link_table)):
                                 result.fail(f"{tag}: linkIndex {lidx} out of bounds")
                                 continue
-                            raw_tid = raw_tid or str(link_table[lidx].get("traceId", ""))
-                            raw_sid = raw_sid or str(link_table[lidx].get("spanId", ""))
+                            l_tid, l_sid = str(link_table[lidx].get("traceId", "")), str(link_table[lidx].get("spanId", ""))
+                            if (raw_tid and l_tid and raw_tid.lower() != l_tid.lower()) or (
+                                raw_sid and l_sid and raw_sid.lower() != l_sid.lower()
+                            ):
+                                result.fail(f"{tag}: sample traceId/spanId conflicts with linkTable[{lidx}]")
+                                continue
+                            # A complete link must carry its own trace ID. Never join
+                            # independent half-links into a fabricated exact match.
+                            if (raw_sid and not raw_tid) or (l_sid and not l_tid):
+                                result.fail(f"{tag}: spanId without traceId")
+                                continue
+                            if l_sid or not raw_tid:
+                                raw_tid, raw_sid = l_tid, l_sid
 
                         if raw_tid or raw_sid:
                             if not is_valid_trace_id(raw_tid) or (raw_sid and not is_valid_span_id(raw_sid)):

@@ -152,12 +152,12 @@ locals {
   # Ticketmaster Discovery API v2 events/attractions/venues, stdio only, so it
   # runs behind the same mcp-proxy bridge as comfy-mcp. Dependencies are pinned
   # explicitly (its own pins are open ranges); the base image by index digest.
-  mcp_ticketmaster_image   = "docker.io/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
+  mcp_ticketmaster_image   = "docker.io/python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d"
   mcp_ticketmaster_package = "https://github.com/sourabhmadur/ticketmaster-mcp/archive/bc3367d251e5d1877f7222d23826a2bbe2be383e.tar.gz#sha256=4825ec19ecd764b6c76e1a977fe875c62fe0f27741c912129ae80881e0a99603"
   mcp_ticketmaster_deps    = "mcp==1.30.0 httpx==0.28.1 python-dotenv==1.2.4"
   # Official Comfy-Org comfy-mcp is stdio-only and needs mcp>=2; mcp-proxy
   # (mcp<2) bridges it to streamable HTTP, so each gets its own venv.
-  mcp_comfyui_image    = "docker.io/python:3.13-slim"
+  mcp_comfyui_image    = "docker.io/python:3.15-slim"
   mcp_comfyui_packages = "comfy-mcp==0.10.0 comfy-cli==1.22.0"
   mcp_proxy_package    = "mcp-proxy==0.13.0"
   mcp_espn_host        = "espn-mcp.home.shdr.ch"

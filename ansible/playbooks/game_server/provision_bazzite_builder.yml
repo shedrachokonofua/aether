@@ -24,7 +24,7 @@
         dest: "/var/lib/vz/snippets/bazzite-builder-cloudinit.yml"
 
     - name: Create bazzite builder VM
-      community.general.proxmox_kvm:
+      community.proxmox.proxmox_kvm:
         vmid: "{{ vm.bazzite_builder.id }}"
         name: "bazzite-builder"
         node: "{{ vm.bazzite_builder.node }}"
@@ -58,7 +58,7 @@
       command: "qm set {{ vm.bazzite_builder.id }} --boot order=scsi0"
 
     - name: Start bazzite builder VM
-      community.general.proxmox_kvm:
+      community.proxmox.proxmox_kvm:
         vmid: "{{ vm.bazzite_builder.id }}"
         name: "bazzite-builder"
         node: "{{ vm.bazzite_builder.node }}"

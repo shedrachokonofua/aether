@@ -24,7 +24,7 @@
 # Stage 1: Go static security utilities (nuclei, ffuf, kdigger, cdk, peirates,
 #          cloudfox, chisel, cbomkit-theia)
 # -----------------------------------------------------------------------------
-FROM golang:1.27.4-bookworm AS go-tools
+FROM golang:1.27.5-bookworm AS go-tools
 
 ARG TARGETARCH=amd64
 ENV CGO_ENABLED=0 \
