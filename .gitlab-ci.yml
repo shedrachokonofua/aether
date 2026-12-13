@@ -87,7 +87,7 @@ yuba-apply:
       set -euo pipefail
       source scripts/ci-yuba-env.sh
       yuba status
-      yuba apply --local --changed --skip-local --wait-lease 10m --yes
+      yuba apply --local --changed --skip-local --skip-wip --wait-lease 10m --yes
 
 # This GitLab project is the private, canonical copy of the repo. Every push to
 # main does two things, independently of each other:
