@@ -2,7 +2,7 @@
   "uid": "talos-kubelet-cpu",
   "title": "Talos kubelet CPU profiles",
   "schemaVersion": 40,
-  "version": 2,
+  "version": 3,
   "editable": false,
   "tags": [
     "talos",
@@ -27,16 +27,30 @@
   "templating": {
     "list": [
       {
-        "type": "query",
+        "type": "textbox",
         "name": "node",
+        "hide": 2,
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "description": "Initial node supplied by existing alert links. An empty URL value falls back to the dashboard default."
+      },
+      {
+        "type": "query",
+        "name": "target",
         "label": "Node",
         "datasource": {
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "definition": "SELECT DISTINCT Attributes['node'] AS node FROM aether.alert_counters_sum WHERE ServiceName='node-exporter' AND MetricName='node_cpu_seconds_total' AND TimeUnix > now() - INTERVAL 1 HOUR AND startsWith(node,'talos-') ORDER BY node",
+        "definition": "SELECT DISTINCT Attributes['node'] AS node FROM aether.alert_counters_sum WHERE ServiceName='node-exporter' AND MetricName='node_cpu_seconds_total' AND TimeUnix > now() - INTERVAL 1 HOUR AND startsWith(node,'talos-') ORDER BY node != coalesce(nullIf(${node:sqlstring}, ''), 'talos-mouse'), node",
         "query": {
-          "query": "SELECT DISTINCT Attributes['node'] AS node FROM aether.alert_counters_sum WHERE ServiceName='node-exporter' AND MetricName='node_cpu_seconds_total' AND TimeUnix > now() - INTERVAL 1 HOUR AND startsWith(node,'talos-') ORDER BY node",
+          "rawSql": "SELECT DISTINCT Attributes['node'] AS node FROM aether.alert_counters_sum WHERE ServiceName='node-exporter' AND MetricName='node_cpu_seconds_total' AND TimeUnix > now() - INTERVAL 1 HOUR AND startsWith(node,'talos-') ORDER BY node != coalesce(nullIf(${node:sqlstring}, ''), 'talos-mouse'), node",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
           "refId": "ClickHouseVariableQueryEditor-VariableQuery"
         },
         "refresh": 1,
@@ -44,17 +58,17 @@
         "multi": false,
         "includeAll": false,
         "current": {
-          "selected": true,
-          "text": "talos-mouse",
-          "value": "talos-mouse"
-        }
+          "text": "",
+          "value": ""
+        },
+        "allowCustomValue": false
       }
     ]
   },
   "panels": [
     {
       "id": 3,
-      "title": "Kernel / user CPU · $node",
+      "title": "Kernel / user CPU · $target",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -77,7 +91,7 @@
           "format": 1,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "WITH samples AS (\n  SELECT\n    TimeUnix,\n    ResourceAttributes['service.instance.id'] AS inst,\n    Attributes['cpu'] AS cpu,\n    Attributes['mode'] AS mode,\n    Value,\n    row_number() OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS rn,\n    lagInFrame(Value) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_val,\n    lagInFrame(TimeUnix) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'node-exporter'\n    AND MetricName = 'node_cpu_seconds_total'\n    AND Attributes['exported_job'] = 'node-exporter'\n    AND Attributes['node'] = ${node:sqlstring}\n    AND Attributes['mode'] IN ('system', 'user')\n    AND $__timeFilter(TimeUnix)\n)\nSELECT round(sumIf(delta, mode='system') / nullIf(sumIf(delta, mode='user'), 0), 3) AS ratio\nFROM (\n  SELECT mode, if(Value >= prev_val, Value - prev_val, Value) AS delta\n  FROM samples WHERE rn > 1 AND TimeUnix > prev_ts\n)"
+          "rawSql": "WITH samples AS (\n  SELECT\n    TimeUnix,\n    ResourceAttributes['service.instance.id'] AS inst,\n    Attributes['cpu'] AS cpu,\n    Attributes['mode'] AS mode,\n    Value,\n    row_number() OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS rn,\n    lagInFrame(Value) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_val,\n    lagInFrame(TimeUnix) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'node-exporter'\n    AND MetricName = 'node_cpu_seconds_total'\n    AND Attributes['exported_job'] = 'node-exporter'\n    AND Attributes['node'] = ${target:sqlstring}\n    AND Attributes['mode'] IN ('system', 'user')\n    AND $__timeFilter(TimeUnix)\n)\nSELECT round(sumIf(delta, mode='system') / nullIf(sumIf(delta, mode='user'), 0), 3) AS ratio\nFROM (\n  SELECT mode, if(Value >= prev_val, Value - prev_val, Value) AS delta\n  FROM samples WHERE rn > 1 AND TimeUnix > prev_ts\n)"
         }
       ],
       "options": {
@@ -119,7 +133,7 @@
     },
     {
       "id": 8,
-      "title": "Continuous CPU profiles · $node",
+      "title": "Continuous CPU profiles · $target",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -142,7 +156,7 @@
           "format": 1,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "SELECT\n  sum(sample_count) AS Samples,\n  uniqExactIf((k8s_namespace, workload), k8s_namespace != '') AS Workloads,\n  round(100.0 * sumIf(sample_count, k8s_namespace != '') / nullIf(sum(sample_count), 0), 1) AS Attributed,\n  if(count() = 0, NULL, toUnixTimestamp(max(bucket)) * 1000) AS Latest\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${node:sqlstring} AND sample_source = 'ebpf'"
+          "rawSql": "SELECT\n  sum(sample_count) AS Samples,\n  uniqExactIf((k8s_namespace, workload), k8s_namespace != '') AS Workloads,\n  round(100.0 * sumIf(sample_count, k8s_namespace != '') / nullIf(sum(sample_count), 0), 1) AS Attributed,\n  if(count() = 0, NULL, toUnixTimestamp(max(bucket)) * 1000) AS Latest\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${target:sqlstring} AND sample_source = 'ebpf'"
         }
       ],
       "options": {
@@ -227,7 +241,7 @@
           "format": 0,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "WITH samples AS (\n  SELECT\n    TimeUnix,\n    ResourceAttributes['service.instance.id'] AS inst,\n    Attributes['cpu'] AS cpu,\n    Attributes['mode'] AS mode,\n    Value,\n    row_number() OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS rn,\n    lagInFrame(Value) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_val,\n    lagInFrame(TimeUnix) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'node-exporter'\n    AND MetricName = 'node_cpu_seconds_total'\n    AND Attributes['exported_job'] = 'node-exporter'\n    AND Attributes['node'] = ${node:sqlstring}\n    AND Attributes['mode'] IN ('system', 'user')\n    AND $__timeFilter(TimeUnix)\n),\nper_cpu AS (\n  SELECT\n    $__timeInterval(TimeUnix) AS time,\n    inst,\n    cpu,\n    mode,\n    sum(if(Value >= prev_val, Value - prev_val, Value)) / nullIf(sum(dateDiff('millisecond', prev_ts, TimeUnix) / 1000.0), 0) AS cores\n  FROM samples\n  WHERE rn > 1 AND TimeUnix > prev_ts\n  GROUP BY time, inst, cpu, mode\n)\nSELECT\n  time,\n  round(sumIf(cores, mode = 'system') / nullIf(sumIf(cores, mode = 'user'), 0), 3) AS kernel_to_user_ratio\nFROM per_cpu\nGROUP BY time\nORDER BY time\nLIMIT 5000"
+          "rawSql": "WITH samples AS (\n  SELECT\n    TimeUnix,\n    ResourceAttributes['service.instance.id'] AS inst,\n    Attributes['cpu'] AS cpu,\n    Attributes['mode'] AS mode,\n    Value,\n    row_number() OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS rn,\n    lagInFrame(Value) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_val,\n    lagInFrame(TimeUnix) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'node-exporter'\n    AND MetricName = 'node_cpu_seconds_total'\n    AND Attributes['exported_job'] = 'node-exporter'\n    AND Attributes['node'] = ${target:sqlstring}\n    AND Attributes['mode'] IN ('system', 'user')\n    AND $__timeFilter(TimeUnix)\n),\nper_cpu AS (\n  SELECT\n    $__timeInterval(TimeUnix) AS time,\n    inst,\n    cpu,\n    mode,\n    sum(if(Value >= prev_val, Value - prev_val, Value)) / nullIf(sum(dateDiff('millisecond', prev_ts, TimeUnix) / 1000.0), 0) AS cores\n  FROM samples\n  WHERE rn > 1 AND TimeUnix > prev_ts\n  GROUP BY time, inst, cpu, mode\n)\nSELECT\n  time,\n  round(sumIf(cores, mode = 'system') / nullIf(sumIf(cores, mode = 'user'), 0), 3) AS kernel_to_user_ratio\nFROM per_cpu\nGROUP BY time\nORDER BY time\nLIMIT 5000"
         }
       ],
       "options": {
@@ -286,7 +300,7 @@
           "format": 0,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "WITH samples AS (\n  SELECT\n    TimeUnix,\n    ResourceAttributes['service.instance.id'] AS inst,\n    Attributes['cpu'] AS cpu,\n    Attributes['mode'] AS mode,\n    Value,\n    row_number() OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS rn,\n    lagInFrame(Value) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_val,\n    lagInFrame(TimeUnix) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'node-exporter'\n    AND MetricName = 'node_cpu_seconds_total'\n    AND Attributes['exported_job'] = 'node-exporter'\n    AND Attributes['node'] = ${node:sqlstring}\n    AND Attributes['mode'] IN ('system', 'user', 'irq', 'softirq', 'iowait', 'idle', 'nice', 'steal')\n    AND $__timeFilter(TimeUnix)\n),\nper_cpu AS (\n  SELECT\n    $__timeInterval(TimeUnix) AS time,\n    inst,\n    cpu,\n    mode,\n    sum(if(Value >= prev_val, Value - prev_val, Value)) / nullIf(sum(dateDiff('millisecond', prev_ts, TimeUnix) / 1000.0), 0) AS cores\n  FROM samples\n  WHERE rn > 1 AND TimeUnix > prev_ts\n  GROUP BY time, inst, cpu, mode\n)\nSELECT\n  time,\n  mode,\n  round(sum(cores), 3) AS cores\nFROM per_cpu\nGROUP BY time, mode\nORDER BY time\nLIMIT 10000"
+          "rawSql": "WITH samples AS (\n  SELECT\n    TimeUnix,\n    ResourceAttributes['service.instance.id'] AS inst,\n    Attributes['cpu'] AS cpu,\n    Attributes['mode'] AS mode,\n    Value,\n    row_number() OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS rn,\n    lagInFrame(Value) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_val,\n    lagInFrame(TimeUnix) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'node-exporter'\n    AND MetricName = 'node_cpu_seconds_total'\n    AND Attributes['exported_job'] = 'node-exporter'\n    AND Attributes['node'] = ${target:sqlstring}\n    AND Attributes['mode'] IN ('system', 'user', 'irq', 'softirq', 'iowait', 'idle', 'nice', 'steal')\n    AND $__timeFilter(TimeUnix)\n),\nper_cpu AS (\n  SELECT\n    $__timeInterval(TimeUnix) AS time,\n    inst,\n    cpu,\n    mode,\n    sum(if(Value >= prev_val, Value - prev_val, Value)) / nullIf(sum(dateDiff('millisecond', prev_ts, TimeUnix) / 1000.0), 0) AS cores\n  FROM samples\n  WHERE rn > 1 AND TimeUnix > prev_ts\n  GROUP BY time, inst, cpu, mode\n)\nSELECT\n  time,\n  mode,\n  round(sum(cores), 3) AS cores\nFROM per_cpu\nGROUP BY time, mode\nORDER BY time\nLIMIT 10000"
         }
       ],
       "options": {
@@ -309,7 +323,7 @@
     },
     {
       "id": 2,
-      "title": "CPU by workload · $node",
+      "title": "CPU by workload · $target",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -332,7 +346,7 @@
           "format": 1,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "SELECT\n  if(k8s_namespace = '' AND workload IN ('', 'host', 'unknown'), 'Host or unattributed', workload) AS Workload,\n  if(k8s_namespace = '', '—', k8s_namespace) AS Namespace,\n  round(sum(estimated_cpu_seconds), 2) AS CPU,\n  sum(sample_count) AS Samples,\n  sample_source AS Source,\n  container AS Container,\n  service_name AS Service,\n  sum(trace_linked_rows) AS Linked\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${node:sqlstring}\nGROUP BY sample_source, k8s_namespace, workload, container, service_name\nORDER BY CPU DESC\nLIMIT 100"
+          "rawSql": "SELECT\n  if(k8s_namespace = '' AND workload IN ('', 'host', 'unknown'), 'Host or unattributed', workload) AS Workload,\n  if(k8s_namespace = '', '—', k8s_namespace) AS Namespace,\n  round(sum(estimated_cpu_seconds), 2) AS CPU,\n  sum(sample_count) AS Samples,\n  sample_source AS Source,\n  container AS Container,\n  service_name AS Service,\n  sum(trace_linked_rows) AS Linked\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${target:sqlstring}\nGROUP BY sample_source, k8s_namespace, workload, container, service_name\nORDER BY CPU DESC\nLIMIT 100"
         }
       ],
       "options": {
@@ -397,7 +411,7 @@
           "format": 0,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "SELECT bucket AS time,\n  round(sumIf(estimated_cpu_seconds, k8s_namespace != ''), 2) AS Kubernetes,\n  round(sumIf(estimated_cpu_seconds, k8s_namespace = ''), 2) AS `Host or unattributed`\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${node:sqlstring} AND sample_source = 'ebpf'\nGROUP BY bucket ORDER BY bucket"
+          "rawSql": "SELECT bucket AS time,\n  round(sumIf(estimated_cpu_seconds, k8s_namespace != ''), 2) AS Kubernetes,\n  round(sumIf(estimated_cpu_seconds, k8s_namespace = ''), 2) AS `Host or unattributed`\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${target:sqlstring} AND sample_source = 'ebpf'\nGROUP BY bucket ORDER BY bucket"
         }
       ],
       "options": {
@@ -427,7 +441,7 @@
     },
     {
       "id": 6,
-      "title": "Container restarts · $node",
+      "title": "Container restarts · $target",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -450,7 +464,7 @@
           "format": 1,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "WITH series AS (\n  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod_name,\n    Attributes['container'] AS cname, Attributes['uid'] AS pod_uid,\n    arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))) AS vals,\n    max(TimeUnix) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName='kube-state-metrics' AND MetricName='kube_pod_container_status_restarts_total'\n    AND $__timeFilter(TimeUnix)\n    AND Attributes['uid'] IN (\n      SELECT Attributes['uid'] FROM otel.otel_metrics_gauge\n      WHERE ServiceName='kube-state-metrics' AND MetricName='kube_pod_info'\n        AND Attributes['node'] = ${node:sqlstring} AND Attributes['uid'] != ''\n        AND $__timeFilter(TimeUnix)\n    )\n  GROUP BY ns, pod_name, cname, pod_uid, StartTimeUnix\n)\nSELECT pod_name AS Pod, cname AS Container,\n  if(sum(length(vals)) > count(), sum(arraySum(arrayMap((d,x) -> if(d < 0, x, d), arrayDifference(vals), vals))), NULL) AS Restarts,\n  argMax(arrayElement(vals, -1), seen) AS Latest, ns AS Namespace\nFROM series\nGROUP BY ns, pod_name, cname, pod_uid\nORDER BY Restarts DESC NULLS LAST, Latest DESC, Pod, Container LIMIT 100"
+          "rawSql": "WITH series AS (\n  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod_name,\n    Attributes['container'] AS cname, Attributes['uid'] AS pod_uid,\n    arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))) AS vals,\n    max(TimeUnix) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName='kube-state-metrics' AND MetricName='kube_pod_container_status_restarts_total'\n    AND $__timeFilter(TimeUnix)\n    AND Attributes['uid'] IN (\n      SELECT Attributes['uid'] FROM otel.otel_metrics_gauge\n      WHERE ServiceName='kube-state-metrics' AND MetricName='kube_pod_info'\n        AND Attributes['node'] = ${target:sqlstring} AND Attributes['uid'] != ''\n        AND $__timeFilter(TimeUnix)\n    )\n  GROUP BY ns, pod_name, cname, pod_uid, StartTimeUnix\n)\nSELECT pod_name AS Pod, cname AS Container,\n  if(sum(length(vals)) > count(), sum(arraySum(arrayMap((d,x) -> if(d < 0, x, d), arrayDifference(vals), vals))), NULL) AS Restarts,\n  argMax(arrayElement(vals, -1), seen) AS Latest, ns AS Namespace\nFROM series\nGROUP BY ns, pod_name, cname, pod_uid\nORDER BY Restarts DESC NULLS LAST, Latest DESC, Pod, Container LIMIT 100"
         }
       ],
       "options": {
@@ -486,7 +500,7 @@
           "format": 1,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "SELECT * FROM (\nSELECT * FROM (\n  SELECT Timestamp AS time, JSONExtractString(Body,'object','reason') AS Event,\n    JSONExtractString(Body,'object','regarding','name') AS Object,\n    JSONExtractString(Body,'object','type') AS Type,\n    JSONExtractString(Body,'object','regarding','namespace') AS Namespace,\n    substring(JSONExtractString(Body,'object','note'),1,240) AS Message\n  FROM otel.otel_logs\n  WHERE $__timeFilter(Timestamp)\n    AND startsWith(ScopeName,'github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8sobjects')\n    AND (JSONExtractString(Body,'object','reportingInstance') = ${node:sqlstring}\n      OR JSONExtractString(Body,'object','deprecatedSource','host') = ${node:sqlstring}\n      OR (JSONExtractString(Body,'object','regarding','kind') = 'Node'\n          AND JSONExtractString(Body,'object','regarding','name') = ${node:sqlstring}))\n  ORDER BY time DESC LIMIT 99\n)\nUNION ALL\nSELECT * FROM (\n  SELECT Timestamp AS time, 'Node state' AS Event, ${node:sqlstring} AS Object,\n    'Entity' AS Type, '' AS Namespace,\n    concat('Ready = ',JSONExtractString(LogAttributes['otel.entity.attributes'],'k8s.node.condition_ready')) AS Message\n  FROM otel.otel_logs\n  WHERE $__timeFilter(Timestamp) AND ServiceName = 'k8s-cluster'\n    AND LogAttributes['otel.entity.type']='k8s.node' AND LogAttributes['otel.entity.event.type']='entity_state'\n    AND JSONExtractString(LogAttributes['otel.entity.attributes'],'k8s.node.name') = ${node:sqlstring}\n  ORDER BY time DESC LIMIT 1\n)\n) ORDER BY time DESC"
+          "rawSql": "SELECT * FROM (\nSELECT * FROM (\n  SELECT Timestamp AS time, JSONExtractString(Body,'object','reason') AS Event,\n    JSONExtractString(Body,'object','regarding','name') AS Object,\n    JSONExtractString(Body,'object','type') AS Type,\n    JSONExtractString(Body,'object','regarding','namespace') AS Namespace,\n    substring(JSONExtractString(Body,'object','note'),1,240) AS Message\n  FROM otel.otel_logs\n  WHERE $__timeFilter(Timestamp)\n    AND startsWith(ScopeName,'github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8sobjects')\n    AND (JSONExtractString(Body,'object','reportingInstance') = ${target:sqlstring}\n      OR JSONExtractString(Body,'object','deprecatedSource','host') = ${target:sqlstring}\n      OR (JSONExtractString(Body,'object','regarding','kind') = 'Node'\n          AND JSONExtractString(Body,'object','regarding','name') = ${target:sqlstring}))\n  ORDER BY time DESC LIMIT 99\n)\nUNION ALL\nSELECT * FROM (\n  SELECT Timestamp AS time, 'Node state' AS Event, ${target:sqlstring} AS Object,\n    'Entity' AS Type, '' AS Namespace,\n    concat('Ready = ',JSONExtractString(LogAttributes['otel.entity.attributes'],'k8s.node.condition_ready')) AS Message\n  FROM otel.otel_logs\n  WHERE $__timeFilter(Timestamp) AND ServiceName = 'k8s-cluster'\n    AND LogAttributes['otel.entity.type']='k8s.node' AND LogAttributes['otel.entity.event.type']='entity_state'\n    AND JSONExtractString(LogAttributes['otel.entity.attributes'],'k8s.node.name') = ${target:sqlstring}\n  ORDER BY time DESC LIMIT 1\n)\n) ORDER BY time DESC"
         }
       ],
       "options": {
@@ -509,7 +523,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "Compare absolute system CPU with user CPU and I/O wait. Workload samples show where CPU time was spent. They do not establish the cause of a kernel spike. For a focused kubelet capture, run `task talos:profile-kubelet -- ${node}` in the dev shell. Append `--publish` to add the capture to this dashboard."
+        "content": "Compare absolute system CPU with user CPU and I/O wait. Workload samples show where CPU time was spent. They do not establish the cause of a kernel spike. For a focused kubelet capture, run `task talos:profile-kubelet -- ${target}` in the dev shell. Append `--publish` to add the capture to this dashboard."
       },
       "description": ""
     }

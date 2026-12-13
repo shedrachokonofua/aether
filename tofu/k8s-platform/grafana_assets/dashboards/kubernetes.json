@@ -5813,7 +5813,10 @@
         "name": "namespace",
         "options": [],
         "query": {
-          "query": "SELECT DISTINCT Attributes['service_namespace'] FROM otel.otel_metrics_gauge WHERE MetricName='k8s.pod.phase' AND TimeUnix > now() - INTERVAL 1 HOUR ORDER BY 1",
+          "rawSql": "SELECT DISTINCT Attributes['service_namespace'] FROM otel.otel_metrics_gauge WHERE MetricName='k8s.pod.phase' AND TimeUnix > now() - INTERVAL 1 HOUR ORDER BY 1",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
           "refId": "ClickHouseVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,
@@ -5838,7 +5841,10 @@
         "name": "node",
         "options": [],
         "query": {
-          "query": "SELECT DISTINCT Attributes['host_name'] FROM otel.otel_metrics_gauge WHERE MetricName='k8s.node.condition_ready' AND TimeUnix > now() - INTERVAL 1 HOUR ORDER BY 1",
+          "rawSql": "SELECT DISTINCT Attributes['host_name'] FROM otel.otel_metrics_gauge WHERE MetricName='k8s.node.condition_ready' AND TimeUnix > now() - INTERVAL 1 HOUR ORDER BY 1",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
           "refId": "ClickHouseVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,
@@ -5895,6 +5901,6 @@
   "timezone": "browser",
   "title": "Kubernetes",
   "uid": "kubernetes-main",
-  "version": 1,
+  "version": 2,
   "weekStart": ""
 }

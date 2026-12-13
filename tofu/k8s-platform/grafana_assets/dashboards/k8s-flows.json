@@ -2,7 +2,7 @@
   "id": null,
   "uid": "k8s-flows",
   "title": "Pod Connections",
-  "version": 1,
+  "version": 2,
   "editable": true,
   "graphTooltip": 1,
   "schemaVersion": 39,
@@ -47,7 +47,10 @@
         },
         "definition": "SELECT ns FROM (SELECT DISTINCT DstNamespace AS ns FROM aether.k8s_flows WHERE Minute > now() - INTERVAL 30 DAY UNION DISTINCT SELECT DISTINCT SrcNamespace AS ns FROM aether.k8s_flows WHERE Minute > now() - INTERVAL 30 DAY) WHERE ns != '' ORDER BY ns",
         "query": {
-          "query": "SELECT ns FROM (SELECT DISTINCT DstNamespace AS ns FROM aether.k8s_flows WHERE Minute > now() - INTERVAL 30 DAY UNION DISTINCT SELECT DISTINCT SrcNamespace AS ns FROM aether.k8s_flows WHERE Minute > now() - INTERVAL 30 DAY) WHERE ns != '' ORDER BY ns",
+          "rawSql": "SELECT ns FROM (SELECT DISTINCT DstNamespace AS ns FROM aether.k8s_flows WHERE Minute > now() - INTERVAL 30 DAY UNION DISTINCT SELECT DISTINCT SrcNamespace AS ns FROM aether.k8s_flows WHERE Minute > now() - INTERVAL 30 DAY) WHERE ns != '' ORDER BY ns",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
           "refId": "ClickHouseVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,

@@ -3,7 +3,7 @@
   "title": "OTel correlation coverage & health",
   "description": "Bounded ClickHouse overview of OpenTelemetry identity completeness (service/version, pod UID), trace-log and metric exemplar association, rolling latency enrichment, entity events, and collector ingest health.",
   "schemaVersion": 40,
-  "version": 1,
+  "version": 2,
   "editable": false,
   "tags": [
     "otel",
@@ -39,7 +39,10 @@
         },
         "definition": "SELECT DISTINCT ResourceAttributes['deployment.environment.name'] AS env FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ResourceAttributes['deployment.environment.name'] != '' ORDER BY env LIMIT 100",
         "query": {
-          "query": "SELECT DISTINCT ResourceAttributes['deployment.environment.name'] AS env FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ResourceAttributes['deployment.environment.name'] != '' ORDER BY env LIMIT 100",
+          "rawSql": "SELECT DISTINCT ResourceAttributes['deployment.environment.name'] AS env FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ResourceAttributes['deployment.environment.name'] != '' ORDER BY env LIMIT 100",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
           "refId": "ClickHouseVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,
@@ -67,7 +70,10 @@
         },
         "definition": "SELECT DISTINCT ServiceName AS service FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName != '' AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring})) ORDER BY service LIMIT 200",
         "query": {
-          "query": "SELECT DISTINCT ServiceName AS service FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName != '' AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring})) ORDER BY service LIMIT 200",
+          "rawSql": "SELECT DISTINCT ServiceName AS service FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName != '' AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring})) ORDER BY service LIMIT 200",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
           "refId": "ClickHouseVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,
@@ -95,7 +101,10 @@
         },
         "definition": "SELECT DISTINCT ResourceAttributes['k8s.namespace.name'] AS ns FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ResourceAttributes['k8s.namespace.name'] != '' AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring})) AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring})) ORDER BY ns LIMIT 200",
         "query": {
-          "query": "SELECT DISTINCT ResourceAttributes['k8s.namespace.name'] AS ns FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ResourceAttributes['k8s.namespace.name'] != '' AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring})) AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring})) ORDER BY ns LIMIT 200",
+          "rawSql": "SELECT DISTINCT ResourceAttributes['k8s.namespace.name'] AS ns FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ResourceAttributes['k8s.namespace.name'] != '' AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring})) AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring})) ORDER BY ns LIMIT 200",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
           "refId": "ClickHouseVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,

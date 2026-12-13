@@ -291,8 +291,9 @@ prove that a sample belongs to a particular request.
 ### Talos kubelet CPU profiles
 
 [Open the node dashboard](https://grafana.home.shdr.ch/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles).
-It defaults to the last hour on `talos-mouse`. Alert links select the affected
-node. The ratio at the top uses the selected window. The graph shows shorter
+The Node dropdown uses `var-target`. Existing alert links supply the initial
+node through `var-node`. An empty `var-node=` or a clean URL defaults to
+`talos-mouse` for the last hour. The ratio at the top uses the selected window. The graph shows shorter
 intervals. The profile panels separate samples attributed to a Kubernetes
 namespace from host or unattributed CPU. The restart table includes containers
 with zero observed increases. The event table includes the latest node state

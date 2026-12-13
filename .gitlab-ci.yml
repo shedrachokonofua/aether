@@ -67,6 +67,11 @@ yuba-apply:
   stage: apply
   tags: [management-stack]
   resource_group: yuba-apply
+  # Exit 2 = typed yuba WIP deferral (<24h) -> yellow warning badge;
+  # exit 0 = all eligible stacks converged; exit 1 = real error or expired WIP (>24h).
+  allow_failure:
+    exit_codes:
+      - 2
   needs: []
   interruptible: false
   rules:
@@ -86,8 +91,8 @@ yuba-apply:
     - |
       set -euo pipefail
       source scripts/ci-yuba-env.sh
-      yuba status
-      yuba apply --local --changed --skip-local --skip-wip --wait-lease 10m --yes
+      yuba status --why
+      yuba apply --local --changed --skip-local --defer-wip --wait-lease 10m --yes
 
 # This GitLab project is the private, canonical copy of the repo. Every push to
 # main does two things, independently of each other:
