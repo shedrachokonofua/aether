@@ -155,6 +155,13 @@
         - aether/qwen3.8-flash-next
         - aether/qwen3.8-flash-next:think
         - aether/qwen3-embedding:0.6b
+      # Delphi (tofu/k8s-apps/delphi.tf): local embeddings/reranker/vision plus
+      # opt-in decision model (gemini-decision-1, gated per-collection by admin egress_allowed).
+      delphi:
+        - aether/qwen3-embedding:0.6b
+        - aether/qwen3-reranker-4b
+        - aether/qwen3.8-flash-next
+        - gemini/gemini-decision-1
       # Daimyo memory eval (tofu/home/kubernetes/daimyo_memory_eval.tf): the
       # answering model of its baseline arms and the judge.
       memory_eval:
@@ -274,13 +281,13 @@
   # does not have yet; it changes no existing key.
   tasks:
     - name: Load secrets
-      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, teams]
+      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, delphi-models, teams]
       community.sops.load_vars:
         file: "{{ aether_root }}/secrets/secrets.yml"
         name: secrets
 
     - name: Check LiteLLM key inputs
-      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, teams]
+      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, delphi-models, teams]
       ansible.builtin.assert:
         that:
           - secrets.litellm.master_key is defined
@@ -289,7 +296,7 @@
         fail_msg: "secrets.litellm.master_key and secrets.litellm.virtual_keys are required"
 
     - name: Wait for LiteLLM API
-      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, teams]
+      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, delphi-models, teams]
       ansible.builtin.uri:
         url: "{{ litellm_url }}/health/liveliness"
         method: GET
@@ -500,6 +507,51 @@
         body:
           key: "{{ secrets.litellm.virtual_keys.pharos }}"
           models: "{{ litellm_key_models_by_alias.pharos }}"
+        status_code: [200]
+      no_log: true
+
+    - name: Look up the Delphi virtual-key alias
+      tags: [delphi-models]
+      ansible.builtin.uri:
+        url: "{{ litellm_url }}/key/list?key_alias=delphi"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ secrets.litellm.master_key }}"
+        status_code: [200]
+        return_content: true
+      register: litellm_delphi_key
+      no_log: true
+
+    - name: Create the scoped Delphi virtual key when missing
+      tags: [delphi-models]
+      ansible.builtin.uri:
+        url: "{{ litellm_url }}/key/generate"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ secrets.litellm.master_key }}"
+          Content-Type: application/json
+        body_format: json
+        body:
+          key: "{{ secrets.litellm.virtual_keys.delphi }}"
+          key_alias: delphi
+          models: "{{ litellm_key_models_by_alias.delphi }}"
+          user_id: "{{ litellm_key_user_id }}"
+        status_code: [200]
+      when: litellm_delphi_key.json.total_count | default(0) | int == 0
+      no_log: true
+
+    - name: Synchronize Delphi virtual-key model allowlist
+      tags: [delphi-models]
+      ansible.builtin.uri:
+        url: "{{ litellm_url }}/key/update"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ secrets.litellm.master_key }}"
+          Content-Type: application/json
+        body_format: json
+        body:
+          key: "{{ secrets.litellm.virtual_keys.delphi }}"
+          models: "{{ litellm_key_models_by_alias.delphi }}"
         status_code: [200]
       no_log: true
 

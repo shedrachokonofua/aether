@@ -153,6 +153,7 @@ locals {
   matrix_oauth_client_secret          = local.id_sec.matrix_oauth_client_secret
   sourcegull_oauth_client_secret      = local.id_sec.sourcegull_oauth_client_secret
   pharos_oauth_client_secret          = local.id_sec.pharos_oauth_client_secret
+  delphi_oauth_client_secret          = local.id_sec.delphi_oauth_client_secret
   metatron_oauth_client_secret        = local.id_sec.metatron_oauth_client_secret
   metatron_proxy_auth_client_secret   = local.id_sec.metatron_proxy_auth_client_secret
   metatron_pentest_user_a_password    = local.id_sec.metatron_pentest_user_a_password
@@ -163,6 +164,7 @@ locals {
   cloud_audit_tailscale_client_id     = local.core_sec.cloud_audit_tailscale_client_id
   cloud_audit_tailscale_client_secret = local.core_sec.cloud_audit_tailscale_client_secret
   litellm_google_maps_api_key         = local.core_sec.litellm_google_maps_api_key
+  litellm_gemini_decision_api_key     = try(local.core_sec.litellm_gemini_decision_api_key, data.terraform_remote_state.core.outputs.google_gemini_decision_litellm_api_key)
 
   # Platform-owned coordinates (from k8s-platform.tfstate)
   namespaces                        = local.platform_cfg.namespaces
@@ -190,6 +192,7 @@ locals {
   events_nats_turmeric_api_uri      = local.platform_cfg.events_nats_turmeric_api_uri
   events_nats_turmeric_ingest_uri   = local.platform_cfg.events_nats_turmeric_ingest_uri
   events_nats_turmeric_worker_uri   = local.platform_cfg.events_nats_turmeric_worker_uri
+  events_nats_delphi_server_uri     = local.platform_cfg.events_nats_delphi_server_uri
   gpu_node_selector                 = local.platform_cfg.gpu_node_selector
   gpu_neo_node_selector             = local.platform_cfg.gpu_neo_node_selector
   grafana_host                      = local.platform_cfg.grafana_host

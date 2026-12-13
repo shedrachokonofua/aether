@@ -56,6 +56,7 @@ locals {
   events_nats_turmeric_ingest_uri       = "spiffe://aether.shdr.ch/nats/turmeric/ingest"
   events_nats_turmeric_worker_uri       = "spiffe://aether.shdr.ch/nats/turmeric/worker"
   events_nats_turmeric_api_uri          = "spiffe://aether.shdr.ch/nats/turmeric/api"
+  events_nats_delphi_server_uri         = "spiffe://aether.shdr.ch/nats/delphi/server"
   events_nats_daimyo_dev_client_uri     = "spiffe://aether.shdr.ch/nats/daimyo-dev/client"
   events_nats_daimyo_org_uris = {
     for org in local.daimyo_orgs : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}"
@@ -476,6 +477,15 @@ resource "helm_release" "aether_nats" {
                 { user = local.events_nats_turmeric_api_uri },
               ]
             }
+            DELPHI = {
+              jetstream = {
+                max_mem  = 0
+                max_file = 512 * local.events_nats_mib
+              }
+              users = [
+                { user = local.events_nats_delphi_server_uri },
+              ]
+            }
             WASMCLOUD = {
               jetstream = {
                 max_mem  = 0
@@ -720,6 +730,20 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
             matchLabels = {
               "io.kubernetes.pod.namespace" = local.turmeric_namespace
               "app.kubernetes.io/instance"  = "turmeric"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Delphi search/RAG server (publishes delphi.record.indexed.<collection>; never CNPG).
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = module.namespace["delphi"].name
+              "app.kubernetes.io/instance"  = "delphi"
             }
           }]
           toPorts = [{

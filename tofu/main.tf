@@ -143,6 +143,7 @@ module "home" {
   operator_oidc_subject                 = local.identity_cfg.keycloak_shdrch_user_id
   keycloak_oauth2_proxy_client_secret   = local.identity_sec.oauth2_proxy_client_secret
   litellm_google_maps_api_key           = local.litellm_google_maps_api_key
+  litellm_gemini_decision_api_key       = local.litellm_gemini_decision_api_key
   litellm_google_maps_enabled           = local.litellm_google_maps_enabled
 
   # The home gateway's own DNS-01 token (cloudflare_caddy_tokens.tf) -> Bao

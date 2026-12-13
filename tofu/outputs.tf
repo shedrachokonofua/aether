@@ -167,6 +167,12 @@ output "google_maps_litellm_api_key" {
   sensitive   = true
 }
 
+output "google_gemini_decision_litellm_api_key" {
+  description = "Gemini API key reserved strictly for gemini-decision-1 in LiteLLM"
+  value       = local.litellm_gemini_decision_api_key
+  sensitive   = true
+}
+
 output "google_project_id" {
   description = "Google Cloud project used for Aether resources"
   value       = nonsensitive(local.google.project_id)

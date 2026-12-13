@@ -109,6 +109,12 @@ locals {
       retention = "7d"
       schedule  = "0 7 3 * * *"
     }
+    delphi = {
+      namespace = local.delphi_namespace
+      cluster   = local.delphi_cnpg
+      retention = "7d"
+      schedule  = "0 22 3 * * *"
+    }
   }
 
   cnpg_scheduled_backup_targets = {
@@ -226,6 +232,7 @@ resource "kubectl_manifest" "cnpg_scheduled_backup" {
     kubectl_manifest.pharos_cnpg_cluster,
     kubectl_manifest.acta_cnpg_cluster,
     kubectl_manifest.x_bridge_cnpg_cluster,
+    kubectl_manifest.delphi_cnpg_cluster,
   ]
 
   yaml_body = yamlencode({

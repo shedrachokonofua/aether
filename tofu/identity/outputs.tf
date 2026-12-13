@@ -106,6 +106,7 @@ output "identity_secrets" {
     grafana_oauth_client_secret        = keycloak_openid_client.grafana.client_secret
     sourcegull_oauth_client_secret     = keycloak_openid_client.sourcegull.client_secret
     pharos_oauth_client_secret         = keycloak_openid_client.pharos.client_secret
+    delphi_oauth_client_secret         = keycloak_openid_client.delphi.client_secret
     metatron_oauth_client_secret       = keycloak_openid_client.metatron.client_secret
     metatron_proxy_auth_client_secret  = keycloak_openid_client.metatron_proxy_auth.client_secret
     metatron_pentest_user_a_password   = random_password.metatron_pentest_user_a.result

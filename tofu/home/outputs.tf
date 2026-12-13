@@ -93,5 +93,6 @@ output "kubernetes_secrets" {
     cloud_audit_tailscale_client_id     = var.cloud_audit_tailscale_client_id
     cloud_audit_tailscale_client_secret = var.cloud_audit_tailscale_client_secret
     litellm_google_maps_api_key         = var.litellm_google_maps_api_key
+    litellm_gemini_decision_api_key     = var.litellm_gemini_decision_api_key
   }
 }

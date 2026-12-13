@@ -55,6 +55,13 @@ variable "litellm_google_maps_api_key" {
   description = "Google Maps API key for LiteLLM's Google Maps MCP server"
 }
 
+variable "litellm_gemini_decision_api_key" {
+  type        = string
+  sensitive   = true
+  default     = ""
+  description = "Gemini API key reserved strictly for gemini-decision-1 in LiteLLM"
+}
+
 variable "cloud_audit_tailscale_client_id" {
   type        = string
   sensitive   = true

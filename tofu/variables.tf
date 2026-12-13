@@ -46,6 +46,10 @@ locals {
     module.google[0].litellm_google_maps_api_key,
     ""
   )
+  litellm_gemini_decision_api_key = try(
+    module.google[0].litellm_gemini_decision_api_key,
+    ""
+  )
   litellm_google_maps_enabled = local.google.project_id != ""
 
   home = {

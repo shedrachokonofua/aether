@@ -60,9 +60,11 @@ resource "kubernetes_secret_v1" "litellm_env" {
     CODEBUDDY_API_KEY     = local.secrets["litellm.codebuddy_api_key"]
     ANTIGRAVITY_API_KEY   = random_password.antigravity_api_key.result
     MUSE_BRIDGE_API_KEY   = random_password.muse_bridge_api_key.result
-    GROK_BRIDGE_API_KEY   = random_password.grok_bridge_api_key.result
-    CLAUDE_BRIDGE_API_KEY = random_password.claude_bridge_api_key.result
-    LITELLM_CONFIG_SHA    = sha256(local.litellm_config_yaml)
+    GROK_BRIDGE_API_KEY     = random_password.grok_bridge_api_key.result
+    CLAUDE_BRIDGE_API_KEY   = random_password.claude_bridge_api_key.result
+    # Decision model only (Delphi): reserved strictly for gemini/gemini-decision-1.
+    GEMINI_DECISION_API_KEY = local.litellm_gemini_decision_api_key
+    LITELLM_CONFIG_SHA      = sha256(local.litellm_config_yaml)
   }
 
   type = "Opaque"
@@ -521,6 +523,17 @@ resource "kubernetes_deployment_v1" "litellm" {
               secret_key_ref {
                 name = kubernetes_secret_v1.litellm_env.metadata[0].name
                 key  = "CLAUDE_BRIDGE_API_KEY"
+              }
+            }
+          }
+
+          # Decision model only (Delphi): reserved strictly for gemini/gemini-decision-1.
+          env {
+            name = "GEMINI_DECISION_API_KEY"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.litellm_env.metadata[0].name
+                key  = "GEMINI_DECISION_API_KEY"
               }
             }
           }

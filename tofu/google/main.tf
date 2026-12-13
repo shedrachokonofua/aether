@@ -50,7 +50,15 @@ locals {
     "osconfig.googleapis.com",
   ]
 
-  google_project_services = toset(concat(local.google_foundation_services, local.google_maps_api_targets))
+  google_gemini_decision_api_targets = [
+    "generativelanguage.googleapis.com",
+  ]
+
+  google_project_services = toset(concat(
+    local.google_foundation_services,
+    local.google_maps_api_targets,
+    local.google_gemini_decision_api_targets,
+  ))
 
   google_tofu_project_roles = toset([
     "roles/iam.serviceAccountAdmin",
@@ -173,6 +181,44 @@ resource "google_apikeys_key" "litellm_google_maps" {
 output "litellm_google_maps_api_key" {
   description = "Google Maps API key used by the LiteLLM Google Maps MCP sidecar"
   value       = google_apikeys_key.litellm_google_maps.key_string
+  sensitive   = true
+}
+
+# Decision model only (Delphi): reserved strictly for gemini/gemini-decision-1
+# in LiteLLM's model_list. Do NOT attach this key to any generative model.
+resource "google_apikeys_key" "litellm_gemini_decision" {
+  name         = "litellm-gemini-decision"
+  display_name = "LiteLLM Gemini Decision Model"
+  project      = var.project_id
+
+  restrictions {
+    dynamic "api_targets" {
+      for_each = toset(local.google_gemini_decision_api_targets)
+
+      content {
+        service = api_targets.value
+      }
+    }
+
+    dynamic "server_key_restrictions" {
+      for_each = length(var.litellm_google_maps_allowed_ips) > 0 ? [1] : []
+
+      content {
+        allowed_ips = sort(tolist(var.litellm_google_maps_allowed_ips))
+      }
+    }
+  }
+
+  depends_on = [google_project_service.maps]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+output "litellm_gemini_decision_api_key" {
+  description = "Gemini API key reserved strictly for gemini-decision-1 in LiteLLM"
+  value       = google_apikeys_key.litellm_gemini_decision.key_string
   sensitive   = true
 }
 

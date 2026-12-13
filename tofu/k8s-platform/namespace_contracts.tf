@@ -116,6 +116,24 @@ locals {
         "goldilocks.fairwinds.com/enabled" = "true"
       }
     }
+    "delphi" = {
+      tier                    = "app"
+      owner                   = "aether"
+      backup                  = "critical"
+      exposure                = "internal"
+      create_s3_backup_secret = false
+      description             = "Delphi unified Search, Agent RAG, Associative Graph, Decision-Model Judge, and Personal Recommend platform (so/delphi)"
+      source_file             = "tofu/k8s-apps/delphi.tf"
+      egress                  = "allowlist"
+      registry_access         = "gitlab"
+      hostnames = [
+        "delphi.home.shdr.ch",
+      ]
+      extra_labels = {
+        "aether.shdr.ch/arch"              = "amd64"
+        "goldilocks.fairwinds.com/enabled" = "true"
+      }
+    }
     "helios" = {
       tier                    = "app"
       owner                   = "aether"
