@@ -146,8 +146,9 @@ resource "kubernetes_cron_job_v1" "renovate" {
       }
 
       spec {
+        # Full autodiscovered so/* pass (~60 repos, ~50-75 s/repo with lockfile artifact updates) needs >1h; stays below the 4h schedule (concurrency_policy Forbid).
         backoff_limit           = 0
-        active_deadline_seconds = 1800
+        active_deadline_seconds = 7200
 
         template {
           metadata {
