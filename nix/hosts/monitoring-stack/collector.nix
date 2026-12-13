@@ -514,7 +514,21 @@ let
         };
         ttl = 0;
         timeout = "90s";
-        sending_queue = { enabled = true; num_consumers = 1; queue_size = 5000; };
+        # Cap async-insert flush wait to 2s for otel.* tables: small tables like
+        # otel_metrics_histogram / otel_metrics_summary never reach the global
+        # 50 MiB async_insert_max_data_size, so the 30s default (for Zeek/Suricata)
+        # held all 8 consumers asleep for 20-30s per batch and backed up the queue.
+        connection_params = {
+          wait_for_async_insert = "1";
+          async_insert_busy_timeout_ms = "2000";
+          async_insert_busy_timeout_max_ms = "2000";
+        };
+        # 8 concurrent consumers avoid self-stalling against ClickHouse's
+        # adaptive async_insert flush window (wait_for_async_insert=1), and
+        # bounding queue_size to 512 keeps a brief ClickHouse restart from
+        # pinning >6.6 GiB of queued metric batches and tripping memory_limiter
+        # across logs/traces/metrics.
+        sending_queue = { enabled = true; num_consumers = 8; queue_size = 512; };
         retry_on_failure = retry "600s";
       };
       "clickhouse/zeek" = chExporter "zeek" {
