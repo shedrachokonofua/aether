@@ -37,7 +37,7 @@ resource "helm_release" "ceph_csi_fs" {
   name       = "ceph-csi-cephfs"
   repository = "https://ceph.github.io/csi-charts"
   chart      = "ceph-csi-cephfs"
-  version    = "3.18.1"
+  version    = "3.18.2"
   namespace  = module.namespace["ceph-csi-cephfs"].name
   wait       = true
   timeout    = 1200

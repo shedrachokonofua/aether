@@ -11,7 +11,7 @@ resource "helm_release" "csi_driver_nfs" {
   repository = "https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts"
   chart      = "csi-driver-nfs"
   # Pinned: the repo is the master-branch index, so an unpinned release takes whatever is newest on every apply.
-  version    = "4.13.4"
+  version    = "4.13.6"
   namespace  = module.namespace["system"].name
   wait       = true
   # 900s, not chart default 300s: 8-node DaemonSet rollout takes ~50s per node, so 300s can expire mid-rollout and mark Helm failed despite converged pods.

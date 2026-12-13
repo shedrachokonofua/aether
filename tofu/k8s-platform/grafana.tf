@@ -154,14 +154,14 @@ resource "helm_release" "grafana" {
   namespace  = local.grafana_namespace
   repository = "https://grafana-community.github.io/helm-charts"
   chart      = "grafana"
-  version    = "13.7.0"
+  version    = "15.0.0"
   wait       = true
   timeout    = 600
 
   values = [yamlencode({
     fullnameOverride             = "grafana"
     replicas                     = 1
-    image                        = { repository = "grafana/grafana", tag = "13.2.3" }
+    image                        = { repository = "grafana/grafana", tag = "13.4.0" }
     persistence                  = { enabled = false }
     testFramework                = { enabled = false }
     automountServiceAccountToken = false
