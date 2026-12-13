@@ -40,7 +40,10 @@ locals {
   # 46fd4304 (main pipeline 21235): SWR upstream/search refresh, shop skill
   # collision cache fix, 1000-item pagination, no proxied skill fan-out on
   # resources/*, lazy RFC 8693 token exchange, and mcp.method OTel attribute.
-  meridian_release = "46fd4304210b333c740c755a630a5eaf2487f5c3"
+  # 8da107f1 (main pipeline 22656): W3C trace context to sources, GenAI/MCP
+  # semconv tool spans, the run from the issuer's `run` claim, and
+  # meridian_feedback.
+  meridian_release = "8da107f17dcba8df4fc82f0ceeccd9f2969ea85b"
   meridian_labels = {
     "app.kubernetes.io/name"       = "meridian"
     "app.kubernetes.io/managed-by" = "opentofu"
@@ -359,6 +362,9 @@ locals {
         # to a source (daimyo.tf `tokenExchange`); the task token itself is
         # the credential, so there is no client.
         exchange = true
+        # The claim naming the run (a task or session) a call belongs to, so
+        # its calls and feedback group by run in ClickStack.
+        run = "run"
       }
       keycloak = {
         url      = "https://auth.shdr.ch/realms/aether"
