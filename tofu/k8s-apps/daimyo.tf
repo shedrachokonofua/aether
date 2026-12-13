@@ -24,7 +24,9 @@
 locals {
   # Pinned so/daimyo main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/daimyo/charts/daimyo:0.1.0-g<sha>.
-  daimyo_chart_release = "4f8708b70c00aafd9412bfc039985c361c6fac39"
+  # chart 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
+  # revocation reconciler, migrations 0092-0096, CRD schema updates.
+  daimyo_chart_release = "3614c746f83a8620a308e2dfd606908a61c8e586"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -497,7 +499,9 @@ locals {
   # MCP tools (WS-9 #2; paired with sidecar + molecule below). Zero DB migrations; zero CRD changes.
   # 4ab4498b (main pipeline 21655, build:daimyo-server #78631): apply monthly
   # project and organization limits to new session turns. No database migration.
-  daimyo_server_tag = "sha256:36e7dd1b1a2600425d0e9efb19382eb86b35662ed67327f4c18fa3d6ba07850b"
+  # 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
+  # revocation reconciler, migrations 0092-0096, CRD schema updates.
+  daimyo_server_tag = "sha256:0d4522bf95d16a02300b392044f9f73a4927e0b05f4841ded9374a63d51437f4"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -557,7 +561,9 @@ locals {
   # d152ae9b (main pipeline 21508 build:daimyo-sidecar #78089 green):
   # expose built-in `sandbox_{create,exec,read_file,write_file,delete}` MCP tools on `/daimyo/mcp`
   # when `GrantsFile.sandboxes` is non-empty (WS-9 #2; bounded SSE collection + per-op timeouts).
-  daimyo_sidecar_tag = "sha256:b9d06b1aded8c2a9756c19d6f7d3223f945506747aa9e8aaff621a5912c2d9b8"
+  # sidecar 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
+  # revocation reconciler, migrations 0092-0096, CRD schema updates.
+  daimyo_sidecar_tag = "sha256:9229aade31e9d5d55a8410062fec3a34ac0953380a04ae67338ce4ff883cdd9f"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -643,7 +649,9 @@ locals {
   # 8bbc9771 (main pipeline 21076): accept swarm_message, swarm_item and
   # session_alarm job kinds in daimyo-agent-sdk.
   # 6f809e39 (main pipeline 21238 build:harness-claude-code job 77035): emit `msg` on `tool_call` events.
-  daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@sha256:2d6f15c1c2e03ce830b5a465a5d0ae1efbe15b15cbd806d8ef51f861df3bbae3"
+  # 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
+  # revocation reconciler, migrations 0092-0096, CRD schema updates. (SDK harness changes)
+  daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@sha256:4eee4f4e8926e1d56f41b7495dcea32b6c06db96abf6bddb23d833b54d512ccd"
   # omp b78f555 (MR !22, main pipeline 11821 build:harness-omp): a structured
   # answer that misses its output schema gets one repair turn before the
   # engine fails it with `schema` (Cicada G25: 13 lens tasks in 14 h ended in
@@ -713,7 +721,9 @@ locals {
   # 8bbc9771 (main pipeline 21076): accept swarm_message, swarm_item and
   # session_alarm job kinds in daimyo-agent-sdk. omp-dev is not moved.
   # 6f809e39 (main pipeline 21238 build:harness-omp job 77036): emit `msg` on `tool_call` events. omp-dev is not moved.
-  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:7c1dcd8767c4f8a17a3f9a19f82c8cd09585729e43d9755b02aec6ee0cff98ff"
+  # 3614c746 (main pipeline 22518, build:harness-omp job 82779, retried after a flaky
+  # prewarm test race): SDK harness changes from Cicada v2 foundations (MR !44).
+  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:ab53f4528b6340a67727dd1072cd111c2672e518cd3d0f04fb769592a7f1f397"
   # strands 18b774bf (main pipeline 19269 build:harness-strands; verify stage ran
   # 13/13 tests on Bun + @strands-agents/harness@0.6.0 + @strands-agents/sdk@1.27.0):
   # parallel MCP discovery with listMaxPages=256, bounded direct MCP tool budget
@@ -736,8 +746,10 @@ locals {
   # aborts as ModelNetworkError so DefaultModelRetryStrategy retries cleanly.
   # 8bbc9771 (main pipeline 21076): accept swarm_message, swarm_item and
   # session_alarm job kinds in daimyo-agent-sdk.
-  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:0b7439819d6ed7b635f4bd40ef60b18e5526390361fa84a8b3a4eb531239ed4d"
-  daimyo_harness_workflow_runner_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-workflow-runner@sha256:0fb31496641d294a7542699c44842834417e400f84ad52e2a399b2ea5327a7da"
+  # strands + workflow-runner: 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
+  # revocation reconciler, migrations 0092-0096, CRD schema updates.
+  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:d8b13942f0e973ce05f67256f846bf8b546a11a056495925e57f9ccadef72de8"
+  daimyo_harness_workflow_runner_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-workflow-runner@sha256:3ab7b969f7661ae5676834435b0153e1a23815d3dc77896cf709a9cdb7edcc87"
   # omp-dev 2849969 (main pipeline 14169 build:harness-omp-dev): the dev
   # toolchains layered on the omp harness above, so `dev` gets omp 18.22.2,
   # `eval` and the harness changes main has made since 177e319 (the omp notes
@@ -748,7 +760,9 @@ locals {
   # 7 checks passed; `events` and `cancel` were skipped (the kit's fake model
   # cannot hold a harness turn open). Before that 177e319 (tag harness-1031b,
   # stock omp 18.14.1), attested by hand (01M68NEQWDYYD1YNFBX9M71P5G).
-  daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:5a92e1e757ea45c0b3ab506e10c357f14788b8e4815b0955b100f040e8ca317b"
+  # 3614c746 (main pipeline 22518, build:harness-omp-dev job 82489): rebuilt on the new
+  # omp harness (SDK harness changes from Cicada v2 foundations, MR !44).
+  daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:c35880101e345269c8ff42b1a50065a32c27dac7af347c7659be850878bed010"
   # d7e6ec1 echo (pipeline 6422): org personal's echo, attested there.
   daimyo_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@sha256:fcc3058613f355cefa107d20b1df31f1198fe266d121ebc342190cb47b4a4ca3"
   # 7eaeb9c echo (pipeline 6741, current Python SDK: prompt cancel, no null
@@ -1315,7 +1329,10 @@ locals {
   # when `GrantsFile.sandboxes` is non-empty (WS-9 #2; Orchestration class, fenced via result_enrich,
   # dedicated non-60s sandbox HTTP client for long-lived SSE exec streams).
   # Component pin unchanged at `37ed1304` (verified in job 78090 precompile log).
-  daimyo_molecule_tag             = "sha256:c15b383d0584bf12f8cd547141521bfad99e3c3c65b46fde7984ea7cb61fbd7f"
+  # 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
+  # revocation reconciler, migrations 0092-0096, CRD schema updates. Component pin unchanged at `37ed1304`
+  # (verified in pipeline 22518 build:daimyo-molecule precompile log).
+  daimyo_molecule_tag             = "sha256:726b7ef3b91a978299c8d5522f11032a153fb2d09c186b04787b7637a4170900"
   daimyo_molecule_agent_component = "molecule-agent@sha256:37ed13041042c437d82e5846a410eb5202b1969690d46d51c64bdd0f023b5ab8"
 }
 
