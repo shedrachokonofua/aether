@@ -122,11 +122,16 @@ operations.
   </picture>
 </p>
 
-- **Hardened AWS Lightsail DMZ:** External traffic enters through Cloudflare
-  (Strict TLS) into `aws/link` (Caddy with `trusted_proxies_strict`, CrowdSec
-  AppSec WAF, HTTP 403 on direct IP access, and forced-command 5-minute
-  home-WAN allowlist sync), then traverses WireGuard to a dedicated TLS `:9444`
-  public listener on the home gateway that explicitly 404s internal hostnames.
+- **Hardened AWS Lightsail DMZ & flattened WireGuard fabric:** External
+  traffic enters through Cloudflare (Strict TLS + OpenTofu-managed
+  **Authenticated Origin Pulls mTLS**, keeping `tv` and `nextcloud` direct)
+  into `aws/link` (Caddy with `trusted_proxies_strict`, CrowdSec AppSec WAF,
+  HTTP 403 on direct IP access, and forced-command 5-minute home-WAN allowlist
+  sync), then traverses WireGuard to a dedicated TLS `:9444` public listener on
+  the home gateway that explicitly 404s internal hostnames. `gcp/vigilant` and
+  `oci/rama` connect to home over **direct WireGuard tunnels** (`aws/link`
+  carries only its own traffic), and public SSH is closed on both `link` and
+  `rama` (managed strictly over WireGuard).
 - **Dual-node Tailscale (`Admin Tailscale Gateway` & `Guest Tailscale Gateway`):**
   `aether-admin-gateway` runs as a **subnet router** advertising `10.0.0.0/8`
   and `192.168.0.0/16` with `nftables` `table inet tsflow` pre-SNAT flow
@@ -190,15 +195,17 @@ workload identities — eliminating standing static keys from daily workflows.
 - **One-shot keyless operator login:** `task login` runs a single Keycloak OIDC
   device-auth flow and mints short-lived credentials for AWS STS, Google WIF,
   Oracle Cloud UPST, OpenBao, Ceph RGW, and an SSH user certificate.
-- **Machine identity, ambient mTLS & on-prem IRSA:** Hosts hold 24-hour
-  auto-renewing `step-ca` X.509 certificates for mTLS, OpenBao KMS auto-unseal,
-  and AWS IAM Roles Anywhere. Inside `aether-k8s`, sidecarless **Istio
-  Ambient** (`ztunnel`) issues SPIFFE identities with `istiod`'s built-in CA
-  disabled and chained through `cert-manager` → `step-issuer` → `step-ca`.
-  Anonymous OIDC discovery at `https://oidc.k8s.home.shdr.ch` lets pods
-  authenticate natively to SeaweedFS STS and per-namespace OpenBao
-  `kubernetes-aether` roles (wired to the Talos API VIP rather than a single
-  node).
+- **Machine identity, ambient mTLS & least-privilege auth:** Hosts hold
+  auto-renewing `step-ca` X.509 certificates bound to **per-host OpenBao cert
+  auth roles** (no wildcard secret paths), OpenBao KMS auto-unseal, and AWS IAM
+  Roles Anywhere; **Keycloak** enforces explicit least-privilege client role
+  scopes (`full_scope_allowed=false`) and audit events across all three realms.
+  Inside `aether-k8s`, sidecarless **Istio Ambient** (`ztunnel`) issues SPIFFE
+  identities with `istiod`'s built-in CA disabled and chained through
+  `cert-manager` → `step-issuer` → `step-ca`. Anonymous OIDC discovery at
+  `https://oidc.k8s.home.shdr.ch` lets pods authenticate natively to SeaweedFS
+  STS and per-namespace OpenBao `kubernetes-aether` roles (wired to the Talos
+  API VIP rather than a single node).
 - **Keyless CI & layered SOPS encryption:** GitLab CI exchanges GitLab OIDC
   tokens for branch-pinned `step-ca` certificates and AWS IAM Roles Anywhere
   sessions to upload offsite git bundles without stored AWS keys. SOPS encrypts
@@ -225,19 +232,25 @@ nodes.
   scheduler-time `Pod/binding` guardrails protecting the 4 GB Pis, and an
   ARM-scoped Descheduler pack eligible lightweight pods onto ARM while leaving
   amd64 headroom for heavy workloads.
-- **Contract-driven namespace governance:** One registry
-  ([`tofu/k8s-platform/namespace_contracts.tf`](tofu/k8s-platform/namespace_contracts.tf))
+- **Contract-driven namespace governance (Kyverno `v1.20` pure CEL):** One
+  registry ([`tofu/k8s-platform/namespace_contracts.tf`](tofu/k8s-platform/namespace_contracts.tf))
   drives Pod Security Standards, Istio Ambient membership, OpenBao roles,
   4-tier PriorityClasses with preemption ceilings, synthetic blackbox probes,
-  and alert routing. Kyverno CEL policies lock `HTTPRoute` hostnames per
-  namespace (preventing cross-namespace route hijacking) and stamp any
-  out-of-band namespace fail-open into `tier=unclassified` quarantine.
-- **Multi-runtime execution:** Beyond standard containers and Kata microVMs,
-  `aether-k8s` runs **vCluster** isolated virtual control planes,
-  **CloudNativePG** PostgreSQL clusters, **Keel** digest-pinned rollouts,
-  **Goldilocks / VPA**, and **wasmCloud** WebAssembly components — including a
-  production scheduled `aether-comfyui-reaper` component that flushes idle GPU
-  VRAM.
+  and alert routing. All legacy `ClusterPolicy` rules are retired in favor of
+  `policies.kyverno.io/v1` CEL policies enforcing an **image registry
+  allow-list (`Deny`)**, per-namespace `HTTPRoute` hostname ownership,
+  controller pod-security guards, `require-kata` on untrusted workloads, and
+  `tier=unclassified` quarantine for out-of-band namespaces.
+- **Shared mTLS event fabric & multi-runtime execution:** One `step-ca` mTLS
+  **NATS JetStream** cluster (`aether-nats`) links `gitlab-stream` (Go Postgres
+  `pgoutput` logical replication + Container Registry notifications), `Daimyo`,
+  `Turmeric`, `Delphi`, and **wasmCloud** WebAssembly components — including
+  event-driven **`aether-k8s-roller`** (replacing polling Keel with instant
+  registry-push rollouts) and scheduled `aether-comfyui-reaper` (flushing idle
+  GPU VRAM). Alongside containers, Kata microVMs, and wasmCloud, `aether-k8s`
+  runs **vCluster** isolated virtual control planes, **CloudNativePG**
+  PostgreSQL 17/18 clusters, **Goldilocks / VPA**, and a **4-node rootless mTLS
+  BuildKit** StatefulSet feeding `privileged=false` GitLab CI runners.
 
 See [PaaS](docs/paas.md) and [Namespace Strategy](docs/namespace-strategy.md).
 
@@ -287,11 +300,11 @@ dedicated model, MCP/skills, and agent control planes.
     3.1, CloudEvents 1.0), stateless **MCP `2026-07-28`** (Tasks and
     Events/Webhooks), and **A2A `0.3.0`** over 2-instance CNPG PostgreSQL 17
     (per-org RLS + `pgvector`), 3-node NATS JetStream, and SeaweedFS S3.
-    Orchestrates crash-recoverable tasks, warm/S3-cold-resumed multi-turn
-    sessions (rewind, fork, background jobs), multi-step workflows (CEL
-    branching, human approval forms, timers, loops), cron schedules, and
-    versioned per-org Markdown memory stores with nightly consolidation and
-    `pgvector` + local Qwen3 reranked recall.
+    Orchestrates crash-recoverable tasks, Ceph-RBD-backed warm/S3-cold-resumed
+    multi-turn sessions (`SandboxWarmPool`, rewind, fork, monthly budget checks,
+    background jobs), multi-step workflows (CEL branching, human approval forms,
+    timers, loops), cron schedules, and versioned per-org Markdown memory stores
+    with nightly consolidation and `pgvector` + local Qwen3 reranked recall.
   - **Identity, Cedar authz & zero-key execution:** `daimyo-server`
     authenticates to OpenBao via projected Kubernetes JWT (no standing token),
     mints per-org ES256 workload tokens via OpenBao Transit (`daimyo-<org>`)
@@ -314,8 +327,10 @@ dedicated model, MCP/skills, and agent control planes.
   **Deskplane** (Kubernetes-native browser-accessible Linux desktop sessions
   and self-hosted web scraping/data platform), **Cicada** (autonomous
   software-factory work reconciler and ledger), **Seshi** (coding-agent session
-  capture, redaction, and search), **Pop** (static/preview site hosting,
-  WasmCloud serverless functions, forms, document DB, and browser OTLP relay),
+  capture, redaction, and search), **Pop** (static/preview site hosting serving
+  `shdr.ch` with wildcard CI/LAN routing, WasmCloud serverless functions, forms,
+  document DB, Barnacle visual feedback, Turmeric edge analytics, and browser
+  OTLP relay),
   **Turmeric** (multi-tenant product analytics, encrypted session replay, and
   AI frontend debugging on ClickHouse + NATS JetStream), plus knowledge and
   utility services (**Pharos**, **Sourcegull**, **Acta**, **Mnemo**, and
@@ -354,8 +369,10 @@ writes.
   during nightly runs. Preflighted **CSI RBD VolumeSnapshots** protect stateful
   PVCs alongside CNPG Barman WAL archiving. Daily **Restic + Backrest** syncs
   refresh AWS IAM Roles Anywhere sessions via `rclone` into versioned S3
-  (transitioning `data/` packs to **Glacier Deep Archive** after 1 day),
-  paired with full-history git bundles pushed on every `main` commit.
+  protected by **30-day S3 Object Lock (`GOVERNANCE`)** and permanent
+  version-erasure deny (transitioning `data/` packs to **Glacier Deep Archive**
+  after 1 day), paired with full-history git bundles pushed on every `main`
+  commit.
 
 See [Storage](docs/storage.md) and [Backups](docs/backups.md).
 
@@ -369,7 +386,7 @@ Collector** — retiring Prometheus, Loki, and Tempo.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/observability-dark.png">
-    <img src="docs/diagrams/observability.png" alt="ClickStack telemetry pipeline from hosts, Kubernetes, IDS, and cloud sites through OTel Collector into ClickHouse, Grafana, HyperDX, and Kestra plus HolmesGPT triage" width="900">
+    <img src="docs/diagrams/observability.png" alt="ClickStack telemetry pipeline from hosts, Kubernetes, IDS, and cloud sites through OTel Collector into ClickHouse, Grafana, HyperDX, and Inquest v2 autonomous triage" width="900">
   </picture>
 </p>
 
@@ -388,10 +405,13 @@ Collector** — retiring Prometheus, Loki, and Tempo.
   dashboards and contract-routed alerts against the single `clickhouse`
   datasource with fail-closed tenant row-level security; **HyperDX** provides
   admin log and trace exploration over the same tables. **Fleet** (osquery)
-  handles live VM introspection, external **Uptime Kuma** on GCP monitors
-  public endpoints and the WireGuard dead-man heartbeat, and firing alerts fan
-  out through **Inquest** (**Kestra** + **HolmesGPT**) for automated read-only
-  RCA before human action.
+  handles live VM introspection, **Hubble** (`aether.k8s_flows`) and
+  **Tailscale** network flow logs land in ClickHouse for pod and tailnet
+  attribution, external **Uptime Kuma** on GCP monitors public endpoints and
+  the WireGuard dead-man heartbeat, and firing alerts fan out through
+  **Inquest v2** (replacing retired HolmesGPT with an autonomous **Daimyo** +
+  **Meridian** + **Cicada** + **Orion** read-only triage pipeline) before human
+  action.
 - **Agent-free host & kernel crash capture:** Proxmox hypervisors ship journals
   pull-based over **ghostunnel** mTLS (dedicated `pki-journal-client` OpenBao
   intermediate), every Talos node streams off-node `kmsg` over TCP, and
@@ -421,17 +441,22 @@ suppressions versioned in SQL rather than live UI mutes.
     checked against declared invariants; scanning runs from dedicated LAN and
     OCI WAN vantage hosts under per-host write locks.
   - **Autonomous pentesting:** nightly scoped, non-destructive engagements run
-    by CaMeL dual-LLM Daimyo agents inside a Kali sandbox class (sandbox
-    network policies, Cedar policy), with traffic captured by a recording
-    proxy. Findings count only after deterministic non-LLM proof oracles
-    (differential, out-of-band, timing, CORS, redirect) replay and confirm
-    them; a Kali-based assumed-breach probe runs inside the cluster.
+    by CaMeL dual-LLM Daimyo agents inside a Kali sandbox class and scoped
+    **Deskplane** browser sandboxes (sandbox network policies, Cedar policy),
+    with traffic captured by Metatron's L7 recording proxy. Findings count only
+    after deterministic non-LLM proof oracles (differential, out-of-band,
+    timing, CORS, redirect) replay and confirm them; a Kali-based
+    assumed-breach probe runs inside the cluster.
   - **Response:** Daimyo agent swarms draft remediations as merge requests
     behind human approval.
-- **Edge WAF & mirrored network IDS:** **CrowdSec** protects the AWS Lightsail
-  DMZ with automated home-WAN allowlist sync, while a dedicated NixOS VM runs
-  **Suricata and Zeek** on an isolated mirrored bridge, streaming alerts and
-  typed flow, DNS, and TLS metadata into ClickHouse.
+- **Edge WAF, dual-sensor IDS & deception:** **CrowdSec** and Cloudflare
+  Authenticated Origin Pulls mTLS protect the AWS Lightsail DMZ, while
+  `ids-stack` runs **Suricata 8**, a LAN-bound **`sshesame` SSH honeypot
+  canary**, and **dual Zeek 7.2 sensors** (one on the virtual bridge and a
+  second on the physical rack-switch mirror of the fiber uplink via a dedicated
+  X710 `vmbr_span` port), streaming alerts and typed flow, DNS, and TLS
+  metadata into ClickHouse alongside **`certspotter`** Certificate Transparency
+  monitoring and `nix-builder` **SBOM (`sbomnix`)** publishing.
 - **Host & cluster runtime visibility:** ClickHouse materialized views detect
   new-source SSH logins and unexpected `sudo` directly from shipped host
   journals (90-day baseline); inside `aether-k8s`, **Tetragon** captures eBPF
@@ -440,8 +465,8 @@ suppressions versioned in SQL rather than live UI mutes.
 - **Active surface scanning & multi-cloud audit:** A dedicated NixOS **estate
   scanner** runs scheduled **Naabu**, **Nmap**, **httpx**, and **Nuclei** scans
   against declared inventory into ClickHouse, paired with keyless multi-cloud
-  control-plane audit ingestion across AWS, GCP, OCI, Tailscale, and
-  Cloudflare.
+  control-plane, **Cloudflare WAF**, and **Tailscale** config-audit and flow-log
+  ingestion (`vigil`) across AWS, GCP, OCI, Tailscale, and Cloudflare.
 
 ### 8. Multiplayer Declarative IaC (`yuba`) & Leak-Guarded Delivery
 
@@ -466,9 +491,16 @@ Kubernetes workloads safely without racing or snowflaking hosts.
   when idle) accelerated by in-cluster `ncps` and `Attic` caches. **Ansible**
   converges hypervisors, VyOS, cloud edges, and remaining guests through scoped
   per-subsystem targets (deliberately no `configure:all`).
-- **Automated public mirror:** GitLab CI runs [`scripts/public-export.sh`](scripts/public-export.sh)
-  on every push to `main`, publishing a deny-list and `gitleaks`-verified
-  GitHub snapshot in parallel with offsite full-history git bundles.
+- **Automated CI/CD, Renovate & public mirror:** GitLab CI runs automatic
+  `yuba apply --changed --skip-local --defer-wip` with a manual-deploy MR gate
+  for `core`/Nix/Dockerfiles, builds container images across the **4-node
+  rootless mTLS BuildKit** cluster, and runs a self-hosted **Renovate** CronJob
+  across all `so/*` repos (with dual-arch `.terraform.lock.hcl` auto-locking
+  and CI-gated non-major automerge on app repos while keeping `so/aether`
+  manual). Every push to `main` also runs
+  [`scripts/public-export.sh`](scripts/public-export.sh), publishing a
+  deny-list and `gitleaks`-verified GitHub snapshot in parallel with offsite
+  full-history git bundles.
 
 See [Yuba](docs/yuba.md), [NixOS](docs/nixos.md), [Operations](docs/operations.md),
 and [GitLab Kubernetes Runner](docs/gitlab-k8s-runner.md).
@@ -497,16 +529,16 @@ every other host survives an outage with bounded degradation:
 | Layer | Components |
 | --- | --- |
 | **Virtualization & OS** | Proxmox VE, Talos Linux, NixOS (`26.11`), VyOS, Fedora |
-| **Kubernetes Platform** | Kubernetes, Cilium (eBPF CNI, Gateway API, L2 VIP, KubePrism), Istio Ambient (SPIFFE mTLS), Kata Containers, vCluster, wasmCloud, Medik8s `NodeHealthCheck`, CloudNativePG, Ceph & NFS CSI (`VolumeSnapshot`), Kyverno, External Secrets, cert-manager (`step-issuer`, `istio-csr`), Keel, Goldilocks / VPA, Headlamp, Hubble UI |
+| **Kubernetes Platform** | Kubernetes, Cilium (eBPF CNI, Gateway API, L2 VIP, KubePrism, Hubble flow export), Istio Ambient (SPIFFE mTLS), Kata Containers, vCluster, wasmCloud (`aether-k8s-roller`, `aether-comfyui-reaper`), shared mTLS `aether-nats` JetStream, `gitlab-stream` CDC, Medik8s `NodeHealthCheck`, CloudNativePG (PG 17/18), Ceph & NFS CSI (`VolumeSnapshot`), Kyverno `v1.20` (pure CEL `v1`), External Secrets, cert-manager (`step-issuer`, `istio-csr`), Goldilocks / VPA, rootless mTLS BuildKit, Headlamp, Hubble UI |
 | **Network & Edge** | VyOS (7-VLAN zone firewall, FRR), AWS Lightsail DMZ, 4-site WireGuard fabric, Technitium DNS (3-node anycast HA), Caddy, WireProxy / HAProxy, Cloudflare, Tailscale, CrowdSec |
-| **Storage & Backup** | Ceph (RBD, CephFS, RGW), ZFS RAID10, SeaweedFS S3 (STS/OIDC), `ncps` & `Attic` Nix caches, NFS, SMB, Proxmox Backup Server (Ceph fleecing), Restic, Backrest, AWS S3 → Glacier Deep Archive |
+| **Storage & Backup** | Ceph (RBD, CephFS, RGW), ZFS RAID10, SeaweedFS S3 (STS/OIDC), `ncps` & `Attic` Nix caches, NFS, SMB, Proxmox Backup Server (Ceph fleecing), Restic, Backrest, AWS S3 (30d Object Lock `GOVERNANCE`) → Glacier Deep Archive |
 | **Identity & Secrets** | `step-ca` (root CA, X.509, SSH CA), Keycloak (OIDC/MFA), AWS IAM Roles Anywhere, Google WIF, OCI UPST, OpenBao (Raft, Transit, KMS auto-unseal, K8s auth), SOPS, offline Age break-glass |
-| **Observability** | ClickHouse (ClickStack `otel` + `otel_private` DBs + Zeek/Suricata), OpenTelemetry Collector (`otel-central`, `otel-daemonset`, `otel-cluster`, edge `otelcol`), continuous eBPF CPU profiler (fleet-wide), OBI v1.0.1 eBPF auto-instrumentation, OpenTelemetry Operator, `rust-otel-kit`, Kubernetes Grafana (SQL + RLS), HyperDX, Fleet (osquery), Uptime Kuma, Inquest (Kestra + HolmesGPT), `ghostunnel` mTLS journal forwarder |
-| **Security** | Metatron (attack-path graph, CBOM, autonomous pentesting, NDR), Suricata, Zeek, CrowdSec, Tetragon, Trivy Operator, Kyverno, Kata Containers, active estate scanner (Naabu, Nmap, httpx, Nuclei) |
+| **Observability** | ClickHouse (ClickStack `otel` + `otel_private` DBs, Hubble `k8s_flows`, Tailscale flows, Zeek/Suricata), OpenTelemetry Collector (`otel-central`, `otel-daemonset`, `otel-cluster`, edge `otelcol`), continuous eBPF CPU profiler (fleet-wide), OBI v1.0.1 eBPF auto-instrumentation, OpenTelemetry Operator, `rust-otel-kit`, Kubernetes Grafana (SQL + RLS), HyperDX, Fleet (osquery), Uptime Kuma, Inquest v2 (Daimyo + Meridian + Cicada + Orion triage), `ghostunnel` mTLS journal forwarder |
+| **Security** | Metatron (100% Rust — attack-path graph, CBOM, autonomous pentesting, L7 recording proxy, NDR), Cloudflare AOP mTLS, CrowdSec, Suricata 8, dual-sensor Zeek 7.2, `sshesame` SSH canary, `certspotter` CT monitor, `sbomnix`, Tetragon, Trivy Operator, Kyverno `v1` CEL, Kata Containers, active estate scanner (Naabu, Nmap, httpx, Nuclei), `vigil` multi-cloud/WAF/Tailscale audit |
 | **GPU, AI & Agents** | RTX Pro 6000 Blackwell (96 GB) & GTX 1660 Super (6 GB) PCIe passthrough + time-slicing, DCGM Exporter, `llama-swap` (`llama-server` + `audio.cpp` + `sd.cpp`), ComfyUI (SDXL/Flux/ControlNet/LoRAs), LiteLLM + Moira (quota-aware model gateway), Meridian (MCP & Agent Skills gateway, RFC 8693 token exchange), Delphi (Go + PG 18 search, agent RAG & recommendations), Deskplane (K8s Linux desktops & web data), Cicada (autonomous software-factory reconciler), Seshi (agent session capture & redaction), OpenWebUI, Orion, JupyterLab, SearXNG, [Daimyo](https://github.com/shedrachokonofua/daimyo) (CRD agent control plane, REST/MCP/A2A, Cedar, Kata & [Molecule](https://github.com/shedrachokonofua/molecule) Wasmtime runtimes, sidecar proxy, OpenBao Transit, CNPG `pgvector`, NATS JetStream) |
 | **Self-Hosted Apps** | GitLab, Pop (static/preview PaaS + WasmCloud functions), Turmeric (product analytics & session replay), Sourcegull, Pharos, Acta, Mnemo, Siren/Lute, Matrix, Home Assistant (Z-Wave, Matter), Jellyfin, Sunshine, Nextcloud, Immich, Vaultwarden |
 | **Cloud Providers** | AWS (DMZ gateway, S3/Glacier, KMS, SES, IAM Roles Anywhere, state backend, budgets), Google Cloud (uptime monitor, WIF, Maps API, budgets), Oracle Cloud (offsite DNS `rama`, UPST federation), Cloudflare (DNS, ACME, CDN), Tailscale (roaming mesh) |
-| **IaC & Delivery** | `yuba` (multiplayer 5-stack OpenTofu DAG + S3 CAS ledger + remote `management-stack` runner), OpenTofu, Ansible, Nix flakes, NixOS (`quadlet-nix`, `disko`), go-task, GitLab CI/CD |
+| **IaC & Delivery** | `yuba` (multiplayer 5-stack OpenTofu DAG + S3 CAS ledger + remote `management-stack` runner), OpenTofu, Ansible, Nix flakes, NixOS (`quadlet-nix`, `disko`), Renovate (self-hosted), rootless mTLS BuildKit, `aether-k8s-roller` (wasmCloud), go-task, GitLab CI/CD |
 
 </details>
 
@@ -567,7 +599,7 @@ current IaC before acting.
 | [Naming Ontology](docs/naming.md) | Multi-site `fabric → site → host → service` identity model |
 | [Storage](docs/storage.md) | Ceph, ZFS, SeaweedFS, NFS, SMB, and placement rules |
 | [Backups](docs/backups.md) | PBS fleecing, database dumps, `etcd` snapshots, Restic/Backrest, and S3/Glacier |
-| [PaaS](docs/paas.md) | Talos Kubernetes platform, upgrades, Keel, and resource sizing |
+| [PaaS](docs/paas.md) | Talos Kubernetes platform, upgrades, `aether-k8s-roller`, and resource sizing |
 | [Namespace Strategy](docs/namespace-strategy.md) | Namespace ownership and Kyverno policy contracts |
 | [NixOS](docs/nixos.md) | Declarative guests, on-demand remote builder, and `ncps`/`Attic` caches |
 | [UPS](docs/ups.md) | Power monitoring and shutdown behavior |
