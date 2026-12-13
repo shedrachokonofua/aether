@@ -48,7 +48,7 @@ resource "helm_release" "cert_manager" {
   chart            = "cert-manager"
   namespace        = "cert-manager"
   create_namespace = false
-  version          = "v1.21.2"
+  version          = "v1.21.3"
   wait             = true
   timeout          = 300
 
@@ -68,7 +68,7 @@ resource "helm_release" "step_issuer" {
   repository       = "https://smallstep.github.io/helm-charts"
   chart            = "step-issuer"
   namespace        = "cert-manager"
-  version          = "1.10.0"
+  version          = "1.11.0"
   create_namespace = false
   wait             = true
   timeout          = 300
@@ -164,7 +164,7 @@ resource "helm_release" "istio_csr" {
   chart            = "cert-manager-istio-csr"
   namespace        = "cert-manager"
   create_namespace = false
-  version          = "v0.17.0"
+  version          = "v0.20.0"
   wait             = true
   timeout          = 300
 
