@@ -16,6 +16,10 @@ CREATE TABLE otel.profile_cpu_by_workload
  estimated_cpu_seconds Float64, sample_count UInt64, sample_source String) ENGINE=Memory;
 CREATE TABLE otel.otel_metrics_sum
 (TimeUnix DateTime, ServiceName String, MetricName String, Attributes Map(String,String), Value Float64) ENGINE=Memory;
+CREATE DATABASE aether;
+CREATE TABLE aether.alert_metrics_gauge
+(ServiceName String, MetricName String, ResourceAttributes Map(String,String),
+ Attributes Map(String,String), TimeUnix DateTime, Value Float64) ENGINE=Memory;
 
 -- The test clock ends at 01:00 after ingestion grace. Minute 0 is the start of the baseline.
 INSERT INTO otel.profile_cpu_by_workload
@@ -135,6 +139,38 @@ class CoverageAlert(unittest.TestCase):
     def test_no_data_returns_empty_for_alerting_nodata(self):
         # Rule sets noDataState: Alerting so empty output triggers an alert when telemetry vanishes.
         self.assertEqual(run_sql(SCHEMA, self.wrapped()), [])
+
+    def nix_builder_fixture(self, instances, running):
+        return FIXTURE + f"""
+INSERT INTO otel.profile_cpu_by_workload
+SELECT 'nix-builder', toDateTime('2026-01-01 00:35:00') + toIntervalMinute(number),
+       '', '', 6.0, 100, 'ebpf'
+FROM numbers(10);
+INSERT INTO aether.alert_metrics_gauge
+SELECT 'proxmox-cluster', 'pve_up',
+       map('service.instance.id', concat('192.168.2.', toString(number + 201))),
+       map('id', 'qemu/1033'), toDateTime('2026-01-01 00:50:00'),
+       if(number = 0 AND {int(running)} = 1, 1, 0)
+FROM numbers({instances});
+"""
+
+    def test_stopped_nix_builder_is_suppressed(self):
+        rows = run_sql(self.nix_builder_fixture(5, False), self.wrapped())
+        self.assertFalse(any(r['node'] == 'nix-builder' for r in rows))
+        self.assertEqual(rows, [
+            {"node": "talos-missing", "value": 25},
+            {"node": "talos-gap", "value": 2},
+            {"node": "talos-no-psi", "value": 0},
+            {"node": "talos-ok", "value": 0},
+        ])
+
+    def test_running_nix_builder_still_alerts(self):
+        rows = run_sql(self.nix_builder_fixture(5, True), self.wrapped())
+        self.assertTrue(any(r['node'] == 'nix-builder' and r['value'] > 0 for r in rows))
+
+    def test_two_instance_stop_is_not_enough(self):
+        rows = run_sql(self.nix_builder_fixture(2, False), self.wrapped())
+        self.assertTrue(any(r['node'] == 'nix-builder' and r['value'] > 0 for r in rows))
 
 
 if __name__ == "__main__":
