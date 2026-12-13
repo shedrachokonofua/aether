@@ -162,10 +162,10 @@ locals {
         context = "span"
         statements = [
           # Redact sensitive query params before spans leave the node.
-          "replace_pattern(attributes[\"url.query\"], \"(?i)((?:^|&)(?:api_?key|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&]+\", \"$$1[REDACTED]\") where attributes[\"url.query\"] != nil",
-          "replace_pattern(attributes[\"url.full\"], \"(?i)([?&](?:api_?key|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]+\", \"$$1[REDACTED]\") where attributes[\"url.full\"] != nil",
-          "replace_pattern(attributes[\"http.url\"], \"(?i)([?&](?:api_?key|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]+\", \"$$1[REDACTED]\") where attributes[\"http.url\"] != nil",
-          "replace_pattern(attributes[\"http.target\"], \"(?i)([?&](?:api_?key|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]+\", \"$$1[REDACTED]\") where attributes[\"http.target\"] != nil",
+          "replace_pattern(attributes[\"url.query\"], \"(?i)((?:^|&)(?:api_?key|token|access_token|refresh_token|id_token|client_secret|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&]+\", \"$$1[REDACTED]\") where attributes[\"url.query\"] != nil",
+          "replace_pattern(attributes[\"url.full\"], \"(?i)([?&](?:api_?key|token|access_token|refresh_token|id_token|client_secret|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]+\", \"$$1[REDACTED]\") where attributes[\"url.full\"] != nil",
+          "replace_pattern(attributes[\"http.url\"], \"(?i)([?&](?:api_?key|token|access_token|refresh_token|id_token|client_secret|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]+\", \"$$1[REDACTED]\") where attributes[\"http.url\"] != nil",
+          "replace_pattern(attributes[\"http.target\"], \"(?i)([?&](?:api_?key|token|access_token|refresh_token|id_token|client_secret|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]+\", \"$$1[REDACTED]\") where attributes[\"http.target\"] != nil",
           # Mask Kestra webhook secret path segment.
           "replace_pattern(attributes[\"url.path\"], \"(/executions/webhook/[^/]+/[^/]+/)[^/?#]+\", \"$$1[REDACTED]\") where attributes[\"url.path\"] != nil",
           "replace_pattern(attributes[\"url.full\"], \"(/executions/webhook/[^/]+/[^/]+/)[^/?#]+\", \"$$1[REDACTED]\") where attributes[\"url.full\"] != nil",

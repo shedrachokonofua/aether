@@ -296,6 +296,18 @@ locals {
               },
               {
                 action      = "exclude"
+                name        = "exclude-non-service-helpers"
+                description = "Skip non-HTTP init, shell, cron, and desktop helper binaries (e.g. OnlyOffice sub-processes) to avoid wasted uprobe scanning and CPU/memory pressure."
+                match = {
+                  process = {
+                    exe_path_glob = [
+                      "{*/tini,tini,*/dumb-init,dumb-init,*/cron,*/crond,*/dbus-daemon,*/pulseaudio,*/xargs,*/sh,*/bash,*/dash,*/sleep,*/supervisord,*/s6-*}",
+                    ]
+                  }
+                }
+              },
+              {
+                action      = "exclude"
                 name        = "exclude-otlp-exporters"
                 description = "Behavioral defense-in-depth: suppress OBI export for any workload observed exporting OTLP."
                 match = {
@@ -836,7 +848,7 @@ resource "kubernetes_daemon_set_v1" "otel_obi" {
 
           env {
             name  = "GOMEMLIMIT"
-            value = "384MiB"
+            value = "768MiB"
           }
 
           port {
@@ -874,16 +886,17 @@ resource "kubernetes_daemon_set_v1" "otel_obi" {
             }
           }
 
-          # Satisfies Kyverno arm-pool-guardrails (explicit CPU+memory requests,
-          # memory <= 512Mi) and bounds memory on 4 GiB Pi ARM workers.
+          # Requests satisfy Kyverno arm-pool-guardrails (explicit CPU+memory
+          # requests, requests.memory <= 512Mi) on 4 GiB Pi ARM workers, while
+          # 1000m/1Gi limits prevent OOMKills and CPU pinning on dense x86 nodes.
           resources {
             requests = {
               cpu    = "50m"
               memory = "128Mi"
             }
             limits = {
-              cpu    = "500m"
-              memory = "512Mi"
+              cpu    = "1000m"
+              memory = "1Gi"
             }
           }
 

@@ -48,7 +48,7 @@ let
   proxmoxHosts = map (n: n.ip) proxmoxNodes;
 
   # Sensitive URL query parameter redaction (shared pattern for url.query and full URLs).
-  sensitiveQueryKeys = "api_key|apikey|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key";
+  sensitiveQueryKeys = "api_key|apikey|token|access_token|refresh_token|id_token|client_secret|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key";
 
   site = host: siteName: role: service: {
     fabric = "aether"; site = siteName; inherit host service; topology_role = role;
