@@ -290,6 +290,14 @@ prove that a sample belongs to a particular request.
 
 ### Talos kubelet CPU profiles
 
+[Open the node dashboard](https://grafana.home.shdr.ch/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles).
+It defaults to the last hour on `talos-mouse`. Alert links select the affected
+node. The ratio at the top uses the selected window. The graph shows shorter
+intervals. The profile panels separate samples attributed to a Kubernetes
+namespace from host or unattributed CPU. The restart table includes containers
+with zero observed increases. The event table includes the latest node state
+and Kubernetes events reported by or about that node.
+
 For **Talos Node Kernel CPU Above User CPU**, check absolute CPU by mode,
 I/O wait, OOMs and restarts. Compare process CPU deltas over the same interval.
 If kubelet is a leading consumer, run the following from the dev shell with

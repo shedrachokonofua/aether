@@ -2,14 +2,14 @@
   "uid": "talos-kubelet-cpu",
   "title": "Talos kubelet CPU profiles",
   "schemaVersion": 40,
-  "version": 1,
+  "version": 2,
   "editable": false,
   "tags": [
     "talos",
     "profiles"
   ],
   "time": {
-    "from": "now-6h",
+    "from": "now-1h",
     "to": "now"
   },
   "timezone": "utc",
@@ -42,35 +42,175 @@
         "refresh": 1,
         "options": [],
         "multi": false,
-        "includeAll": false
+        "includeAll": false,
+        "current": {
+          "selected": true,
+          "text": "talos-mouse",
+          "value": "talos-mouse"
+        }
       }
     ]
   },
   "panels": [
     {
-      "id": 1,
-      "type": "text",
-      "title": "Talos Node Kernel CPU Above User CPU",
+      "id": 3,
+      "title": "Kernel / user CPU · $node",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Ratio of system to user CPU over the selected window. The alert uses a trailing hour and fires after two hours above 1.",
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 24,
+        "w": 6,
         "h": 4
       },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH samples AS (\n  SELECT\n    TimeUnix,\n    ResourceAttributes['service.instance.id'] AS inst,\n    Attributes['cpu'] AS cpu,\n    Attributes['mode'] AS mode,\n    Value,\n    row_number() OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS rn,\n    lagInFrame(Value) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_val,\n    lagInFrame(TimeUnix) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'node-exporter'\n    AND MetricName = 'node_cpu_seconds_total'\n    AND Attributes['exported_job'] = 'node-exporter'\n    AND Attributes['node'] = ${node:sqlstring}\n    AND Attributes['mode'] IN ('system', 'user')\n    AND $__timeFilter(TimeUnix)\n)\nSELECT round(sumIf(delta, mode='system') / nullIf(sumIf(delta, mode='user'), 0), 3) AS ratio\nFROM (\n  SELECT mode, if(Value >= prev_val, Value - prev_val, Value) AS delta\n  FROM samples WHERE rn > 1 AND TimeUnix > prev_ts\n)"
+        }
+      ],
       "options": {
-        "mode": "markdown",
-        "content": "Compare absolute CPU by mode, I/O wait, restarts and events. The table separates sampled eBPF CPU from optional kubelet pprof captures. If kubelet leads, run `task talos:profile-kubelet -- ${node}` in the dev shell. Append `--publish` to include a capture after the private receiver is available."
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 3,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "noValue": "No CPU delta"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "title": "Continuous CPU profiles · $node",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "19 Hz eBPF samples. Workloads count distinct namespace and workload pairs. Samples without a namespace can come from host processes or containers without metadata.",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 18,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  sum(sample_count) AS Samples,\n  uniqExactIf((k8s_namespace, workload), k8s_namespace != '') AS Workloads,\n  round(100.0 * sumIf(sample_count, k8s_namespace != '') / nullIf(sum(sample_count), 0), 1) AS Attributed,\n  if(count() = 0, NULL, toUnixTimestamp(max(bucket)) * 1000) AS Latest\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${node:sqlstring} AND sample_source = 'ebpf'"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No samples",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Attributed"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "displayName",
+                "value": "With namespace"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Latest"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocal"
+              },
+              {
+                "id": "displayName",
+                "value": "Latest minute"
+              }
+            ]
+          }
+        ]
       }
     },
     {
       "id": 4,
-      "title": "Node Kernel / User CPU Ratio · $node",
+      "title": "Kernel / user CPU over time",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "System-to-user CPU ratio from `node_cpu_seconds_total` (matches the `Talos Node Kernel CPU Above User CPU` alert tripwire at 1.0). Inspect absolute CPU modes beside this panel before inferring root cause.",
+      "description": "The red line marks equal system and user CPU. Short peaks alone do not trigger the one-hour alert.",
       "gridPos": {
         "x": 0,
         "y": 4,
@@ -123,13 +263,13 @@
     },
     {
       "id": 5,
-      "title": "Absolute Node CPU by Mode (cores) · $node",
+      "title": "CPU by mode · cores",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Core-seconds per second across system, user, IRQ, softirq, iowait, idle, nice and steal modes. Kubelet's own CPU fraction uses a different denominator than total node system time.",
+      "description": "CPU seconds per second by mode. Compare system and user with I/O wait.",
       "gridPos": {
         "x": 10,
         "y": 4,
@@ -168,19 +308,19 @@
       }
     },
     {
-      "id": 6,
-      "title": "Pod restarts & churn on $node",
+      "id": 2,
+      "title": "CPU by workload · $node",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Container restart increments on pods scheduled to `$node` during the selected time window.",
+      "description": "Sorted by estimated CPU seconds. On-demand pprof captures can overlap with eBPF. Compare sources separately.",
       "gridPos": {
         "x": 0,
         "y": 12,
-        "w": 12,
-        "h": 7
+        "w": 15,
+        "h": 10
       },
       "targets": [
         {
@@ -192,7 +332,125 @@
           "format": 1,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "WITH node_pods AS (\n  SELECT\n    Attributes['namespace'] AS namespace,\n    Attributes['pod'] AS pod\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'kube-state-metrics'\n    AND MetricName = 'kube_pod_info'\n    AND Attributes['node'] = ${node:sqlstring}\n    AND $__timeFilter(TimeUnix)\n  GROUP BY namespace, pod\n),\nrestarts AS (\n  SELECT\n    Attributes['namespace'] AS namespace,\n    Attributes['pod'] AS pod,\n    Attributes['container'] AS container,\n    StartTimeUnix,\n    arraySum(\n      arrayMap(\n        (d, x) -> if(d < 0, x, d),\n        arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),\n        arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))\n      )\n    ) AS inc\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'kube-state-metrics'\n    AND MetricName = 'kube_pod_container_status_restarts_total'\n    AND $__timeFilter(TimeUnix)\n    AND (Attributes['namespace'], Attributes['pod']) IN (SELECT namespace, pod FROM node_pods)\n  GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix\n)\nSELECT\n  namespace,\n  pod,\n  container,\n  round(sum(inc), 0) AS restarts\nFROM restarts\nGROUP BY namespace, pod, container\nHAVING restarts > 0\nORDER BY restarts DESC\nLIMIT 50"
+          "rawSql": "SELECT\n  if(k8s_namespace = '' AND workload IN ('', 'host', 'unknown'), 'Host or unattributed', workload) AS Workload,\n  if(k8s_namespace = '', '—', k8s_namespace) AS Namespace,\n  round(sum(estimated_cpu_seconds), 2) AS CPU,\n  sum(sample_count) AS Samples,\n  sample_source AS Source,\n  container AS Container,\n  service_name AS Service,\n  sum(trace_linked_rows) AS Linked\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${node:sqlstring}\nGROUP BY sample_source, k8s_namespace, workload, container, service_name\nORDER BY CPU DESC\nLIMIT 100"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CPU"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "displayName",
+                "value": "CPU time"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Linked"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Rows with trace IDs"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "title": "Sampled CPU time per minute",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Estimated CPU seconds per minute from eBPF. The first and last minutes can be partial. A gap indicates no samples.",
+      "gridPos": {
+        "x": 15,
+        "y": 12,
+        "w": 9,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT bucket AS time,\n  round(sumIf(estimated_cpu_seconds, k8s_namespace != ''), 2) AS Kubernetes,\n  round(sumIf(estimated_cpu_seconds, k8s_namespace = ''), 2) AS `Host or unattributed`\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${node:sqlstring} AND sample_source = 'ebpf'\nGROUP BY bucket ORDER BY bucket"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "Container restarts · $node",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Observed increases in the selected window and the last counter value for each pod and container. A single observation has no measurable change.",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 11,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH series AS (\n  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod_name,\n    Attributes['container'] AS cname, Attributes['uid'] AS pod_uid,\n    arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))) AS vals,\n    max(TimeUnix) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName='kube-state-metrics' AND MetricName='kube_pod_container_status_restarts_total'\n    AND $__timeFilter(TimeUnix)\n    AND Attributes['uid'] IN (\n      SELECT Attributes['uid'] FROM otel.otel_metrics_gauge\n      WHERE ServiceName='kube-state-metrics' AND MetricName='kube_pod_info'\n        AND Attributes['node'] = ${node:sqlstring} AND Attributes['uid'] != ''\n        AND $__timeFilter(TimeUnix)\n    )\n  GROUP BY ns, pod_name, cname, pod_uid, StartTimeUnix\n)\nSELECT pod_name AS Pod, cname AS Container,\n  if(sum(length(vals)) > count(), sum(arraySum(arrayMap((d,x) -> if(d < 0, x, d), arrayDifference(vals), vals))), NULL) AS Restarts,\n  argMax(arrayElement(vals, -1), seen) AS Latest, ns AS Namespace\nFROM series\nGROUP BY ns, pod_name, cname, pod_uid\nORDER BY Restarts DESC NULLS LAST, Latest DESC, Pod, Container LIMIT 100"
         }
       ],
       "options": {
@@ -205,18 +463,18 @@
     },
     {
       "id": 7,
-      "title": "Node K8s & entity events · $node",
+      "title": "Kubernetes events & latest node state",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Recent Kubernetes operational events and OTel entity lifecycle events (where supported) associated with `$node`.",
+      "description": "Events reported by this node or concerning it. The latest OTel node state is shown separately from Kubernetes event reasons.",
       "gridPos": {
-        "x": 12,
-        "y": 12,
-        "w": 12,
-        "h": 7
+        "x": 11,
+        "y": 22,
+        "w": 13,
+        "h": 9
       },
       "targets": [
         {
@@ -228,7 +486,7 @@
           "format": 1,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "SELECT\n  Timestamp,\n  if(\n    LogAttributes['otel.entity.event.type'] != '',\n    concat('entity:', LogAttributes['otel.entity.event.type']),\n    if(EventName != '', EventName, if(LogAttributes['k8s.event.reason'] != '', LogAttributes['k8s.event.reason'], LogAttributes['reason']))\n  ) AS event,\n  if(ResourceAttributes['k8s.namespace.name'] != '', ResourceAttributes['k8s.namespace.name'], LogAttributes['k8s.namespace.name']) AS namespace,\n  if(ResourceAttributes['k8s.pod.name'] != '', ResourceAttributes['k8s.pod.name'], LogAttributes['involvedObject.name']) AS object,\n  SeverityText AS severity,\n  substring(Body, 1, 240) AS message\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (\n    ResourceAttributes['k8s.node.name'] = ${node:sqlstring}\n    OR LogAttributes['k8s.node.name'] = ${node:sqlstring}\n    OR LogAttributes['involvedObject.name'] = ${node:sqlstring}\n  )\n  AND (\n    startsWith(EventName, 'entity.')\n    OR startsWith(EventName, 'otel.entity.')\n    OR mapContains(LogAttributes, 'otel.entity.event.type')\n    OR mapContains(LogAttributes, 'otel.entity.type')\n    OR startsWith(ScopeName, 'github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8sobjects')\n    OR mapContains(LogAttributes, 'k8s.event.reason')\n    OR mapContains(LogAttributes, 'reason')\n  )\nORDER BY Timestamp DESC\nLIMIT 100"
+          "rawSql": "SELECT * FROM (\nSELECT * FROM (\n  SELECT Timestamp AS time, JSONExtractString(Body,'object','reason') AS Event,\n    JSONExtractString(Body,'object','regarding','name') AS Object,\n    JSONExtractString(Body,'object','type') AS Type,\n    JSONExtractString(Body,'object','regarding','namespace') AS Namespace,\n    substring(JSONExtractString(Body,'object','note'),1,240) AS Message\n  FROM otel.otel_logs\n  WHERE $__timeFilter(Timestamp)\n    AND startsWith(ScopeName,'github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8sobjects')\n    AND (JSONExtractString(Body,'object','reportingInstance') = ${node:sqlstring}\n      OR JSONExtractString(Body,'object','deprecatedSource','host') = ${node:sqlstring}\n      OR (JSONExtractString(Body,'object','regarding','kind') = 'Node'\n          AND JSONExtractString(Body,'object','regarding','name') = ${node:sqlstring}))\n  ORDER BY time DESC LIMIT 99\n)\nUNION ALL\nSELECT * FROM (\n  SELECT Timestamp AS time, 'Node state' AS Event, ${node:sqlstring} AS Object,\n    'Entity' AS Type, '' AS Namespace,\n    concat('Ready = ',JSONExtractString(LogAttributes['otel.entity.attributes'],'k8s.node.condition_ready')) AS Message\n  FROM otel.otel_logs\n  WHERE $__timeFilter(Timestamp) AND ServiceName = 'k8s-cluster'\n    AND LogAttributes['otel.entity.type']='k8s.node' AND LogAttributes['otel.entity.event.type']='entity_state'\n    AND JSONExtractString(LogAttributes['otel.entity.attributes'],'k8s.node.name') = ${node:sqlstring}\n  ORDER BY time DESC LIMIT 1\n)\n) ORDER BY time DESC"
         }
       ],
       "options": {
@@ -240,41 +498,22 @@
       }
     },
     {
-      "id": 2,
-      "title": "CPU by workload and source on $node",
-      "type": "table",
-      "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse"
-      },
-      "description": "CPU seconds estimated from 19 Hz samples or summed from kubelet pprof. Sources can overlap. Compare them separately.",
+      "id": 1,
+      "type": "text",
+      "title": "Investigating high kernel CPU",
       "gridPos": {
         "x": 0,
-        "y": 19,
+        "y": 31,
         "w": 24,
-        "h": 6
+        "h": 4
       },
-      "targets": [
-        {
-          "datasource": {
-            "type": "grafana-clickhouse-datasource",
-            "uid": "clickhouse"
-          },
-          "editorType": "sql",
-          "format": 1,
-          "queryType": "sql",
-          "refId": "A",
-          "rawSql": "SELECT sample_source, k8s_namespace, workload, container, service_name,\n  sum(sample_count) AS samples, round(sum(estimated_cpu_seconds), 3) AS cpu_seconds,\n  sum(trace_linked_rows) AS rows_with_trace_ids\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${node:sqlstring}\nGROUP BY sample_source, k8s_namespace, workload, container, service_name\nORDER BY cpu_seconds DESC\nLIMIT 100"
-        }
-      ],
       "options": {
-        "showHeader": true
+        "mode": "markdown",
+        "content": "Compare absolute system CPU with user CPU and I/O wait. Workload samples show where CPU time was spent. They do not establish the cause of a kernel spike. For a focused kubelet capture, run `task talos:profile-kubelet -- ${node}` in the dev shell. Append `--publish` to add the capture to this dashboard."
       },
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
-      }
+      "description": ""
     }
   ],
-  "description": "Node CPU, Kubernetes events and per-workload sampled CPU. Workload samples cannot identify the cause of a kernel CPU spike on their own."
+  "description": "Compare the Talos kernel CPU alert with sampled workload CPU, pod restarts and Kubernetes events. Profiles include host processes and containers without metadata.",
+  "refresh": "1m"
 }
