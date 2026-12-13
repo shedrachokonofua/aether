@@ -113,7 +113,7 @@ resource "kubernetes_config_map_v1" "renovate_config" {
         ],
       };
     JS
-    "nix.conf" = <<-CONF
+    "nix.conf"  = <<-CONF
       experimental-features = nix-command flakes
     CONF
   }
@@ -287,8 +287,9 @@ resource "kubernetes_cron_job_v1" "renovate" {
 
               resources {
                 requests = {
-                  cpu    = "250m"
-                  memory = "512Mi"
+                  cpu               = "250m"
+                  memory            = "512Mi"
+                  ephemeral-storage = "8Gi"
                 }
                 limits = {
                   cpu    = "2"
@@ -325,8 +326,9 @@ resource "kubernetes_cron_job_v1" "renovate" {
             }
             volume {
               name = "tmp"
+              # /tmp holds HOME and RENOVATE_BASE_DIR (repo clones + package/lockfile caches that persist across the whole run); 4Gi was exhausted at 50/60 repos (4.26 GB) on 2026-12-13, so/incidents#825.
               empty_dir {
-                size_limit = "4Gi"
+                size_limit = "16Gi"
               }
             }
           }
