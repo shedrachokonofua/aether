@@ -7,21 +7,28 @@ Cloud, Oracle Cloud, Cloudflare, and Tailscale.
 Built around a four-site WireGuard fabric behind an AWS Lightsail DMZ and
 7-VLAN VyOS firewall, a single cryptographic root of trust with zero static
 credentials in daily workflows, 96 GB of dedicated inference VRAM, cross-site
-failover, and single-store ClickHouse observability.
+failover, and single-store four-signal ClickHouse observability.
 
 **What it powers:**
 
-- **Developer cloud & PaaS:** Self-hosted Git and CI/CD, isolated virtual
-  Kubernetes clusters, remote dev workspaces, Nix binary caches and on-demand
-  remote builds, static/preview site hosting, managed PostgreSQL, and S3 object
+- **Developer cloud & PaaS:** Self-hosted Git and CI/CD, multiplayer IaC
+  (`yuba`), isolated virtual Kubernetes clusters, remote dev workspaces, Nix
+  binary caches and on-demand remote builds, static/preview hosting with
+  WasmCloud functions (`Pop`), product analytics and session replay
+  (`Turmeric`), browser-accessible Linux desktops and web scraping
+  (`Deskplane`), code search (`Sourcegull`), managed PostgreSQL, and S3 object
   storage.
 - **Private AI & agent execution:** Local LLM, speech, and diffusion image
-  generation, unified model and MCP/skills gateways, multi-tenant autonomous
-  agents in Kata microVMs and WebAssembly sandboxes, and durable workflow
-  orchestration.
-- **Self-hosted SecOps & SRE:** Mirrored network IDS and flow analytics, active
-  attack-surface scanning, eBPF runtime auditing, multi-cloud control-plane
-  audit ingestion, and automated read-only incident triage.
+  generation, unified model (`LiteLLM` + quota-aware `Moira`) and MCP/skills
+  (`Meridian`) gateways, unified search/agent RAG (`Delphi`), coding-agent
+  session capture (`Seshi`), autonomous software-factory workflows (`Cicada`),
+  multi-tenant agents in Kata microVMs and WebAssembly sandboxes (`Daimyo` +
+  `Molecule`), and durable workflow orchestration.
+- **Self-hosted SecOps & SRE:** Four-signal ClickHouse observability (metrics,
+  logs, traces, and fleet-wide continuous eBPF CPU profiles), mirrored network
+  IDS and flow analytics, active attack-surface scanning, eBPF runtime
+  auditing, multi-cloud control-plane audit ingestion, and automated read-only
+  incident triage (`Inquest`).
 - **Home, streaming & personal cloud:** Local smart-home automation,
   GPU-accelerated media and game streaming, dedicated game servers, photos,
   documents, knowledge management, password vaulting, and federated encrypted
@@ -219,7 +226,7 @@ nodes.
   ARM-scoped Descheduler pack eligible lightweight pods onto ARM while leaving
   amd64 headroom for heavy workloads.
 - **Contract-driven namespace governance:** One registry
-  ([`tofu/home/kubernetes/namespace_contracts.tf`](tofu/home/kubernetes/namespace_contracts.tf))
+  ([`tofu/k8s-platform/namespace_contracts.tf`](tofu/k8s-platform/namespace_contracts.tf))
   drives Pod Security Standards, Istio Ambient membership, OpenBao roles,
   4-tier PriorityClasses with preemption ceilings, synthetic blackbox probes,
   and alert routing. Kyverno CEL policies lock `HTTPRoute` hostnames per
@@ -258,16 +265,17 @@ dedicated model, MCP/skills, and agent control planes.
   **ComfyUI** serves SDXL, Flux, ControlNet, and LoRA image generation (paired
   with the scheduled `wasmCloud` VRAM reaper to flush idle weights), while
   **DCGM Exporter** ships live GPU metrics into ClickHouse.
-- **Separate model & MCP/skills gateways (`LiteLLM` & `Meridian`):** **LiteLLM**
-  acts as the unified OpenAI-compatible **model gateway** routing across local
-  `llama-swap` models and cloud APIs with virtual keys and spend budgets.
-  **Meridian** replaced LiteLLM's MCP proxy as the dedicated **MCP `2026-07-28`
-  and Agent Skills gateway** — exposing one per-caller endpoint over ComfyUI,
-  Home Assistant, Nextcloud, Jellyfin, and other tool servers while exchanging
-  caller tokens via RFC 8693 (through Keycloak for OpenWebUI/human clients and
-  through Daimyo per-org issuers for agents, signing nothing itself). Both
-  gateways serve **OpenWebUI** (chat, JupyterLab, SearXNG) and **Orion** (the
-  personal AI dashboard at `home.shdr.ch` driven by Daimyo agents).
+- **Separate model & MCP/skills gateways (`LiteLLM` + `Moira` & `Meridian`):**
+  **LiteLLM** acts as the unified OpenAI-compatible **model gateway** routing
+  across local `llama-swap` models and cloud APIs with virtual keys, spend
+  budgets, and **Moira** for quota-aware routing decisions. **Meridian** is the
+  dedicated **MCP `2026-07-28` and Agent Skills gateway** — exposing one
+  per-caller endpoint over cluster apps, home automation, and in-house services
+  while exchanging caller tokens via RFC 8693 (through Keycloak for
+  OpenWebUI/human clients and through Daimyo per-org issuers for agents,
+  signing nothing itself). Both gateways serve **OpenWebUI** (chat, JupyterLab,
+  SearXNG) and **Orion** (the personal AI workspace at `home.shdr.ch` driven by
+  Daimyo agents).
 - **Multi-tenant AI agent control plane ([Daimyo](https://github.com/shedrachokonofua/daimyo)):**
   **[Daimyo](https://github.com/shedrachokonofua/daimyo)** is a self-hosted,
   multi-tenant Rust agent control plane running on `aether-k8s` (`daimyo-server`
@@ -299,7 +307,21 @@ dedicated model, MCP/skills, and agent control planes.
     ~0.39 MiB idle inside a `kata`-isolated runner) — behind synchronized
     default-deny Cilium L7 DNS and `:443` `toFQDNs` allowlists.
 
-See [AI/ML](docs/ai-ml.md) and [Daimyo](docs/daimyo.md).
+- **Agent-native internal platform & tools:** Every layer of the in-house
+  software stack is also exposed to agents over Meridian MCP and OIDC:
+  **Delphi** (single-binary Go + CNPG PostgreSQL 18 `pgvector`/`pg_textsearch`
+  unified search, agent RAG, associative graph, and recommendations),
+  **Deskplane** (Kubernetes-native browser-accessible Linux desktop sessions
+  and self-hosted web scraping/data platform), **Cicada** (autonomous
+  software-factory work reconciler and ledger), **Seshi** (coding-agent session
+  capture, redaction, and search), **Pop** (static/preview site hosting,
+  WasmCloud serverless functions, forms, document DB, and browser OTLP relay),
+  **Turmeric** (multi-tenant product analytics, encrypted session replay, and
+  AI frontend debugging on ClickHouse + NATS JetStream), plus knowledge and
+  utility services (**Pharos**, **Sourcegull**, **Acta**, **Mnemo**, and
+  **Siren**/**Lute**).
+
+See [AI/ML](docs/ai-ml.md), [Daimyo](docs/daimyo.md), and [Orion](docs/orion.md).
 
 ### 5. Failure-Domain Storage & 3-2-1 Backups
 
@@ -337,12 +359,12 @@ writes.
 
 See [Storage](docs/storage.md) and [Backups](docs/backups.md).
 
-### 6. Single-Store ClickStack Observability
+### 6. Single-Store Four-Signal ClickStack Observability
 
-Metrics, logs, traces, network observations, and crash diagnostics all land in
-one **ClickHouse** store on `monitoring-stack` (2 TiB XFS telemetry disk) fed
-by a central **OpenTelemetry Collector** — retiring Prometheus and Loki after
-backfilling their history.
+Metrics, logs, distributed traces, continuous eBPF CPU profiles, network
+observations, and crash diagnostics all land in one **ClickHouse** store on
+`monitoring-stack` (2 TiB XFS telemetry disk) fed by a central **OpenTelemetry
+Collector** — retiring Prometheus, Loki, and Tempo.
 
 <p align="center">
   <picture>
@@ -351,20 +373,33 @@ backfilling their history.
   </picture>
 </p>
 
-- **Query, tenancy & triage:** Kubernetes **Grafana** evaluates SQL dashboards
-  and contract-routed alerts against the single `clickhouse` datasource with
-  fail-closed tenant row-level security; **HyperDX** provides admin log and
-  trace exploration over the same tables. **Fleet** (osquery) handles live VM
-  introspection, external **Uptime Kuma** on GCP monitors public endpoints and
-  the WireGuard dead-man heartbeat, and firing alerts fan out through
-  **Kestra** and **HolmesGPT** for automated read-only RCA before human action.
+- **Fleet-wide four-signal capture:** Continuous **eBPF CPU profiling** streams
+  from all 8 Talos nodes (including Kata hypervisor scope), all 5 Proxmox
+  hypervisors (covering shared-kernel LXCs once with zero double-sampling),
+  NixOS KVM VMs, Fedora GitLab, and OCI ARM64 `rama` over WireGuard mTLS
+  (`:14319`) into `otel_private.otel_profiles` (isolated from Viewer RBAC via
+  viewer-readable `otel.profile_coverage_census_minute`). **OBI v1.0.1** eBPF
+  auto-instrumentation and the **OpenTelemetry Operator** cover opaque and
+  third-party Kubernetes workloads alongside native SDKs (including shared
+  `rust-otel-kit` across Rust services) and **Caddy edge tracing** on both
+  `home-gateway-stack` and `aws/link` (lightweight core `otelcol` over TLS 1.3
+  mTLS `:14321`), with central OTTL secret redaction before ClickHouse ingest.
+- **Query, tenancy & automated triage:** Kubernetes **Grafana** evaluates SQL
+  dashboards and contract-routed alerts against the single `clickhouse`
+  datasource with fail-closed tenant row-level security; **HyperDX** provides
+  admin log and trace exploration over the same tables. **Fleet** (osquery)
+  handles live VM introspection, external **Uptime Kuma** on GCP monitors
+  public endpoints and the WireGuard dead-man heartbeat, and firing alerts fan
+  out through **Inquest** (**Kestra** + **HolmesGPT**) for automated read-only
+  RCA before human action.
 - **Agent-free host & kernel crash capture:** Proxmox hypervisors ship journals
   pull-based over **ghostunnel** mTLS (dedicated `pki-journal-client` OpenBao
   intermediate), every Talos node streams off-node `kmsg` over TCP, and
   `talos-neo` captures QEMU `serial0` kernel panics into the Proxmox host
   journal so crashes survive node reboots.
 
-See [Monitoring](docs/monitoring.md).
+See [Monitoring](docs/monitoring.md) and
+[Observability Inventory](docs/observability-inventory.md).
 
 ### 7. Security Operations: Detection, Posture & Automated Response
 
@@ -374,7 +409,7 @@ suppressions versioned in SQL rather than live UI mutes.
 
 - **Metatron security control plane:** A self-built Rust service
   (`metatron-server` + `metatron-edge`, deployed from its own OCI Helm chart via
-  [`tofu/home/kubernetes/metatron.tf`](tofu/home/kubernetes/metatron.tf)) that
+  [`tofu/k8s-apps/metatron.tf`](tofu/k8s-apps/metatron.tf)) that
   turns the telemetry below into decisions:
   - **Detection:** correlated NDR alerts over Zeek/Suricata, Certificate
     Transparency and SBOM monitoring, and self-hosted Interactsh out-of-band
@@ -408,30 +443,35 @@ suppressions versioned in SQL rather than live UI mutes.
   control-plane audit ingestion across AWS, GCP, OCI, Tailscale, and
   Cloudflare.
 
-### 8. Hybrid Declarative IaC & Leak-Guarded Delivery
+### 8. Multiplayer Declarative IaC (`yuba`) & Leak-Guarded Delivery
 
 One Nix flake pins the entire operator toolchain and every infrastructure layer
-is owned by the tool that fits it best, so a single operator can converge
-hypervisors, cloud edges, NixOS guests, and Kubernetes workloads without
-snowflaking hosts.
+is owned by the tool that fits it best, so operators, multiple machines, CI,
+and agents can plan and converge hypervisors, cloud edges, NixOS guests, and
+Kubernetes workloads safely without racing or snowflaking hosts.
 
-- **Clear ownership boundaries:** **OpenTofu** owns one root state spanning
-  AWS, Google Cloud, Oracle Cloud, Cloudflare, Tailscale, Proxmox guests, Talos
-  machine configs, Kubernetes workloads, Keycloak, and OpenBao. **NixOS**
-  (`26.11`) declaratively builds fifteen guests (`home-gateway-stack`,
-  `monitoring-stack`, `keycloak`, `openbao`, `step-ca`, `adguard`,
+- **5-stack OpenTofu DAG coordinated by `yuba`:** Infrastructure is split into
+  five independent OpenTofu root stacks declared in [`yuba.yml`](yuba.yml)
+  (`identity` → `core` → `k8s-platform` → `k8s-apps` / `kestra-flows`),
+  coordinated by **`yuba`** with an S3 CAS ledger, WIP leases, drift/ancestry
+  checks, and server-side remote execution on `management-stack` over `step-ca`
+  SSH certificates with zero standing credentials (`core` stays pinned local to
+  protect `management-stack` from modifying itself).
+- **NixOS & Ansible host convergence:** **NixOS** (`26.11`) declaratively
+  builds eighteen configurations (`home-gateway-stack`, `monitoring-stack`,
+  `management-stack`, `keycloak`, `openbao`, `step-ca`, `adguard`,
   `adguard-secondary`, `bastion`, `ids-stack`, `seaweedfs`, `estate-scanner`,
-  `notifications-stack`, `network-file-server`, `iot-management-stack`, and an
-  on-demand `nix-builder` VM that powers down when idle) accelerated by
-  in-cluster `ncps` and `Attic` caches. **Ansible** converges hypervisors, VyOS, cloud edges, and
-  remaining guests through scoped per-subsystem targets (deliberately no
-  `configure:all`).
+  `metatron-vantage`, `morpheus`, `notifications-stack`, `network-file-server`,
+  `iot-management-stack`, and an on-demand `nix-builder` VM that powers down
+  when idle) accelerated by in-cluster `ncps` and `Attic` caches. **Ansible**
+  converges hypervisors, VyOS, cloud edges, and remaining guests through scoped
+  per-subsystem targets (deliberately no `configure:all`).
 - **Automated public mirror:** GitLab CI runs [`scripts/public-export.sh`](scripts/public-export.sh)
   on every push to `main`, publishing a deny-list and `gitleaks`-verified
   GitHub snapshot in parallel with offsite full-history git bundles.
 
-See [NixOS](docs/nixos.md), [Operations](docs/operations.md), and
-[GitLab Kubernetes Runner](docs/gitlab-k8s-runner.md).
+See [Yuba](docs/yuba.md), [NixOS](docs/nixos.md), [Operations](docs/operations.md),
+and [GitLab Kubernetes Runner](docs/gitlab-k8s-runner.md).
 
 ---
 
@@ -443,7 +483,7 @@ every other host survives an outage with bounded degradation:
 | Component Lost | What Degrades or Stops | What Survives & Measured Failover |
 | --- | --- | --- |
 | **`oracle`** *(SPOF)* | VyOS router (WAN/VLAN routing), home gateway (Caddy + Tailscale), Keycloak, `step-ca`, OpenBao, bastion, Suricata/Zeek IDS, `ns1` DNS | `etcd` (3/3 on `trinity`/`neo`/`niobe`), Ceph (3/3), `ns2` DNS on `trinity`, SOPS via AWS KMS fallback, existing 24 h machine certs until expiry |
-| **`aws/link`** *(SPOF)* | Public `*.shdr.ch` DMZ ingress | Local LAN/VLAN routing, home VRRP DNS (`ns1`/`ns2`), roaming Tailscale (independent of WG hub), `aether-k8s`, storage, local telemetry |
+| **`aws/link`** *(SPOF)* | Public `*.shdr.ch` DMZ ingress and public cloud OIDC JWKS checks (AWS STS / OCI UPST token renewal via `auth.shdr.ch`) | Local LAN/VLAN routing, split-horizon `auth.shdr.ch` (local SSO/OpenBao/SSH), home VRRP DNS (`ns1`/`ns2`), roaming Tailscale (independent of WG hub), `aether-k8s`, storage, local telemetry |
 | **`smith`** | 56 TB ZFS HDD shares, SeaweedFS S3 (Nix caches, DB dump mirror), local PBS/Backrest, `talos-smith` (GTX 1660 Super) | Ceph (`min_size=2` on `trinity` + `neo`), `etcd` (3/3), 96 GB GPU inference (`talos-neo`), offsite AWS S3/Glacier backups |
 | **`neo`** | 96 GB RTX Pro 6000 inference, `nix-builder`, `estate-scanner`, 1/3 `etcd` & Ceph | `aether-k8s` control plane (2/3 quorum), Ceph (`min_size=2`), networking, identity, telemetry |
 | **`niobe`** | `monitoring-stack` (ClickHouse + OTel Collector), Home Assistant, notifications, 1/3 `etcd` | External GCP Uptime Kuma dead-man alert fires; `aether-k8s` (2/3 quorum), Ceph (3/3), routing, DNS, identity |
@@ -461,12 +501,12 @@ every other host survives an outage with bounded degradation:
 | **Network & Edge** | VyOS (7-VLAN zone firewall, FRR), AWS Lightsail DMZ, 4-site WireGuard fabric, Technitium DNS (3-node anycast HA), Caddy, WireProxy / HAProxy, Cloudflare, Tailscale, CrowdSec |
 | **Storage & Backup** | Ceph (RBD, CephFS, RGW), ZFS RAID10, SeaweedFS S3 (STS/OIDC), `ncps` & `Attic` Nix caches, NFS, SMB, Proxmox Backup Server (Ceph fleecing), Restic, Backrest, AWS S3 → Glacier Deep Archive |
 | **Identity & Secrets** | `step-ca` (root CA, X.509, SSH CA), Keycloak (OIDC/MFA), AWS IAM Roles Anywhere, Google WIF, OCI UPST, OpenBao (Raft, Transit, KMS auto-unseal, K8s auth), SOPS, offline Age break-glass |
-| **Observability** | ClickHouse (ClickStack `otel` DB + Zeek/Suricata), OpenTelemetry Collector, Kubernetes Grafana (SQL + RLS), HyperDX, Fleet (osquery), Uptime Kuma, Kestra, HolmesGPT, `ghostunnel` mTLS journal forwarder |
-| **Security** | Suricata, Zeek, CrowdSec, Tetragon, Trivy Operator, Kyverno, Kata Containers, active estate scanner (Naabu, Nmap, httpx, Nuclei) |
-| **GPU, AI & Agents** | RTX Pro 6000 Blackwell (96 GB) & GTX 1660 Super (6 GB) PCIe passthrough + time-slicing, DCGM Exporter, `llama-swap` (`llama-server` + `audio.cpp` + `sd.cpp`), ComfyUI (SDXL/Flux/ControlNet/LoRAs), LiteLLM (model gateway), Meridian (MCP & Agent Skills gateway, RFC 8693 token exchange), OpenWebUI, JupyterLab, SearXNG, [Daimyo](https://github.com/shedrachokonofua/daimyo) (CRD agent control plane, REST/MCP/A2A, Cedar, Kata & [Molecule](https://github.com/shedrachokonofua/molecule) Wasmtime runtimes, sidecar proxy, OpenBao Transit, CNPG `pgvector`, NATS JetStream) |
-| **Self-Hosted Apps** | GitLab, Matrix, Home Assistant (Z-Wave, Matter), Jellyfin, Sunshine, Nextcloud, Immich, Vaultwarden |
+| **Observability** | ClickHouse (ClickStack `otel` + `otel_private` DBs + Zeek/Suricata), OpenTelemetry Collector (`otel-central`, `otel-daemonset`, `otel-cluster`, edge `otelcol`), continuous eBPF CPU profiler (fleet-wide), OBI v1.0.1 eBPF auto-instrumentation, OpenTelemetry Operator, `rust-otel-kit`, Kubernetes Grafana (SQL + RLS), HyperDX, Fleet (osquery), Uptime Kuma, Inquest (Kestra + HolmesGPT), `ghostunnel` mTLS journal forwarder |
+| **Security** | Metatron (attack-path graph, CBOM, autonomous pentesting, NDR), Suricata, Zeek, CrowdSec, Tetragon, Trivy Operator, Kyverno, Kata Containers, active estate scanner (Naabu, Nmap, httpx, Nuclei) |
+| **GPU, AI & Agents** | RTX Pro 6000 Blackwell (96 GB) & GTX 1660 Super (6 GB) PCIe passthrough + time-slicing, DCGM Exporter, `llama-swap` (`llama-server` + `audio.cpp` + `sd.cpp`), ComfyUI (SDXL/Flux/ControlNet/LoRAs), LiteLLM + Moira (quota-aware model gateway), Meridian (MCP & Agent Skills gateway, RFC 8693 token exchange), Delphi (Go + PG 18 search, agent RAG & recommendations), Deskplane (K8s Linux desktops & web data), Cicada (autonomous software-factory reconciler), Seshi (agent session capture & redaction), OpenWebUI, Orion, JupyterLab, SearXNG, [Daimyo](https://github.com/shedrachokonofua/daimyo) (CRD agent control plane, REST/MCP/A2A, Cedar, Kata & [Molecule](https://github.com/shedrachokonofua/molecule) Wasmtime runtimes, sidecar proxy, OpenBao Transit, CNPG `pgvector`, NATS JetStream) |
+| **Self-Hosted Apps** | GitLab, Pop (static/preview PaaS + WasmCloud functions), Turmeric (product analytics & session replay), Sourcegull, Pharos, Acta, Mnemo, Siren/Lute, Matrix, Home Assistant (Z-Wave, Matter), Jellyfin, Sunshine, Nextcloud, Immich, Vaultwarden |
 | **Cloud Providers** | AWS (DMZ gateway, S3/Glacier, KMS, SES, IAM Roles Anywhere, state backend, budgets), Google Cloud (uptime monitor, WIF, Maps API, budgets), Oracle Cloud (offsite DNS `rama`, UPST federation), Cloudflare (DNS, ACME, CDN), Tailscale (roaming mesh) |
-| **IaC & Delivery** | OpenTofu, Ansible, Nix flakes, NixOS (`quadlet-nix`, `disko`), go-task, GitLab CI/CD |
+| **IaC & Delivery** | `yuba` (multiplayer 5-stack OpenTofu DAG + S3 CAS ledger + remote `management-stack` runner), OpenTofu, Ansible, Nix flakes, NixOS (`quadlet-nix`, `disko`), go-task, GitLab CI/CD |
 
 </details>
 
@@ -481,6 +521,8 @@ pins every CLI tool in the workspace:
 nix develop                       # enter the pinned toolchain (direnv loads automatically)
 task login                        # Keycloak device auth -> AWS, GCP, OCI, OpenBao, RGW, SSH cert
 task login:status                 # verify cached short-lived credentials
+yuba status                       # check 5-stack IaC state, WIP leases, and drift
+yuba plan --fast k8s-platform     # run a remote OpenTofu plan on management-stack
 kubectl config current-context    # expect: admin@aether-k8s (reset via: unset KUBECONFIG && task k8s:auth)
 task --list-all                   # discover all supported compound workflows
 ```
@@ -495,11 +537,13 @@ state-lock rules, live-patching approval gates, and SSH agent socket setup.
 
 | Path | What lives there |
 | --- | --- |
+| [`yuba.yml`](yuba.yml) | Multiplayer 5-stack OpenTofu DAG, remote runner, and safety gates |
 | [`config/vm.yml`](config/vm.yml) | Shared VM, LXC, and Talos placement, sizing, and port facts |
-| [`tofu/`](tofu) | Root OpenTofu state; module wiring in [`main.tf`](tofu/main.tf) |
-| [`tofu/home/`](tofu/home) | Proxmox, Talos, Kata configs, Keycloak, OpenBao, and home-layer IaC |
-| [`tofu/home/kubernetes/`](tofu/home/kubernetes) | Kubernetes platform controllers, namespace contracts, and workloads |
-| [`tofu/aws/`](tofu/aws), [`tofu/google/`](tofu/google), [`tofu/oci/`](tofu/oci) | AWS, Google Cloud, and Oracle Cloud modules |
+| [`tofu/identity/`](tofu/identity) | `identity` stack: Keycloak realms/clients/scopes and shared OpenBao mounts/PKI |
+| [`tofu/`](tofu) | `core` stack: Proxmox VMs/LXCs, Talos cluster, AWS/GCP/OCI/Cloudflare/Tailscale |
+| [`tofu/k8s-platform/`](tofu/k8s-platform) | `k8s-platform` stack: Cilium, Istio, CNPG, Kyverno, OTel/OBI, Grafana, HyperDX, Kestra, namespaces |
+| [`tofu/k8s-apps/`](tofu/k8s-apps) | `k8s-apps` stack: Kubernetes workloads, OCI app charts, app DB backups, SeaweedFS IAM |
+| [`tofu/home/kestra-flows/`](tofu/home/kestra-flows) | `kestra-flows` stack: Aether-owned Kestra YAML flows |
 | [`ansible/`](ansible) | Host, router, and service playbooks; inventory at [`inventory/hosts.yml`](ansible/inventory/hosts.yml) |
 | [`nix/`](nix) | Declarative NixOS guest configs, reusable modules, and Proxmox base images |
 | [`bootstrap/`](bootstrap) | Remote OpenTofu backend CloudFormation bootstrap stack |
@@ -533,9 +577,12 @@ current IaC before acting.
 | Doc | Scope |
 | --- | --- |
 | [Operations](docs/operations.md) | Operator runbook: OpenTofu, scoped Ansible/NixOS deploys, SOPS, and bootstrap |
-| [Monitoring](docs/monitoring.md) | ClickStack (ClickHouse, OTel, Grafana SQL, HyperDX), alert routing, and retention |
+| [Yuba](docs/yuba.md) | Multiplayer 5-stack IaC orchestration, WIP leases, drift/ancestry checks, and remote runner |
+| [Monitoring](docs/monitoring.md) | Four-signal ClickStack (ClickHouse, OTel, eBPF profiling, OBI, Grafana SQL, HyperDX) and alert routing |
+| [Observability Inventory](docs/observability-inventory.md) | Fleet-wide four-signal instrumentation catalog and coverage census |
 | [AI/ML](docs/ai-ml.md) | GPU passthrough, `llama-swap`, ComfyUI, LiteLLM, Meridian, and local inference |
 | [Daimyo](docs/daimyo.md) | Multi-tenant AI agent control plane: CRDs, REST/MCP/A2A, Cedar, Kata/Wasm runtimes, and L7 egress |
+| [Orion](docs/orion.md) | Personal AI workspace powered by Daimyo, Meridian, and LiteLLM |
 | [Communication](docs/communication.md) | Matrix, notification routing, and SES mail relay |
 | [GitLab Kubernetes Runner](docs/gitlab-k8s-runner.md) | Runner architecture and local scratch storage |
 | [Bastion](docs/bastion.md) | Administrative access path |
