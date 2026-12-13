@@ -191,7 +191,7 @@ terraform {
   required_providers {
     proxmox = {
       source  = "bpg/proxmox"
-      version = "0.71.0"
+      version = "0.125.2"
     }
 
     vault = {
@@ -206,7 +206,7 @@ terraform {
 
     kubernetes = {
       source  = "hashicorp/kubernetes"
-      version = "3.0.1"
+      version = "3.6.0"
     }
 
     local = {
