@@ -34,6 +34,21 @@ The fixture has 1,200 normal requests of 10–13 ms, one 1-second request, ten e
 
 The same script validates a combined Kubernetes entity and reporting-only OpAMP configuration with the Contrib binary. It does not start those integrations. Validate the rendered K8s image independently during release preparation. The released binary required `span.status.code == 2` for the sampler OTTL error condition. The unqualified example in its README failed validation.
 
+### Scored replay
+
+The lab now reports the fraction of regular spans flagged, plus the share
+of known stalls and error spans flagged. Run
+`python3 docs/exploration/test_otel_processor_lab.py` to check the scoring
+logic without Docker.
+
+In three additional cold starts on December 13 UTC, Isolation Forest
+flagged 67, 76 and 82 of 1,209 regular spans (5.5–6.8%). It caught the
+stall twice. Rolling latency flagged the stall in all three runs and
+no regular spans. Neither reliably selected normal-duration errors.
+Keep explicit error handling independent of anomaly scores. The three
+replays measure this fixture alone. They do not validate production paging
+or show that a detector can explain an incident.
+
 ## Where the eight fit
 
 ### 1. Entity history · include

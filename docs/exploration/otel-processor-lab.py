@@ -166,6 +166,41 @@ def attr(span, key):
     return None
 
 
+def flagged_forest(span):
+    return str(attr(span, "anomaly.is_anomaly")).lower() == "true"
+
+
+def flagged_rolling(span):
+    return attr(span, "latency.category") in ("slow", "very_slow")
+
+
+def rate(hits, total):
+    return hits / total if total else None
+
+
+def score_detectors(forest_rows, rolling_rows, stall_traces, error_traces):
+    """Score emitted spans: false positives on regular traffic, recall on known stall and errors.
+
+    Report only. Isolation Forest output is stochastic, so nothing here is asserted.
+    """
+    stall, errors = set(stall_traces), set(error_traces)
+    result = {}
+    for name, rows, flagged in (("isolation_forest", forest_rows, flagged_forest),
+                                ("rolling_span_latency", rolling_rows, flagged_rolling)):
+        groups = {"regular": [], "stall": [], "errors": []}
+        for s in rows:
+            tid = s["traceId"]
+            groups["stall" if tid in stall else "errors" if tid in errors else "regular"].append(flagged(s))
+        result[name] = {
+            "regular_spans": len(groups["regular"]),
+            "false_positives": sum(groups["regular"]),
+            "false_positive_rate": rate(sum(groups["regular"]), len(groups["regular"])),
+            "stall_recall": rate(sum(groups["stall"]), len(groups["stall"])),
+            "error_recall": rate(sum(groups["errors"]), len(groups["errors"])),
+        }
+    return result
+
+
 def main():
     print("Image", docker("image", "inspect", IMAGE, "--format", "{{.Id}}"))
     validate_metadata_paths()
@@ -194,6 +229,10 @@ def main():
             old = {s["spanId"] for s in original if s["name"] == "lookup"}
             assert len(children) == 1 and children[0]["spanId"] not in old
             print("Output children", len(children), "original child IDs", len(old & {s["spanId"] for s in children}))
+    scores = score_detectors(
+        out["isolation_forest"], out["rolling_span_latency"], {ident(1200, 32)},
+        {ident(i, 32) for i in range(1201, 1211)})
+    print("Detector scores (informational)", json.dumps(scores, sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -90,7 +90,7 @@ resource "helm_release" "tetragon" {
   repository = "https://helm.cilium.io"
   chart      = "tetragon"
   namespace  = module.namespace["tetragon"].name
-  version    = "1.7.0"
+  version    = "1.8.0"
   wait       = true
   timeout    = 600
 
@@ -99,6 +99,9 @@ resource "helm_release" "tetragon" {
 
     tetragon = {
       clusterName       = local.cluster_name
+      # Tetragon 1.8.0 defaults privileged=false and injects an un-resourced mount-bpf-fs
+      # initContainer that fails arm-pool-guardrails; keep privileged=true (matching 1.7.0).
+      securityContext   = { privileged = true }
       enableProcessCred = true
       enableProcessNs   = true
       exportRateLimit   = 1200

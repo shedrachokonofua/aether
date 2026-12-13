@@ -201,12 +201,51 @@
   (println)
   (System/exit 0))
 
+(defn cpu-command [token as-json]
+  (let [sql (slurp (io/file @repo-root "scripts" "workload-regressions.sql"))
+        rows (when token (query-clickhouse token sql))]
+    (when-not (seq rows)
+      (binding [*out* *err*]
+        (println "CPU triage unavailable. Check Grafana access and node telemetry."))
+      (System/exit 1))
+    (let [coverage (->> rows
+                        (map #(select-keys % [:node :baseline_minutes :first_minutes :second_minutes :covered]))
+                        distinct (sort-by :node) vec)
+          missing (filter #(not= 1 (:covered %)) coverage)
+          findings (filterv #(pos? (or (:position %) 0)) rows)
+          end (:end_utc (first rows))]
+      (if as-json
+        (println (json/generate-string {:end_utc end :coverage coverage :findings findings}))
+        (do
+          (println (format "CPU changes through %s UTC    %d/%d observed nodes covered"
+                           end (- (count coverage) (count missing)) (count coverage)))
+          (doseq [{:keys [node baseline_minutes first_minutes second_minutes]} missing]
+            (println (format "  Insufficient coverage on %s (%d/15, %d/5, %d/5 minutes)"
+                             node baseline_minutes first_minutes second_minutes)))
+          (if (seq findings)
+            (do
+              (println "Sampled CPU in millicores    15 min baseline → 5 min → 5 min")
+              (doseq [{:keys [node namespace workload baseline_status baseline_mcpu
+                              w1_mcpu w2_mcpu node_cpu_wait_pct]} findings]
+                (println (format "  %s/%s on %s    %.1f → %.1f → %.1f    node CPU wait %s    %s"
+                                 namespace workload node (double baseline_mcpu) (double w1_mcpu) (double w2_mcpu)
+                                 (if (nil? node_cpu_wait_pct) "unknown" (str node_cpu_wait_pct "%"))
+                                 (case baseline_status
+                                   "known_baseline" "sustained increase"
+                                   "newly_observed" "newly observed on this node"
+                                   "sparse baseline"))))
+              (println "Check job schedules and deployments, then compare node pressure with service latency and errors."))
+            (when (< (count missing) (count coverage))
+              (println "No sustained increases met the thresholds on covered nodes.")))))
+      (when (= (count missing) (count coverage)) (System/exit 1)))))
+
 (defn help-text []
   (str/join
    "\n"
    ["Usage: aetherctl.bb <command>"
     ""
     "Commands:"
+    "  cpu [--json]    Rank sustained workload CPU increases across nodes"
     "  status    Show cluster and ops health status"
     "  backups   Show backup health and recent operations"
     "  help      Show this help text"]))
@@ -218,6 +257,12 @@
       (do
         (println (help-text))
         (System/exit 0))
+
+      (= cmd "cpu")
+      (if (or (= args ["cpu"]) (= args ["cpu" "--json"]))
+        (cpu-command (get-grafana-token) (= (second args) "--json"))
+        (do (binding [*out* *err*] (println "Usage: task ctl -- cpu [--json]"))
+            (System/exit 1)))
 
       (= cmd "status")
       (let [token (get-grafana-token)]

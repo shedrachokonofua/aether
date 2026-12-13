@@ -288,6 +288,31 @@ Host processes also consume CPU. Samples without a namespace may reflect
 host work or missing container metadata. A workload match alone does not
 prove that a sample belongs to a particular request.
 
+### Check workload CPU without opening Grafana
+
+Run `task ctl -- cpu` in the dev shell for a ranked list, or
+`task ctl -- cpu --json` for the same evidence and per-node coverage.
+This reads aggregate eBPF profiles and node pressure through Grafana's
+read-only ClickHouse datasource. It sends no pages and changes no workloads.
+
+The check waits two minutes for ingestion. It compares two consecutive
+five-minute windows with the 15 minutes before them. A lead needs at least
+20 samples and 50 additional millicores in **each** recent window.
+For established workloads, both windows must also reach 1.5 times the
+baseline. Baselines with fewer than 20 samples or three observed minutes
+are flagged separately. Newly observed names may be scheduled jobs or moves.
+Names shared by multiple pods can combine their CPU.
+
+Coverage requires at least 12 of 15 baseline minutes and four of each five
+recent minutes on the node. The check includes nodes observed by the CPU
+exporter even if their profiles are missing. It cannot discover a node
+absent from both sources. Missing PSI stays unknown. The command exits
+nonzero if no node is covered or the query fails.
+
+Inspect a sustained change against deployments, backups and batch jobs.
+Check service errors and latency before escalating. CPU wait measures
+contention across the node. It does not prove which workload caused it.
+
 ### Talos kubelet CPU profiles
 
 [Open the node dashboard](https://grafana.home.shdr.ch/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles).

@@ -13,6 +13,7 @@ resource "helm_release" "kyverno" {
   chart            = "kyverno"
   namespace        = "kyverno"
   create_namespace = false
+  # Held on 3.9.x: Kyverno 3.10.0 (v1.20) drops legacy ClusterPolicy execution until the 7 ClusterPolicy resources below migrate to policies.kyverno.io/v1 CEL.
   version          = "3.9.1"
   wait             = true
   timeout          = 600
