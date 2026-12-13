@@ -213,7 +213,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT coalesce(sum(v),0) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='kube_node_status_condition' AND Attributes['condition']='Ready' AND Attributes['status']='true' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT coalesce(sum(v),0) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName='kube-state-metrics' AND MetricName='kube_node_status_condition' AND Attributes['condition']='Ready' AND Attributes['status']='true' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes['node'], ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],
@@ -274,7 +274,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT count() AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod FROM otel.otel_metrics_gauge WHERE MetricName='kube_pod_status_phase' AND Attributes['phase'] IN ('Failed','Unknown','Pending') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'] HAVING argMax(Value, TimeUnix)=1 UNION ALL SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod FROM otel.otel_metrics_gauge WHERE MetricName='kube_pod_container_status_waiting_reason' AND Attributes['reason']='CrashLoopBackOff' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'] HAVING argMax(Value, TimeUnix)=1)",
+          "rawSql": "SELECT count() AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod FROM otel.otel_metrics_gauge WHERE ServiceName='kube-state-metrics' AND MetricName='kube_pod_status_phase' AND Attributes['phase'] IN ('Failed','Unknown','Pending') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, pod, Attributes['phase'], ResourceAttributes['service.instance.id'] HAVING argMax(Value, TimeUnix)=1 UNION ALL SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod FROM otel.otel_metrics_gauge WHERE ServiceName='kube-state-metrics' AND MetricName='kube_pod_container_status_waiting_reason' AND Attributes['reason']='CrashLoopBackOff' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, pod, Attributes['container'], ResourceAttributes['service.instance.id'] HAVING argMax(Value, TimeUnix)=1)",
           "refId": "A"
         }
       ],
@@ -339,7 +339,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT (toUnixTimestamp(now())-min(v))/3600 AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='barman_cloud_cloudnative_pg_io_last_available_backup_timestamp' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT (toUnixTimestamp(now())-min(v))/3600 AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName='cnpg' AND MetricName='barman_cloud_cloudnative_pg_io_last_available_backup_timestamp' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes['namespace'], Attributes['cluster'], ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],
@@ -404,7 +404,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT max(v)*10 AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='network_ups_tools_ups_load' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT max(v)*10 AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName='nut_exporter' AND MetricName='network_ups_tools_ups_load' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes['ups'], ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],
@@ -524,7 +524,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT coalesce(max(v),0) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='DCGM_FI_DEV_GPU_TEMP' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT coalesce(max(v),0) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName='dcgm-exporter' AND MetricName='DCGM_FI_DEV_GPU_TEMP' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes['Hostname'], Attributes['gpu'], ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],
@@ -753,7 +753,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT s.instance AS instance, s.device AS device, s.v AS value, t.v AS threshold FROM (SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['device'] AS device, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_sum WHERE MetricName='smartctl_device_available_spare' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY instance, device, Attributes, ServiceName, StartTimeUnix) s INNER JOIN (SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['device'] AS device, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_sum WHERE MetricName='smartctl_device_available_spare_threshold' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY instance, device, Attributes, ServiceName, StartTimeUnix) t ON s.instance=t.instance AND s.device=t.device WHERE s.v <= t.v",
+          "rawSql": "SELECT instance, device, value, threshold FROM (SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['device'] AS device, argMaxIf(Value, TimeUnix, MetricName='smartctl_device_available_spare') AS value, argMaxIf(Value, TimeUnix, MetricName='smartctl_device_available_spare_threshold') AS threshold FROM otel.otel_metrics_sum WHERE ServiceName='proxmox-hosts-smart' AND MetricName IN ('smartctl_device_available_spare','smartctl_device_available_spare_threshold') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY instance, device) WHERE threshold > 0 AND value <= threshold",
           "refId": "A"
         }
       ],
@@ -1003,7 +1003,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT instance, 100*(1-avg(idle)) AS value FROM (SELECT instance, ServiceName, Attributes, sum(delta)/300 AS idle FROM (SELECT TimeUnix, ResourceAttributes['service.instance.id'] AS instance, ServiceName, Attributes, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='node_cpu_seconds_total' AND Attributes['mode']='idle' AND Attributes['instance_type']='proxmox_host' AND TimeUnix BETWEEN now() - INTERVAL 900 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 300 SECOND GROUP BY instance, ServiceName, Attributes) GROUP BY instance ORDER BY value DESC",
+          "rawSql": "SELECT instance, 100*(1-avg(idle)) AS value FROM (SELECT instance, cpu, sum(delta)/300 AS idle FROM (SELECT TimeUnix, ResourceAttributes['service.instance.id'] AS instance, Attributes['cpu'] AS cpu, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName='proxmox-hosts-node' AND MetricName='node_cpu_seconds_total' AND Attributes['mode']='idle' AND Attributes['instance_type']='proxmox_host' AND TimeUnix BETWEEN now() - INTERVAL 900 SECOND AND now() WINDOW w AS (PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'] ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 300 SECOND GROUP BY instance, cpu) GROUP BY instance ORDER BY value DESC",
           "refId": "A"
         }
       ],
@@ -1072,7 +1072,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT instance, 100*(1-a.v/nullIf(t.v,0)) AS value FROM (SELECT ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='node_memory_MemAvailable_bytes' AND Attributes['instance_type']='proxmox_host' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY instance, Attributes, ServiceName) a INNER JOIN (SELECT ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='node_memory_MemTotal_bytes' AND Attributes['instance_type']='proxmox_host' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY instance, Attributes, ServiceName) t ON a.instance=t.instance ORDER BY value DESC",
+          "rawSql": "SELECT instance, 100*(1-argMaxIf(Value, TimeUnix, MetricName='node_memory_MemAvailable_bytes')/nullIf(argMaxIf(Value, TimeUnix, MetricName='node_memory_MemTotal_bytes'),0)) AS value FROM otel.otel_metrics_gauge WHERE ServiceName='proxmox-hosts-node' AND MetricName IN ('node_memory_MemAvailable_bytes','node_memory_MemTotal_bytes') AND Attributes['instance_type']='proxmox_host' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY ResourceAttributes['service.instance.id'] AS instance ORDER BY value DESC",
           "refId": "A"
         }
       ],
@@ -1142,7 +1142,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT time, reason, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['reason'] AS reason, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='hubble_drop_total' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, reason ORDER BY time",
+          "rawSql": "SELECT time, reason, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['reason'] AS reason, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName='hubble' AND MetricName='hubble_drop_total' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY ResourceAttributes['service.instance.id'], Attributes['reason'], Attributes['protocol'], Attributes['direction'] ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, reason ORDER BY time",
           "refId": "A"
         }
       ],
@@ -1205,7 +1205,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, (toUnixTimestamp(now())-v)/3600 AS value FROM (SELECT Attributes, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='barman_cloud_cloudnative_pg_io_last_available_backup_timestamp' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id']) ORDER BY value DESC",
+          "rawSql": "SELECT namespace, cluster, (toUnixTimestamp(now())-v)/3600 AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName='cnpg' AND MetricName='barman_cloud_cloudnative_pg_io_last_available_backup_timestamp' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, cluster, ResourceAttributes['service.instance.id']) ORDER BY value DESC",
           "refId": "A"
         }
       ],
@@ -1288,7 +1288,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT Attributes['host_name'] AS host_name, Attributes['plan_id'] AS plan_id, Attributes['path'] AS path, (toUnixTimestamp(now())-v)/3600 AS value FROM (SELECT Attributes, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='aether_restic_snapshot_last_success_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id']) ORDER BY value DESC",
+          "rawSql": "SELECT host_name, plan_id, path, (toUnixTimestamp(now())-v)/3600 AS value FROM (SELECT Attributes['host_name'] AS host_name, Attributes['plan_id'] AS plan_id, Attributes['path'] AS path, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName='aether-restic' AND MetricName='aether_restic_snapshot_last_success_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY host_name, plan_id, path, ResourceAttributes['service.instance.id']) ORDER BY value DESC",
           "refId": "A"
         }
       ],
@@ -1400,7 +1400,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT time, concat(host, ' GPU') AS series, sum(v) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, Attributes['Hostname'] AS host, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='DCGM_FI_DEV_POWER_USAGE' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, host, ServiceName, ResourceAttributes['service.instance.id'], Attributes) GROUP BY time, host ORDER BY time",
+          "rawSql": "SELECT time, concat(host, ' GPU') AS series, sum(v) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, Attributes['Hostname'] AS host, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName='dcgm-exporter' AND MetricName='DCGM_FI_DEV_POWER_USAGE' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, host, Attributes['gpu'], ResourceAttributes['service.instance.id']) GROUP BY time, host ORDER BY time",
           "refId": "B"
         },
         {
@@ -1411,7 +1411,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, 'UPS total (wall)' AS series, max(Value)*10 AS value FROM otel.otel_metrics_gauge WHERE MetricName='network_ups_tools_ups_load' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time ORDER BY time",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, 'UPS total (wall)' AS series, max(Value)*10 AS value FROM otel.otel_metrics_gauge WHERE ServiceName='nut_exporter' AND MetricName='network_ups_tools_ups_load' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time ORDER BY time",
           "refId": "C"
         }
       ],
@@ -1496,7 +1496,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT concat(instance, ' ', mountpoint) AS series, 100*(1-a.v/nullIf(t.v,0)) AS value FROM (SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['mountpoint'] AS mountpoint, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='node_filesystem_avail_bytes' AND Attributes['fstype'] NOT IN ('tmpfs','overlay','squashfs','ramfs') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY instance, mountpoint, Attributes, ServiceName) a INNER JOIN (SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['mountpoint'] AS mountpoint, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='node_filesystem_size_bytes' AND Attributes['fstype'] NOT IN ('tmpfs','overlay','squashfs','ramfs') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY instance, mountpoint, Attributes, ServiceName) t ON a.instance=t.instance AND a.mountpoint=t.mountpoint ORDER BY value DESC LIMIT 12",
+          "rawSql": "SELECT concat(instance, ' ', mountpoint) AS series, 100*(1-argMaxIf(Value, TimeUnix, MetricName='node_filesystem_avail_bytes')/nullIf(argMaxIf(Value, TimeUnix, MetricName='node_filesystem_size_bytes'),0)) AS value FROM otel.otel_metrics_gauge WHERE ServiceName IN ('proxmox-hosts-node','node-exporter','site-node-exporter') AND MetricName IN ('node_filesystem_avail_bytes','node_filesystem_size_bytes') AND Attributes['fstype'] NOT IN ('tmpfs','overlay','squashfs','ramfs') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY ResourceAttributes['service.instance.id'] AS instance, Attributes['mountpoint'] AS mountpoint HAVING value IS NOT NULL ORDER BY value DESC LIMIT 12",
           "refId": "A"
         }
       ],
@@ -1565,7 +1565,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName='DCGM_FI_DEV_GPU_UTIL' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Hostname, gpu",
+          "rawSql": "SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE ServiceName='dcgm-exporter' AND MetricName='DCGM_FI_DEV_GPU_UTIL' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Hostname, gpu",
           "refId": "A"
         }
       ],
@@ -1653,7 +1653,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT (toUnixTimestamp(now())-min(v))/3600 AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='aether_restic_snapshot_last_success_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT (toUnixTimestamp(now())-min(v))/3600 AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName='aether-restic' AND MetricName='aether_restic_snapshot_last_success_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes['plan_id'], Attributes['path'], ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],
@@ -1718,7 +1718,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT (SELECT countIf(v=1) FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='x509_cert_expired' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])) + (SELECT countIf(v=1) FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='systemd_unit_state' AND Attributes['state']='failed' AND match(Attributes['name'], '(backrest-cert-renew|openbao-cert-renew|step-ca-cert-renew)\\\\.(service|timer)') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])) + (SELECT count() FROM (SELECT Attributes['namespace'] AS namespace, Attributes['name'] AS name FROM otel.otel_metrics_gauge WHERE MetricName='certmanager_certificate_expiration_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'] HAVING argMax(Value, TimeUnix)-toUnixTimestamp(now()) < 3600 INTERSECT SELECT Attributes['namespace'] AS namespace, Attributes['name'] AS name FROM otel.otel_metrics_gauge WHERE MetricName='certmanager_certificate_ready_status' AND Attributes['condition']='True' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'] HAVING argMax(Value, TimeUnix)=0)) AS value",
+          "rawSql": "SELECT (SELECT countIf(v=1) FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName='x509-certificate-exporter' AND MetricName='x509_cert_expired' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes['filepath'], Attributes['subject_CN'], ResourceAttributes['service.instance.id'])) + (SELECT countIf(v=1) FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName='systemd-exporter' AND MetricName='systemd_unit_state' AND Attributes['state']='failed' AND match(Attributes['name'], '(backrest-cert-renew|openbao-cert-renew|step-ca-cert-renew)\\\\.(service|timer)') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes['name'], ResourceAttributes['service.instance.id'])) + (SELECT count() FROM (SELECT Attributes['namespace'] AS namespace, Attributes['name'] AS name FROM otel.otel_metrics_gauge WHERE ServiceName='cert-manager' AND MetricName='certmanager_certificate_expiration_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, name HAVING argMax(Value, TimeUnix)-toUnixTimestamp(now()) < 3600 INTERSECT SELECT Attributes['namespace'] AS namespace, Attributes['name'] AS name FROM otel.otel_metrics_gauge WHERE ServiceName='cert-manager' AND MetricName='certmanager_certificate_ready_status' AND Attributes['condition']='True' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, name HAVING argMax(Value, TimeUnix)=0)) AS value",
           "refId": "A"
         }
       ],
@@ -1779,7 +1779,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT max(v)*0.24 AS value FROM (SELECT avg(Value) AS v FROM otel.otel_metrics_gauge WHERE MetricName='network_ups_tools_ups_load' AND TimeUnix > now() - INTERVAL 24 HOUR GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT max(v)*0.24 AS value FROM (SELECT avg(Value) AS v FROM otel.otel_metrics_gauge WHERE ServiceName='nut_exporter' AND MetricName='network_ups_tools_ups_load' AND TimeUnix > now() - INTERVAL 24 HOUR GROUP BY Attributes['ups'], ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],
@@ -1836,7 +1836,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT 100*su/(su+sf) AS value FROM (SELECT coalesce(sum(v),0) AS su FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='DCGM_FI_DEV_FB_USED' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])) AS used, (SELECT coalesce(sum(v),0) AS sf FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='DCGM_FI_DEV_FB_FREE' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])) AS free",
+          "rawSql": "SELECT 100*sum(used)/nullIf(sum(used)+sum(free),0) AS value FROM (SELECT argMaxIf(Value, TimeUnix, MetricName='DCGM_FI_DEV_FB_USED') AS used, argMaxIf(Value, TimeUnix, MetricName='DCGM_FI_DEV_FB_FREE') AS free FROM otel.otel_metrics_gauge WHERE ServiceName='dcgm-exporter' AND MetricName IN ('DCGM_FI_DEV_FB_USED','DCGM_FI_DEV_FB_FREE') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes['Hostname'], Attributes['gpu'], ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],

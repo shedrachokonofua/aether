@@ -155,7 +155,9 @@ CREATE TABLE IF NOT EXISTS otel.otel_metrics_gauge (
     INDEX idx_scope_attr_key mapKeys(ScopeAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
     INDEX idx_scope_attr_value mapValues(ScopeAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
     INDEX idx_attr_key mapKeys(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
-    INDEX idx_attr_value mapValues(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1
+    INDEX idx_attr_value mapValues(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
+    INDEX idx_metric_name MetricName TYPE set(0) GRANULARITY 1,
+    INDEX idx_time_unix TimeUnix TYPE minmax GRANULARITY 1
     ) ENGINE = MergeTree()
     TTL toDateTime(TimeUnix) + INTERVAL 30 DAY
     PARTITION BY toDate(TimeUnix)
@@ -197,7 +199,9 @@ CREATE TABLE IF NOT EXISTS otel.otel_metrics_sum (
     INDEX idx_scope_attr_key mapKeys(ScopeAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
     INDEX idx_scope_attr_value mapValues(ScopeAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
     INDEX idx_attr_key mapKeys(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
-    INDEX idx_attr_value mapValues(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1
+    INDEX idx_attr_value mapValues(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
+    INDEX idx_metric_name MetricName TYPE set(0) GRANULARITY 1,
+    INDEX idx_time_unix TimeUnix TYPE minmax GRANULARITY 1
     ) ENGINE = MergeTree()
     TTL toDateTime(TimeUnix) + INTERVAL 30 DAY
     PARTITION BY toDate(TimeUnix)
@@ -243,7 +247,9 @@ CREATE TABLE IF NOT EXISTS otel.otel_metrics_histogram (
     INDEX idx_scope_attr_key mapKeys(ScopeAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
     INDEX idx_scope_attr_value mapValues(ScopeAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
     INDEX idx_attr_key mapKeys(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
-    INDEX idx_attr_value mapValues(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1
+    INDEX idx_attr_value mapValues(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
+    INDEX idx_metric_name MetricName TYPE set(0) GRANULARITY 1,
+    INDEX idx_time_unix TimeUnix TYPE minmax GRANULARITY 1
     ) ENGINE = MergeTree()
     TTL toDateTime(TimeUnix) + INTERVAL 30 DAY
     PARTITION BY toDate(TimeUnix)
@@ -349,6 +355,19 @@ ALTER TABLE otel.otel_metrics_sum MODIFY TTL toDateTime(TimeUnix) + INTERVAL 30 
 ALTER TABLE otel.otel_metrics_histogram MODIFY TTL toDateTime(TimeUnix) + INTERVAL 30 DAY;
 ALTER TABLE otel.otel_metrics_exponential_histogram MODIFY TTL toDateTime(TimeUnix) + INTERVAL 30 DAY;
 ALTER TABLE otel.otel_metrics_summary MODIFY TTL toDateTime(TimeUnix) + INTERVAL 30 DAY;
+
+-- Skipping indexes for cross-service MetricName and TimeUnix lookups when
+-- queries do not filter on the leading ServiceName sort-key column.
+-- Because parts are sorted by (ServiceName, MetricName, toStartOfHour(TimeUnix), ...),
+-- each 8192-row granule holds only a few distinct MetricName values, making
+-- set(0) compact with zero false positives alongside minmax on TimeUnix.
+-- ADD INDEX IF NOT EXISTS is an instant metadata operation for new/merged parts.
+ALTER TABLE otel.otel_metrics_gauge ADD INDEX IF NOT EXISTS idx_metric_name MetricName TYPE set(0) GRANULARITY 1;
+ALTER TABLE otel.otel_metrics_gauge ADD INDEX IF NOT EXISTS idx_time_unix TimeUnix TYPE minmax GRANULARITY 1;
+ALTER TABLE otel.otel_metrics_sum ADD INDEX IF NOT EXISTS idx_metric_name MetricName TYPE set(0) GRANULARITY 1;
+ALTER TABLE otel.otel_metrics_sum ADD INDEX IF NOT EXISTS idx_time_unix TimeUnix TYPE minmax GRANULARITY 1;
+ALTER TABLE otel.otel_metrics_histogram ADD INDEX IF NOT EXISTS idx_metric_name MetricName TYPE set(0) GRANULARITY 1;
+ALTER TABLE otel.otel_metrics_histogram ADD INDEX IF NOT EXISTS idx_time_unix TimeUnix TYPE minmax GRANULARITY 1;
 
 -- aether.namespace_contract (namespace contract labels from
 -- kube_namespace_labels) is declared in 38-namespace-contract-view.sql, after
