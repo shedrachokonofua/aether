@@ -108,7 +108,44 @@ sizing, and port map is declared in [`config/vm.yml`](config/vm.yml).
 
 ## Highlights
 
-### 1. Networking, DMZ & Access Planes
+### 1. Multiplayer Declarative IaC (`yuba`) & Leak-Guarded Delivery
+
+One Nix flake pins the entire operator toolchain and every infrastructure layer
+is owned by the tool that fits it best, so operators, multiple machines, CI,
+and agents can plan and converge hypervisors, cloud edges, NixOS guests, and
+Kubernetes workloads safely without racing or snowflaking hosts.
+
+- **5-stack OpenTofu DAG coordinated by `yuba`:** Infrastructure is split into
+  five independent OpenTofu root stacks declared in [`yuba.yml`](yuba.yml)
+  (`identity` → `core` → `k8s-platform` → `k8s-apps` / `kestra-flows`),
+  coordinated by **`yuba`** with an S3 CAS ledger, WIP leases, drift/ancestry
+  checks, and server-side remote execution on `management-stack` over `step-ca`
+  SSH certificates with zero standing credentials (`core` stays pinned local to
+  protect `management-stack` from modifying itself).
+- **NixOS & Ansible host convergence:** **NixOS** (`26.11`) declaratively
+  builds eighteen configurations (`home-gateway-stack`, `monitoring-stack`,
+  `management-stack`, `keycloak`, `openbao`, `step-ca`, Technitium DNS nodes
+  (`adguard`, `adguard-secondary`), `bastion`, `ids-stack`, `seaweedfs`, `estate-scanner`,
+  `metatron-vantage`, `morpheus`, `notifications-stack`, `network-file-server`,
+  `iot-management-stack`, and an on-demand `nix-builder` VM that powers down
+  when idle) accelerated by in-cluster `ncps` and `Attic` caches. **Ansible**
+  converges hypervisors, VyOS, cloud edges, and remaining guests through scoped
+  per-subsystem targets (deliberately no `configure:all`).
+- **Automated CI/CD, Renovate & public mirror:** GitLab CI runs automatic
+  `yuba apply --changed --skip-local --defer-wip` with a manual-deploy MR gate
+  for `core`/Nix/Dockerfiles, builds container images across the **4-node
+  rootless mTLS BuildKit** cluster, and runs a self-hosted **Renovate** CronJob
+  across all `so/*` repos (with dual-arch `.terraform.lock.hcl` auto-locking
+  and CI-gated non-major automerge on app repos while keeping `so/aether`
+  manual). Every push to `main` also runs
+  [`scripts/public-export.sh`](scripts/public-export.sh), publishing a
+  deny-list and `gitleaks`-verified GitHub snapshot in parallel with offsite
+  full-history git bundles.
+
+See [Yuba](docs/yuba.md), [NixOS](docs/nixos.md), [Operations](docs/operations.md),
+and [GitLab Kubernetes Runner](docs/gitlab-k8s-runner.md).
+
+### 2. Networking, DMZ & Access Planes
 
 Public ingress, inter-site transit, roaming access, and local VLANs are
 separated into four explicit planes so the residential WAN never accepts
@@ -179,7 +216,7 @@ operations.
 See [Networking](docs/networking.md), [Naming Ontology](docs/naming.md),
 [Cloudflare](docs/cloudflare.md), and [Tailscale](docs/tailscale.md).
 
-### 2. Zero-Static-Secrets Trust Plane
+### 3. Zero-Static-Secrets Trust Plane
 
 One cryptographic root (`step-ca`) and one identity provider (`Keycloak`)
 anchor human logins, host certificates, cloud IAM sessions, and Kubernetes
@@ -214,7 +251,7 @@ workload identities — eliminating standing static keys from daily workflows.
 
 See [Trust Model](docs/trust-model.md) and [Secrets](docs/secrets.md).
 
-### 3. Self-Healing Heterogeneous Kubernetes Platform
+### 4. Self-Healing Heterogeneous Kubernetes Platform
 
 One immutable Talos cluster spans amd64 VMs and bare-metal arm64 Raspberry Pis;
 automated node fencing, manifest-aware mixed-arch scheduling, and contract-driven
@@ -252,7 +289,7 @@ nodes.
 
 See [PaaS](docs/paas.md) and [Namespace Strategy](docs/namespace-strategy.md).
 
-### 4. Local AI, Multimodal GPU Serving & Agent Control Plane
+### 5. Local AI, Multimodal GPU Serving & Agent Control Plane
 
 Local LLM inference, image generation, speech, embeddings, tool routing, and
 multi-tenant AI agents run on-premises behind explicit GPU, policy, and
@@ -335,7 +372,7 @@ dedicated model, MCP/skills, and agent control planes.
 
 See [AI/ML](docs/ai-ml.md), [Daimyo](docs/daimyo.md), and [Orion](docs/orion.md).
 
-### 5. Failure-Domain Storage & 3-2-1 Backups
+### 6. Failure-Domain Storage & 3-2-1 Backups
 
 Storage placement isolates control-plane boot and alerting from shared-storage
 maintenance, and backup jobs are engineered not to starve `etcd` or telemetry
@@ -373,7 +410,7 @@ writes.
 
 See [Storage](docs/storage.md) and [Backups](docs/backups.md).
 
-### 6. Single-Store Four-Signal ClickStack Observability
+### 7. Single-Store Four-Signal ClickStack Observability
 
 Metrics, logs, distributed traces, continuous eBPF CPU profiles, network
 observations, and crash diagnostics all land in one **ClickHouse** store on
@@ -417,7 +454,7 @@ Collector**.
 See [Monitoring](docs/monitoring.md) and
 [Observability Inventory](docs/observability-inventory.md).
 
-### 7. Security Operations: Detection, Posture & Automated Response
+### 8. Security Operations: Detection, Posture & Automated Response
 
 Security controls span edge, network, host, cluster, and cloud control planes,
 with every new page-class rule promoted through a 14-day digest soak and all
@@ -463,43 +500,6 @@ suppressions versioned in SQL rather than live UI mutes.
   against declared inventory into ClickHouse, paired with keyless multi-cloud
   control-plane, **Cloudflare WAF**, and **Tailscale** config-audit and flow-log
   ingestion (`vigil`) across AWS, GCP, OCI, Tailscale, and Cloudflare.
-
-### 8. Multiplayer Declarative IaC (`yuba`) & Leak-Guarded Delivery
-
-One Nix flake pins the entire operator toolchain and every infrastructure layer
-is owned by the tool that fits it best, so operators, multiple machines, CI,
-and agents can plan and converge hypervisors, cloud edges, NixOS guests, and
-Kubernetes workloads safely without racing or snowflaking hosts.
-
-- **5-stack OpenTofu DAG coordinated by `yuba`:** Infrastructure is split into
-  five independent OpenTofu root stacks declared in [`yuba.yml`](yuba.yml)
-  (`identity` → `core` → `k8s-platform` → `k8s-apps` / `kestra-flows`),
-  coordinated by **`yuba`** with an S3 CAS ledger, WIP leases, drift/ancestry
-  checks, and server-side remote execution on `management-stack` over `step-ca`
-  SSH certificates with zero standing credentials (`core` stays pinned local to
-  protect `management-stack` from modifying itself).
-- **NixOS & Ansible host convergence:** **NixOS** (`26.11`) declaratively
-  builds eighteen configurations (`home-gateway-stack`, `monitoring-stack`,
-  `management-stack`, `keycloak`, `openbao`, `step-ca`, Technitium DNS nodes
-  (`adguard`, `adguard-secondary`), `bastion`, `ids-stack`, `seaweedfs`, `estate-scanner`,
-  `metatron-vantage`, `morpheus`, `notifications-stack`, `network-file-server`,
-  `iot-management-stack`, and an on-demand `nix-builder` VM that powers down
-  when idle) accelerated by in-cluster `ncps` and `Attic` caches. **Ansible**
-  converges hypervisors, VyOS, cloud edges, and remaining guests through scoped
-  per-subsystem targets (deliberately no `configure:all`).
-- **Automated CI/CD, Renovate & public mirror:** GitLab CI runs automatic
-  `yuba apply --changed --skip-local --defer-wip` with a manual-deploy MR gate
-  for `core`/Nix/Dockerfiles, builds container images across the **4-node
-  rootless mTLS BuildKit** cluster, and runs a self-hosted **Renovate** CronJob
-  across all `so/*` repos (with dual-arch `.terraform.lock.hcl` auto-locking
-  and CI-gated non-major automerge on app repos while keeping `so/aether`
-  manual). Every push to `main` also runs
-  [`scripts/public-export.sh`](scripts/public-export.sh), publishing a
-  deny-list and `gitleaks`-verified GitHub snapshot in parallel with offsite
-  full-history git bundles.
-
-See [Yuba](docs/yuba.md), [NixOS](docs/nixos.md), [Operations](docs/operations.md),
-and [GitLab Kubernetes Runner](docs/gitlab-k8s-runner.md).
 
 ---
 
