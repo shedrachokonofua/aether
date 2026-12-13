@@ -16,7 +16,7 @@ resource "helm_release" "vpa_recommender" {
   repository = "https://charts.fairwinds.com/stable"
   chart      = "vpa"
   namespace  = module.namespace["goldilocks"].name
-  version    = "4.12.0"
+  version    = "4.12.5"
   wait       = true
   timeout    = 300
 
@@ -55,7 +55,7 @@ resource "helm_release" "goldilocks" {
   repository = "https://charts.fairwinds.com/stable"
   chart      = "goldilocks"
   namespace  = module.namespace["goldilocks"].name
-  version    = "11.2.0"
+  version    = "11.3.2"
   wait       = true
   timeout    = 300
 

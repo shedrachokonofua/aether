@@ -138,7 +138,7 @@ resource "helm_release" "trivy_operator" {
   repository = "https://aquasecurity.github.io/helm-charts/"
   chart      = "trivy-operator"
   namespace  = module.namespace["trivy-system"].name
-  version    = "0.33.1"
+  version    = "0.39.0"
   wait       = true
   timeout    = 600
 

@@ -45,7 +45,7 @@ resource "helm_release" "gitlab_runner" {
   chart            = "gitlab-runner"
   namespace        = module.namespace["gitlab-runner"].name
   create_namespace = false
-  version          = "0.79.1"
+  version          = "0.95.2"
   wait             = true
   timeout          = 300
 

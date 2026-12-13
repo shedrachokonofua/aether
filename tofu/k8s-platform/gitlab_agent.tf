@@ -148,7 +148,7 @@ resource "helm_release" "gitlab_agent" {
   repository       = "https://charts.gitlab.io"
   chart            = "gitlab-agent"
   namespace        = "gitlab-agent"
-  version          = "2.22.1"
+  version          = "2.34.0"
   create_namespace = false
   wait             = true
   timeout          = 300

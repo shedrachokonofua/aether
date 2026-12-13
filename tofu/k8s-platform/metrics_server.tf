@@ -14,7 +14,7 @@ resource "helm_release" "metrics_server" {
   repository = "https://kubernetes-sigs.github.io/metrics-server/"
   chart      = "metrics-server"
   namespace  = "kube-system"
-  version    = "3.12.2"
+  version    = "3.14.0"
   wait       = true
   timeout    = 300
 

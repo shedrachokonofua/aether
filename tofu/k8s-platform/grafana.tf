@@ -154,7 +154,7 @@ resource "helm_release" "grafana" {
   namespace  = local.grafana_namespace
   repository = "https://grafana-community.github.io/helm-charts"
   chart      = "grafana"
-  version    = "13.5.0"
+  version    = "13.7.0"
   wait       = true
   timeout    = 600
 

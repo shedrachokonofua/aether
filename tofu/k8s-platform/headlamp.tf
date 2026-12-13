@@ -11,7 +11,7 @@ resource "helm_release" "headlamp" {
   chart            = "headlamp"
   namespace        = "headlamp"
   create_namespace = false
-  version          = "0.39.0"
+  version          = "0.46.0"
   wait             = true
   timeout          = 300
 
