@@ -356,19 +356,20 @@ class PublicOtlpIngressTests(unittest.TestCase):
         self.assertEqual(list(cfg["receivers"]["otlp"]["protocols"].keys()), ["grpc"])
         self.assertEqual(cfg["receivers"]["otlp"]["protocols"]["grpc"]["endpoint"], "127.0.0.1:4317")
 
-        # Memory limiter & pipeline processors
+        # Memory limiter & pipeline processors (lightweight core otelcol on 1 GiB link;
+        # full transform/redact_traces OTTL scrubbing runs on monitoring-stack otel-central)
         ml = cfg["processors"]["memory_limiter"]
         self.assertEqual(ml["limit_mib"], 80)
         self.assertEqual(ml["spike_limit_mib"], 20)
         self.assertEqual(list(cfg["service"]["pipelines"].keys()), ["traces"])
         trace_procs = cfg["service"]["pipelines"]["traces"]["processors"]
-        self.assertEqual(trace_procs[0], "memory_limiter")
-        self.assertIn("transform/redact_traces", trace_procs)
-        self.assertIn("batch", trace_procs)
+        self.assertEqual(trace_procs, ["memory_limiter", "batch"])
+        self.assertEqual(play_vars["otel_agent_binary_path"], "/usr/local/bin/otelcol")
+        self.assertIn("/otelcol_", play_vars["otel_agent_download_url"])
 
-        # Exporter TLS 1.3 mTLS to 10.0.2.3:14321 with SNI monitoring-stack.home.shdr.ch
+        # Exporter TLS 1.3 mTLS to monitoring-stack.home.shdr.ch:14321 (SNI == HTTP Host)
         exp = cfg["exporters"]["otlphttp"]
-        self.assertEqual(exp["endpoint"], "https://10.0.2.3:14321")
+        self.assertEqual(exp["endpoint"], "https://monitoring-stack.home.shdr.ch:14321")
         self.assertEqual(exp["compression"], "gzip")
         self.assertEqual(exp["tls"]["ca_file"], "/etc/ssl/certs/step-ca-root.crt")
         self.assertEqual(exp["tls"]["cert_file"], "/etc/ssl/certs/machine.crt")
@@ -379,8 +380,9 @@ class PublicOtlpIngressTests(unittest.TestCase):
         self.assertEqual(exp["sending_queue"]["queue_size"], 128)
         self.assertFalse(exp["sending_queue"]["batch"]["enabled"])
 
-        # Synthetic OTTL redaction check on rendered agent config
-        stmts = cfg["processors"]["transform/redact_traces"]["trace_statements"][0]["statements"]
+        # Validate central otel-central still enforces full OTTL redaction on traces arriving via :14321
+        central = yaml.safe_load(self.nix_result["central_yaml"])
+        stmts = central["processors"]["transform/redact_traces"]["trace_statements"][0]["statements"]
         stmt_text = "\n".join(stmts)
         for required_key in (
             "api_key",

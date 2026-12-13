@@ -28,10 +28,10 @@
     # tv.shdr.ch and nextcloud.shdr.ch stay 100% direct (Barnacle #10).
     cloudflare_aop_mtls_enabled: true
     # OpenTelemetry tracing on public app routes (opt-in until approved rollout).
-    # When enabled, Caddy exports spans over loopback gRPC to the local buffered,
-    # redacting otelcol-contrib agent deployed by
-    # public_gateway_stack/otel_agent/site.yml on 127.0.0.1:4317, which forwards
-    # scrubbed traces over TLS 1.3 mTLS to monitoring-stack:14321.
+    # When enabled, Caddy exports spans over loopback gRPC to the local buffered
+    # core `otelcol` agent deployed by public_gateway_stack/otel_agent/site.yml
+    # on 127.0.0.1:4317, which forwards traces over TLS 1.3 mTLS to
+    # monitoring-stack:14321 (where otel-central applies full OTTL redaction).
     caddy_tracing_enabled: true
     caddy_tracing_otlp_endpoint: "http://127.0.0.1:4317"
     caddy_tracing_otlp_insecure: true
@@ -159,7 +159,7 @@
         mode: "0600"
         content: |
           OTEL_SERVICE_NAME={{ caddy_tracing_service_name }}
-          OTEL_RESOURCE_ATTRIBUTES=service.namespace={{ caddy_tracing_service_namespace }},deployment.environment.name={{ caddy_tracing_environment }}
+          OTEL_RESOURCE_ATTRIBUTES=service.namespace={{ caddy_tracing_service_namespace }},deployment.environment.name={{ caddy_tracing_environment }},host.name=link
           OTEL_EXPORTER_OTLP_PROTOCOL=grpc
           OTEL_EXPORTER_OTLP_ENDPOINT={{ caddy_tracing_otlp_endpoint | trim }}
           OTEL_EXPORTER_OTLP_INSECURE={{ 'true' if (caddy_tracing_otlp_insecure | default(false) | bool) else 'false' }}

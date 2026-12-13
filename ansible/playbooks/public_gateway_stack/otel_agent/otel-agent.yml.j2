@@ -1,8 +1,9 @@
 # Local low-memory OpenTelemetry trace agent for the AWS public gateway (link).
-# Listens strictly on loopback gRPC (127.0.0.1:4317) for local Caddy spans,
-# applies defense-in-depth URL/header/GenAI redaction, and forwards compressed
+# Runs lightweight core `otelcol` (no contrib bloat), listens strictly on
+# loopback gRPC (127.0.0.1:4317) for local Caddy spans, and forwards compressed
 # OTLP/HTTP traces over TLS 1.3 mTLS to monitoring-stack's private edge-traces
-# ingress (:14321).
+# ingress (:14321), where `otel-central` applies full OTTL redaction before
+# ClickHouse ingestion.
 receivers:
   otlp:
     protocols:
@@ -15,44 +16,6 @@ processors:
     limit_mib: {{ otel_agent_memory_limit_mib | default(80) }}
     spike_limit_mib: {{ otel_agent_memory_spike_limit_mib | default(20) }}
 
-  # Source-side trace redaction matching monitoring-stack central collector:
-  # scrub sensitive query parameters, mask Kestra webhook path keys, and strip
-  # auth/cookie/GenAI content attributes before spans cross WireGuard.
-  transform/redact_traces:
-    error_mode: ignore
-    trace_statements:
-      - context: span
-        statements:
-          - 'replace_pattern(span.attributes["url.query"], "(?i)((?:^|&)(?:api_key|apikey|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]*", "$1[REDACTED]") where IsString(span.attributes["url.query"])'
-          - 'replace_pattern(span.attributes["url.full"], "(?i)((?:[?&])(?:api_key|apikey|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]*", "$1[REDACTED]") where IsString(span.attributes["url.full"])'
-          - 'replace_pattern(span.attributes["http.url"], "(?i)((?:[?&])(?:api_key|apikey|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]*", "$1[REDACTED]") where IsString(span.attributes["http.url"])'
-          - 'replace_pattern(span.attributes["http.target"], "(?i)((?:[?&])(?:api_key|apikey|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]*", "$1[REDACTED]") where IsString(span.attributes["http.target"])'
-          - 'replace_pattern(span.attributes["url.path"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["url.path"])'
-          - 'replace_pattern(span.attributes["url.full"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["url.full"])'
-          - 'replace_pattern(span.attributes["http.url"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["http.url"])'
-          - 'replace_pattern(span.attributes["http.target"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["http.target"])'
-          - 'replace_pattern(span.attributes["http.route"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["http.route"])'
-          - 'delete_key(span.attributes, "http.request.header.authorization")'
-          - 'delete_key(span.attributes, "http.request.header.cookie")'
-          - 'delete_key(span.attributes, "http.request.header.set_cookie")'
-          - 'delete_key(span.attributes, "http.response.header.set_cookie")'
-          - 'delete_key(span.attributes, "http.request.header.x_api_key")'
-          - 'delete_key(span.attributes, "http.request.header.proxy_authorization")'
-          - 'delete_key(span.attributes, "gen_ai.prompt")'
-          - 'delete_key(span.attributes, "gen_ai.completion")'
-          - 'delete_key(span.attributes, "gen_ai.input.messages")'
-          - 'delete_key(span.attributes, "gen_ai.output.messages")'
-          - 'delete_key(span.attributes, "gen_ai.tool.call.arguments")'
-
-  resource:
-    attributes:
-      - key: host.name
-        value: "{{ otel_agent_host_name | default('link') }}"
-        action: insert
-      - key: deployment.environment.name
-        value: "{{ otel_agent_environment | default('public') }}"
-        action: insert
-
   batch:
     timeout: 5s
     send_batch_size: 256
@@ -60,10 +23,10 @@ processors:
 
 exporters:
   otlphttp:
-    # Dial monitoring-stack directly by WireGuard IP (link uses AWS DNS, not
-    # home internal DNS) while verifying TLS 1.3 SNI/SAN against
-    # monitoring-stack.home.shdr.ch signed by Aether step-ca.
-    endpoint: "https://{{ otel_agent_central_ip }}:{{ otel_agent_central_port }}"
+    # Dial monitoring-stack.home.shdr.ch (pinned to WireGuard IP in /etc/hosts)
+    # so TLS 1.3 SNI and HTTP Host match cleanly for Caddy's strict mTLS check
+    # (prevents HTTP 421 Misdirected Request).
+    endpoint: "https://{{ otel_agent_central_server_name }}:{{ otel_agent_central_port }}"
     compression: gzip
     timeout: 15s
     tls:
@@ -97,5 +60,5 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, transform/redact_traces, resource, batch]
+      processors: [memory_limiter, batch]
       exporters: [otlphttp]
