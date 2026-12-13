@@ -1,3 +1,8 @@
+include:
+  - component: $CI_SERVER_FQDN/so/ci-templates/workflow@1
+    inputs:
+      mode: mr-default
+
 stages:
   - test
   - publish
@@ -67,6 +72,8 @@ yuba-apply:
   stage: apply
   tags: [management-stack]
   resource_group: yuba-apply
+  environment:
+    name: aether-prod
   # Exit 2 = typed yuba WIP deferral (<24h) -> yellow warning badge;
   # exit 0 = all eligible stacks converged; exit 1 = real error or expired WIP (>24h).
   allow_failure:
@@ -103,7 +110,7 @@ yuba-apply:
   image: nixos/nix:2.36.0
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")'
-  interruptible: false
+  interruptible: true
   variables:
     NIX_CONFIG: "experimental-features = nix-command flakes"
 

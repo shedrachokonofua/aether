@@ -125,7 +125,7 @@ resource "kubernetes_service_v1" "temporal_postgres" {
 resource "kubectl_manifest" "temporal_cnpg_cluster" {
   depends_on = [
     helm_release.cnpg,
-    kubectl_manifest.cnpg_require_ceph_rbd_storage,
+    kubectl_manifest.cnpg_require_ceph_rbd_storage_cel,
     kubernetes_secret_v1.temporal_cnpg_app,
     kubernetes_service_v1.temporal_postgres,
   ]

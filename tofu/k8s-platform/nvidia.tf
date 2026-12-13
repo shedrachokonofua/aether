@@ -138,51 +138,71 @@ resource "helm_release" "nvidia_device_plugin" {
 # CREATE (the scheduler binds the node later), so per-node scoping is not possible
 # at the admission webhook. On talos-neo this trades XID auto-unhealthy detection
 # for DCGM/dmesg-based GPU fault alerting, which is acceptable for this cluster.
-resource "kubectl_manifest" "kyverno_nvidia_dp_disable_healthcheck_geforce" {
+resource "kubectl_manifest" "kyverno_nvidia_dp_disable_healthcheck_geforce_cel" {
   depends_on = [helm_release.kyverno]
 
   yaml_body = yamlencode({
-    apiVersion = "kyverno.io/v1"
-    kind       = "ClusterPolicy"
+    apiVersion = "policies.kyverno.io/v1"
+    kind       = "MutatingPolicy"
     metadata = {
       name = "nvidia-dp-disable-healthcheck-geforce"
       annotations = {
-        "pod-policies.kyverno.io/autogen-controllers" = "none"
-        "policies.kyverno.io/title"                   = "Disable NVIDIA device-plugin XID health check on GeForce node"
-        "policies.kyverno.io/category"                = "GPU"
-        "policies.kyverno.io/subject"                 = "Pod"
-        "policies.kyverno.io/description"             = "GeForce GTX 1660 SUPER + open kernel modules on talos-smith lack NVML XID event support, so the device-plugin health-check loop busy-spins (~1.5 cores). Injects DP_DISABLE_HEALTHCHECKS=xids into all nvidia-device-plugin pods (DaemonSet pods lack spec.nodeName at admission, so node scoping is not feasible); talos-neo relies on DCGM/dmesg for XID fault detection instead."
+        "policies.kyverno.io/title"       = "Disable NVIDIA device-plugin XID health check on GeForce node"
+        "policies.kyverno.io/category"    = "GPU"
+        "policies.kyverno.io/subject"     = "Pod"
+        "policies.kyverno.io/description" = "GeForce GTX 1660 SUPER + open kernel modules on talos-smith lack NVML XID event support, so the device-plugin health-check loop busy-spins (~1.5 cores). Injects DP_DISABLE_HEALTHCHECKS=xids into all nvidia-device-plugin pods; talos-neo relies on DCGM/dmesg for XID fault detection instead."
       }
     }
     spec = {
-      background = false
-      rules = [{
-        name = "inject-dp-disable-healthchecks"
-        match = {
-          any = [{
-            resources = {
-              kinds      = ["Pod"]
-              namespaces = ["gpu-system"]
-              selector = {
-                matchLabels = {
-                  "app.kubernetes.io/name" = "nvidia-device-plugin"
-                }
+      failurePolicy      = "Ignore"
+      reinvocationPolicy = "IfNeeded"
+      evaluation = {
+        admission  = { enabled = true }
+        background = { enabled = false }
+      }
+      matchConstraints = {
+        namespaceSelector = {
+          matchLabels = {
+            "kubernetes.io/metadata.name" = "gpu-system"
+          }
+        }
+        objectSelector = {
+          matchLabels = {
+            "app.kubernetes.io/name" = "nvidia-device-plugin"
+          }
+        }
+        resourceRules = [{
+          apiGroups   = [""]
+          apiVersions = ["v1"]
+          operations  = ["CREATE"]
+          resources   = ["pods"]
+          scope       = "Namespaced"
+        }]
+      }
+      matchConditions = [{
+        name       = "has-nvidia-device-plugin-container"
+        expression = "object.spec.containers.exists(c, c.name == \"nvidia-device-plugin-ctr\")"
+      }]
+      mutations = [{
+        patchType = "ApplyConfiguration"
+        applyConfiguration = {
+          expression = <<-EOT
+            Object{
+              spec: Object.spec{
+                containers: [
+                  Object.spec.containers{
+                    name: "nvidia-device-plugin-ctr",
+                    env: [
+                      Object.spec.containers.env{
+                        name: "DP_DISABLE_HEALTHCHECKS",
+                        value: "xids"
+                      }
+                    ]
+                  }
+                ]
               }
             }
-          }]
-        }
-        mutate = {
-          patchStrategicMerge = {
-            spec = {
-              containers = [{
-                name = "nvidia-device-plugin-ctr"
-                env = [{
-                  name  = "DP_DISABLE_HEALTHCHECKS"
-                  value = "xids"
-                }]
-              }]
-            }
-          }
+          EOT
         }
       }]
     }

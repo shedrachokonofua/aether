@@ -121,7 +121,7 @@ resource "kubectl_manifest" "cnpg_kyverno_rbac" {
   })
 }
 
-resource "kubectl_manifest" "cnpg_require_ceph_rbd_storage" {
+resource "kubectl_manifest" "cnpg_require_ceph_rbd_storage_cel" {
   depends_on = [
     helm_release.cnpg,
     helm_release.kyverno,
@@ -130,8 +130,8 @@ resource "kubectl_manifest" "cnpg_require_ceph_rbd_storage" {
   ]
 
   yaml_body = yamlencode({
-    apiVersion = "kyverno.io/v1"
-    kind       = "ClusterPolicy"
+    apiVersion = "policies.kyverno.io/v1"
+    kind       = "ValidatingPolicy"
     metadata = {
       name = "cnpg-require-ceph-rbd-storage"
       annotations = {
@@ -142,48 +142,29 @@ resource "kubectl_manifest" "cnpg_require_ceph_rbd_storage" {
       }
     }
     spec = {
-      validationFailureAction = "Enforce"
-      background              = true
-      rules = [
+      failurePolicy     = "Fail"
+      validationActions = ["Deny"]
+      evaluation = {
+        admission  = { enabled = true }
+        background = { enabled = true }
+      }
+      matchConstraints = {
+        resourceRules = [{
+          apiGroups   = ["postgresql.cnpg.io"]
+          apiVersions = ["v1"]
+          operations  = ["CREATE", "UPDATE"]
+          resources   = ["clusters"]
+          scope       = "Namespaced"
+        }]
+      }
+      validations = [
         {
-          name = "require-pgdata-ceph-rbd"
-          match = {
-            any = [{
-              resources = {
-                kinds = ["postgresql.cnpg.io/v1/Cluster"]
-              }
-            }]
-          }
-          validate = {
-            message = "CloudNativePG PGDATA storage must explicitly use ceph-rbd."
-            pattern = {
-              spec = {
-                storage = {
-                  storageClass = local.cnpg_storage_class
-                }
-              }
-            }
-          }
+          expression = "has(object.spec.storage) && has(object.spec.storage.storageClass) && object.spec.storage.storageClass == \"${local.cnpg_storage_class}\""
+          message    = "CloudNativePG PGDATA storage must explicitly use ceph-rbd."
         },
         {
-          name = "require-wal-ceph-rbd-when-set"
-          match = {
-            any = [{
-              resources = {
-                kinds = ["postgresql.cnpg.io/v1/Cluster"]
-              }
-            }]
-          }
-          validate = {
-            message = "CloudNativePG WAL storage must use ceph-rbd when walStorage is configured."
-            pattern = {
-              spec = {
-                "=(walStorage)" = {
-                  storageClass = local.cnpg_storage_class
-                }
-              }
-            }
-          }
+          expression = "!has(object.spec.walStorage) || (has(object.spec.walStorage.storageClass) && object.spec.walStorage.storageClass == \"${local.cnpg_storage_class}\")"
+          message    = "CloudNativePG WAL storage must use ceph-rbd when walStorage is configured."
         },
       ]
     }

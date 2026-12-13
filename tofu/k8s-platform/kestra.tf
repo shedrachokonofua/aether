@@ -159,7 +159,7 @@ resource "kubernetes_secret_v1" "kestra_router_drift" {
 resource "kubectl_manifest" "kestra_cnpg_cluster" {
   depends_on = [
     helm_release.cnpg,
-    kubectl_manifest.cnpg_require_ceph_rbd_storage,
+    kubectl_manifest.cnpg_require_ceph_rbd_storage_cel,
     kubernetes_secret_v1.kestra_cnpg_app,
   ]
 

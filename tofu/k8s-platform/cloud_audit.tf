@@ -310,7 +310,7 @@ resource "kubectl_manifest" "cloud_audit_pod_pin" {
   depends_on = [helm_release.kyverno]
 
   yaml_body = yamlencode({
-    apiVersion = "policies.kyverno.io/v1alpha1"
+    apiVersion = "policies.kyverno.io/v1"
     kind       = "ValidatingPolicy"
     metadata = {
       name = "cloud-audit-pod-pin"
@@ -375,7 +375,7 @@ resource "kubectl_manifest" "cloud_audit_workload_pin" {
   depends_on = [helm_release.kyverno]
 
   yaml_body = yamlencode({
-    apiVersion = "policies.kyverno.io/v1alpha1"
+    apiVersion = "policies.kyverno.io/v1"
     kind       = "ValidatingPolicy"
     metadata = {
       name = "cloud-audit-workload-pin"

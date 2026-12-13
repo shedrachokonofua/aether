@@ -54,7 +54,7 @@ resource "kubernetes_secret_v1" "grafana_database" {
 }
 
 resource "kubectl_manifest" "grafana_cnpg" {
-  depends_on = [helm_release.cnpg, helm_release.cnpg_barman_cloud, kubectl_manifest.cnpg_require_ceph_rbd_storage, kubectl_manifest.cnpg_barman_object_store["grafana"]]
+  depends_on = [helm_release.cnpg, helm_release.cnpg_barman_cloud, kubectl_manifest.cnpg_require_ceph_rbd_storage_cel, kubectl_manifest.cnpg_barman_object_store["grafana"]]
   yaml_body = yamlencode({
     apiVersion = "postgresql.cnpg.io/v1", kind = "Cluster"
     metadata = {

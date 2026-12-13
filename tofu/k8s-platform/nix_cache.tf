@@ -130,7 +130,7 @@ resource "kubectl_manifest" "nix_cache_cnpg_cluster" {
   depends_on = [
     helm_release.cnpg,
     helm_release.cnpg_barman_cloud,
-    kubectl_manifest.cnpg_require_ceph_rbd_storage,
+    kubectl_manifest.cnpg_require_ceph_rbd_storage_cel,
     kubectl_manifest.cnpg_barman_object_store["nix-cache"],
     kubernetes_secret_v1.nix_cache_attic_db,
     kubernetes_secret_v1.nix_cache_ncps_db,

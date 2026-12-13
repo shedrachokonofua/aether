@@ -13,8 +13,7 @@ resource "helm_release" "kyverno" {
   chart            = "kyverno"
   namespace        = "kyverno"
   create_namespace = false
-  # Held on 3.9.x: Kyverno 3.10.0 (v1.20) drops legacy ClusterPolicy execution until the 7 ClusterPolicy resources below migrate to policies.kyverno.io/v1 CEL.
-  version          = "3.9.1"
+  version          = "3.10.0"
   wait             = true
   timeout          = 600
 
@@ -577,321 +576,84 @@ resource "kubectl_manifest" "kyverno_unlabeled_off_arm_pool" {
   })
 }
 
-resource "kubectl_manifest" "kyverno_arm_pool_guardrails" {
+resource "kubectl_manifest" "kyverno_arm_pool_guardrails_cel" {
   depends_on = [helm_release.kyverno]
 
   yaml_body = yamlencode({
-    apiVersion = "kyverno.io/v1"
-    kind       = "ClusterPolicy"
+    apiVersion = "policies.kyverno.io/v1"
+    kind       = "ValidatingPolicy"
     metadata = {
       name = "arm-pool-guardrails"
       annotations = {
-        "pod-policies.kyverno.io/autogen-controllers" = "none"
-        "policies.kyverno.io/title"                   = "ARM Pool Guardrails"
-        "policies.kyverno.io/category"                = "Scheduling"
-        "policies.kyverno.io/subject"                 = "Pod"
-        "policies.kyverno.io/description"             = "Only small, explicitly ARM-approved Pods may be bound to Raspberry Pi ARM worker nodes."
+        "policies.kyverno.io/title"       = "ARM Pool Guardrails"
+        "policies.kyverno.io/category"    = "Scheduling"
+        "policies.kyverno.io/subject"     = "Pod"
+        "policies.kyverno.io/description" = "Only small, explicitly ARM-approved Pods may be bound to Raspberry Pi ARM worker nodes."
       }
     }
     spec = {
-      validationFailureAction = "Enforce"
-      background              = false
-      rules = [
-        {
-          name = "require-arm-ok-for-arm-pool"
-          match = {
-            any = [{
-              resources = {
-                kinds = ["Pod/binding"]
-              }
-            }]
-          }
-          exclude = {
-            any = [{
-              resources = {
-                namespaces = ["kube-system", "kube-public", "kube-node-lease", "istio-system", "system", "kyverno"]
-              }
-            }]
-          }
-          context = [
-            {
-              name = "nodePool"
-              apiCall = {
-                urlPath  = "/api/v1/nodes/{{ request.object.target.name }}"
-                jmesPath = "metadata.labels.\"aether.sh/node-pool\" || ''"
-              }
-            },
-            {
-              name = "armOk"
-              apiCall = {
-                urlPath  = "/api/v1/namespaces/{{ request.object.metadata.namespace }}/pods/{{ request.object.metadata.name }}"
-                jmesPath = "metadata.labels.\"aether.sh/arm-ok\" || ''"
-              }
-            }
-          ]
-          preconditions = {
-            all = [{
-              key      = "{{ nodePool }}"
-              operator = "Equals"
-              value    = "arm"
-            }]
-          }
-          validate = {
-            message = "Pods scheduled to the ARM pool must be labeled aether.sh/arm-ok=true."
-            deny = {
-              conditions = {
-                any = [{
-                  key      = "{{ armOk }}"
-                  operator = "NotEquals"
-                  value    = "true"
-                }]
-              }
-            }
-          }
-        },
-        {
-          name = "require-requests-for-arm-pool"
-          match = {
-            any = [{
-              resources = {
-                kinds = ["Pod/binding"]
-              }
-            }]
-          }
-          exclude = {
-            any = [{
-              resources = {
-                namespaces = ["kube-system", "kube-public", "kube-node-lease", "istio-system", "system", "kyverno"]
-              }
-            }]
-          }
-          context = [
-            {
-              name = "nodePool"
-              apiCall = {
-                urlPath  = "/api/v1/nodes/{{ request.object.target.name }}"
-                jmesPath = "metadata.labels.\"aether.sh/node-pool\" || ''"
-              }
-            },
-            {
-              name = "containers"
-              apiCall = {
-                urlPath  = "/api/v1/namespaces/{{ request.object.metadata.namespace }}/pods/{{ request.object.metadata.name }}"
-                jmesPath = "spec.[ephemeralContainers, initContainers, containers][]"
-              }
-            }
-          ]
-          preconditions = {
-            all = [{
-              key      = "{{ nodePool }}"
-              operator = "Equals"
-              value    = "arm"
-            }]
-          }
-          validate = {
-            message = "Pods scheduled to the ARM pool must set CPU and memory requests on every container."
-            foreach = [{
-              list = "containers"
-              deny = {
-                conditions = {
-                  any = [
-                    {
-                      key      = "{{ element.resources.requests.cpu || '' }}"
-                      operator = "Equals"
-                      value    = ""
-                    },
-                    {
-                      key      = "{{ element.resources.requests.memory || '' }}"
-                      operator = "Equals"
-                      value    = ""
-                    }
-                  ]
-                }
-              }
-            }]
-          }
-        },
-        {
-          name = "limit-arm-pool-memory-requests"
-          match = {
-            any = [{
-              resources = {
-                kinds = ["Pod/binding"]
-              }
-            }]
-          }
-          exclude = {
-            any = [{
-              resources = {
-                namespaces = ["kube-system", "kube-public", "kube-node-lease", "istio-system", "system", "kyverno"]
-              }
-            }]
-          }
-          context = [
-            {
-              name = "nodePool"
-              apiCall = {
-                urlPath  = "/api/v1/nodes/{{ request.object.target.name }}"
-                jmesPath = "metadata.labels.\"aether.sh/node-pool\" || ''"
-              }
-            },
-            {
-              name = "containers"
-              apiCall = {
-                urlPath  = "/api/v1/namespaces/{{ request.object.metadata.namespace }}/pods/{{ request.object.metadata.name }}"
-                jmesPath = "spec.[ephemeralContainers, initContainers, containers][]"
-              }
-            }
-          ]
-          preconditions = {
-            all = [{
-              key      = "{{ nodePool }}"
-              operator = "Equals"
-              value    = "arm"
-            }]
-          }
-          validate = {
-            message = "Pods scheduled to the ARM pool must request no more than 512Mi memory per container."
-            foreach = [{
-              list = "containers"
-              deny = {
-                conditions = {
-                  any = [{
-                    key      = "{{ element.resources.requests.memory || '0' }}"
-                    operator = "GreaterThan"
-                    value    = "512Mi"
-                  }]
-                }
-              }
-            }]
-          }
-        },
-        {
-          # ztunnel does not run on the ARM pool, and a missing ztunnel costs an
-          # ambient Pod its mTLS identity and L4 authz without any error. Fail
-          # scheduling instead.
-          name = "deny-ambient-namespace-on-arm-pool"
-          match = {
-            any = [{
-              resources = {
-                kinds = ["Pod/binding"]
-              }
-            }]
-          }
-          exclude = {
-            any = [{
-              resources = {
-                namespaces = ["kube-system", "kube-public", "kube-node-lease", "istio-system", "system", "kyverno"]
-              }
-            }]
-          }
-          context = [
-            {
-              name = "nodePool"
-              apiCall = {
-                urlPath  = "/api/v1/nodes/{{ request.object.target.name }}"
-                jmesPath = "metadata.labels.\"aether.sh/node-pool\" || ''"
-              }
-            },
-            {
-              name = "dataplaneMode"
-              apiCall = {
-                urlPath  = "/api/v1/namespaces/{{ request.object.metadata.namespace }}"
-                jmesPath = "metadata.labels.\"istio.io/dataplane-mode\" || ''"
-              }
-            }
-          ]
-          preconditions = {
-            all = [{
-              key      = "{{ nodePool }}"
-              operator = "Equals"
-              value    = "arm"
-            }]
-          }
-          validate = {
-            message = "Ambient-mesh namespaces cannot bind to the ARM pool: ztunnel does not run there."
-            deny = {
-              conditions = {
-                any = [{
-                  key      = "{{ dataplaneMode }}"
-                  operator = "Equals"
-                  value    = "ambient"
-                }]
-              }
-            }
-          }
+      failurePolicy     = "Fail"
+      validationActions = ["Deny"]
+      evaluation = {
+        admission  = { enabled = true }
+        background = { enabled = false }
+      }
+      matchConstraints = {
+        namespaceSelector = {
+          matchExpressions = [{
+            key      = "kubernetes.io/metadata.name"
+            operator = "NotIn"
+            values   = ["kube-system", "kube-public", "kube-node-lease", "istio-system", "system", "kyverno"]
+          }]
         }
+        resourceRules = [{
+          apiGroups   = [""]
+          apiVersions = ["v1"]
+          operations  = ["CREATE"]
+          resources   = ["pods/binding"]
+          scope       = "Namespaced"
+        }]
+      }
+      variables = [
+        {
+          name       = "targetNode"
+          expression = "resource.Get(\"v1\", \"nodes\", \"\", object.target.name)"
+        },
+        {
+          name       = "isArmNode"
+          expression = "has(variables.targetNode.metadata.labels) && \"aether.sh/node-pool\" in variables.targetNode.metadata.labels && variables.targetNode.metadata.labels[\"aether.sh/node-pool\"] == \"arm\""
+        },
+        {
+          name       = "pod"
+          expression = "variables.isArmNode ? resource.Get(\"v1\", \"pods\", object.metadata.namespace, object.metadata.name) : {}"
+        },
+        {
+          name       = "ns"
+          expression = "variables.isArmNode ? resource.Get(\"v1\", \"namespaces\", \"\", object.metadata.namespace) : {}"
+        },
+        {
+          name       = "allContainers"
+          expression = "variables.isArmNode ? (has(variables.pod.spec.containers) ? variables.pod.spec.containers : []) + (has(variables.pod.spec.initContainers) ? variables.pod.spec.initContainers : []) + (has(variables.pod.spec.ephemeralContainers) ? variables.pod.spec.ephemeralContainers : []) : []"
+        },
       ]
-    }
-  })
-}
-
-resource "kubectl_manifest" "kyverno_arm_ok_daemonset_pods" {
-  depends_on = [helm_release.kyverno]
-
-  yaml_body = yamlencode({
-    apiVersion = "kyverno.io/v1"
-    kind       = "ClusterPolicy"
-    metadata = {
-      name = "arm-ok-daemonset-pods"
-      annotations = {
-        "pod-policies.kyverno.io/autogen-controllers" = "none"
-        "policies.kyverno.io/title"                   = "ARM OK DaemonSet Pods"
-        "policies.kyverno.io/category"                = "Scheduling"
-        "policies.kyverno.io/subject"                 = "Pod"
-        "policies.kyverno.io/description"             = "Automatically label DaemonSet-owned Pods as ARM-eligible; ARM pool binding guardrails still enforce resource requests and memory ceilings."
-      }
-    }
-    spec = {
-      background = false
-      rules = [{
-        name = "label-daemonset-pods-arm-ok"
-        match = {
-          any = [{
-            resources = {
-              kinds = ["Pod"]
-            }
-          }]
-        }
-        exclude = {
-          any = [{
-            resources = {
-              namespaces = [
-                "kube-system",
-                "kube-public",
-                "kube-node-lease",
-                "istio-system",
-                "system",
-                "kyverno",
-                local.aether_k8s_arch_labeler_namespace,
-              ]
-            }
-          }]
-        }
-        preconditions = {
-          all = [
-            {
-              key      = "{{ request.object.metadata.ownerReferences[].kind || [] }}"
-              operator = "AnyIn"
-              value    = ["DaemonSet"]
-            },
-            {
-              key      = "{{ request.object.metadata.labels.\"aether.sh/arm-ok\" || '' }}"
-              operator = "Equals"
-              value    = ""
-            }
-          ]
-        }
-        mutate = {
-          patchStrategicMerge = {
-            metadata = {
-              labels = {
-                "aether.sh/arm-ok" = "true"
-              }
-            }
-          }
-        }
-      }]
+      validations = [
+        {
+          expression = "!variables.isArmNode || (has(variables.pod.metadata.labels) && \"aether.sh/arm-ok\" in variables.pod.metadata.labels && variables.pod.metadata.labels[\"aether.sh/arm-ok\"] == \"true\")"
+          message    = "Pods scheduled to the ARM pool must be labeled aether.sh/arm-ok=true."
+        },
+        {
+          expression = "!variables.isArmNode || variables.allContainers.all(c, has(c.resources) && has(c.resources.requests) && \"cpu\" in c.resources.requests && c.resources.requests[\"cpu\"] != \"\" && \"memory\" in c.resources.requests && c.resources.requests[\"memory\"] != \"\")"
+          message    = "Pods scheduled to the ARM pool must set CPU and memory requests on every container."
+        },
+        {
+          expression = "!variables.isArmNode || variables.allContainers.all(c, !has(c.resources) || !has(c.resources.requests) || !(\"memory\" in c.resources.requests) || quantity(c.resources.requests[\"memory\"]).compareTo(quantity(\"512Mi\")) <= 0)"
+          message    = "Pods scheduled to the ARM pool must request no more than 512Mi memory per container."
+        },
+        {
+          expression = "!variables.isArmNode || !has(variables.ns.metadata.labels) || !(\"istio.io/dataplane-mode\" in variables.ns.metadata.labels) || variables.ns.metadata.labels[\"istio.io/dataplane-mode\"] != \"ambient\""
+          message    = "Ambient-mesh namespaces cannot bind to the ARM pool: ztunnel does not run there."
+        },
+      ]
     }
   })
 }
@@ -903,12 +665,12 @@ resource "kubectl_manifest" "kyverno_arm_ok_daemonset_pods" {
 # container an isolated subPath while leaving the shared /tmp/scan result volume
 # untouched. FailurePolicy=Ignore keeps this an observability repair, not an app
 # admission dependency.
-resource "kubectl_manifest" "kyverno_trivy_scan_pod_tmp_subpaths" {
+resource "kubectl_manifest" "kyverno_trivy_scan_pod_tmp_subpaths_cel" {
   depends_on = [helm_release.kyverno]
 
   yaml_body = yamlencode({
-    apiVersion = "kyverno.io/v1"
-    kind       = "ClusterPolicy"
+    apiVersion = "policies.kyverno.io/v1"
+    kind       = "MutatingPolicy"
     metadata = {
       name = "trivy-scan-pod-tmp-subpaths"
       annotations = {
@@ -919,48 +681,61 @@ resource "kubectl_manifest" "kyverno_trivy_scan_pod_tmp_subpaths" {
       }
     }
     spec = {
-      failurePolicy = "Ignore"
-      background    = false
-      rules = [{
-        name = "isolate-scan-container-tmp"
-        match = {
-          any = [{
-            resources = {
-              kinds      = ["Pod"]
-              namespaces = [local.trivy_operator_namespace]
-              operations = ["CREATE"]
-            }
-          }]
+      failurePolicy      = "Ignore"
+      reinvocationPolicy = "IfNeeded"
+      evaluation = {
+        admission  = { enabled = true }
+        background = { enabled = false }
+      }
+      matchConstraints = {
+        namespaceSelector = {
+          matchLabels = {
+            "kubernetes.io/metadata.name" = local.trivy_operator_namespace
+          }
         }
-        preconditions = {
-          all = [
-            {
-              key      = "{{ starts_with(request.object.metadata.labels.\"job-name\" || '', 'scan-vulnerabilityreport-') }}"
-              operator = "Equals"
-              value    = true
-            },
-            {
-              key      = "{{ request.object.spec.volumes[?name=='tmp'] | length(@) }}"
-              operator = "GreaterThan"
-              value    = 0
+        resourceRules = [{
+          apiGroups   = [""]
+          apiVersions = ["v1"]
+          operations  = ["CREATE"]
+          resources   = ["pods"]
+          scope       = "Namespaced"
+        }]
+      }
+      matchConditions = [
+        {
+          name       = "trivy-vuln-scan-job"
+          expression = "has(object.metadata.labels) && \"job-name\" in object.metadata.labels && object.metadata.labels[\"job-name\"].startsWith(\"scan-vulnerabilityreport-\")"
+        },
+        {
+          name       = "has-tmp-volume"
+          expression = "has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == \"tmp\")"
+        },
+      ]
+      mutations = [{
+        patchType = "ApplyConfiguration"
+        applyConfiguration = {
+          expression = <<-EOT
+            Object{
+              spec: Object.spec{
+                containers: object.spec.containers.filter(c, has(c.volumeMounts) && c.volumeMounts.exists(vm, vm.name == "tmp")).map(c,
+                  Object.spec.containers{
+                    name: c.name,
+                    volumeMounts: c.volumeMounts.filter(vm, vm.name == "tmp").map(vm,
+                      Object.spec.containers.volumeMounts{
+                        mountPath: vm.mountPath,
+                        subPathExpr: c.name
+                      }
+                    )
+                  }
+                )
+              }
             }
-          ]
-        }
-        mutate = {
-          foreach = [{
-            list = "request.object.spec.containers"
-            patchesJson6902 = yamlencode([{
-              op    = "add"
-              path  = "/spec/containers/{{ elementIndex }}/volumeMounts/0/subPathExpr"
-              value = "{{ element.name }}"
-            }])
-          }]
+          EOT
         }
       }]
     }
   })
 }
-
 
 # Sandbox-tier namespaces are ephemeral by contract (docs/namespace-strategy.md):
 # a workspace PV is created and discarded per sandbox. Forcing Retain on them
@@ -974,65 +749,6 @@ locals {
 # reclaimPolicy is immutable, so rather than maintain a second SC we mutate the PV
 # at admission. failurePolicy=Ignore so a Kyverno outage can never block storage
 # provisioning (a PV would just be born Delete, as it is today).
-resource "kubectl_manifest" "kyverno_ceph_pv_retain" {
-  depends_on = [helm_release.kyverno]
-
-  yaml_body = yamlencode({
-    apiVersion = "kyverno.io/v1"
-    kind       = "ClusterPolicy"
-    metadata = {
-      name = "ceph-pv-retain-reclaim"
-      annotations = {
-        "pod-policies.kyverno.io/autogen-controllers" = "none"
-        "policies.kyverno.io/title"                   = "Retain Reclaim on Ceph PVs"
-        "policies.kyverno.io/category"                = "Storage"
-        "policies.kyverno.io/subject"                 = "PersistentVolume"
-        "policies.kyverno.io/description"             = "Dynamically-provisioned Ceph (ceph-rbd/cephfs) PersistentVolumes inherit reclaimPolicy=Delete from their StorageClass, so an accidental PVC/namespace delete destroys the underlying RBD image or CephFS subvolume. This mutates new Ceph PVs to Retain at admission. Sandbox-tier namespaces are exempt: their workspaces are ephemeral."
-      }
-    }
-    spec = {
-      background    = false
-      failurePolicy = "Ignore"
-      rules = [{
-        name = "set-retain-on-ceph-pv"
-        match = {
-          any = [{
-            resources = {
-              kinds = ["PersistentVolume"]
-            }
-          }]
-        }
-        preconditions = {
-          all = [
-            {
-              key      = "{{ request.operation || 'BACKGROUND' }}"
-              operator = "Equals"
-              value    = "CREATE"
-            },
-            {
-              key      = "{{ request.object.spec.storageClassName || '' }}"
-              operator = "AnyIn"
-              value    = ["ceph-rbd", "cephfs"]
-            },
-            {
-              key      = "{{ request.object.spec.claimRef.namespace || '' }}"
-              operator = "AnyNotIn"
-              value    = local.ceph_pv_retain_exempt_namespaces
-            }
-          ]
-        }
-        mutate = {
-          patchStrategicMerge = {
-            spec = {
-              persistentVolumeReclaimPolicy = "Retain"
-            }
-          }
-        }
-      }]
-    }
-  })
-}
-
 # CEL twin of kyverno_arm_ok_daemonset_pods. The legacy ClusterPolicy remains
 # during rollout; this exercises the promoted MutatingPolicy API with equivalent
 # fail-open behavior before the deprecated policy is removed.
@@ -1040,7 +756,7 @@ resource "kubectl_manifest" "kyverno_arm_ok_daemonset_pods_cel" {
   depends_on = [helm_release.kyverno]
 
   yaml_body = yamlencode({
-    apiVersion = "policies.kyverno.io/v1alpha1"
+    apiVersion = "policies.kyverno.io/v1"
     kind       = "MutatingPolicy"
     metadata = {
       name = "arm-ok-daemonset-pods-cel"
@@ -1132,7 +848,7 @@ resource "kubectl_manifest" "kyverno_ceph_pv_retain_cel" {
   depends_on = [helm_release.kyverno, kubectl_manifest.kyverno_ceph_pv_retain_rbac]
 
   yaml_body = yamlencode({
-    apiVersion = "policies.kyverno.io/v1alpha1"
+    apiVersion = "policies.kyverno.io/v1"
     kind       = "MutatingPolicy"
     metadata = {
       name = "ceph-pv-retain-reclaim-cel"
@@ -2241,15 +1957,15 @@ resource "kubectl_manifest" "kyverno_legacy_postgres_sts_retirement_rbac" {
   })
 }
 
-resource "kubectl_manifest" "kyverno_legacy_postgres_sts_retirement" {
+resource "kubectl_manifest" "kyverno_legacy_postgres_sts_retirement_cel" {
   depends_on = [
     helm_release.kyverno,
     kubectl_manifest.kyverno_legacy_postgres_sts_retirement_rbac,
   ]
 
   yaml_body = yamlencode({
-    apiVersion = "kyverno.io/v1"
-    kind       = "ClusterPolicy"
+    apiVersion = "policies.kyverno.io/v1"
+    kind       = "ValidatingPolicy"
     metadata = {
       name = "legacy-postgres-sts-retirement"
       annotations = {
@@ -2260,57 +1976,39 @@ resource "kubectl_manifest" "kyverno_legacy_postgres_sts_retirement" {
       }
     }
     spec = {
-      validationFailureAction = "Audit"
-      background              = true
-      rules = [{
-        name = "retire-legacy-postgres-sts-after-cnpg-cutover"
-        match = {
-          any = [{
-            resources = {
-              kinds = ["StatefulSet"]
-            }
+      failurePolicy     = "Ignore"
+      validationActions = ["Audit"]
+      evaluation = {
+        admission  = { enabled = true }
+        background = { enabled = true }
+      }
+      matchConstraints = {
+        namespaceSelector = {
+          matchExpressions = [{
+            key      = "kubernetes.io/metadata.name"
+            operator = "NotIn"
+            values   = ["kube-system", "kube-public", "kube-node-lease", "cnpg-system"]
           }]
         }
-        exclude = {
-          any = [{
-            resources = {
-              namespaces = ["kube-system", "kube-public", "kube-node-lease", "cnpg-system"]
-            }
-          }]
-        }
-        context = [{
-          name = "cnpgClusters"
-          apiCall = {
-            urlPath  = "/apis/postgresql.cnpg.io/v1/namespaces/{{ request.object.metadata.namespace }}/clusters"
-            jmesPath = "items[].metadata.name"
-          }
+        resourceRules = [{
+          apiGroups   = ["apps"]
+          apiVersions = ["v1"]
+          operations  = ["CREATE", "UPDATE"]
+          resources   = ["statefulsets"]
+          scope       = "Namespaced"
         }]
-        preconditions = {
-          all = [
-            {
-              key      = "{{ contains(request.object.metadata.name, 'postgres') }}"
-              operator = "Equals"
-              value    = true
-            },
-            {
-              key      = "{{ length(cnpgClusters) }}"
-              operator = "GreaterThan"
-              value    = 0
-            }
-          ]
-        }
-        validate = {
-          message = "Legacy PostgreSQL StatefulSet remains after CNPG cutover; delete it within the retirement window once restore/backups are verified."
-          deny = {
-            conditions = {
-              any = [{
-                key      = "{{ request.operation || 'BACKGROUND' }}"
-                operator = "AnyIn"
-                value    = ["CREATE", "UPDATE", "BACKGROUND"]
-              }]
-            }
-          }
-        }
+      }
+      matchConditions = [{
+        name       = "postgres-named-statefulset"
+        expression = "object.metadata.name.contains(\"postgres\")"
+      }]
+      variables = [{
+        name       = "cnpgClusters"
+        expression = "resource.List(\"postgresql.cnpg.io/v1\", \"clusters\", object.metadata.namespace)"
+      }]
+      validations = [{
+        expression = "!has(variables.cnpgClusters.items) || size(variables.cnpgClusters.items) == 0"
+        message    = "Legacy PostgreSQL StatefulSet remains after CNPG cutover; delete it within the retirement window once restore/backups are verified."
       }]
     }
   })

@@ -9,7 +9,7 @@ resource "kubectl_manifest" "kyverno_namespace_contract_labels" {
   depends_on = [helm_release.kyverno]
 
   yaml_body = yamlencode({
-    apiVersion = "policies.kyverno.io/v1alpha1"
+    apiVersion = "policies.kyverno.io/v1"
     kind       = "ValidatingPolicy"
     metadata = {
       name = "namespace-contract-labels"
@@ -45,7 +45,7 @@ resource "kubectl_manifest" "kyverno_namespace_contract_stamper" {
   depends_on = [helm_release.kyverno]
 
   yaml_body = yamlencode({
-    apiVersion = "policies.kyverno.io/v1alpha1"
+    apiVersion = "policies.kyverno.io/v1"
     kind       = "MutatingPolicy"
     metadata = {
       name = "namespace-contract-stamper"
@@ -124,7 +124,7 @@ resource "kubectl_manifest" "kyverno_namespace_unclassified_report" {
   depends_on = [helm_release.kyverno]
 
   yaml_body = yamlencode({
-    apiVersion = "policies.kyverno.io/v1alpha1"
+    apiVersion = "policies.kyverno.io/v1"
     kind       = "ValidatingPolicy"
     metadata = {
       name = "namespace-contract-unclassified"

@@ -171,7 +171,7 @@ resource "kubectl_manifest" "aether_k8s_arch_labeler_deployment" {
     kubectl_manifest.aether_k8s_arch_labeler_certificate,
     kubectl_manifest.aether_k8s_arch_labeler_cluster_role_binding,
     kubectl_manifest.aether_k8s_arch_labeler_service_account,
-    kubectl_manifest.kyverno_arm_pool_guardrails,
+    kubectl_manifest.kyverno_arm_pool_guardrails_cel,
   ]
 
   yaml_body = yamlencode({
