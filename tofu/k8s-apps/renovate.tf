@@ -10,8 +10,9 @@
 #   kv/aether/kubernetes/renovate/gitlab  ->  { token = "<glpat-...>" }
 
 locals {
-  renovate_ns    = local.namespaces["renovate"]
-  renovate_image = "ghcr.io/renovatebot/renovate:45.30.9-full"
+  renovate_ns         = local.namespaces["renovate"]
+  renovate_image      = "ghcr.io/renovatebot/renovate:45.30.9-full"
+  renovate_tofu_image = "ghcr.io/opentofu/opentofu:1.12.3"
   renovate_labels = {
     "app.kubernetes.io/name"       = "renovate"
     "app.kubernetes.io/managed-by" = "OpenTofu"
@@ -97,6 +98,10 @@ resource "kubernetes_config_map_v1" "renovate_config" {
         prConcurrentLimit: 10,
         prHourlyLimit: 20,
         binarySource: 'global',
+        allowPostUpgradeCommandTemplating: true,
+        allowedPostUpgradeCommands: [
+          '^tofu -chdir=(?:tofu|tofu/identity|tofu/k8s-platform|tofu/k8s-apps|tofu/home/kestra-flows) providers lock -platform=darwin_arm64 -platform=linux_amd64$',
+        ],
         gitAuthor: 'Renovate Bot <renovate@home.shdr.ch>',
         persistRepoData: false,
         hostRules: [
@@ -163,6 +168,38 @@ resource "kubernetes_cron_job_v1" "renovate" {
               }
             }
 
+            init_container {
+              name              = "copy-tofu"
+              image             = local.renovate_tofu_image
+              image_pull_policy = "IfNotPresent"
+              command           = ["/bin/sh", "-ec", "cp \"$(command -v tofu)\" /tools/tofu"]
+
+              volume_mount {
+                name       = "tools"
+                mount_path = "/tools"
+              }
+
+              resources {
+                requests = {
+                  cpu    = "50m"
+                  memory = "32Mi"
+                }
+                limits = {
+                  cpu    = "200m"
+                  memory = "128Mi"
+                }
+              }
+
+              security_context {
+                allow_privilege_escalation = false
+                run_as_non_root            = true
+                read_only_root_filesystem  = true
+                capabilities {
+                  drop = ["ALL"]
+                }
+              }
+            }
+
             container {
               name              = "renovate"
               image             = local.renovate_image
@@ -174,6 +211,7 @@ resource "kubernetes_cron_job_v1" "renovate" {
                   mkdir -p /tmp/home/.config/nix /tmp/renovate /tmp/ca
                   cp /etc/renovate/nix.conf /tmp/home/.config/nix/nix.conf
                   cat /etc/ssl/certs/ca-certificates.crt /etc/renovate-ca/ca.crt > /tmp/ca/ca-certificates.crt
+                  export PATH="/tools:$PATH"
                   export SSL_CERT_FILE=/tmp/ca/ca-certificates.crt
                   export GIT_SSL_CAINFO=/tmp/ca/ca-certificates.crt
                   export NIX_SSL_CERT_FILE=/tmp/ca/ca-certificates.crt
@@ -237,6 +275,11 @@ resource "kubernetes_cron_job_v1" "renovate" {
                 read_only  = true
               }
               volume_mount {
+                name       = "tools"
+                mount_path = "/tools"
+                read_only  = true
+              }
+              volume_mount {
                 name       = "tmp"
                 mount_path = "/tmp"
               }
@@ -271,6 +314,12 @@ resource "kubernetes_cron_job_v1" "renovate" {
               name = "step-ca"
               config_map {
                 name = kubernetes_config_map_v1.renovate_step_ca_root.metadata[0].name
+              }
+            }
+            volume {
+              name = "tools"
+              empty_dir {
+                size_limit = "256Mi"
               }
             }
             volume {

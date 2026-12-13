@@ -159,6 +159,13 @@ resource "kubernetes_manifest" "main_gateway" {
           hostname      = "home.shdr.ch"
           allowedRoutes = local.gateway_allowed_routes_internal
         },
+        {
+          name          = "shdrch-root"
+          protocol      = "HTTP"
+          port          = 80
+          hostname      = "shdr.ch"
+          allowedRoutes = local.gateway_allowed_routes_public
+        },
       ]
     }
   }

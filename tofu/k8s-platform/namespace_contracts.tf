@@ -15,7 +15,7 @@ locals {
       description             = "Pop static-site hosting platform"
       source_file             = "tofu/home/kubernetes/pop.tf"
       registry_access         = "gitlab"
-      hostnames               = ["pop.home.shdr.ch", "*.pop.home.shdr.ch"]
+      hostnames               = ["pop.home.shdr.ch", "*.pop.home.shdr.ch", "*.home.shdr.ch", "shdr.ch"]
     }
 
     "aether-k8s-arch-labeler" = {

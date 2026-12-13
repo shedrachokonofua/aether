@@ -24,6 +24,38 @@ yuba-validate:
         done
       '
 
+# Blocks merge on MRs that touch components NOT auto-deployed by `yuba-apply`
+# on `main` (core local stack, NixOS hosts/flake.lock, and Dockerfiles).
+# Click Play on this job to acknowledge the manual follow-up command before merging.
+manual-deploy-required:
+  stage: test
+  image: alpine:3.21
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - flake.nix
+        - flake.lock
+        - nix/**/*
+        - docker/**/*
+        - tofu/*.tf
+        - tofu/.terraform.lock.hcl
+        - tofu/aws/**/*
+        - tofu/google/**/*
+        - tofu/oci/**/*
+        - tofu/home/*.tf
+        - tofu/home/modules/**/*
+      when: manual
+  script:
+    - |
+      cat <<'EOF'
+      This MR touches paths NOT auto-deployed by yuba-apply on main:
+        - tofu/ (core stack)     -> run locally after merge: yuba apply core
+        - flake.lock / nix/**    -> deploy affected NixOS hosts: task configure:<host>
+        - docker/**              -> rebuild/push affected container image(s)
+      Manual follow-up acknowledged.
+      EOF
+
 # Single automatic patch-mode apply job on protected `main`, running on the
 # `management-stack` shell runner with zero standing credentials.
 # `yuba apply --changed --skip-local` checks each server-side stack's S3 ledger

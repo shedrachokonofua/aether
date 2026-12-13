@@ -31,11 +31,12 @@ locals {
   # pop-api and pop-origin: so/pop main 012443f (first-class project domains,
   # direct Host routing, Turmeric origins sync, LAN consent=auto, and
   # authenticated deploy file-read endpoints/MCP/CLI).
-  # pop-origin since: so/pop main 73f2cb0 (012443f plus barnacle 0.4.0, comment on text).
+  # pop-api and pop-origin: so/pop main 6000e90 (longest-prefix ci_project_paths
+  # matching, pop deploy --preserve-prefix, pop-cli OCI image).
   # The precondition on helm_release.pop keeps refusing to apply if either tag
   # is ever reset to null.
-  pop_api_image_tag    = "sha256:65192157fba4cd24b2e29b363844029783010c2f38f59ac735932db2d2e2cb0c"
-  pop_origin_image_tag = "sha256:52b02b9ca2c4d5f6109586a085ce7f39d39d3e9e2b5ffccb042cebf4ac99e17d"
+  pop_api_image_tag    = "sha256:a32dc01b7edf729d1ae462b4ffd9fed244b7c497fc88957dcdd5f8f99e17066c"
+  pop_origin_image_tag = "sha256:55afc1c2082c901c4cedbd4c2f38ee2d5477f35e58c874d4bedd1a479c3501a6"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
@@ -56,10 +57,10 @@ locals {
       role_map           = { "pop:deploy" = "pop:deploy", "pop:create" = "pop:create", "pop:admin" = "pop:admin" }
       clients            = { cli = "pop-cli", mcp = "pop-mcp", visitor = "pop-visitor", agent = "pop-agent" }
       visitor_secret_ref = { file = "/var/run/pop/visitor/aether" }
-      # Metatron frontend (`so/metatron`) deploys declaratively from GitLab CI
-      # via zero-secret `id_tokens` (`aud: pop`) to `metatron.pop.home.shdr.ch`
-      # (served same-origin at https://metatron.home.shdr.ch/ via metatron.tf).
-      ci_project_paths = ["so/metatron"]
+      # Any personal `so/*` repo can deploy declaratively via zero-secret GitLab
+      # CI `id_tokens` (`aud: pop`). pop-api uses longest-prefix matching, so
+      # `seven30`'s more specific `so/attaining/*` rule still routes to seven30.
+      ci_project_paths = ["so/*"]
       # Daimyo task tokens from org `personal` (daimyo.tf `pop` grant,
       # auth.taskToken audience pop): pop:deploy and pop:create, never admin;
       # pop's audit records the task as actor and the delegating person from
@@ -81,9 +82,9 @@ locals {
       role_map           = { "pop:deploy" = "pop:deploy", "pop:create" = "pop:create", "pop:admin" = "pop:admin" }
       clients            = { cli = "pop-cli", mcp = "pop-mcp", visitor = "pop-visitor", agent = "pop-agent" }
       visitor_secret_ref = { file = "/var/run/pop/visitor/seven30" }
-      # attain.ing static site, published by that repo's CI
-      # (https://attain.ing/_pop/callback is on the seven30 realm).
-      ci_project_paths = ["so/attaining/www"]
+      # Seven30 and Attaining repos publish via zero-secret GitLab CI OIDC
+      # (`so/attaining/*` wins over `aether`'s `so/*` via longest-prefix match).
+      ci_project_paths = ["seven30/*", "so/attaining/*"]
       agent_issuers = [
         { issuer = "https://daimyo.home.shdr.ch/orgs/seven30", audience = "pop", roles = ["pop:deploy", "pop:create"] },
       ]
@@ -195,7 +196,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "d57ec2b041d5d8f4909a83fa9a11874ed99d2d11"
+  pop_chart_release = "6000e90ffe59b426f565030cfc88bb1143babdc1"
 }
 
 resource "terraform_data" "pop_chart" {
@@ -477,6 +478,52 @@ resource "kubernetes_manifest" "pop_sites_route" {
     spec = {
       parentRefs = [{ name = "main-gateway", namespace = "default", sectionName = "http" }]
       hostnames  = ["*.pop.home.shdr.ch"]
+      rules = [
+        {
+          matches     = [{ path = { type = "PathPrefix", value = "/" } }]
+          backendRefs = [{ name = "pop-origin", port = 8080 }]
+        }
+      ]
+    }
+  }
+}
+
+# Wildcard LAN custom-domain route for *.home.shdr.ch -> pop-origin. Per
+# Gateway API precedence, exact service HTTPRoutes (grafana.home.shdr.ch, etc.)
+# always take priority; any unmatched *.home.shdr.ch host falls through to
+# pop-origin so new LAN custom-domain Pop sites work with zero Aether edits.
+resource "kubernetes_manifest" "pop_lan_custom_domains_route" {
+  depends_on = [helm_release.pop]
+  field_manager { force_conflicts = true }
+  manifest = {
+    apiVersion = "gateway.networking.k8s.io/v1"
+    kind       = "HTTPRoute"
+    metadata   = { name = "pop-lan-custom-domains", namespace = local.pop_namespace }
+    spec = {
+      parentRefs = [{ name = "main-gateway", namespace = "default", sectionName = "http" }]
+      hostnames  = ["*.home.shdr.ch"]
+      rules = [
+        {
+          matches     = [{ path = { type = "PathPrefix", value = "/" } }]
+          backendRefs = [{ name = "pop-origin", port = 8080 }]
+        }
+      ]
+    }
+  }
+}
+
+# Public apex route for shdr.ch -> pop-origin (paired with the `shdrch-root`
+# public listener in k8s-platform/gateway.tf and home_gateway_stack Caddyfile).
+resource "kubernetes_manifest" "pop_shdrch_route" {
+  depends_on = [helm_release.pop]
+  field_manager { force_conflicts = true }
+  manifest = {
+    apiVersion = "gateway.networking.k8s.io/v1"
+    kind       = "HTTPRoute"
+    metadata   = { name = "pop-shdrch", namespace = local.pop_namespace }
+    spec = {
+      parentRefs = [{ name = "main-gateway", namespace = "default", sectionName = "shdrch-root" }]
+      hostnames  = ["shdr.ch"]
       rules = [
         {
           matches     = [{ path = { type = "PathPrefix", value = "/" } }]

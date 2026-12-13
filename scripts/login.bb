@@ -363,6 +363,33 @@
     (with-out-str (pprint/pprint claims))
     "(decode failed)"))
 
+(defn xml-tag [xml tag]
+  (some-> (second (re-find (re-pattern (str "<" tag ">([^<]+)</" tag ">")) (or xml "")))
+          (str/replace "&amp;" "&")))
+
+(defn sts-assume-role-with-web-identity!
+  [{:keys [endpoint role-arn session-name web-identity-token duration-seconds]}]
+  (try
+    (let [params (cond-> {"Action" "AssumeRoleWithWebIdentity"
+                          "Version" "2011-06-15"
+                          "RoleArn" role-arn
+                          "RoleSessionName" session-name
+                          "WebIdentityToken" web-identity-token}
+                   duration-seconds (assoc "DurationSeconds" (str duration-seconds)))
+          res (http-post-form! endpoint params)
+          body (:body res)]
+      (if (and (= 200 (:status res)) (xml-tag body "AccessKeyId"))
+        {:ok? true
+         :access-key (xml-tag body "AccessKeyId")
+         :secret-key (xml-tag body "SecretAccessKey")
+         :session-token (xml-tag body "SessionToken")
+         :expiration (xml-tag body "Expiration")}
+        {:ok? false
+         :error (or (xml-tag body "Message")
+                    (str "HTTP " (:status res) ": " (str/trim (str body))))}))
+    (catch Throwable t
+      {:ok? false :error (or (ex-message t) (str t))})))
+
 (defn exchange-for-aws! [id-token log]
   (when debug?
     ((:info log) "ID Token claims:")
@@ -379,28 +406,25 @@
          :failed? true
          :name :aws
          :summary "AWS: Failed"})
-      (let [res (run-proc ["aws" "sts" "assume-role-with-web-identity"
-                           "--role-arn" role-arn
-                           "--role-session-name" (str "aether-toolbox-" (now-seconds))
-                           "--web-identity-token" id-token
-                           "--duration-seconds" (str *aws-duration*)
-                           "--region" @aws-region])]
+      (let [res (sts-assume-role-with-web-identity!
+                 {:endpoint (str "https://sts." @aws-region ".amazonaws.com/")
+                  :role-arn role-arn
+                  :session-name (str "aether-toolbox-" (now-seconds))
+                  :web-identity-token id-token
+                  :duration-seconds *aws-duration*})]
         (if (not (:ok? res))
           (do
-            ((:error log) (str "AWS token exchange failed: " (cmd-output res)))
+            ((:error log) (str "AWS token exchange failed: " (:error res)))
             {:ok? false :failed? true :name :aws})
-          (let [body (parse-json (cmd-output res))
-                access-key (get-in body [:Credentials :AccessKeyId])
-                secret-key (get-in body [:Credentials :SecretAccessKey])
-                session-token (get-in body [:Credentials :SessionToken])
-                expiration (get-in body [:Credentials :Expiration])
+          (let [{:keys [access-key secret-key session-token expiration]} res
                 aws-env-path (str @cache-dir "/aws-env")
                 aws-creds-path (str (System/getProperty "user.home") "/.aws/credentials")]
-            (write-env-file! aws-env-path {"AWS_ACCESS_KEY_ID" access-key
-                                           "AWS_SECRET_ACCESS_KEY" secret-key
-                                           "AWS_SESSION_TOKEN" session-token
-                                           "AWS_REGION" @aws-region
-                                           "AWS_DEFAULT_REGION" @aws-region})
+            (write-env-file! aws-env-path (cond-> {"AWS_ACCESS_KEY_ID" access-key
+                                                   "AWS_SECRET_ACCESS_KEY" secret-key
+                                                   "AWS_SESSION_TOKEN" session-token
+                                                   "AWS_REGION" @aws-region
+                                                   "AWS_DEFAULT_REGION" @aws-region}
+                                            expiration (assoc "AWS_CREDENTIAL_EXPIRATION" expiration)))
             (try
               (ensure-dir! (str (System/getProperty "user.home") "/.aws"))
               (write-file! aws-creds-path (str "[default]\n"
@@ -476,20 +500,16 @@
 
 (defn exchange-for-s3! [id-token log]
   ((:info log) "Exchanging token for Ceph S3 credentials...")
-  (let [res (run-proc ["aws" "--no-sign-request" "sts" "assume-role-with-web-identity"
-                       "--endpoint-url" ceph-rgw-url
-                       "--role-arn" ceph-rgw-role
-                       "--role-session-name" (str "aether-toolbox-" (now-seconds))
-                       "--web-identity-token" id-token])]
+  (let [res (sts-assume-role-with-web-identity!
+             {:endpoint ceph-rgw-url
+              :role-arn ceph-rgw-role
+              :session-name (str "aether-toolbox-" (now-seconds))
+              :web-identity-token id-token})]
     (if (not (:ok? res))
       (do
-        ((:error log) (str "Ceph S3 token exchange failed: " (cmd-output res)))
+        ((:error log) (str "Ceph S3 token exchange failed: " (:error res)))
         {:ok? false :failed? true :name :s3})
-      (let [body (parse-json (cmd-output res))
-            access-key (get-in body [:Credentials :AccessKeyId])
-            secret-key (get-in body [:Credentials :SecretAccessKey])
-            session-token (get-in body [:Credentials :SessionToken])
-            expiration (get-in body [:Credentials :Expiration])
+      (let [{:keys [access-key secret-key session-token expiration]} res
             s3-env-path (str @cache-dir "/s3-env")
             rclone-config (str (System/getProperty "user.home") "/.config/rclone/rclone.conf")]
         (write-env-file! s3-env-path {"S3_ACCESS_KEY_ID" access-key

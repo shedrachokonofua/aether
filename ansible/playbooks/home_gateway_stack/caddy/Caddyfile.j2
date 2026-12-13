@@ -716,16 +716,14 @@ s3.home.shdr.ch {
 
 shdr.ch {
   import access_logs
-  @shdrchRoot path /
-  rewrite @shdrchRoot /shdrch/index.html
-  @shdrchNotRoot not path /
-  rewrite @shdrchNotRoot /shdrch{uri}
-
-  reverse_proxy 192.168.2.202:7480 192.168.2.204:7480 192.168.2.205:7480 {
-    header_up Host s3.home.shdr.ch
-    header_up X-Real-IP {http.request.remote}
-    header_up X-Forwarded-For {http.request.remote}
+  reverse_proxy 10.0.3.19 {
+    header_up Host {http.request.host}
+    header_up -X-Pop-Edge
+    header_up -X-Pop-Public-Host
+    header_up X-Real-IP {http.request.remote.host}
+    header_up X-Forwarded-For {http.request.remote.host}
     header_up X-Forwarded-Proto https
+    header_down -Server
   }
 }
 
@@ -754,10 +752,9 @@ arpa.attain.ing, *.arpa.attain.ing {
 # handles path routing. Strip the X-Pop-* trust headers LAN/Tailscale clients
 # could set — only the public edge (:9444) may declare itself.
 #
-# The public custom domains (shdr.ch, attain.ing) are still served from RGW
-# by the public edge handlers below. Their cutover to pop is a separate change,
-# made only after `pop deploy --prod` exists for both sites (pop.tf's
-# customDomains already renders the POP_CUSTOM_DOMAINS allowlist for it).
+# Public custom domains: shdr.ch is served by Pop; attain.ing is still served
+# from RGW by the public edge handler below until its `pop deploy --prod`
+# cutover (pop.tf's customDomains already allows both).
 pop.home.shdr.ch, *.pop.home.shdr.ch {
   import access_logs
   bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
@@ -941,16 +938,14 @@ api.siren.home.shdr.ch {
   }
 
   handle @shdrch {
-    @publicShdrchRoot path /
-    rewrite @publicShdrchRoot /shdrch/index.html
-    @publicShdrchNotRoot not path /
-    rewrite @publicShdrchNotRoot /shdrch{uri}
-
-    reverse_proxy 192.168.2.202:7480 192.168.2.204:7480 192.168.2.205:7480 {
-      header_up Host s3.home.shdr.ch
+    reverse_proxy 10.0.3.19 {
+      header_up Host {http.request.host}
+      header_up X-Pop-Edge public
+      header_up X-Pop-Public-Host shdr.ch
       header_up X-Real-IP {http.request.header.X-Real-IP}
       header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
-      header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+      header_up X-Forwarded-Proto https
+      header_down -Server
     }
   }
 
