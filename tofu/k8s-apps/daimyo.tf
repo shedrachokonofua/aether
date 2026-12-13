@@ -1866,12 +1866,25 @@ resource "helm_release" "daimyo" {
         # anything new, and with them a rollout's surge replica passed
         # max_connections (100). The defaults probe after 2 h idle; these drop
         # a dead client in about 90 s. Reloadable; new connections only.
+        #
+        # Idle-in-transaction timeout & Ceph-RBD tuning (2026-12-13): a wedged
+        # daimyo-server pod held an uncommitted `SELECT ... FROM swarms FOR UPDATE`
+        # open for 41 min, exhausting the healthy replica's 10-conn engine pool
+        # (HTTP 503). 60s bounds leaked row locks; shared_buffers (512MB in 2Gi
+        # limit), wal_compression, max_wal_size (2GB), and random_page_cost (1.1)
+        # cut WAL/read churn on Ceph RBD. shared_buffers rolls via switchover.
         postgresql = {
           parameters = {
-            track_wal_io_timing     = "on"
-            tcp_keepalives_idle     = "60"
-            tcp_keepalives_interval = "10"
-            tcp_keepalives_count    = "3"
+            track_wal_io_timing                 = "on"
+            tcp_keepalives_idle                 = "60"
+            tcp_keepalives_interval             = "10"
+            tcp_keepalives_count                = "3"
+            idle_in_transaction_session_timeout = "60s"
+            shared_buffers                      = "512MB"
+            effective_cache_size                = "1536MB"
+            max_wal_size                        = "2GB"
+            wal_compression                     = "on"
+            random_page_cost                    = "1.1"
           }
         }
       }
