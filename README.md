@@ -251,7 +251,89 @@ workload identities — eliminating standing static keys from daily workflows.
 
 See [Trust Model](docs/trust-model.md) and [Secrets](docs/secrets.md).
 
-### 4. Self-Healing Heterogeneous Kubernetes Platform
+### 4. Failure-Domain Storage & 3-2-1 Backups
+
+Storage placement isolates control-plane boot and alerting from shared-storage
+maintenance, and backup jobs are engineered not to starve `etcd` or telemetry
+writes.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/storage-backups-dark.png">
+    <img src="docs/diagrams/storage-backups.png" alt="Tiered storage across node-local NVMe, 3x Ceph NVMe, and ZFS/SeaweedFS feeding local PBS/dumps and offsite Restic backups to AWS Glacier Deep Archive" width="900">
+  </picture>
+</p>
+
+- **Tiered placement:** Node-local NVMe (with QEMU `native` AIO on local Talos
+  disks to avoid host kernel `io_uring` memory leaks) hosts control-plane VMs,
+  Talos roots/`etcd`, CI scratch, and GPU model weights. 3× replicated **Ceph
+  NVMe** (6× 4 TB across `trinity`, `neo`, `smith` — 24 TB raw, ~8 TB usable)
+  provides HA VM disks (RBD), Kubernetes PVCs, and CephFS. The **ZFS RAID10
+  `hdd` pool** on `smith` (4× 14 TB HDD — 56 TB raw, 28 TB usable) holds a
+  dataset per role: `hdd/data` (NFS/SMB, `talos-etcd` snapshots),
+  `hdd/seaweedfs` (**SeaweedFS S3** with OIDC/STS, ARM-hosted `ncps` and
+  `Attic` Nix caches, the `aether-db-dumps` bucket), `hdd/db-dumps` (daily
+  mirror of that bucket, no snapshots), and `hdd/backups-vm` (the local
+  **Proxmox Backup Server** datastore).
+- **Battle-tested 3-2-1 backups:** Talos system disks exclude `vzdump`
+  (`backup=0`, `freeze-fs-on-backup=0`, preventing copy-before-write `etcd`
+  stalls) in favor of daily `talosctl etcd` snapshots;
+  PBS uses Ceph-backed **backup fleecing** so heavy telemetry VMs do not lock
+  during nightly runs. Preflighted **CSI RBD VolumeSnapshots** protect stateful
+  PVCs alongside CNPG Barman WAL archiving. Daily **Restic + Backrest** syncs
+  refresh AWS IAM Roles Anywhere sessions via `rclone` into versioned S3
+  protected by **30-day S3 Object Lock (`GOVERNANCE`)** and permanent
+  version-erasure deny (transitioning `data/` packs to **Glacier Deep Archive**
+  after 1 day), paired with full-history git bundles pushed on every `main`
+  commit.
+
+See [Storage](docs/storage.md) and [Backups](docs/backups.md).
+
+### 5. Single-Store Four-Signal ClickStack Observability
+
+Metrics, logs, distributed traces, continuous eBPF CPU profiles, network
+observations, and crash diagnostics all land in one **ClickHouse** store on
+`monitoring-stack` (2 TiB XFS telemetry disk) fed by a central **OpenTelemetry
+Collector**.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/observability-dark.png">
+    <img src="docs/diagrams/observability.png" alt="ClickStack telemetry pipeline from hosts, Kubernetes, IDS, and cloud sites through OTel Collector into ClickHouse, Grafana, HyperDX, and Inquest automated incident triage" width="900">
+  </picture>
+</p>
+
+- **Fleet-wide four-signal capture:** Continuous **eBPF CPU profiling** streams
+  from all 8 Talos nodes (including Kata hypervisor scope), all 5 Proxmox
+  hypervisors (covering shared-kernel LXCs once with zero double-sampling),
+  NixOS KVM VMs, Fedora GitLab, and OCI ARM64 `rama` over WireGuard mTLS
+  (`:14319`) into `otel_private.otel_profiles` (isolated from Viewer RBAC via
+  viewer-readable `otel.profile_coverage_census_minute`). **OBI v1.0.1** eBPF
+  auto-instrumentation and the **OpenTelemetry Operator** cover opaque and
+  third-party Kubernetes workloads alongside native SDKs (including shared
+  `rust-otel-kit` across Rust services) and **Caddy edge tracing** on both
+  `home-gateway-stack` and `aws/link` (lightweight core `otelcol` over TLS 1.3
+  mTLS `:14321`), with central OTTL secret redaction before ClickHouse ingest.
+- **Query, tenancy & automated triage:** Kubernetes **Grafana** evaluates SQL
+  dashboards and contract-routed alerts against the single `clickhouse`
+  datasource with fail-closed tenant row-level security; **HyperDX** provides
+  admin log and trace exploration over the same tables. **Fleet** (osquery)
+  handles live VM introspection, **Hubble** (`aether.k8s_flows`) and
+  **Tailscale** network flow logs land in ClickHouse for pod and tailnet
+  attribution, external **Uptime Kuma** on GCP monitors public endpoints and
+  the WireGuard dead-man heartbeat, and firing alerts trigger **Inquest**
+  (a Daimyo-native multi-agent workflow investigating ClickHouse, Kubernetes,
+  and Sourcegull read-only) before human action.
+- **Agent-free host & kernel crash capture:** Proxmox hypervisors ship journals
+  pull-based over **ghostunnel** mTLS (dedicated `pki-journal-client` OpenBao
+  intermediate), every Talos node streams off-node `kmsg` over TCP, and
+  `talos-neo` captures QEMU `serial0` kernel panics into the Proxmox host
+  journal so crashes survive node reboots.
+
+See [Monitoring](docs/monitoring.md) and
+[Observability Inventory](docs/observability-inventory.md).
+
+### 6. Self-Healing Heterogeneous Kubernetes Platform
 
 One immutable Talos cluster spans amd64 VMs and bare-metal arm64 Raspberry Pis;
 automated node fencing, manifest-aware mixed-arch scheduling, and contract-driven
@@ -289,7 +371,7 @@ nodes.
 
 See [PaaS](docs/paas.md) and [Namespace Strategy](docs/namespace-strategy.md).
 
-### 5. Local AI, Multimodal GPU Serving & Agent Control Plane
+### 7. Local AI, Multimodal GPU Serving & Agent Control Plane
 
 Local LLM inference, image generation, speech, embeddings, tool routing, and
 multi-tenant AI agents run on-premises behind explicit GPU, policy, and
@@ -371,88 +453,6 @@ dedicated model, MCP/skills, and agent control planes.
   **Siren**/**Lute**).
 
 See [AI/ML](docs/ai-ml.md), [Daimyo](docs/daimyo.md), and [Orion](docs/orion.md).
-
-### 6. Failure-Domain Storage & 3-2-1 Backups
-
-Storage placement isolates control-plane boot and alerting from shared-storage
-maintenance, and backup jobs are engineered not to starve `etcd` or telemetry
-writes.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/storage-backups-dark.png">
-    <img src="docs/diagrams/storage-backups.png" alt="Tiered storage across node-local NVMe, 3x Ceph NVMe, and ZFS/SeaweedFS feeding local PBS/dumps and offsite Restic backups to AWS Glacier Deep Archive" width="900">
-  </picture>
-</p>
-
-- **Tiered placement:** Node-local NVMe (with QEMU `native` AIO on local Talos
-  disks to avoid host kernel `io_uring` memory leaks) hosts control-plane VMs,
-  Talos roots/`etcd`, CI scratch, and GPU model weights. 3× replicated **Ceph
-  NVMe** (6× 4 TB across `trinity`, `neo`, `smith` — 24 TB raw, ~8 TB usable)
-  provides HA VM disks (RBD), Kubernetes PVCs, and CephFS. The **ZFS RAID10
-  `hdd` pool** on `smith` (4× 14 TB HDD — 56 TB raw, 28 TB usable) holds a
-  dataset per role: `hdd/data` (NFS/SMB, `talos-etcd` snapshots),
-  `hdd/seaweedfs` (**SeaweedFS S3** with OIDC/STS, ARM-hosted `ncps` and
-  `Attic` Nix caches, the `aether-db-dumps` bucket), `hdd/db-dumps` (daily
-  mirror of that bucket, no snapshots), and `hdd/backups-vm` (the local
-  **Proxmox Backup Server** datastore).
-- **Battle-tested 3-2-1 backups:** Talos system disks exclude `vzdump`
-  (`backup=0`, `freeze-fs-on-backup=0`, preventing copy-before-write `etcd`
-  stalls) in favor of daily `talosctl etcd` snapshots;
-  PBS uses Ceph-backed **backup fleecing** so heavy telemetry VMs do not lock
-  during nightly runs. Preflighted **CSI RBD VolumeSnapshots** protect stateful
-  PVCs alongside CNPG Barman WAL archiving. Daily **Restic + Backrest** syncs
-  refresh AWS IAM Roles Anywhere sessions via `rclone` into versioned S3
-  protected by **30-day S3 Object Lock (`GOVERNANCE`)** and permanent
-  version-erasure deny (transitioning `data/` packs to **Glacier Deep Archive**
-  after 1 day), paired with full-history git bundles pushed on every `main`
-  commit.
-
-See [Storage](docs/storage.md) and [Backups](docs/backups.md).
-
-### 7. Single-Store Four-Signal ClickStack Observability
-
-Metrics, logs, distributed traces, continuous eBPF CPU profiles, network
-observations, and crash diagnostics all land in one **ClickHouse** store on
-`monitoring-stack` (2 TiB XFS telemetry disk) fed by a central **OpenTelemetry
-Collector**.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/observability-dark.png">
-    <img src="docs/diagrams/observability.png" alt="ClickStack telemetry pipeline from hosts, Kubernetes, IDS, and cloud sites through OTel Collector into ClickHouse, Grafana, HyperDX, and Inquest automated incident triage" width="900">
-  </picture>
-</p>
-
-- **Fleet-wide four-signal capture:** Continuous **eBPF CPU profiling** streams
-  from all 8 Talos nodes (including Kata hypervisor scope), all 5 Proxmox
-  hypervisors (covering shared-kernel LXCs once with zero double-sampling),
-  NixOS KVM VMs, Fedora GitLab, and OCI ARM64 `rama` over WireGuard mTLS
-  (`:14319`) into `otel_private.otel_profiles` (isolated from Viewer RBAC via
-  viewer-readable `otel.profile_coverage_census_minute`). **OBI v1.0.1** eBPF
-  auto-instrumentation and the **OpenTelemetry Operator** cover opaque and
-  third-party Kubernetes workloads alongside native SDKs (including shared
-  `rust-otel-kit` across Rust services) and **Caddy edge tracing** on both
-  `home-gateway-stack` and `aws/link` (lightweight core `otelcol` over TLS 1.3
-  mTLS `:14321`), with central OTTL secret redaction before ClickHouse ingest.
-- **Query, tenancy & automated triage:** Kubernetes **Grafana** evaluates SQL
-  dashboards and contract-routed alerts against the single `clickhouse`
-  datasource with fail-closed tenant row-level security; **HyperDX** provides
-  admin log and trace exploration over the same tables. **Fleet** (osquery)
-  handles live VM introspection, **Hubble** (`aether.k8s_flows`) and
-  **Tailscale** network flow logs land in ClickHouse for pod and tailnet
-  attribution, external **Uptime Kuma** on GCP monitors public endpoints and
-  the WireGuard dead-man heartbeat, and firing alerts trigger **Inquest**
-  (a Daimyo-native multi-agent workflow investigating ClickHouse, Kubernetes,
-  and Sourcegull read-only) before human action.
-- **Agent-free host & kernel crash capture:** Proxmox hypervisors ship journals
-  pull-based over **ghostunnel** mTLS (dedicated `pki-journal-client` OpenBao
-  intermediate), every Talos node streams off-node `kmsg` over TCP, and
-  `talos-neo` captures QEMU `serial0` kernel panics into the Proxmox host
-  journal so crashes survive node reboots.
-
-See [Monitoring](docs/monitoring.md) and
-[Observability Inventory](docs/observability-inventory.md).
 
 ### 8. Security Operations: Detection, Posture & Automated Response
 
