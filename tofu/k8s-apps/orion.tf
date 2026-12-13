@@ -182,6 +182,11 @@ locals {
     # Home alerts card + feed `alerts` tool: Grafana-managed alert rules.
     GRAFANA_URL   = "https://${local.grafana_host}"
     GRAFANA_TOKEN = local.platform_sec.grafana_orion_sa_token
+    # Notes hybrid search, wikilink graph & related notes → Delphi.
+    DELPHI_URL           = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
+    DELPHI_COLLECTION    = "orion-notes"
+    DELPHI_CLIENT_ID     = "orion-delphi"
+    DELPHI_CLIENT_SECRET = local.id_sec.delphi_service_client_secrets["orion"]
   }
 }
 
@@ -488,6 +493,17 @@ resource "kubernetes_manifest" "orion_answer_egress" {
           toPorts = [{
             # Cilium matches the post-DNAT backend port (deskplane-serve :8080),
             # not the Service port 80 that DESKPLANE_URL dials.
+            ports = [{ port = "8080", protocol = "TCP" }]
+          }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.delphi_namespace
+              "app.kubernetes.io/name"      = "delphi"
+            }
+          }]
+          toPorts = [{
             ports = [{ port = "8080", protocol = "TCP" }]
           }]
         },
