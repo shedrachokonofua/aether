@@ -107,15 +107,15 @@ resource "kubernetes_secret_v1" "mnemo_env" {
     OTEL_RESOURCE_ATTRIBUTES    = "service.namespace=mnemo,deployment.environment.name=home"
 
     # Delphi unified search & RAG (least-privilege OIDC client_credentials).
-    # Dual-write sync runs immediately; read flags flip after backfill verification.
+    # Non-bulk archive backfilled & verified; both search and RAG reads routed to Delphi.
     DELPHI_URL                 = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
     DELPHI_COLLECTION          = "mnemo"
     DELPHI_TOKEN_URL           = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
     DELPHI_CLIENT_ID           = "mnemo-delphi"
     DELPHI_CLIENT_SECRET       = local.id_sec.delphi_service_client_secrets["mnemo"]
     DELPHI_SYNC_ENABLED        = "true"
-    DELPHI_SEARCH_READ_ENABLED = "false"
-    DELPHI_RAG_READ_ENABLED    = "false"
+    DELPHI_SEARCH_READ_ENABLED = "true"
+    DELPHI_RAG_READ_ENABLED    = "true"
   }
 
   type = "Opaque"
@@ -745,7 +745,8 @@ resource "kubernetes_annotations" "mnemo_keel" {
   }
 
   annotations = {
-    "roller.aether.sh/enabled" = "true"
+    "roller.aether.sh/enabled"   = "true"
+    "reloader.stakater.com/auto" = "true"
   }
 
   field_manager = "keel-optin"
