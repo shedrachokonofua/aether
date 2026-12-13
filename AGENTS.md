@@ -35,6 +35,7 @@ Rules for every agent working on IaC:
 5. **Cross-stack wiring & outputs:** downstream stacks read upstream outputs via `data.terraform_remote_state` — keep the DAG strictly acyclic (`identity` → `core` → `k8s-platform` → `k8s-apps` / `kestra-flows`). `task tofu:write-outputs` atomically merges outputs from all initialized stacks into `secrets/tf-outputs.json`.
 6. **App Helm charts & secrets:** `daimyo`, `pop`, `turmeric`, `orion`, `inquest`, and `metatron` pull OCI charts pinned to `0.1.0-g<commit-sha>` from `registry.gitlab.home.shdr.ch/so/<repo>/charts` (zero local sibling checkouts required). SeaweedFS S3/IAM configs are written to OpenBao `kv/aether/seaweedfs-config` and deployed by `task seaweedfs:s3-identities:deploy`.
 7. **Providers & lockfiles:** every stack commits a multi-platform `.terraform.lock.hcl` (`darwin_arm64` + `linux_amd64`). After changing provider constraints or versions, re-lock with `tofu -chdir=<dir> providers lock -platform=darwin_arm64 -platform=linux_amd64` and refresh the remote mirror with `task yuba:mirror-providers`.
+8. **No Python test scripts for IaC:** never create `scripts/test-*.py`, `test_*.py`, or ad hoc Python unittest/regex harnesses to test OpenTofu, Nix, Ansible, Caddy, Grafana, or SQL IaC files. Validate IaC with its native tooling (`yuba plan`, `tofu fmt`/`validate`, `nix eval`/`nix flake check`, `ansible-playbook --check`, `caddy validate`, `otelcol validate`) and verify live state after apply.
 
 See `.agents/skills/yuba/SKILL.md` and `docs/yuba.md` for full command recipes and collision handling.
 

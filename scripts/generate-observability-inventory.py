@@ -1543,7 +1543,6 @@ def render_inventory_markdown(inventory: dict[str, Any]) -> str:
             "```sh",
             "nix develop --command python3 scripts/generate-observability-inventory.py",
             "nix develop --command python3 scripts/otel-fleet-census.py --window-minutes 60",
-            "nix develop --command python3 scripts/test-otel-fleet-census.py",
             "```",
             "",
         ]

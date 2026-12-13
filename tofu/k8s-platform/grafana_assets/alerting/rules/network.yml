@@ -73,7 +73,8 @@ groups:
               rawSql: |
                 SELECT argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE
                   -- ServiceName scope: only the gigahub-exporter scrape job emits gigahub_*; lets the primary key skip.
-                  ServiceName = 'gigahub-exporter' AND MetricName = 'gigahub_ppp_up' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0
+                  -- bitAnd(Flags, 1) = 0 drops OTLP NoRecordedValue markers (Value=0) that the collector writes when a scrape omits gigahub_ppp_*; they are not disconnects.
+                  ServiceName = 'gigahub-exporter' AND MetricName = 'gigahub_ppp_up' AND TimeUnix > now() - INTERVAL 5 MINUTE AND bitAnd(Flags, 1) = 0 HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
