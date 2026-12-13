@@ -162,8 +162,8 @@ let
 
     -- Raw profiles live in restricted otel_private.otel_profiles outside all
     -- otel.* reader grants. Keep any legacy otel.otel_profiles table closed to
-    -- non-admin readers; Grafana queries only otel.profile_cpu_by_workload
-    -- (SQL SECURITY DEFINER view).
+    -- non-admin readers; Grafana reads the sanitized workload and kubelet
+    -- aggregates through SQL SECURITY DEFINER views.
     DROP ROW POLICY IF EXISTS profile_readers ON otel.otel_profiles;
     CREATE ROW POLICY OR REPLACE profile_private ON otel.otel_profiles
     AS RESTRICTIVE FOR SELECT USING 0 TO ALL EXCEPT aether;

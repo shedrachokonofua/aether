@@ -2,7 +2,7 @@
   "uid": "talos-kubelet-cpu",
   "title": "Talos kubelet CPU profiles",
   "schemaVersion": 40,
-  "version": 3,
+  "version": 5,
   "editable": false,
   "tags": [
     "talos",
@@ -68,17 +68,17 @@
   "panels": [
     {
       "id": 3,
-      "title": "Kernel / user CPU · $target",
+      "title": "System / user",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Ratio of system to user CPU over the selected window. The alert uses a trailing hour and fires after two hours above 1.",
+      "description": "Ratio over the selected range. The alert evaluates the last hour and requires a ratio above 1 for two hours. Check idle CPU and absolute changes first.",
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 6,
+        "w": 4,
         "h": 4
       },
       "targets": [
@@ -132,18 +132,18 @@
       }
     },
     {
-      "id": 8,
-      "title": "Continuous CPU profiles · $target",
+      "id": 12,
+      "title": "Node CPU · $target · change from preceding window",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "19 Hz eBPF samples. Workloads count distinct namespace and workload pairs. Samples without a namespace can come from host processes or containers without metadata.",
+      "description": "Average millicores. Each change compares the selected range with the preceding range of equal duration. Idle is the fraction of available CPU time.",
       "gridPos": {
-        "x": 6,
+        "x": 4,
         "y": 0,
-        "w": 18,
+        "w": 12,
         "h": 4
       },
       "targets": [
@@ -156,7 +156,7 @@
           "format": 1,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "SELECT\n  sum(sample_count) AS Samples,\n  uniqExactIf((k8s_namespace, workload), k8s_namespace != '') AS Workloads,\n  round(100.0 * sumIf(sample_count, k8s_namespace != '') / nullIf(sum(sample_count), 0), 1) AS Attributed,\n  if(count() = 0, NULL, toUnixTimestamp(max(bucket)) * 1000) AS Latest\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${target:sqlstring} AND sample_source = 'ebpf'"
+          "rawSql": "WITH $__fromTime AS start_t, $__toTime AS end_t, points AS (\n  SELECT TimeUnix AS ts, Attributes['cpu'] AS cpu, Attributes['mode'] AS mode, ts >= start_t AS current_period,\n    Value AS v, lagInFrame(Value) OVER w AS prev, lagInFrame(TimeUnix) OVER w AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName='node-exporter' AND MetricName='node_cpu_seconds_total'\n    AND Attributes['exported_job']='node-exporter' AND Attributes['node']=${target:sqlstring}\n    AND Attributes['mode'] IN ('system','user','idle')\n    AND TimeUnix BETWEEN subtractSeconds(start_t,dateDiff('second',start_t,end_t)) AND end_t\n  WINDOW w AS (PARTITION BY current_period, cpu, mode, StartTimeUnix ORDER BY TimeUnix)\n), rates AS (\n  SELECT current_period, cpu, mode,\n    1e6 * sum(if(v >= prev, v-prev, v)) / sum(dateDiff('millisecond',prev_ts,ts)) AS mcpu\n  FROM points WHERE dateDiff('millisecond',prev_ts,ts) BETWEEN 1 AND 120000\n  GROUP BY current_period, cpu, mode\n)\nSELECT round(sumOrNullIf(mcpu,mode='system' AND current_period)) AS System,\n  round(sumOrNullIf(mcpu,mode='system' AND current_period) - sumOrNullIf(mcpu,mode='system' AND NOT current_period)) AS SystemChange,\n  round(sumOrNullIf(mcpu,mode='user' AND current_period)) AS User,\n  round(sumOrNullIf(mcpu,mode='user' AND current_period) - sumOrNullIf(mcpu,mode='user' AND NOT current_period)) AS UserChange,\n  round(avgOrNullIf(mcpu,mode='idle' AND current_period) / 10,1) AS Idle\nFROM rates"
         }
       ],
       "options": {
@@ -173,18 +173,43 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "noValue": "No samples",
+          "unit": "suffix: m",
+          "decimals": 0,
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "noValue": "—"
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "Attributed"
+              "options": "SystemChange"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Δ system"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "UserChange"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Δ user"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Idle"
             },
             "properties": [
               {
@@ -192,24 +217,15 @@
                 "value": "percent"
               },
               {
-                "id": "displayName",
-                "value": "With namespace"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Latest"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "dateTimeAsLocal"
+                "id": "decimals",
+                "value": 1
               },
               {
-                "id": "displayName",
-                "value": "Latest minute"
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
               }
             ]
           }
@@ -217,8 +233,810 @@
       }
     },
     {
+      "id": 13,
+      "title": "Inside kubelet · eBPF",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Sampled CPU across user and kernel code. Housekeeping is the percentage of kubelet CPU in cAdvisor housekeeping. Opening cgroup files is a subset of housekeeping. Rates use minutes with kubelet samples.",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  round(sum(cpu_seconds) * 1000 / nullIf(60 * uniqExact(bucket),0)) AS Kubelet,\n  round(100 * sumIf(cpu_seconds,activity != 'Other or unresolved') / nullIf(sum(cpu_seconds),0),1) AS Housekeeping,\n  round(100 * sumIf(cpu_seconds,activity = 'Housekeeping / open cgroup files') / nullIf(sum(cpu_seconds),0),1) AS Opens\nFROM otel.profile_kubelet_cpu\nWHERE $__timeFilter(bucket) AND node=${target:sqlstring} AND bucket < toStartOfMinute(now())"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: m",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Housekeeping"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Opens"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "File opens"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 15,
+      "title": "Kubelet CPU by node · click a bar to inspect",
+      "type": "barchart",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Ranked by average millicores during minutes with eBPF samples. Includes both system and user CPU. Use the same colors on the timeline to check if a spike is sustained.",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT node AS Node,\n  round(sumIf(cpu_seconds,activity='Housekeeping / open cgroup files') * 1000 / (60 * uniqExact(bucket)),1) AS `Opening cgroup files`,\n  round(sumIf(cpu_seconds,activity='Other housekeeping') * 1000 / (60 * uniqExact(bucket)),1) AS `Other housekeeping`,\n  round(sumIf(cpu_seconds,activity='Other or unresolved') * 1000 / (60 * uniqExact(bucket)),1) AS `Other or unresolved`\nFROM otel.profile_kubelet_cpu\nWHERE $__timeFilter(bucket) AND bucket < toStartOfMinute(now())\nGROUP BY node\nORDER BY sum(cpu_seconds) / uniqExact(bucket) DESC, node=${target:sqlstring} DESC"
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "stacking": "normal",
+        "showValue": "never",
+        "groupWidth": 0.8,
+        "barWidth": 0.86,
+        "barRadius": 0.08,
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: m",
+          "min": 0,
+          "decimals": 0,
+          "links": [
+            {
+              "title": "Inspect ${__data.fields.Node}",
+              "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?${__url_time_range}&var-target=${__data.fields.Node:percentencode}",
+              "targetBlank": false
+            }
+          ],
+          "custom": {
+            "fillOpacity": 88,
+            "lineWidth": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Opening cgroup files"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Other housekeeping"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Other or unresolved"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "title": "Kubelet CPU over time · $target",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Estimated millicores per minute from eBPF. Each sample appears once. The two housekeeping series together represent cAdvisor housekeeping. The remainder includes other tasks and unresolved frames.",
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT bucket AS time,\n  round(sumIf(cpu_seconds, activity = 'Housekeeping / open cgroup files') * 1000 / 60,1) AS `Opening cgroup files`,\n  round(sumIf(cpu_seconds, activity = 'Other housekeeping') * 1000 / 60,1) AS `Other housekeeping`,\n  round(sumIf(cpu_seconds, activity = 'Other or unresolved') * 1000 / 60,1) AS `Other or unresolved`\nFROM otel.profile_kubelet_cpu\nWHERE $__timeFilter(bucket) AND node=${target:sqlstring} AND bucket < toStartOfMinute(now())\nGROUP BY bucket ORDER BY bucket"
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: m",
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 64,
+            "lineWidth": 1,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "lineInterpolation": "stepAfter",
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Opening cgroup files"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Other housekeeping"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Other or unresolved"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "title": "Kubelet call paths · $target",
+      "type": "flamegraph",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Each block shows sampled CPU time below that operation. Click a block to focus. Only recognized operations appear, so neighboring blocks may skip calls. Self is the last visible operation on a stack. Other or unresolved means none were recognized. Grafana weights samples in nanoseconds of CPU. Use the time values in the table to read cost.",
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 11
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH leaves AS (\n  SELECT arrayPushFront(call_path, 'Kubelet') AS path, sum(cpu_ns) AS ns\n  FROM otel.profile_kubelet_paths\n  WHERE $__timeFilter(bucket) AND node=${target:sqlstring} AND bucket < toStartOfMinute(now())\n  GROUP BY path\n), tree AS (\n  SELECT arraySlice(path, 1, depth) AS branch,\n    sum(ns) AS inclusive, sumIf(ns,depth=length(path)) AS exclusive\n  FROM leaves ARRAY JOIN arrayEnumerate(path) AS depth\n  GROUP BY branch\n)\nSELECT length(branch)-1 AS level, inclusive AS value, exclusive AS self, arrayElement(branch,-1) AS label\nFROM tree ORDER BY branch"
+        }
+      ],
+      "options": {},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ns"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 16,
+      "title": "Fleet · biggest increases in sampled CPU · 15 min vs previous 15 min",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "All nodes. Both windows end relative to the selected range end. CPU is measured in millicores per observed minute. A workload without samples in an observed minute contributes zero. A dash hides the change below 12 of 15 minutes in either window. CPU wait is node-wide pressure, not latency for this workload. Click a node to inspect it. Check the namespace, job schedule, restarts and error rates before acting. Shared names can combine containers.",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH toStartOfMinute($__toTime) AS stop, stop - INTERVAL 15 MINUTE AS split,\nminutes AS (\n  SELECT node, bucket, k8s_namespace AS ns,\n    if(ns='', 'Host / unattributed', workload) AS job,\n    sum(estimated_cpu_seconds) AS cpu, sum(sample_count) AS n\n  FROM otel.profile_cpu_by_workload\n  WHERE sample_source='ebpf' AND bucket>=stop-INTERVAL 30 MINUTE AND bucket<stop\n  GROUP BY node,bucket,ns,job\n), windows AS (\n  SELECT *, uniqExactIf(bucket,bucket<split) OVER (PARTITION BY node) AS old_mins,\n    uniqExactIf(bucket,bucket>=split) OVER (PARTITION BY node) AS new_mins\n  FROM minutes\n), costs AS (\n  SELECT node,ns,job,old_mins,new_mins,\n    round(1000 * sumIf(cpu,bucket<split) / nullIf(60 * old_mins,0),1) AS baseline,\n    round(1000 * sumIf(cpu,bucket>=split) / nullIf(60 * new_mins,0),1) AS recent,\n    sumIf(n,bucket>=split) AS samples\n  FROM windows GROUP BY node,ns,job,old_mins,new_mins\n), pressure AS (\n  SELECT Attributes['node'] AS host,\n    round(100 * (argMax(Value,TimeUnix)-argMin(Value,TimeUnix)) / nullIf(dateDiff('second',min(TimeUnix),max(TimeUnix)),0),1) AS wait_pct\n  FROM otel.otel_metrics_sum WHERE ServiceName='node-exporter'\n    AND MetricName='node_pressure_cpu_waiting_seconds_total' AND TimeUnix>=split AND TimeUnix<stop\n  GROUP BY host HAVING min(Value)=argMin(Value,TimeUnix) AND max(Value)=argMax(Value,TimeUnix)\n)\nSELECT job AS Workload, if(ns='','—',ns) AS Namespace, node AS Node,\n  baseline AS Previous, recent AS Current,\n  if(old_mins>=12 AND new_mins>=12,round(recent-baseline,1),NULL) AS Change,\n  wait_pct AS Waiting, samples AS Samples,\n  concat(toString(old_mins),' / ',toString(new_mins)) AS Minutes\nFROM costs LEFT JOIN pressure ON node=host\nORDER BY Change DESC NULLS LAST, node=${target:sqlstring} DESC, Current DESC LIMIT 100"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "—",
+          "custom": {
+            "minWidth": 58
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Node"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Inspect ${__data.fields.Node}",
+                    "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?${__url_time_range}&var-target=${__data.fields.Node:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "custom.width",
+                "value": 124
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Workload"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 206
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 145
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Previous"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: m"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 113
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Current"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: m"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 113
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Change"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Δ CPU"
+              },
+              {
+                "id": "unit",
+                "value": "suffix: m"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Waiting"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "displayName",
+                "value": "CPU wait"
+              },
+              {
+                "id": "custom.width",
+                "value": 102
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Samples"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 106
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Minutes"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "title": "System CPU · millicores by cgroup",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Click a node to inspect it. Selected node first. Kubelet % is the share of system CPU used by kubelet. Pods exclude the host. cAdvisor is partial below 80% time coverage, stale after two minutes without samples. The other host processes and differences between counters account for the rest.",
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 14,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH series AS (\n  SELECT TimeUnix AS ts, ResourceAttributes['server.address'] AS addr,\n    Attributes['node'] AS host, Attributes['cpu'] AS cpu,\n    multiIf(ServiceName='node-exporter', Attributes['mode'],\n            Attributes['id']='/podruntime/kubelet', 'kubelet', 'pods') AS mode,\n    Value AS v, lagInFrame(Value) OVER w AS prev, lagInFrame(TimeUnix) OVER w AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE $__timeFilter(TimeUnix) AND (\n    (ServiceName='node-exporter' AND MetricName='node_cpu_seconds_total'\n      AND Attributes['exported_job']='node-exporter' AND Attributes['mode']='system')\n    OR (ServiceName='kubelet-cadvisor' AND MetricName='container_cpu_system_seconds_total'\n      AND Attributes['id'] IN ('/podruntime/kubelet','/kubepods')))\n  WINDOW w AS (PARTITION BY addr, host, cpu, mode, StartTimeUnix ORDER BY TimeUnix)\n), rates AS (\n  SELECT addr, host, cpu, mode, max(ts) AS last_seen, sum(dateDiff('second',prev_ts,ts)) AS seconds_seen,\n    1e6 * sum(if(v >= prev, v-prev, v)) / sum(dateDiff('millisecond',prev_ts,ts)) AS mcpu\n  FROM series WHERE dateDiff('millisecond',prev_ts,ts) BETWEEN 1 AND 120000\n  GROUP BY addr, host, cpu, mode\n), fleet AS (\n  SELECT addr, max(host) AS name, sumIf(mcpu,mode='system') AS sys,\n    sumOrNullIf(mcpu,mode='kubelet') AS kubelet,\n    sumOrNullIf(mcpu,mode='pods') AS pods,\n    maxIf(last_seen,mode='kubelet') AS seen,\n    sumIf(seconds_seen,mode='kubelet') AS coverage\n  FROM rates GROUP BY addr HAVING name != ''\n)\nSELECT name AS Node, round(sys,0) AS System,\n  round(kubelet,0) AS Kubelet, round(pods,0) AS Pods,\n  round(100 * kubelet / nullIf(sys,0),1) AS Share,\n  multiIf(kubelet IS NULL,'Missing',dateDiff('second',seen,$__toTime)>120,'Stale',\n    coverage < 0.8 * dateDiff('second',$__fromTime,$__toTime),'Partial','OK') AS cAdvisor\nFROM fleet ORDER BY name=${target:sqlstring} DESC, Share DESC NULLS LAST"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "—",
+          "custom": {
+            "minWidth": 58
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Node"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Inspect ${__data.fields.Node}",
+                    "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?${__url_time_range}&var-target=${__data.fields.Node:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "custom.width",
+                "value": 124
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Kubelet"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 78
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "System"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 78
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Pods"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 78
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Share"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Kubelet %"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cAdvisor"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 94
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "OK": {
+                        "text": "OK",
+                        "color": "green"
+                      },
+                      "Partial": {
+                        "text": "Partial",
+                        "color": "orange"
+                      },
+                      "Missing": {
+                        "text": "Missing",
+                        "color": "red"
+                      },
+                      "Stale": {
+                        "text": "Stale",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "title": "CPU by mode · cores",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "CPU seconds per second by mode. Compare system and user with I/O wait.",
+      "gridPos": {
+        "x": 14,
+        "y": 33,
+        "w": 10,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH samples AS (\n  SELECT\n    TimeUnix,\n    ResourceAttributes['service.instance.id'] AS inst,\n    Attributes['cpu'] AS cpu,\n    Attributes['mode'] AS mode,\n    Value,\n    row_number() OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS rn,\n    lagInFrame(Value) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_val,\n    lagInFrame(TimeUnix) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'node-exporter'\n    AND MetricName = 'node_cpu_seconds_total'\n    AND Attributes['exported_job'] = 'node-exporter'\n    AND Attributes['node'] = ${target:sqlstring}\n    AND Attributes['mode'] IN ('system', 'user', 'irq', 'softirq', 'iowait', 'nice', 'steal')\n    AND $__timeFilter(TimeUnix)\n),\nper_cpu AS (\n  SELECT\n    $__timeInterval(TimeUnix) AS time,\n    inst,\n    cpu,\n    mode,\n    sum(if(Value >= prev_val, Value - prev_val, Value)) / nullIf(sum(dateDiff('millisecond', prev_ts, TimeUnix) / 1000.0), 0) AS cores\n  FROM samples\n  WHERE rn > 1 AND TimeUnix > prev_ts\n  GROUP BY time, inst, cpu, mode\n)\nSELECT\n  time,\n  mode,\n  round(sum(cores), 3) AS cores\nFROM per_cpu\nGROUP BY time, mode\nORDER BY time\nLIMIT 10000"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
       "id": 4,
-      "title": "Kernel / user CPU over time",
+      "title": "System / user · threshold at 1",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -227,9 +1045,9 @@
       "description": "The red line marks equal system and user CPU. Short peaks alone do not trigger the one-hour alert.",
       "gridPos": {
         "x": 0,
-        "y": 4,
-        "w": 10,
-        "h": 8
+        "y": 43,
+        "w": 12,
+        "h": 7
       },
       "targets": [
         {
@@ -247,7 +1065,8 @@
       "options": {
         "legend": {
           "displayMode": "list",
-          "placement": "bottom"
+          "placement": "bottom",
+          "showLegend": false
         }
       },
       "fieldConfig": {
@@ -276,117 +1095,6 @@
       }
     },
     {
-      "id": 5,
-      "title": "CPU by mode · cores",
-      "type": "timeseries",
-      "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse"
-      },
-      "description": "CPU seconds per second by mode. Compare system and user with I/O wait.",
-      "gridPos": {
-        "x": 10,
-        "y": 4,
-        "w": 14,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "grafana-clickhouse-datasource",
-            "uid": "clickhouse"
-          },
-          "editorType": "sql",
-          "format": 0,
-          "queryType": "sql",
-          "refId": "A",
-          "rawSql": "WITH samples AS (\n  SELECT\n    TimeUnix,\n    ResourceAttributes['service.instance.id'] AS inst,\n    Attributes['cpu'] AS cpu,\n    Attributes['mode'] AS mode,\n    Value,\n    row_number() OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS rn,\n    lagInFrame(Value) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_val,\n    lagInFrame(TimeUnix) OVER (\n      PARTITION BY ResourceAttributes['service.instance.id'], Attributes['cpu'], Attributes['mode'], StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'node-exporter'\n    AND MetricName = 'node_cpu_seconds_total'\n    AND Attributes['exported_job'] = 'node-exporter'\n    AND Attributes['node'] = ${target:sqlstring}\n    AND Attributes['mode'] IN ('system', 'user', 'irq', 'softirq', 'iowait', 'idle', 'nice', 'steal')\n    AND $__timeFilter(TimeUnix)\n),\nper_cpu AS (\n  SELECT\n    $__timeInterval(TimeUnix) AS time,\n    inst,\n    cpu,\n    mode,\n    sum(if(Value >= prev_val, Value - prev_val, Value)) / nullIf(sum(dateDiff('millisecond', prev_ts, TimeUnix) / 1000.0), 0) AS cores\n  FROM samples\n  WHERE rn > 1 AND TimeUnix > prev_ts\n  GROUP BY time, inst, cpu, mode\n)\nSELECT\n  time,\n  mode,\n  round(sum(cores), 3) AS cores\nFROM per_cpu\nGROUP BY time, mode\nORDER BY time\nLIMIT 10000"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "mean",
-            "max"
-          ]
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 2,
-      "title": "CPU by workload · $target",
-      "type": "table",
-      "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse"
-      },
-      "description": "Sorted by estimated CPU seconds. On-demand pprof captures can overlap with eBPF. Compare sources separately.",
-      "gridPos": {
-        "x": 0,
-        "y": 12,
-        "w": 15,
-        "h": 10
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "grafana-clickhouse-datasource",
-            "uid": "clickhouse"
-          },
-          "editorType": "sql",
-          "format": 1,
-          "queryType": "sql",
-          "refId": "A",
-          "rawSql": "SELECT\n  if(k8s_namespace = '' AND workload IN ('', 'host', 'unknown'), 'Host or unattributed', workload) AS Workload,\n  if(k8s_namespace = '', '—', k8s_namespace) AS Namespace,\n  round(sum(estimated_cpu_seconds), 2) AS CPU,\n  sum(sample_count) AS Samples,\n  sample_source AS Source,\n  container AS Container,\n  service_name AS Service,\n  sum(trace_linked_rows) AS Linked\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${target:sqlstring}\nGROUP BY sample_source, k8s_namespace, workload, container, service_name\nORDER BY CPU DESC\nLIMIT 100"
-        }
-      ],
-      "options": {
-        "showHeader": true
-      },
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "CPU"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              },
-              {
-                "id": "displayName",
-                "value": "CPU time"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Linked"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Rows with trace IDs"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
       "id": 9,
       "title": "Sampled CPU time per minute",
       "type": "timeseries",
@@ -396,10 +1104,10 @@
       },
       "description": "Estimated CPU seconds per minute from eBPF. The first and last minutes can be partial. A gap indicates no samples.",
       "gridPos": {
-        "x": 15,
-        "y": 12,
-        "w": 9,
-        "h": 10
+        "x": 12,
+        "y": 43,
+        "w": 12,
+        "h": 7
       },
       "targets": [
         {
@@ -440,6 +1148,220 @@
       }
     },
     {
+      "id": 8,
+      "title": "Profile coverage · $target",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "19 Hz eBPF samples. Workloads count distinct namespace and workload pairs. Samples without a namespace can come from host processes or containers without metadata.",
+      "gridPos": {
+        "x": 0,
+        "y": 50,
+        "w": 24,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  sum(sample_count) AS Samples,\n  uniqExactIf((k8s_namespace, workload), k8s_namespace != '') AS Workloads,\n  round(100.0 * sumIf(sample_count, k8s_namespace != '') / nullIf(sum(sample_count), 0), 1) AS Attributed,\n  if(count() = 0, NULL, dateDiff('second',max(bucket),$__toTime)) AS Latest\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${target:sqlstring} AND sample_source = 'ebpf'"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "vertical",
+        "wideLayout": false,
+        "text": {
+          "titleSize": 14,
+          "valueSize": 23
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No samples",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Attributed"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "displayName",
+                "value": "With namespace"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Latest"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "displayName",
+                "value": "Age at range end"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "title": "CPU by workload · $target",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Sorted by estimated CPU seconds. On-demand pprof captures can overlap with eBPF. Compare sources separately.",
+      "gridPos": {
+        "x": 0,
+        "y": 54,
+        "w": 13,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  if(k8s_namespace = '' AND workload IN ('', 'host', 'unknown'), 'Host or unattributed', workload) AS Workload,\n  if(k8s_namespace = '', '—', k8s_namespace) AS Namespace,\n  round(sum(estimated_cpu_seconds), 2) AS CPU,\n  sum(sample_count) AS Samples,\n  sample_source AS Source,\n  container AS Container,\n  service_name AS Service,\n  sum(trace_linked_rows) AS Linked\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${target:sqlstring}\nGROUP BY sample_source, k8s_namespace, workload, container, service_name\nORDER BY CPU DESC\nLIMIT 100"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "minWidth": 70
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CPU"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "displayName",
+                "value": "CPU time"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Linked"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Rows with trace IDs"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Workload"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 210
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CPU"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 127
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": 6,
       "title": "Container restarts · $target",
       "type": "table",
@@ -449,10 +1371,10 @@
       },
       "description": "Observed increases in the selected window and the last counter value for each pod and container. A single observation has no measurable change.",
       "gridPos": {
-        "x": 0,
-        "y": 22,
+        "x": 13,
+        "y": 54,
         "w": 11,
-        "h": 9
+        "h": 10
       },
       "targets": [
         {
@@ -485,10 +1407,10 @@
       },
       "description": "Events reported by this node or concerning it. The latest OTel node state is shown separately from Kubernetes event reasons.",
       "gridPos": {
-        "x": 11,
-        "y": 22,
-        "w": 13,
-        "h": 9
+        "x": 0,
+        "y": 64,
+        "w": 24,
+        "h": 7
       },
       "targets": [
         {
@@ -517,17 +1439,17 @@
       "title": "Investigating high kernel CPU",
       "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 71,
         "w": 24,
         "h": 4
       },
       "options": {
         "mode": "markdown",
-        "content": "Compare absolute system CPU with user CPU and I/O wait. Workload samples show where CPU time was spent. They do not establish the cause of a kernel spike. For a focused kubelet capture, run `task talos:profile-kubelet -- ${target}` in the dev shell. Append `--publish` to add the capture to this dashboard."
+        "content": "**Triage**  ·  1,000 m = one CPU core. A rising ratio can mean user CPU fell. Check the absolute changes and idle CPU. In the fleet table, look for a persistent increase alongside CPU wait, errors or latency. Click the node and compare restarts, jobs and deployment times. For kubelet, focus the widest flame graph branch and confirm with `task talos:profile-kubelet -- ${target}`. Samples cover both user and kernel work."
       },
       "description": ""
     }
   ],
-  "description": "Compare the Talos kernel CPU alert with sampled workload CPU, pod restarts and Kubernetes events. Profiles include host processes and containers without metadata.",
+  "description": "Find which nodes spend disproportionate CPU in kubelet, compare system and user time with the preceding window, and inspect cAdvisor housekeeping.",
   "refresh": "1m"
 }

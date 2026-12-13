@@ -1,7 +1,7 @@
 -- Collector Contrib v0.167.0 clickhouseexporter/internal/sqltemplates/profiles_table.sql
 -- Raw profiles live in the restricted `otel_private` database outside all
 -- `otel.*` reader grants. Grafana and dashboards read only the sanitized
--- aggregate view `otel.profile_cpu_by_workload` below.
+-- aggregate views below.
 CREATE DATABASE IF NOT EXISTS otel;
 CREATE DATABASE IF NOT EXISTS otel_private;
 
@@ -128,3 +128,77 @@ GROUP BY
     service_namespace,
     deployment_environment,
     sample_source;
+
+-- A fixed classification of host kubelet samples. Each sample contributes
+-- to exactly one category. Never project frame, thread or process strings.
+CREATE OR REPLACE VIEW otel.profile_kubelet_cpu
+DEFINER = aether
+SQL SECURITY DEFINER
+AS
+SELECT
+    toStartOfMinute(Timestamp) AS bucket,
+    ResourceAttributes['k8s.node.name'] AS node,
+    multiIf(
+        arrayExists(f -> position(f, 'cadvisor/manager.(*containerData).housekeeping') > 0, FunctionNames),
+        if(arrayExists(f -> position(f, 'cgroups.openFile') > 0 OR position(f, 'cgroups.OpenFile') > 0, FunctionNames),
+            'Housekeeping / open cgroup files', 'Other housekeeping'),
+        'Other or unresolved'
+    ) AS activity,
+    sum(length(TimestampsUnixNano)) AS samples,
+    sum(length(TimestampsUnixNano) * toUInt64(Period)) / 1e9 AS cpu_seconds
+FROM otel_private.otel_profiles
+WHERE SampleType = 'samples' AND SampleUnit = 'count'
+    AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
+    AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0
+    AND ResourceAttributes['process.executable.name'] = 'kubelet'
+    AND ResourceAttributes['k8s.namespace.name'] = ''
+    AND ResourceAttributes['k8s.node.name'] != ''
+GROUP BY bucket, node, activity;
+
+-- The profiler records leaf first. Project only fixed operation labels in
+-- caller-first order. No frame string, file, address or process ID may pass
+-- through. Collapse adjacent repeated categories and retain unmatched samples.
+CREATE OR REPLACE VIEW otel.profile_kubelet_paths
+DEFINER = aether
+SQL SECURITY DEFINER
+AS
+WITH arrayCompact(arrayFilter(x -> x != '', arrayMap(f -> multiIf(
+    position(f, 'cadvisor/manager.(*containerData).housekeeping') > 0, 'cAdvisor housekeeping',
+    position(f, 'cadvisor/manager.(*containerData).updateStats') > 0, 'Update statistics',
+    position(f, 'cadvisor/container/') > 0 AND position(f, 'GetStats') > 0, 'Collect container stats',
+    position(f, 'cgroups/fs2.') > 0 AND position(f, 'GetStats') > 0, 'Read cgroup v2 stats',
+    position(f, 'cgroups.OpenFile') > 0 OR position(f, 'cgroups.openFile') > 0, 'Open cgroup file',
+    position(f, 'kubelet/pleg.') > 0, 'Pod lifecycle',
+    position(f, 'kubelet.(*Kubelet).syncPod') > 0, 'Sync pod',
+    position(f, 'kubelet/prober.') > 0, 'Health probes',
+    position(f, 'kubelet/stats.') > 0, 'Kubelet stats',
+    position(f, 'kubelet/volumemanager') > 0, 'Volumes',
+    position(f, 'net/http.') > 0, 'HTTP',
+    position(f, 'grpc.') > 0, 'gRPC',
+    position(f, 'runtime.gc') > 0, 'Garbage collection',
+    position(f, 'runtime.mallocgc') > 0, 'Allocate memory',
+    position(f, 'runtime.schedule') > 0, 'Schedule goroutines',
+    position(f, 'sys_readlink') > 0 OR position(f, 'os.readlink') > 0, 'Read symlink',
+    position(f, 'sys_openat') > 0 OR position(f, 'do_filp_open') > 0, 'Open file',
+    position(f, 'sys_newfstatat') > 0 OR position(f, 'sys_statx') > 0, 'File metadata',
+    position(f, 'vfs_read') > 0, 'Read file',
+    position(f, 'vfs_write') > 0, 'Write file',
+    position(f, 'path_walk') > 0 OR position(f, 'walk_component') > 0, 'Walk path',
+    position(f, 'lookup_fast') > 0 OR position(f, 'lookup_slow') > 0 OR position(f, 'd_lookup') > 0, 'Lookup directory entry',
+    position(f, 'security_inode') > 0 OR position(f, 'security_file') > 0, 'Access check',
+    position(f, 'kernfs_') > 0, 'Kernel filesystem',
+    ''
+), arrayReverse(FunctionNames)))) AS operations
+SELECT
+    toStartOfMinute(Timestamp) AS bucket,
+    ResourceAttributes['k8s.node.name'] AS node,
+    if(empty(operations), ['Other or unresolved'], operations) AS call_path,
+    sum(length(TimestampsUnixNano) * toUInt64(Period)) AS cpu_ns
+FROM otel_private.otel_profiles
+WHERE SampleType = 'samples' AND SampleUnit = 'count'
+    AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
+    AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0
+    AND ResourceAttributes['process.executable.name'] = 'kubelet'
+    AND ResourceAttributes['k8s.namespace.name'] = ''
+    AND ResourceAttributes['k8s.node.name'] != ''
+GROUP BY bucket, node, call_path;

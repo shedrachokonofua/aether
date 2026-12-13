@@ -83,7 +83,7 @@ orion, and investigation scripts use `agent_reader`. Tenant organizations,
 datasources, and service accounts are declared from `config/tenants.yml` in
 `grafana.tf`; each datasource uses its `tenant_<name>` ClickHouse identity.
 `nix/hosts/monitoring-stack/clickhouse.nix` defines the row policies.
-Raw profiles are stored in `otel_private.otel_profiles` with a seven-day TTL. Staff dashboards read the aggregate view `otel.profile_cpu_by_workload`. Tenant roles receive neither grant.
+Raw profiles are stored in `otel_private.otel_profiles` with a seven-day TTL. Staff dashboards read `otel.profile_cpu_by_workload` and `otel.profile_kubelet_cpu`. The latter groups host kubelet eBPF samples into three fixed categories. The flame graph uses `otel.profile_kubelet_paths`, which exposes CPU time and ordered lists of fixed operation labels. Raw frames stay private. Tenant roles have no profile grants.
 For the tenant-facing tables,
 `service.namespace` scopes all signals, `vc-<tenant>/` ServiceName prefixes also
 scope logs/session replay, and `service_namespace` metric attributes also scope
@@ -293,17 +293,38 @@ prove that a sample belongs to a particular request.
 [Open the node dashboard](https://grafana.home.shdr.ch/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles).
 The Node dropdown uses `var-target`. Existing alert links supply the initial
 node through `var-node`. An empty `var-node=` or a clean URL defaults to
-`talos-mouse` for the last hour. The ratio at the top uses the selected window. The graph shows shorter
-intervals. The profile panels separate samples attributed to a Kubernetes
-namespace from host or unattributed CPU. The restart table includes containers
-with zero observed increases. The event table includes the latest node state
-and Kubernetes events reported by or about that node.
+`talos-mouse` for the last hour. The ratio at the top uses the
+selected window. **Talos Node Kernel CPU Above User CPU** evaluates the last
+hour and requires two hours above 1.
 
-For **Talos Node Kernel CPU Above User CPU**, check absolute CPU by mode,
-I/O wait, OOMs and restarts. Compare process CPU deltas over the same interval.
-If kubelet is a leading consumer, run the following from the dev shell with
-the node from the alert. The task takes one 60-second capture through the
-existing Kubernetes node proxy on `admin@aether-k8s`.
+1. Compare the system and user changes with the preceding window and check
+   idle CPU. A falling user workload can raise the ratio.
+2. Compare the selected node with its peers. The table shows system CPU in
+   millicores for the kubelet and pod cgroups alongside whole-node counters.
+   Other host work and accounting differences can leave a gap. Missing or
+   stale cAdvisor data means the breakdown is incomplete. Check the node
+   collector for rejected scrapes. A scrape must fit the exporter queue before
+   batching. The node scrape pipeline allows 100,000 points per queue.
+3. Check where kubelet CPU goes. The eBPF chart splits each sampled stack
+   into opening cgroup files during cAdvisor housekeeping, other housekeeping,
+   or other and unresolved work. Both percentages use all sampled kubelet CPU
+   as the denominator. File opens are included in housekeeping. These samples
+   cover both user and kernel execution. Rates use minutes with samples.
+4. In the flame graph, follow a wide branch and use **Focus block** to
+   expand it. The view retains caller order but skips unrecognized frames.
+   **Self** is time at the last retained operation. Grafana uses nanoseconds
+   as sample weights. Read the durations in the table for CPU time.
+5. For the whole fleet, compare the two 15-minute windows ending at the
+   selected end minute. The ranking groups samples by node, namespace and
+   workload name. Shared names can combine containers. It hides the delta
+   when either window has fewer than 12 minutes of data on that node. An
+   unsampled workload contributes zero in a covered minute. Check node CPU
+   wait, scheduled jobs, restarts and service latency before treating an
+   increase as a regression. A burst alone does not trigger a page.
+6. Compare the workload table, restarts and events. For a focused kubelet
+   profile, run the following from the dev shell with the alerted node.
+   The task takes one 60-second capture through the
+   existing Kubernetes node proxy on `admin@aether-k8s`.
 
 ```bash
 task talos:profile-kubelet -- talos-mouse

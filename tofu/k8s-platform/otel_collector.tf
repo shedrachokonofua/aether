@@ -181,7 +181,11 @@ locals {
   # Bounded exporter queues buffer transient central monitoring-stack restarts
   # without exceeding container memory limits or double-buffering with batch processor.
   otel_daemonset_exporters = {
-    debug = null
+    # A whole scrape must fit before the exporter splits batches. Smith
+    # produces ~71k cAdvisor points. Use the 100k queue for scraped metrics
+    # only, keeping the smaller queue for logs, traces and OTLP metrics.
+    "otlphttp/scrape" = local.otel_cluster_exporters.otlphttp
+    debug             = null
     otlphttp = {
       endpoint    = local.otlp_endpoint
       compression = "gzip"
@@ -219,9 +223,10 @@ locals {
   # 1Gi: trivy-operator per-CVE metrics (~88k samples/scrape, heavy labels)
   # tripped the 80% memory_limiter at 512Mi and refused every scrape pool.
   otel_resources = { requests = { cpu = "100m", memory = "512Mi" }, limits = { cpu = "500m", memory = "1Gi" } }
-  # 30d: ARM-pool p95 152Mi, fleet max 208Mi, ARM-pool CPU p50 416m.
+  # ARM-pool p95 152Mi, CPU p50 416m. The busiest x86 collector reached
+  # 404Mi even before queueing the large scrape. Allow burst headroom.
   # Over 30d, old limit throttled 47-70% of CFS periods (CPU p95 341-429m); raised to 1500m for scrape/export bursts.
-  otel_daemonset_resources         = { requests = { cpu = "420m", memory = "160Mi" }, limits = { cpu = "1500m", memory = "512Mi" } }
+  otel_daemonset_resources         = { requests = { cpu = "420m", memory = "160Mi" }, limits = { cpu = "1500m", memory = "1Gi" } }
   otel_processor_chain             = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels"]
   otel_otlp_metrics_processor_chain = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_otlp_metrics"]
 }
@@ -386,7 +391,7 @@ resource "helm_release" "otel_collector_daemonset" {
         pipelines = {
           logs             = { receivers = ["filelog", "otlp"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
           "logs/k8s_flows" = { receivers = ["filelog/hubble"], processors = ["memory_limiter", "resource/k8s_flows"], exporters = ["otlphttp"] }
-          metrics          = { receivers = ["hostmetrics", "kubeletstats", "prometheus"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
+          metrics          = { receivers = ["hostmetrics", "kubeletstats", "prometheus"], processors = local.otel_processor_chain, exporters = ["otlphttp/scrape"] }
           "metrics/otlp"   = { receivers = ["otlp"], processors = local.otel_otlp_metrics_processor_chain, exporters = ["otlphttp"] }
           traces           = { receivers = ["otlp"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
         }

@@ -45,7 +45,7 @@ nix develop --command yuba --profile remote runs show <run-id>
 
 ## Handling Collisions, Drift, and Failures
 
-- **Active WIP lease held by another machine/worktree:** report the holder (`host/worktree`), age, and snapshot ref (`refs/yuba/wip/<stack>`) to the user. Suggest `yuba resume <stack>` to pull their WIP snapshot, or wait for them to land it. Do **not** pass `--take`.
+- **Active WIP lease held by another machine/worktree:** report the holder (`host/worktree`), age, and snapshot ref (`refs/yuba/wip/runs/<stack>/<run-id>` for new snapshots, `refs/yuba/wip/<stack>` for older ones) to the user. Suggest `yuba resume <stack>` to pull their WIP snapshot, or wait for them to land it. Do **not** pass `--take`.
 - **Blocked by ancestry (`HEAD does not contain last mainline commit`):** run `git fetch origin && git pull --rebase` (never `--ack-revert` unless the user intentionally wants a rollback).
 - **Out-of-band drift (`state moved outside yuba`):** run `yuba plan <stack>` to inspect the exact diff and report it to the user before running `yuba ledger repair <stack>`.
 - **S3/DynamoDB lock contention:** wait and retry every 30s; never run `tofu force-unlock` on your own.

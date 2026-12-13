@@ -28,6 +28,23 @@ class DashboardVariables(unittest.TestCase):
                     self.assertIsInstance(query, str)
                     self.assertTrue(query.strip())
 
+    def test_talos_diagnosis(self):
+        dash = json.loads((DASHBOARDS / "talos-kubelet-cpu.json").read_text())
+        sql = {p["id"]: p["targets"][0]["rawSql"] for p in dash["panels"] if p.get("targets")}
+        # Alert links pin panel 3. Kubelet activity is a different denominator.
+        self.assertIn("node_cpu_seconds_total", sql[3])
+        self.assertIn("/podruntime/kubelet", sql[10])
+        self.assertIn("/kubepods", sql[10])
+        self.assertIn("sumOrNullIf", sql[10])
+        self.assertNotIn("otel_private.", " ".join(sql.values()))
+        self.assertIn("otel.profile_kubelet_paths", sql[14])
+        self.assertIn("ORDER BY branch", sql[14])
+        self.assertIn("sumIf(ns,depth=length(path))", sql[14])
+        self.assertIn("old_mins>=12 AND new_mins>=12", sql[16])
+        self.assertIn("node_pressure_cpu_waiting_seconds_total", sql[16])
+        for k in [11, 13, 15]:
+            self.assertIn("otel.profile_kubelet_cpu", sql[k])
+
     def test_talos_alert_link_and_panel_selection(self):
         dashboard = json.loads((DASHBOARDS / "talos-kubelet-cpu.json").read_text())
         variables = {v["name"]: v for v in dashboard["templating"]["list"]}

@@ -13,7 +13,9 @@ git:
   remote: origin
   mainline: main
   wip:
-    ref_prefix: refs/yuba/wip/
+    # Legacy snapshots occupy refs/yuba/wip/<stack>. Git cannot create
+    # a child ref beneath those names. Keep prior leases resumable.
+    ref_prefix: refs/yuba/wip/runs/
     ttl: 24h
     scan: [gitleaks, protect, --staged, --redact]
 
