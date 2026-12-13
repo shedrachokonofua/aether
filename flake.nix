@@ -10,10 +10,6 @@
     # feeds the dev shell (tofu, ansible, ...): hosts move release by release,
     # host by host, without moving the operator tooling with them.
     nixos.url = "github:NixOS/nixpkgs/nixos-26.11";
-    # The last 25.11 lock (2026-01-03), pinned by revision so it never moves,
-    # for what cannot leave 25.11 yet: the OTel collector on every guest
-    # (otelFromPinOverlay). Drop it once nixos-26.11's otelcol-contrib builds.
-    nixpkgs2511.url = "github:NixOS/nixpkgs/30a3c519afcf3f99e2c6df3b359aec5692054d92";
     nixpkgsUnstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
     nixos-generators = {
@@ -32,7 +28,7 @@
     yuba.url = "github:shedrachokonofua/yuba";
   };
 
-  outputs = { self, nixpkgs, nixos, nixpkgs2511, nixpkgsUnstable, flake-utils, nixos-generators, disko, quadlet-nix, sops-nix, yuba }:
+  outputs = { self, nixpkgs, nixos, nixpkgsUnstable, flake-utils, nixos-generators, disko, quadlet-nix, sops-nix, yuba }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -43,42 +39,27 @@
       # Shared specialArgs for all NixOS configurations
       sharedSpecialArgs = { inherit facts; };
       
-      # Overlay to fix opentelemetry-collector-contrib in >= 24.11
-      # See: https://github.com/NixOS/nixpkgs/issues/368321
-      otelFixOverlay = final: prev: {
-        opentelemetry-collector-contrib =
-          let
-            pkg = prev.opentelemetry-collector-contrib;
-          in
-          if final.lib.versionOlder pkg.version "0.112" || final.lib.versionAtLeast pkg.version "0.114"
-          then pkg
-          else
-            let
-              commit = "17ddfd8ca1090321149a6d857110fd8eee856569";
-              opentelemetry-collector-builder = final.callPackage
-                (final.fetchurl {
-                  url = "https://github.com/NixOS/nixpkgs/raw/${commit}/pkgs/tools/misc/opentelemetry-collector/builder.nix";
-                  hash = "sha256-A46CZH8wQLDix3nYTWPx8ZJJoKbu0Nu36eTW5361TvU=";
-                })
-                { };
-              opentelemetry-collector-releases = final.callPackage
-                (final.fetchurl {
-                  url = "https://github.com/NixOS/nixpkgs/raw/${commit}/pkgs/tools/misc/opentelemetry-collector/releases.nix";
-                  hash = "sha256-JBWakNxHDPI3vSdhBoZ+WQn5adahV1iigOOTm0fjrkQ=";
-                })
-                { inherit opentelemetry-collector-builder; };
-            in
-            opentelemetry-collector-releases.otelcol-contrib;
-      };
-
-      # Hosts on the `nixos` input, and the base images, keep the collector
-      # from the 25.11 pin:
-      # otelcol-contrib 0.155.0 in nixos-26.11 (dd3cfca, 2026-12-03) does not
-      # compile (github.com/cockroachdb/swiss) and is not in the binary cache.
-      # Drop this when the release's own collector builds.
-      otelFromPinOverlay = final: prev: {
-        opentelemetry-collector-contrib =
-          (import nixpkgs2511 { inherit system; overlays = [ otelFixOverlay ]; }).opentelemetry-collector-contrib;
+      # Match the Ansible hosts using the upstream release on both Linux architectures.
+      otelFromPinOverlay = final: _: {
+        opentelemetry-collector-contrib = let
+          arch = { x86_64-linux = "amd64"; aarch64-linux = "arm64"; }.${final.stdenv.hostPlatform.system};
+        in final.stdenvNoCC.mkDerivation rec {
+          pname = "opentelemetry-collector-contrib";
+          version = "0.167.0";
+          src = final.fetchurl {
+            url = "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${version}/otelcol-contrib_${version}_linux_${arch}.tar.gz";
+            sha256 = {
+              amd64 = "d18d46290e760f6bdd3bed1a5d867e3431609532f429976d70082f37418872b8";
+              arm64 = "2d5c09d39b8bfb3d5d86c6d5646388ffbd59c08262129e1efa0e24a969ee14ad";
+            }.${arch};
+          };
+          sourceRoot = ".";
+          dontConfigure = true;
+          dontBuild = true;
+          dontStrip = true;
+          installPhase = ''install -Dm755 otelcol-contrib "$out/bin/otelcol-contrib"'';
+          meta.mainProgram = "otelcol-contrib";
+        };
       };
 
       # SSH CA key module - reads from environment variable at build time

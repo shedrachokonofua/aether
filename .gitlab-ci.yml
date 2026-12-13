@@ -6,7 +6,7 @@ stages:
 # MR pipelines validate yuba config, scripts, and lockfiles; publish and apply run on main.
 yuba-validate:
   stage: test
-  image: nixos/nix:2.21.2
+  image: nixos/nix:2.36.0
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   variables:
@@ -95,7 +95,7 @@ yuba-apply:
 #   offsite-bundle  uploads a full-history git bundle to the offsite S3 bucket
 .on-main-push:
   stage: publish
-  image: nixos/nix:2.21.2
+  image: nixos/nix:2.36.0
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")'
   interruptible: false

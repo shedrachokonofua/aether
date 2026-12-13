@@ -739,7 +739,14 @@ tasks:
         set -euo pipefail
         SSH_CA_PUBKEY=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.STEP_CA_IP}} cat /etc/step-ca/certs/ssh_user_ca_key.pub)
         if [ -n "{{.BUILD_IP}}" ]; then
-          task nix:builder:start
+          # A shared builder may already be serving another deployment. In reuse
+          # mode check its identity and renewal services without reissuing its cert.
+          if [ "${REUSE_RUNNING_BUILDER:-0}" = 1 ]; then
+            ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 root@{{.BUILD_IP}} \
+              'systemctl is-active --quiet step-ca-cert-renew.service && systemctl is-active --quiet vault-agent.service && step certificate verify /etc/ssl/certs/machine.crt --roots /etc/ssl/certs/step-ca-root.crt --host "$(hostname).home.shdr.ch"'
+          else
+            task nix:builder:start
+          fi
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.BUILD_IP}} \
             "mkdir -p /var/lib/nix-builder && touch /var/lib/nix-builder/last-use"
           rsync -aH --delete --delete-excluded \
@@ -1078,7 +1085,7 @@ tasks:
         vars:
           TARGET_IP: "{{.TARGET_IP}}"
           BUILD_IP: "{{.BUILD_IP}}"
-          REMOTE_BUILD_PATH: /root/aether-build
+          REMOTE_BUILD_PATH: /root/aether-build-monitoring-stack
           FLAKE_TARGET: monitoring-stack
   configure:monitoring-stack-schema:
     desc: Reconcile ClickHouse schema and access on the NixOS monitoring stack (the playbook's clickhouse tags)

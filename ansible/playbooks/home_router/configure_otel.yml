@@ -14,7 +14,7 @@
     - common
   vars:
     ansible_persistent_connect_timeout: 0
-    vyos_otel_version: "{{ otel_collector_version | default('0.142.0') }}"
+    vyos_otel_version: "{{ otel_collector_version | default('0.167.0') }}"
     vyos_otel_endpoint: "https://otel.home.shdr.ch"
     vyos_otel_host_metrics_interval: "15s"
 

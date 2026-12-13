@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The OpenTelemetry landscape · 12 December 2026</title>
+<style>
+:root{color-scheme:light;--ink:#142938;--quiet:#455d6b;--bg:#f5f5ef;--rule:#c9d4d3;--sea:#00665e;--orange:#f5c06a;--paper:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.54 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.wrap{width:min(1200px,92%);margin:auto}
+header{background:#102938;color:#fafbf5;padding:28px 0 42px}
+.kicker,.num,.tag,.date,small{font:600 .74rem/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.07em;text-transform:uppercase}
+.kicker{display:flex;justify-content:space-between;gap:15px;color:var(--orange);flex-wrap:wrap}
+header h1{font:normal clamp(2.55rem,6.1vw,5.3rem)/1.04 Georgia,serif;letter-spacing:-.045em;margin:38px 0 16px}
+header p{max-width:800px;font-size:1.16rem;color:#daebe7;margin:0}
+a{color:var(--sea);text-decoration-thickness:1px;text-underline-offset:3px}a:hover{text-decoration-thickness:2px}header a{color:#a3eedc}
+.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:22px;margin:34px 0 22px}
+.flow b{display:block;color:#f5c06a;font-size:1rem;margin:0 0 6px}
+.flow div{border-top:1px solid #57808c;padding:14px 0 0;font-size:.91rem;color:#cee1e6}
+header aside{font-size:.9rem;color:#c5d4de}
+.quick{margin:25px 0 24px;padding:0 0 20px;border-bottom:1px solid var(--rule);display:flex;gap:8px 20px;flex-wrap:wrap;align-items:baseline;font-size:.92rem}
+.filters{padding:15px 0;background:var(--bg);display:flex;align-items:center;flex-wrap:wrap;gap:8px;position:sticky;z-index:1;top:0;border-bottom:1px solid var(--rule)}
+input,select,button{font:inherit;font-size:.9rem;padding:.68rem .85rem;min-height:44px;background:var(--paper);border:1px solid #97aeaf;color:var(--ink);border-radius:6px;max-width:100%}
+button,select{cursor:pointer}
+button[aria-pressed=true]{color:white;background:var(--sea);border-color:var(--sea)}
+input{flex:1;min-width:150px}
+button:hover{border-color:var(--sea)}
+:focus-visible{outline:3px solid #c1771a;outline-offset:3px}
+.note,#count{color:var(--quiet);font-size:.91rem}
+.note{max-width:970px;margin:0 0 4px}
+h2,h3{line-height:1.18}
+h2{font:normal 2.05rem/1.1 Georgia,serif;letter-spacing:-.024em;margin:0 0 6px}
+section{margin:35px 0 50px;scroll-margin-top:105px}
+.num{font-size:.9rem;vertical-align:middle;margin-right:12px;color:var(--sea)}
+.intro{color:var(--quiet);margin:0 0 20px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article{padding:22px 24px;border:1px solid #d9e0dc;border-radius:10px;background:var(--paper);display:flex;flex-direction:column;overflow-wrap:anywhere}
+article h3{margin:10px 0 6px;font-size:1.29rem;letter-spacing:-.023em}
+article p{margin:.4em 0 .72em}
+.meta{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+.tag,.date{font-size:.68rem;padding:4px 7px;border-radius:4px;background:#d9eeea;color:#095350}
+.developing,.transition,.proposal{background:#f9e9cf;color:#73491d}.ecosystem{background:#e8e9f7;color:#48497b}
+.date{background:none;color:#775118}.star{color:#79501d;font-weight:600;font-size:.77rem}
+.edge{font-size:.94rem;color:var(--quiet)}
+.links{border-top:1px solid #dde5e3;margin-top:auto;padding-top:12px;display:flex;flex-wrap:wrap;gap:8px 16px}
+.links a{font-size:.86rem;font-weight:600}
+[hidden]{display:none!important}
+footer{padding:28px 0 48px;margin:20px 0 0;border-top:2px solid var(--ink);color:var(--quiet)}
+footer p{max-width:880px}
+@media(max-width:840px){.filters{position:static}.flow{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}article{padding:19px}section{scroll-margin-top:16px}}
+@media(max-width:500px){.filters input,.filters select{width:100%;flex:auto}.flow{gap:14px}.kicker{font-size:.68rem}header{padding-bottom:28px}header p{font-size:1.02rem}.quick{gap:8px 14px}}
+@media print{body{background:white;font-size:10.5pt}.wrap{width:100%}.filters,.quick,#count,.top{display:none}header{background:white;padding:0 0 10px}header *{color:var(--ink)!important}header h1{font-size:28pt}.grid{display:block}article{break-inside:avoid;margin:10px 0;padding:12px}h2,.intro{break-after:avoid}section{margin:14px 0}a{color:var(--ink)}}
+</style>
+<header id="top"><div class="wrap">
+<div class="kicker"><span>Independent field guide · Global ecosystem</span><time datetime="2026-12-12">12 December 2026</time></div>
+<h1>The OpenTelemetry landscape</h1>
+<p>What changed, what can you use, and where does the evidence run out? Follow one request from a browser through a service, an AI tool and a data pipeline.</p>
+<div class="flow">
+<div><b>01 &nbsp; Capture →</b>A browser records an interaction. HTTP spans follow the call. A profiler samples code on the host.</div>
+<div><b>02 &nbsp; Connect →</b>Trace IDs connect requests. Resources identify producers. Entities can describe what surrounded them.</div>
+<div><b>03 &nbsp; Process →</b>A Collector can remove fields, derive metrics and route telemetry. Sampling determines what stays visible.</div>
+<div><b>04 &nbsp; Prove</b>Check the fields that arrived, find the trace from an exemplar, and verify whether a sampled stack belongs to that request.</div>
+</div>
+<aside>OpenTelemetry <a href="https://www.cncf.io/announcements/2026/05/21/cloud-native-computing-foundation-announces-opentelemetrys-graduation-solidifying-status-as-the-de-facto-observability-standard/">graduated from CNCF incubation in May 2026</a>. Each <a href="https://opentelemetry.io/status/">signal, SDK and component</a> has its own maturity.</aside>
+</div></header>
+<main class="wrap">
+<nav class="quick" aria-label="Hands-on resources"><strong>Try it</strong><a href="https://explorer.opentelemetry.io/">Ecosystem Explorer ↗</a><a href="https://open-telemetry.github.io/semantic-conventions-conformance/">Conformance results ↗</a><a href="https://open-telemetry.github.io/opentelemetry-benchmarks/">SDK benchmarks ↗</a><a href="https://opentelemetry.io/ecosystem/vendors/">Vendor directory ↗</a></nav>
+<p class="note">Read <b>Released</b> as a published milestone, <b>Established</b> as a practice in use, <b>Developing</b> as work with evolving support, and <b>Transition</b> as migration guidance. <b>Proposal</b> is design work. <b>Ecosystem</b> covers adjacent projects and commercial options. These are editorial labels. Follow the linked specifications for formal status.</p>
+<div id="filters" hidden class="filters">
+<button data-mode="all" aria-pressed="true">All topics</button>
+<button data-mode="star" aria-pressed="false">Editor's picks</button>
+<button data-mode="dec" aria-pressed="false">December updates</button>
+<select aria-label="Subject area" id="area"><option value="">All areas</option><option value="0">Meaning &amp; topology</option><option value="1">Quality &amp; discovery</option><option value="2">Instrumentation</option><option value="3">Profiles &amp; correlation</option><option value="4">AI &amp; software delivery</option><option value="5">Pipelines &amp; control</option><option value="6">Backends &amp; interoperability</option></select>
+<input id="term" type="search" placeholder="Search topics and tools" aria-label="Search the guide">
+<button id="reset">Reset</button>
+</div>
+<p id="count" role="status" aria-live="polite">44 topics in seven areas</p>
+<section data-area="0">
+<h2><span class="num">01</span> Meaning &amp; topology</h2>
+<p class="intro">How can a tool understand what a span or service actually represents?</p>
+<div class="grid">
+<article data-star="1" data-dec="0">
+<div class="meta"><span class="tag developing">Developing</span><span class="star">★ Pick</span></div>
+<h3>Entities and relationships</h3>
+<p>Model a service, process, node or disk as an object with identity, changing attributes and relationships. Entity state events on the log pipeline can support historical questions such as which processes shared a host during a slowdown.</p>
+<p class="edge">A consumer has to reconcile updates, disappearance, late arrivals and conflicting sources. A trace-derived service map sees traffic and can miss an idle dependency. Entity events can describe the dependency independently.</p>
+<div class="links"><a href="https://opentelemetry.io/docs/specs/otel/entities/data-model/">Entity model ↗</a> <a href="https://opentelemetry.io/blog/2026/consuming-opentelemetry-entity-events/">Worked example ↗</a></div>
+</article>
+<article data-star="1" data-dec="1">
+<div class="meta"><span class="tag developing">Developing</span><span class="star">★ Pick</span><span class="date">Dec 2026</span></div>
+<h3>Span types</h3>
+<p>A new optional field classifies an operation. Both a database client and an HTTP client have CLIENT span kind. Span type can distinguish their conventions independently of a particular span name. The API and SDK work appears in spec 1.63 and the wire field in protobuf 1.12.</p>
+<p class="edge">A collector, exporter, database schema or UI can lag the protocol. Verify a round-trip before using this field in a query.</p>
+<div class="links"><a href="https://github.com/open-telemetry/opentelemetry-specification/releases/tag/v1.63.0">Spec 1.63 ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-proto/releases/tag/v1.12.0">Dec 4 · Wire format ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag developing">Developing</span></div>
+<h3>Federated conventions</h3>
+<p>Domain communities can maintain separate, versioned semantic registries that extend shared definitions. GenAI and client-side applications are two examples. This lets those domains evolve independently.</p>
+<p class="edge">Pin the base registry and its extensions together. A changed metric name can split a chart even while OTLP transport works perfectly.</p>
+<div class="links"><a href="https://github.com/open-telemetry/opentelemetry-specification/blob/main/oteps/4815-semantic-conventions-schema-v2.md">Schema design ↗</a> <a href="https://github.com/open-telemetry/semantic-conventions-client-side">Client-side registry ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag transition">Transition</span></div>
+<h3>Named events through logs</h3>
+<p>OpenTelemetry is phasing out the Span Event API for new instrumentation. A structured log record with a name, timestamp and active trace context can record a retry or a user action, even when no span is being recorded.</p>
+<p class="edge">Existing span events remain readable. Check SDK event support, log routing, retention and backend correlation before migrating. Avoid recording one exception twice.</p>
+<div class="links"><a href="https://opentelemetry.io/blog/2026/deprecating-span-events/">Migration rationale ↗</a> <a href="https://opentelemetry.io/docs/specs/otel/logs/data-model/">Logs model ↗</a></div>
+</article>
+<article data-star="1" data-dec="0">
+<div class="meta"><span class="tag released">Released</span><span class="star">★ Pick</span></div>
+<h3>Carrying traces across processes</h3>
+<p>Spec 1.63 made environment variables a stable carrier for trace context. Think CLI → compiler → subprocess, or a CI runner launching a test tool. HTTP headers need never be involved.</p>
+<p class="edge">Both ends must inject and extract context. Scope it to the intended child process. A long-running worker should start each job with the correct context.</p>
+<div class="links"><a href="https://github.com/open-telemetry/opentelemetry-specification/releases/tag/v1.63.0">Stable change ↗</a> <a href="https://opentelemetry.io/blog/2026/environment-variable-context-propagation/">Examples ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag established">Established</span></div>
+<h3>Baggage and correlation</h3>
+<p>A trace ID groups spans. Span IDs and parent IDs describe the tree. Links model additional causes. Baggage passes selected context between services. Resource attributes describe the entity emitting the data.</p>
+<p class="edge">Baggage can cross trust boundaries. Restrict propagation and avoid private data. Sharing a resource and a time window suggests a relationship but cannot establish causality.</p>
+<div class="links"><a href="https://opentelemetry.io/docs/concepts/context-propagation/">Context propagation ↗</a> <a href="https://opentelemetry.io/docs/concepts/signals/baggage/">Baggage ↗</a></div>
+</article>
+</div>
+</section>
+<section data-area="1">
+<h2><span class="num">02</span> Quality &amp; discovery</h2>
+<p class="intro">How can you verify the data before betting a dashboard or an agent on it?</p>
+<div class="grid">
+<article data-star="1" data-dec="1">
+<div class="meta"><span class="tag released">Released</span><span class="star">★ Pick</span><span class="date">Dec 2026</span></div>
+<h3>Weaver, infer and MCP</h3>
+<p>Weaver checks telemetry against a registry and can generate docs and code. Version 0.29 adds OTLP/HTTP input for live-check and infer, plus the ability to change registries through its Model Context Protocol server. A coding agent can look up the convention before it instruments a handler.</p>
+<p class="edge">Inferred data describes what you saw. Compare it with a pinned standard and test success, failure and retries separately. A plausible attribute name can still have the wrong meaning.</p>
+<div class="links"><a href="https://github.com/open-telemetry/weaver/releases/tag/v0.29.0">Dec 3 · Weaver 0.29 ↗</a> <a href="https://github.com/open-telemetry/weaver/blob/main/docs/usage.md">Registry tools ↗</a></div>
+</article>
+<article data-star="1" data-dec="0">
+<div class="meta"><span class="tag developing">Developing</span><span class="star">★ Pick</span></div>
+<h3>Semantic Conventions Conformance</h3>
+<p>Run a real library through a repeatable scenario and check its emitted telemetry with Weaver and declared expectations. The project includes HTTP, database, browser and GenAI scenarios. A mock model server makes parts of AI instrumentation testable offline.</p>
+<p class="edge">A passing scenario only covers the library, version and path that ran. Check whether errors and async boundaries have coverage.</p>
+<div class="links"><a href="https://open-telemetry.github.io/semantic-conventions-conformance/">Live results ↗</a> <a href="https://github.com/open-telemetry/semantic-conventions-conformance">Test harness ↗</a></div>
+</article>
+<article data-star="1" data-dec="0">
+<div class="meta"><span class="tag developing">Developing</span><span class="star">★ Pick</span></div>
+<h3>OpenTelemetry Benchmarks</h3>
+<p>Project-owned performance scenarios and language-specific harnesses track costs across releases. One scenario isolates a counter increment through the API alone. This makes small regressions visible before measuring a full service.</p>
+<p class="edge">Compare like workloads and machines. A cheap counter says little about request latency with serialization, TLS and backpressure.</p>
+<div class="links"><a href="https://open-telemetry.github.io/opentelemetry-benchmarks/">Benchmark dashboard ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-benchmarks">Scenarios ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag released">Released</span></div>
+<h3>Ecosystem Explorer</h3>
+<p>A searchable map of OpenTelemetry components. Investigate which distributions ship a processor and which instrumentation projects cover a runtime before selecting an agent.</p>
+<p class="edge">Check the installed build and each signal’s own status. Registry presence does not certify compatibility.</p>
+<div class="links"><a href="https://explorer.opentelemetry.io/">Explore ↗</a> <a href="https://opentelemetry.io/blog/2026/exploring-instrumentation-ecosystem/">Instrumentation research ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag developing">Developing</span></div>
+<h3>Weaver packages</h3>
+<p>Share reusable policy rules and generation templates across repositories. A team can distribute its terminology, validation and generated documentation together.</p>
+<p class="edge">Version the policy next to its registry. Keep local business conventions separate from upstream definitions.</p>
+<div class="links"><a href="https://github.com/open-telemetry/opentelemetry-weaver-packages">Package repository ↗</a> <a href="https://opentelemetry.io/blog/2026/agent-harness-genai-instrumentation/">Agent harness example ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag established">Established</span></div>
+<h3>Runtime and signal maturity</h3>
+<p>The project publishes a language-by-signal table. Go has stable traces, metrics and logs. Rust has stable metrics and logs plus beta traces. Erlang and Elixir have stable traces with metrics and logs in development.</p>
+<p class="edge">SDK maturity, individual instrumentations, exporter behavior and backend support are four separate checks. Test the signal you actually need.</p>
+<div class="links"><a href="https://opentelemetry.io/status/">Status matrix ↗</a> <a href="https://opentelemetry.io/docs/specs/status/">Specification status ↗</a></div>
+</article>
+</div>
+</section>
+<section data-area="2">
+<h2><span class="num">03</span> Instrumentation</h2>
+<p class="intro">What can you observe without hand-writing every span?</p>
+<div class="grid">
+<article data-star="1" data-dec="1">
+<div class="meta"><span class="tag released">Released</span><span class="star">★ Pick</span><span class="date">Dec 2026</span></div>
+<h3>Signed Linux packages and Injector</h3>
+<p>The official package service distributes signed Linux packages. Supported Java, .NET, Node.js and Python applications can acquire automatic instrumentation at process startup after installation and restart. This extends managed instrumentation beyond Kubernetes.</p>
+<p class="edge">Check distribution, runtime and activation method. Identify existing agents first to avoid duplicate spans. Measure startup overhead and test a rollback.</p>
+<div class="links"><a href="https://opentelemetry.io/blog/2026/packages-opentelemetry-io/">Dec 8 · Linux packages ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-injector">Injector ↗</a></div>
+</article>
+<article data-star="1" data-dec="1">
+<div class="meta"><span class="tag released">Released</span><span class="star">★ Pick</span><span class="date">Dec 2026</span></div>
+<h3>OpenTelemetry eBPF Instrumentation</h3>
+<p>OBI 1.0 observes Linux applications externally. It can produce traces, request rates, errors, durations and network relationships for supported protocols. For third-party binaries this can fill a genuine visibility gap.</p>
+<p class="edge">Encrypted protocols, proxies, task switching and runtime versions affect correlation. A supported language does not imply support for every library. Limit host access and check for overlap with SDK instrumentation.</p>
+<div class="links"><a href="https://opentelemetry.io/blog/2026/obi-v1-release/">OBI 1.0 ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/releases/tag/v1.0.1">Dec 11 · 1.0.1 ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag released">Released</span></div>
+<h3>Zero-code trace-to-log correlation</h3>
+<p>OBI can enrich supported structured and text logs with observed trace context. Try it on a service whose logging code you cannot change. Its existing output can become searchable by request.</p>
+<p class="edge">Async loggers can lose the original request association. Check enrichment against concurrent requests with known IDs. Prefer in-process context where it is available.</p>
+<div class="links"><a href="https://opentelemetry.io/docs/zero-code/obi/trace-log-correlation/">Log correlation ↗</a> <a href="https://opentelemetry.io/docs/zero-code/obi/context-propagation/">Association limits ↗</a></div>
+</article>
+<article data-star="1" data-dec="1">
+<div class="meta"><span class="tag released">Released</span><span class="star">★ Pick</span><span class="date">Dec 2026</span></div>
+<h3>Go compile-time instrumentation</h3>
+<p>The otelc build tool adds instrumentation for supported libraries during compilation. It reached v1 in July. Teams that own builds can instrument Go without editing application source or attaching a runtime eBPF agent.</p>
+<p class="edge">It changes the binary. Pin the compiler, integration rules and module versions. Compare test results, binary size and latency against the ordinary build.</p>
+<div class="links"><a href="https://opentelemetry.io/docs/zero-code/go/">Go choices ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-go-compile-instrumentation/releases/tag/v1.3.0">Dec 1 · otelc 1.3 ↗</a></div>
+</article>
+<article data-star="1" data-dec="1">
+<div class="meta"><span class="tag developing">Developing</span><span class="star">★ Pick</span><span class="date">Dec 2026</span></div>
+<h3>Browser instrumentation</h3>
+<p>The dedicated browser project emits events for page performance and user interactions plus spans for fetch and XHR. Browser instrumentation v0.15.0 changed fetch customization timing and fixed XHR header injection.</p>
+<p class="edge">Browser work is experimental. Test accepted origins, CORS, consent, mobile network loss and request propagation. Avoid mixing overlapping old and new packages.</p>
+<div class="links"><a href="https://github.com/open-telemetry/opentelemetry-browser/releases/tag/browser-instrumentation-v0.15.0">Dec 11 · Browser 0.15 ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-browser">Browser project ↗</a></div>
+</article>
+<article data-star="0" data-dec="1">
+<div class="meta"><span class="tag released">Released</span><span class="date">Dec 2026</span></div>
+<h3>JavaScript SDK 3</h3>
+<p>The November major SDK release removed older compatibility packages, including legacy Jaeger and OpenTracing integrations. This is separate from browser instrumentation and from the JavaScript API version.</p>
+<p class="edge">Node preload order, framework instrumentation and export protocol can all change the observable result. Compare actual spans during a major upgrade.</p>
+<div class="links"><a href="https://opentelemetry.io/blog/2026/otel-js-sdk-3-0/">SDK 3 migration ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-js/releases/tag/v3.1.2">Dec 2 · SDK 3.1.2 ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag released">Released</span></div>
+<h3>Kubernetes Operator and metadata</h3>
+<p>The Operator can inject supported agents and reconcile Collectors. The Kubernetes attributes processor reached v1 separately. It associates emitting workloads with pod, namespace and node attributes.</p>
+<p class="edge">Check that each receiving agent watches the emitting pod. A cluster-wide service in front of node-filtered caches can leave gaps. Test pod identity through the real routing path.</p>
+<div class="links"><a href="https://opentelemetry.io/docs/platforms/kubernetes/operator/automatic/">Operator injection ↗</a> <a href="https://opentelemetry.io/blog/2026/k8s-attributes-processor-v1/">Processor v1 ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag established">Established</span></div>
+<h3>Native instrumentation</h3>
+<p>Use a runtime SDK to represent work only the application understands. A deployment can have distinct build, upload and activate stages. Enrich the existing span for a fact, add a child for an independently timed operation, and use links for fan-in.</p>
+<p class="edge">Carry context across asynchronous handoffs and delimit one trace per meaningful job. A daemon lifetime makes a poor request boundary. In Rust, avoid keeping an entered span guard across await.</p>
+<div class="links"><a href="https://opentelemetry.io/docs/concepts/signals/traces/">Tracing concepts ↗</a> <a href="https://docs.rs/tracing/latest/tracing/struct.Span.html">Rust async spans ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag developing">Developing</span></div>
+<h3>Mobile, desktop and new runtimes</h3>
+<p>Client-side observability expands the model to end-user devices. Android has dedicated instrumentation. Dart and Flutter have a community effort, and the Zig implementation explicitly describes itself as alpha.</p>
+<p class="edge">Client lifetimes, offline buffering, battery use, user consent and platform limits change what can reasonably be collected. Check each SDK separately.</p>
+<div class="links"><a href="https://opentelemetry.io/docs/platforms/client-apps/">Client apps ↗</a> <a href="https://opentelemetry.io/blog/2026/dart-flutter-opentelemetry/">Dart and Flutter ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-zig">Zig ↗</a></div>
+</article>
+</div>
+</section>
+<section data-area="3">
+<h2><span class="num">04</span> Profiles &amp; correlation</h2>
+<p class="intro">What was running, and how confidently can you connect it to a request?</p>
+<div class="grid">
+<article data-star="0" data-dec="1">
+<div class="meta"><span class="tag developing">Developing</span><span class="date">Dec 2026</span></div>
+<h3>Profiles as an OTLP signal</h3>
+<p>Profiles describe sampled stacks and resource consumption. The signal is Alpha. Protocol v1.12 adds development-version metadata to profiles. A CPU flame graph can reveal hot code behind a slow service.</p>
+<p class="edge">At 19 samples per second a short request may receive no sample. CPU profiles miss much of the time a request spends waiting. Test wire compatibility across producer, Collector and backend.</p>
+<div class="links"><a href="https://opentelemetry.io/docs/concepts/signals/profiles/">Profiles overview ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-proto/releases/tag/v1.12.0">Dec 4 · Protocol 1.12 ↗</a></div>
+</article>
+<article data-star="1" data-dec="0">
+<div class="meta"><span class="tag developing">Developing</span><span class="star">★ Pick</span></div>
+<h3>OBI and profiler correlation</h3>
+<p>OBI can publish the active trace and span context to a shared eBPF map. A compatible profiler can read it while sampling. This creates the possibility of a request-specific stack even without application changes.</p>
+<p class="edge">Both agents need matching configuration. Validate on overlapping asynchronous requests. A thread may execute tasks from several requests, and a native SDK can assign different span IDs.</p>
+<div class="links"><a href="https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/blob/v1.0.1/devdocs/trace-profile-correlation.md">Shared context design ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-ebpf-profiler/blob/v0.0.202649/cmd/otelcol-ebpf-profiler/local.example.yaml">Profiler configuration ↗</a></div>
+</article>
+<article data-star="1" data-dec="0">
+<div class="meta"><span class="tag proposal">Proposal</span><span class="star">★ Pick</span></div>
+<h3>Process and thread context</h3>
+<p>OTEP 4719 and 4947 explore a second route to external correlation. A runtime publishes process information and the active request context for tools such as profilers. The runtime may know which task owns a thread when an external observer cannot tell.</p>
+<p class="edge">These documents describe design work. Support depends on runtime implementation, context switching and compatible readers. Check real implementations before relying on it.</p>
+<div class="links"><a href="https://github.com/open-telemetry/opentelemetry-specification/blob/main/oteps/profiles/4719-process-ctx.md">OTEP 4719 ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-specification/blob/main/oteps/profiles/4947-thread-ctx.md">OTEP 4947 ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag established">Established</span></div>
+<h3>Exemplars and span metrics</h3>
+<p>An exemplar connects one metric observation to a trace. The Collector span_metrics connector can produce calls and duration metrics with exemplars from spans. This can fill a gap in a language SDK’s exemplar support.</p>
+<p class="edge">A filtered or sampled input counts only the spans received. Select one boundary to avoid counting both ends. A retained exemplar can point to a discarded trace. Check the lookup in storage.</p>
+<div class="links"><a href="https://opentelemetry.io/docs/specs/otel/metrics/data-model/">Exemplar model ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/connector/spanmetricsconnector/README.md">Span metrics connector ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag developing">Developing</span></div>
+<h3>Sampling and missing data</h3>
+<p>Consistent probability sampling work defines how to communicate randomness and thresholds across systems. Tail sampling can make a later decision based on observed latency or failures.</p>
+<p class="edge">Probability semantics are still evolving. Tail sampling needs all spans for a trace on one decision maker. Head drops, late spans and memory limits can hide failures. Keep independent service-level counters.</p>
+<div class="links"><a href="https://opentelemetry.io/docs/specs/otel/trace/tracestate-probability-sampling/">Probability specification ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/processor/tailsamplingprocessor/README.md">Tail sampling ↗</a></div>
+</article>
+</div>
+</section>
+<section data-area="4">
+<h2><span class="num">05</span> AI &amp; software delivery</h2>
+<p class="intro">How are agents, tools, jobs and releases becoming observable?</p>
+<div class="grid">
+<article data-star="1" data-dec="0">
+<div class="meta"><span class="tag developing">Developing</span><span class="star">★ Pick</span></div>
+<h3>GenAI and MCP conventions</h3>
+<p>The separate GenAI registry released v0.1.0 in November. Its changes split inference input and output token histograms, refine agent and workflow spans, and record JSON-RPC error codes on MCP operations. Capturing model calls alone misses time spent in tools.</p>
+<p class="edge">Pin a convention version and document how old fields map to it. Track model, latency, token usage, retry count and outcome. Keep prompts, completions and tool payloads out of routine collection.</p>
+<div class="links"><a href="https://github.com/open-telemetry/semantic-conventions-genai/releases/tag/v0.1.0">Nov · GenAI 0.1 ↗</a> <a href="https://opentelemetry.io/docs/specs/semconv/registry/attributes/mcp/">MCP attributes ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag developing">Developing</span></div>
+<h3>Python GenAI instrumentation</h3>
+<p>The OpenTelemetry Python GenAI project groups instrumentations for model clients and frameworks around shared conventions. A tool call can be traced through application code, a model integration and the MCP transport.</p>
+<p class="edge">Check the libraries and versions in use. Distinguish a logical tool invocation from the transport request that implements it. Count tokens at the provider boundary once.</p>
+<div class="links"><a href="https://github.com/open-telemetry/opentelemetry-python-genai">Python GenAI ↗</a> <a href="https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md">Tool conventions ↗</a></div>
+</article>
+<article data-star="1" data-dec="0">
+<div class="meta"><span class="tag developing">Developing</span><span class="star">★ Pick</span></div>
+<h3>Instrumenting with coding agents</h3>
+<p>A published OpenTelemetry experiment gives an agent conventions and a test harness, lets it instrument a workload, then checks actual emitted telemetry with Weaver. The important output is the evidence of behavior.</p>
+<p class="edge">A schema check cannot decide whether a span measures the right business operation. Include a failing tool invocation, cancellation and a duplicate-span check in a behavioral test.</p>
+<div class="links"><a href="https://opentelemetry.io/blog/2026/agent-harness-genai-instrumentation/">Nov · Agent harness ↗</a> <a href="https://github.com/open-telemetry/weaver/blob/main/crates/weaver_live_check/README.md">Weaver live-check ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag developing">Developing</span></div>
+<h3>CI/CD observability</h3>
+<p>Conventions cover delivery pipelines, tasks and metrics. A build can expose time spent queued, testing and deploying. A released artifact identifier lets an operator compare production behavior before and after a rollout.</p>
+<p class="edge">Preserve the artifact identity across builds and deployments. Use separate execution traces for independent releases. One trace from a commit through months of production obscures request latency.</p>
+<div class="links"><a href="https://opentelemetry.io/docs/specs/semconv/cicd/">CI/CD conventions ↗</a> <a href="https://opentelemetry.io/blog/2026/environment-variable-context-propagation/">Process propagation ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag ecosystem">Ecosystem</span></div>
+<h3>OpenFeature and release context</h3>
+<p>OpenFeature describes how feature-flag evaluations map into OpenTelemetry. This can show why two requests on the same software version entered different code paths.</p>
+<p class="edge">A variant is useful context. Attaching every evaluation and its user targeting data can create volume and privacy problems. Keep a bounded set of relevant facts.</p>
+<div class="links"><a href="https://openfeature.dev/specification/appendix-d/">OpenFeature mapping ↗</a> <a href="https://openfeature.dev/specification/sections/hooks/">Hook model ↗</a></div>
+</article>
+</div>
+</section>
+<section data-area="5">
+<h2><span class="num">06</span> Pipelines &amp; control</h2>
+<p class="intro">Where does telemetry get transformed, routed, sampled or lost?</p>
+<div class="grid">
+<article data-star="1" data-dec="1">
+<div class="meta"><span class="tag developing">Developing</span><span class="star">★ Pick</span><span class="date">Dec 2026</span></div>
+<h3>OTel Arrow and the Rust engine</h3>
+<p>Phase one explored Arrow-based transport. Phase two keeps data columnar through processing in an embeddable Rust engine. The potential gain comes from avoiding conversions and processing whole columns. OTAP Dataflow shipped 0.69.0 in December.</p>
+<p class="edge">The engine is evolving. Benchmark the actual signal mix, required conversions, memory under backpressure and end-to-end cost. Ordinary OTLP remains the interoperability baseline.</p>
+<div class="links"><a href="https://github.com/open-telemetry/otel-arrow/releases/tag/rust%2Fotap-dataflow%2Fv0.69.0">Dec 8 · Dataflow 0.69 ↗</a> <a href="https://opentelemetry.io/blog/2026/otel-arrow-phase-2/">Phase two ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag released">Released</span></div>
+<h3>OpenTelemetry Transformation Language</h3>
+<p>OTTL v1 stabilized the transformation language for traces, metrics and logs. Teams use it for policies such as removing sensitive fields, normalizing resource names or selecting events before routing.</p>
+<p class="edge">A stable language does not stabilize every component that embeds it. Test both allowed and disallowed records, missing attributes and failure behavior.</p>
+<div class="links"><a href="https://opentelemetry.io/blog/2026/ottl-v1/">Oct · OTTL v1 ↗</a> <a href="https://opentelemetry.io/blog/2026/lambda-powered-function-land-in-ottl/">Collection operations ↗</a></div>
+</article>
+<article data-star="0" data-dec="1">
+<div class="meta"><span class="tag released">Released</span><span class="date">Dec 2026</span></div>
+<h3>Collector distributions</h3>
+<p>Core, Contrib, Kubernetes and the profiler contain different components. The December 0.167 distribution update removed several processors and legacy protocol components from Core. Contrib includes the OBI receiver.</p>
+<p class="edge">A version number alone cannot identify capabilities. Inspect the binary’s components, then render, validate and replay fixtures against the actual distribution. Collector Builder supports smaller custom builds.</p>
+<div class="links"><a href="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/tag/v0.167.0">Dec 11 · Release notes ↗</a> <a href="https://opentelemetry.io/docs/collector/distributions/">Distribution guide ↗</a> <a href="https://opentelemetry.io/docs/collector/extend/ocb/">Collector Builder ↗</a></div>
+</article>
+<article data-star="0" data-dec="1">
+<div class="meta"><span class="tag transition">Transition</span><span class="date">Dec 2026</span></div>
+<h3>Batching at the exporter</h3>
+<p>The Collector project announced a migration away from standalone batch processing toward batching within exporter sending queues. The ClickHouse exporter enabled that behavior by default in Contrib 0.167. The order affects when data is accepted and how failures propagate.</p>
+<p class="edge">Avoid blindly stacking batching layers. Measure time to visibility, rejected records, memory, retry storms and what survives a restart. Persistent storage is a separate decision.</p>
+<div class="links"><a href="https://opentelemetry.io/blog/2026/collector-batching-migration/">Migration guide ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-collector-contrib/releases/tag/v0.167.0">Dec 10 · Contrib changes ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag released">Released</span></div>
+<h3>Declarative SDK configuration</h3>
+<p>The shared configuration schema reached 1.0 in March and 1.2 in September. The standard OTEL_CONFIG_FILE setting can point supporting SDKs at a file defining resources, sampling and exporters.</p>
+<p class="edge">Languages implement different subsets. Test precedence, unavailable components and reload behavior. SDK files and Collector pipeline files have different consumers.</p>
+<div class="links"><a href="https://github.com/open-telemetry/opentelemetry-configuration/releases/tag/v1.2.0">Schema 1.2 ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-configuration/blob/main/language-support-status.md">Language support ↗</a> <a href="https://opentelemetry.io/blog/2026/stable-declarative-config/">Stabilization ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag established">Established</span></div>
+<h3>OpAMP</h3>
+<p>The Open Agent Management Protocol gives management servers and agents a common way to discuss health, effective configuration and optional remote operations. A supervisor can manage a Collector process.</p>
+<p class="edge">Keep one owner for configuration. Agree which changes belong in deployment automation and which the management plane can make. Verify negotiated capabilities and rollback behavior.</p>
+<div class="links"><a href="https://opentelemetry.io/docs/collector/management/">Management guide ↗</a> <a href="https://opentelemetry.io/docs/specs/opamp/">Protocol ↗</a></div>
+</article>
+<article data-star="0" data-dec="1">
+<div class="meta"><span class="tag developing">Developing</span><span class="date">Dec 2026</span></div>
+<h3>Collector connectors and loss</h3>
+<p>Connectors let a pipeline feed another pipeline. A service graph can pair client and server spans to derive dependency metrics. The metrics_as_logs connector reached Alpha in 0.167 and emits a log for each data point.</p>
+<p class="edge">Conversions can lose signal semantics or increase volume. A partial trace or partitioned stream also produces incomplete service graphs. Validate the output with known inputs.</p>
+<div class="links"><a href="https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/connector/servicegraphconnector/README.md">Service graph ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/connector/metricsaslogsconnector/README.md">Dec · Metrics to logs ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag ecosystem">Ecosystem</span></div>
+<h3>Alternative collectors</h3>
+<p>Rotel is an independent Rust collector. Grafana Alloy packages a pipeline system integrating OpenTelemetry, Prometheus and profiling components. Each offers different integrations and deployment choices.</p>
+<p class="edge">Compare support for the exact receivers and processors, transport semantics, state and operational tooling. OTLP compatibility alone cannot reproduce another distribution’s configuration.</p>
+<div class="links"><a href="https://github.com/rotel-dev/rotel">Rotel ↗</a> <a href="https://grafana.com/docs/alloy/latest/reference/components/pyroscope/pyroscope.ebpf/">Alloy profiling ↗</a></div>
+</article>
+</div>
+</section>
+<section data-area="6">
+<h2><span class="num">07</span> Backends &amp; interoperability</h2>
+<p class="intro">What survives when you change where the telemetry goes?</p>
+<div class="grid">
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag ecosystem">Ecosystem</span></div>
+<h3>Prometheus and OpenTelemetry</h3>
+<p>Prometheus can accept OTLP metrics. Many teams mix SDK push, exporter scrapes and Collector processing. In the 2026 joint user survey, 72% used Prometheus exporters for infrastructure and 57% used OTel receivers. Respondents could use both.</p>
+<p class="edge">This is a survey of users of both systems, not global market share. Test unit conversion, label translation, resource identity, delta versus cumulative counters and histogram support.</p>
+<div class="links"><a href="https://prometheus.io/docs/guides/opentelemetry/">Prometheus guide ↗</a> <a href="https://opentelemetry.io/blog/2026/otel-prometheus-interoperability/">Survey and methodology ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag ecosystem">Ecosystem</span></div>
+<h3>ClickHouse and SQL backends</h3>
+<p>ClickStack and SigNoz illustrate how OTel data can feed a columnar analytics store. SQL enables joins between application telemetry, deployments and business data. Signal support varies across ingestion, schema and UI.</p>
+<p class="edge">A profile table alone cannot provide interactive profile comparison. Confirm support for exemplars, span links, profile dictionaries, compression and index behavior before estimating cost.</p>
+<div class="links"><a href="https://clickhouse.com/blog/whats-new-in-clickstack-november-2026">ClickStack update ↗</a> <a href="https://signoz.io/docs/architecture/">SigNoz architecture ↗</a> <a href="https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/exporter/clickhouseexporter/README.md">Exporter ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag ecosystem">Ecosystem</span></div>
+<h3>Specialized profiling backends</h3>
+<p>Pyroscope documents direct ingestion from the OpenTelemetry eBPF profiler and powers Grafana Profiles Drilldown. Parca also offers a dedicated continuous profiling ecosystem. These tools prioritize stack exploration, comparisons and symbolization.</p>
+<p class="edge">Test profile formats, supported languages and symbol quality with the chosen backend. Profile joins by time, pod or service have different semantics from direct trace links.</p>
+<div class="links"><a href="https://grafana.com/docs/pyroscope/latest/configure-client/opentelemetry/ebpf-profiler/">Pyroscope and OTLP ↗</a> <a href="https://grafana.com/docs/grafana/latest/visualizations/simplified-exploration/profiles/access/">Grafana ↗</a> <a href="https://www.parca.dev/docs/parca-agent/">Parca ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag ecosystem">Ecosystem</span></div>
+<h3>Managed cloud ingestion</h3>
+<p>AWS CloudWatch, Google Cloud Observability and Azure Monitor document OTLP ingestion paths. One instrumentation strategy can reach these platforms through their supported endpoints or collectors.</p>
+<p class="edge">Check authentication, signal availability, regions, semantic mapping and charges. Portable instrumentation can coexist with vendor-specific analytics and retention policies.</p>
+<div class="links"><a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-OTLPGettingStarted.html">AWS ↗</a> <a href="https://docs.cloud.google.com/stackdriver/docs/otlp/overview">Google Cloud ↗</a> <a href="https://learn.microsoft.com/en-us/azure/azure-monitor/containers/opentelemetry-options">Azure ↗</a></div>
+</article>
+<article data-star="0" data-dec="0">
+<div class="meta"><span class="tag ecosystem">Ecosystem</span></div>
+<h3>Commercial platforms</h3>
+<p>Grafana Cloud and Honeycomb document OTLP endpoints. Datadog supports Agent-mediated OTLP ingest. Elastic distributes OpenTelemetry components. Another useful comparison is which product functions still require proprietary agents or derived data.</p>
+<p class="edge">Run one reference transaction through each candidate and compare fields, query cost, sampling, service maps and links. A successful export proves transport. It cannot prove feature parity.</p>
+<div class="links"><a href="https://grafana.com/docs/grafana-cloud/send-data/otlp/send-data-otlp/">Grafana Cloud ↗</a> <a href="https://docs.honeycomb.io/send-data">Honeycomb ↗</a> <a href="https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest_in_the_agent/">Datadog ↗</a> <a href="https://www.elastic.co/docs/reference/opentelemetry">Elastic ↗</a></div>
+</article>
+</div>
+</section>
+</main>
+<footer class="wrap">
+<h2>How to read the evidence</h2>
+<p>Start with a specific question, such as “Which release made checkout slow?” Follow a successful request and a failed one. Look for the version on the service, a metric exemplar that opens the right trace, the error log for the failed operation, and a profile sample linked to the active span. If the last link is missing, a service-wide CPU profile can still help explain the slowdown.</p>
+<p>This independent snapshot covers selected upstream work and adjacent products as of 12 December 2026. December updates include new versions of older projects. The picks reflect editorial judgment. Sources link to specifications, release notes, project documentation and examples. The guide reports published capabilities and does not benchmark or certify implementations.</p>
+<a class="top" href="#top">Back to top ↑</a>
+</footer>
+<script>
+(()=>{
+ const byId=id=>document.getElementById(id);
+ const buttons=Array.from(document.querySelectorAll('[data-mode]'));
+ const sections=Array.from(document.querySelectorAll('section[data-area]'));
+ const area=byId('area'), term=byId('term'), status=byId('count');
+ let mode='all';
+ const entries=sections.map(section=>{
+   const title=section.querySelector('h2').textContent;
+   const cards=Array.from(section.querySelectorAll('article'),card=>({
+     card, search:(title+' '+card.textContent).toLowerCase()
+   }));
+   return {section,cards};
+ });
+ function render(){
+   let total=0, groups=0;
+   const words=term.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+   for(const button of buttons) button.setAttribute('aria-pressed',String(button.dataset.mode===mode));
+   for(const {section,cards} of entries){
+     let visible=0;
+     const included=area.value===''||area.value===section.dataset.area;
+     for(const {card,search} of cards){
+       card.hidden=!(included && (mode==='all'||card.dataset[mode]==='1') && words.every(word=>search.includes(word)));
+       if(!card.hidden) visible++;
+     }
+     section.hidden=visible===0;
+     total+=visible;
+     if(visible) groups++;
+   }
+   status.textContent=total ? total+' topic'+(total===1?'':'s')+' in '+groups+' area'+(groups===1?'':'s') : 'No matching topics. Try a shorter search or reset the filters.';
+ }
+ buttons.forEach(b=>b.addEventListener('click',()=>{mode=b.dataset.mode;render()}));
+ area.addEventListener('change',render);
+ term.addEventListener('input',render);
+ byId('reset').addEventListener('click',()=>{term.value='';area.value='';mode='all';render()});
+ render();
+ byId('filters').hidden=false;
+})();
+</script>
+</html>

@@ -10,7 +10,7 @@
 
 locals {
   immichframe_host   = "immichframe.home.shdr.ch"
-  immichframe_image  = "ghcr.io/immichframe/immichframe:v1.0.37.0"
+  immichframe_image  = "ghcr.io/immichframe/immichframe:v1.0.40.0"
   immichframe_port   = 8080
   immichframe_labels = { app = "immichframe" }
 

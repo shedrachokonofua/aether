@@ -82,6 +82,13 @@ let
   noStartLimit = { StartLimitIntervalSec = 0; };
 
   # --- Caddy ------------------------------------------------------------------
+  # Opt-in OpenTelemetry tracing for Caddy application routes.
+  # Caddy runs in the host network namespace (--network=host below), so the
+  # host's aether.otel-agent OTLP/gRPC receiver on 127.0.0.1:4317 is directly
+  # reachable. Keep false until http.handlers.tracing is confirmed in the
+  # locally built caddyImage (`caddy list-modules`) and rollout is approved.
+  caddyTracingEnabled = false;
+
   # Note: Pop-hosted apps (e.g. `metatron`) get Turmeric injected directly by
   # `pop-origin` via first-class Pop project domains + `[analytics]` rather than
   # duplicate Caddy edge injection.
@@ -105,6 +112,7 @@ let
       vars = builtins.toJSON {
         vm = facts.vm;
         caddy_lan_ip = lanIp;
+        caddy_tracing_enabled = caddyTracingEnabled;
         tf_outputs = {
           home_gateway_tailscale_ip.value = tsIp;
           cloudflare_caddy_home_token.value = "{$CADDY_CLOUDFLARE_TOKEN}";
@@ -719,6 +727,19 @@ in
       image = caddyImage;
       pull = "never";
       environmentFiles = [ "/run/secrets/caddy.env" ];
+      # Caddy runs with --network=host below, so 127.0.0.1:4317 reaches the
+      # local aether.otel-agent OTLP/gRPC receiver directly. Retain incoming
+      # traceparent/baggage (parentbased_always_on) for internal callers and
+      # public-edge (:9444) links.
+      environments = lib.optionalAttrs caddyTracingEnabled {
+        OTEL_SERVICE_NAME = "caddy-home-gateway";
+        OTEL_RESOURCE_ATTRIBUTES = "service.namespace=gateway,deployment.environment.name=home";
+        OTEL_EXPORTER_OTLP_PROTOCOL = "grpc";
+        OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:4317";
+        OTEL_EXPORTER_OTLP_INSECURE = "true";
+        OTEL_TRACES_SAMPLER = "parentbased_always_on";
+        OTEL_PROPAGATORS = "tracecontext,baggage";
+      };
       volumes = [
         "/etc/caddy:/etc/caddy:ro"
         "/var/lib/caddy/data:/data"
@@ -738,7 +759,8 @@ in
       # an empty store makes Caddy order a new certificate for every site
       # (it ordered 19 on the build guest on 2026-12-05 before being stopped).
       ConditionPathExists = "/var/lib/caddy/data/caddy/acme";
-      Wants = [ "vault-agent.service" "network-online.target" ];
+      Wants = [ "vault-agent.service" "network-online.target" ]
+        ++ lib.optional caddyTracingEnabled "opentelemetry-collector.service";
     };
   };
 
@@ -758,11 +780,18 @@ in
         curl -fsS -o /dev/null http://127.0.0.1:2019/config/ && break
         sleep 2
       done
+      ${lib.optionalString caddyTracingEnabled ''
+      podman exec caddy caddy list-modules | ${grep} -qx 'http.handlers.tracing' || {
+        echo "caddy image lacks http.handlers.tracing; rebuild before enabling caddyTracingEnabled" >&2
+        exit 1
+      }
+      ''}
+      podman exec caddy caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
       podman exec caddy caddy reload --adapter caddyfile --config /etc/caddy/Caddyfile
     '';
   };
 
-  # --- oauth2-proxy (pdf.shdr.ch, helios.shdr.ch) ----------------------------------------------
+  # --- oauth2-proxy (pdf/helios + internal admin UIs without built-in auth) --------------------
   virtualisation.quadlet.containers.oauth2-proxy = {
     autoStart = true;
     containerConfig = {
@@ -774,6 +803,7 @@ in
         OAUTH2_PROXY_PROVIDER = "keycloak-oidc";
         OAUTH2_PROXY_OIDC_ISSUER_URL = "${facts.infra.keycloak_url}/realms/${facts.infra.keycloak_realm}";
         OAUTH2_PROXY_CLIENT_ID = "oauth2-proxy";
+        OAUTH2_PROXY_ALLOWED_ROLES = "admin";
         OAUTH2_PROXY_COOKIE_SECURE = "true";
         OAUTH2_PROXY_COOKIE_DOMAINS = ".shdr.ch";
         OAUTH2_PROXY_WHITELIST_DOMAINS = ".shdr.ch";

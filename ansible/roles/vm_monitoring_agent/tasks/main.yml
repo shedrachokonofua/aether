@@ -183,34 +183,59 @@
       register: rpm_ostree_install
       changed_when: "'No change' not in rpm_ostree_install.stdout"
 
-    # Install OTEL Collector
+    # Install or upgrade OTEL Collector to the pinned release
     - name: Check if otelcol-contrib is installed
       stat:
         path: "{{ otel_collector_binary_path }}"
       register: otel_collector_installed
 
+    - name: Check installed otelcol-contrib version
+      command: "{{ otel_collector_binary_path }} --version"
+      register: otel_collector_current_version
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: otel_collector_installed.stat.exists
+
+    - name: Determine whether OTEL Collector needs install or upgrade
+      set_fact:
+        otel_collector_needs_install: >-
+          {{
+            (not otel_collector_installed.stat.exists)
+            or (otel_collector_current_version.rc | default(1) != 0)
+            or ((otel_collector_current_version.stdout | default('') | regex_search('version\s+v?' ~ (otel_collector_version | regex_escape) ~ '(\s|$)')) is none)
+          }}
+
     - name: Download OTEL Collector Contrib
       get_url:
         url: "{{ otel_collector_download_url }}"
-        dest: /tmp/otelcol-contrib.tar.gz
-      when: not otel_collector_installed.stat.exists
+        checksum: "sha256:{{ otel_collector_sha256[otel_collector_arch] }}"
+        dest: "/tmp/otelcol-contrib-{{ otel_collector_version }}.tar.gz"
+      when: otel_collector_needs_install
+
+    - name: Create OTEL Collector extraction directory
+      file:
+        path: "/tmp/otelcol-contrib-{{ otel_collector_version }}"
+        state: directory
+        mode: "0755"
+      when: otel_collector_needs_install and not ansible_check_mode
 
     - name: Extract OTEL Collector
       unarchive:
-        src: /tmp/otelcol-contrib.tar.gz
-        dest: /tmp
+        src: "/tmp/otelcol-contrib-{{ otel_collector_version }}.tar.gz"
+        dest: "/tmp/otelcol-contrib-{{ otel_collector_version }}"
         remote_src: yes
-        creates: /tmp/otelcol-contrib
-      when: not otel_collector_installed.stat.exists
+      when: otel_collector_needs_install and not ansible_check_mode
 
     - name: Install OTEL Collector binary
       copy:
-        src: /tmp/otelcol-contrib
+        src: "/tmp/otelcol-contrib-{{ otel_collector_version }}/otelcol-contrib"
         dest: "{{ otel_collector_binary_path }}"
         mode: "0755"
         remote_src: yes
       become: true
-      when: not otel_collector_installed.stat.exists
+      notify: restart otel collector
+      when: otel_collector_needs_install and not ansible_check_mode
 
     # Create directories
     - name: Create monitoring agent configuration directory
@@ -291,6 +316,8 @@
         path: "{{ item }}"
         state: absent
       with_items:
+        - "/tmp/otelcol-contrib-{{ otel_collector_version }}.tar.gz"
+        - "/tmp/otelcol-contrib-{{ otel_collector_version }}"
         - "/tmp/otelcol-contrib.tar.gz"
         - "/tmp/otelcol-contrib"
       become: true

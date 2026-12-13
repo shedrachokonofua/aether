@@ -13,16 +13,22 @@ OpenTelemetry-native observability: ClickHouse on `monitoring-stack` (`10.0.2.3`
 
 ## Central Stack
 
+This describes the declared release. The all-node profiler and gateway tracing
+default to disabled. The profiling rollout requires the core writer credential
+and a verified receiver. See [deployment dependencies](#talos-kubelet-cpu-profiles).
+
+
 | Component | Purpose |
 | --- | --- |
-| OTel Collector | Contrib 0.166.0; OTLP ingestion and Prometheus-format scraping with `metric_start_time`; exports all three signals to ClickHouse |
+| OTel Collector | Contrib 0.167.0 for OTLP ingestion, Prometheus scraping and dedicated profile receivers |
 | ClickHouse | 26.8 LTS; unified `otel` telemetry database plus existing network/IDS SQL analytics |
 | Grafana | Kubernetes-hosted dashboards and SQL alert evaluation, using only datasource UID `clickhouse` |
 | HyperDX | Admin-only ClickStack exploration UI over ClickHouse, with local accounts |
 
-Image pins and deployment lifecycle are declared in
-`ansible/playbooks/monitoring_stack/site.yml`; collector routing and scrape jobs
-are in `otel_config.yml.j2` in that directory.
+The NixOS host is declared in `nix/hosts/monitoring-stack/`. Collector routing
+and scrape jobs live in `collector.nix`. All central collectors and the local profile
+converter use the image pinned in `config/otel-collector-image.txt`.
+`clickhouse.nix` reconciles the SQL in `ansible/playbooks/monitoring_stack/clickhouse/`.
 
 ### Data Retention
 
@@ -43,6 +49,7 @@ the archive contains 40,386,780 samples in 854 gzip objects (117,373,223 bytes).
 | --- | --- | --- |
 | `otel.otel_logs` | 120 days | General logs |
 | `otel.otel_traces` | 30 days | Distributed traces |
+| `otel_private.otel_profiles` | 7 days | Restricted eBPF and on-demand kubelet CPU profiles |
 | `otel.otel_metrics_*` | 30 days | Gauge, sum, histogram, exponential histogram, and summary tables |
 | `otel.hyperdx_sessions` | 30 days | Session replay |
 | Network/IDS tables | Per table | Existing raw and aggregate TTLs remain separate from `otel` |
@@ -66,16 +73,18 @@ deleted deliberately.
 
 ### Grafana, HyperDX, and tenancy
 
-`tofu/home/kubernetes/grafana.tf` declares Grafana 13.2.3, pinned plugins,
-CloudNativePG Postgres state, and provisioning from `grafana/dashboards` and
-`grafana/alerting` beneath that directory. The single datasource UID `clickhouse`
+`tofu/k8s-platform/grafana.tf` declares Grafana 13.2.3, pinned plugins,
+CloudNativePG Postgres state, and provisioning from `grafana_assets/dashboards` and
+`grafana_assets/alerting` beneath that directory. The single datasource UID `clickhouse`
 uses `https://clickhouse.home.shdr.ch` with `queryTimeout = 30`.
 
 Grafana org 1 uses `grafana_readonly`; HyperDX uses `hyperdx_reader`; Holmes,
 orion, and investigation scripts use `agent_reader`. Tenant organizations,
 datasources, and service accounts are declared from `config/tenants.yml` in
 `grafana.tf`; each datasource uses its `tenant_<name>` ClickHouse identity.
-`clickhouse-access/otel-access.sql.j2` creates row policies on every `otel` table:
+`nix/hosts/monitoring-stack/clickhouse.nix` defines the row policies.
+Raw profiles are stored in `otel_private.otel_profiles` with a seven-day TTL. Staff dashboards read the aggregate view `otel.profile_cpu_by_workload`. Tenant roles receive neither grant.
+For the tenant-facing tables,
 `service.namespace` scopes all signals, `vc-<tenant>/` ServiceName prefixes also
 scope logs/session replay, and `service_namespace` metric attributes also scope
 metrics. The server is fail-closed for users without row policies.
@@ -243,6 +252,47 @@ so long-uptime hosts do not automatically backfill weeks of stale entries.
 Metrics on `127.0.0.1:9091` (`ojgf_*`) are scraped by the VM agent; the
 `Journal Forwarder` Grafana group alerts on poll-stale, poll-errors, and absent
 (all `severity: warning`).
+
+### Talos kubelet CPU profiles
+
+For **Talos Node Kernel CPU Above User CPU**, check absolute CPU by mode,
+I/O wait, OOMs and restarts. Compare process CPU deltas over the same interval.
+If kubelet is a leading consumer, run the following from the dev shell with
+the node from the alert. The task takes one 60-second capture through the
+existing Kubernetes node proxy on `admin@aether-k8s`.
+
+```bash
+task talos:profile-kubelet -- talos-mouse
+```
+
+The task runs an isolated local Collector with the pprof receiver, prints
+inclusive CPU shares and saves private OTLP JSON in `~/.aether-toolbox/profiles/`.
+Local files have no automatic expiry. Remove them when the investigation ends.
+The Docker container has no network access or kubeconfig. No pod, node role
+or kernel setting is changed. The profile covers kubelet, including its system
+calls. It cannot identify kernel functions or attribute all node CPU to kubelet.
+
+**Publishing is optional.** After rollout, append `--publish` to the capture
+command to send that capture over SSH to the loopback-only OTLP/HTTP receiver
+on monitoring-stack. Verify the host key and use the normal step-ca SSH login.
+The dedicated Collector runs with the profiles feature gate, a 256 MiB memory
+limit and half a CPU. It writes to the private table through a local insert-only
+account. Compare the pprof rows in **Talos kubelet CPU profiles** against the
+capture total. Do not add pprof and eBPF estimates together. They can overlap.
+
+**Deployment dependencies**
+
+Provision the writer through core first. Run `task configure:monitoring-stack`
+and `task configure:monitoring-stack-schema` and verify access with each reader
+role. Check the certificate identity on port 14319 before enabling agents.
+In k8s-platform, `otel_profiling_pki_ready` requests the client certificate.
+Set core's `talos_ebpf_profiling_ready` and then k8s-platform's
+`otel_profiling_ready` together in the same maintenance window. Both switches
+default to false. Remove the DaemonSet before restoring the Talos setting.
+The ordinary Kubernetes collectors do not require host PID access.
+
+See the [node-wide eBPF proposal](exploration/otel-profiles.md) for the
+Talos kernel tests and the proposed profiler permissions.
 
 ### Talos kernel logs
 

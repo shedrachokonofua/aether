@@ -23,6 +23,12 @@ resource "random_password" "metatron_clickhouse_password" {
   special = false
 }
 
+# The profile receiver may only write private samples.
+resource "random_password" "otel_profiles_writer" {
+  length  = 32
+  special = false
+}
+
 resource "vault_kv_secret_v2" "monitoring_stack" {
   mount = var.openbao_kv_mount_path
   name  = "aether/monitoring-stack"
@@ -32,6 +38,7 @@ resource "vault_kv_secret_v2" "monitoring_stack" {
   # clickhouse-access/otel-access.sql.j2); empty means "none".
   data_json = jsonencode(merge(
     {
+      clickhouse_profiles_writer_password       = random_password.otel_profiles_writer.result
       clickhouse_password                       = var.secrets["clickhouse.password"]
       clickhouse_grafana_readonly_password      = var.secrets["clickhouse.grafana_readonly_password"]
       clickhouse_grafana_readonly_password_prev = lookup(var.secrets, "clickhouse.grafana_readonly_password_previous", "")

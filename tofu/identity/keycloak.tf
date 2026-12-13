@@ -989,7 +989,9 @@ resource "keycloak_openid_audience_protocol_mapper" "x_bridge_audience" {
 # =============================================================================
 # oauth2-proxy OIDC Client (forward_auth for apps without built-in auth)
 # =============================================================================
-# Used by Caddy forward_auth to protect: BentoPDF, Helios, and future apps
+# Used by Caddy forward_auth to protect: BentoPDF, Helios, and internal admin
+# UIs without built-in auth (SeaweedFS Filer/Master, Jupyter, Temporal,
+# ComfyUI, llama-swap). Restricted to realm `admin` via OAUTH2_PROXY_ALLOWED_ROLES.
 
 resource "keycloak_openid_client" "oauth2_proxy" {
   realm_id  = keycloak_realm.aether.id
@@ -1007,6 +1009,12 @@ resource "keycloak_openid_client" "oauth2_proxy" {
   valid_redirect_uris = [
     "https://pdf.shdr.ch/oauth2/callback",
     "https://helios.shdr.ch/oauth2/callback",
+    "https://seaweed.home.shdr.ch/oauth2/callback",
+    "https://master.seaweed.home.shdr.ch/oauth2/callback",
+    "https://jupyter.home.shdr.ch/oauth2/callback",
+    "https://temporal.home.shdr.ch/oauth2/callback",
+    "https://comfyui.home.shdr.ch/oauth2/callback",
+    "https://llama-swap.home.shdr.ch/oauth2/callback",
   ]
 
   web_origins = [
@@ -1023,6 +1031,20 @@ resource "keycloak_openid_client_default_scopes" "oauth2_proxy_default_scopes" {
     "email",
     "roles",
   ]
+}
+
+# Access tokens issued to oauth2-proxy must carry `aud: oauth2-proxy` so the
+# keycloak-oidc provider can validate access tokens when OAUTH2_PROXY_ALLOWED_ROLES
+# is enabled (realm_access.roles is already scoped to `admin` in
+# keycloak_client_scopes_hardening.tf).
+resource "keycloak_openid_audience_protocol_mapper" "oauth2_proxy_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.oauth2_proxy.id
+  name      = "oauth2-proxy-audience"
+
+  included_client_audience = keycloak_openid_client.oauth2_proxy.client_id
+  add_to_id_token          = false
+  add_to_access_token      = true
 }
 
 # =============================================================================

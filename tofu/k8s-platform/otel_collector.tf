@@ -6,72 +6,224 @@
 locals {
   otlp_endpoint      = "https://otel.home.shdr.ch"
   otel_chart_version = "0.114.0"
+  # Pin the K8s collector distribution explicitly to release 0.167.0 (chart 0.114.0
+  # defaults to appVersion 0.118.0). Use the multi-architecture manifest for both node pools.
+  otel_image = {
+    repository = "otel/opentelemetry-collector-k8s"
+    tag        = "0.167.0"
+    digest     = "sha256:53f16a8cca602d54c74f5f54da68911ee3a18c04a7ad3be7ef8ec5877c50fa51"
+  }
 
-  # Transform statements to map k8s attributes to existing label conventions
+  # Chart 0.114.0 defaults to legacy service.telemetry.metrics.address, which
+  # fails decoding on Collector >= 0.123.0 (including 0.167.0). Null out address
+  # and configure the SDK declarative Prometheus pull reader explicitly.
+  otel_telemetry = {
+    logs = { level = "warn" }
+    metrics = {
+      address = null
+      readers = [{
+        pull = {
+          exporter = {
+            prometheus = {
+              host = "$${env:MY_POD_IP}"
+              port = 8888
+            }
+          }
+        }
+      }]
+    }
+  }
+
+  # Resource normalization shared across logs, metrics, and traces:
+  # - derives stable k8s.workload.name from owner metadata (host processes stay host processes)
+  # - preserves valid SDK service.name while replacing missing/empty/unknown_service fallback
+  # - preserves canonical seven30 tenant mapping while keeping physical vCluster identity separate
   otel_k8s_label_statements = [
     "set(attributes[\"host.name\"], attributes[\"k8s.node.name\"]) where attributes[\"host.name\"] == nil and attributes[\"k8s.node.name\"] != nil",
-    "set(attributes[\"service.name\"], Concat([attributes[\"k8s.namespace.name\"], attributes[\"k8s.pod.name\"]], \"/\")) where attributes[\"service.name\"] == nil and attributes[\"k8s.namespace.name\"] != nil and attributes[\"k8s.pod.name\"] != nil",
-    # Keep namespace on all k8s telemetry so central Janus can enforce tenant scoping.
-    "set(attributes[\"service.namespace\"], attributes[\"k8s.namespace.name\"]) where attributes[\"service.namespace\"] == nil and attributes[\"k8s.namespace.name\"] != nil",
-    # Host-side seven30 vcluster namespaces should map to canonical tenant namespace.
-    "set(attributes[\"service.namespace\"], \"seven30\") where IsMatch(attributes[\"k8s.namespace.name\"], \"^vc-seven30($|-).*\")",
+    "set(attributes[\"deployment.environment.name\"], attributes[\"deployment.environment\"]) where attributes[\"deployment.environment.name\"] == nil and attributes[\"deployment.environment\"] != nil",
+    "set(attributes[\"k8s.workload.name\"], attributes[\"k8s.deployment.name\"]) where attributes[\"k8s.workload.name\"] == nil and attributes[\"k8s.deployment.name\"] != nil",
+    "set(attributes[\"k8s.workload.name\"], attributes[\"k8s.statefulset.name\"]) where attributes[\"k8s.workload.name\"] == nil and attributes[\"k8s.statefulset.name\"] != nil",
+    "set(attributes[\"k8s.workload.name\"], attributes[\"k8s.daemonset.name\"]) where attributes[\"k8s.workload.name\"] == nil and attributes[\"k8s.daemonset.name\"] != nil",
+    "set(attributes[\"k8s.workload.name\"], attributes[\"k8s.cronjob.name\"]) where attributes[\"k8s.workload.name\"] == nil and attributes[\"k8s.cronjob.name\"] != nil",
+    "set(attributes[\"k8s.workload.name\"], attributes[\"k8s.job.name\"]) where attributes[\"k8s.workload.name\"] == nil and attributes[\"k8s.job.name\"] != nil",
+    "set(attributes[\"k8s.workload.name\"], attributes[\"k8s.replicaset.name\"]) where attributes[\"k8s.workload.name\"] == nil and attributes[\"k8s.replicaset.name\"] != nil",
+    "set(attributes[\"k8s.workload.name\"], attributes[\"k8s.pod.name\"]) where attributes[\"k8s.workload.name\"] == nil and attributes[\"k8s.pod.name\"] != nil",
+    "set(attributes[\"service.name\"], attributes[\"k8s.workload.name\"]) where (attributes[\"service.name\"] == nil or attributes[\"service.name\"] == \"\" or IsMatch(attributes[\"service.name\"], \"^unknown_service(:.*)?$\")) and attributes[\"k8s.workload.name\"] != nil",
+    # Keep namespace on all k8s telemetry for logical service join key and tenant scoping.
+    "set(attributes[\"service.namespace\"], attributes[\"k8s.namespace.name\"]) where (attributes[\"service.namespace\"] == nil or attributes[\"service.namespace\"] == \"\") and attributes[\"k8s.namespace.name\"] != nil",
+    # Keep physical vCluster namespace separate while preserving canonical seven30 tenant mapping.
+    "set(attributes[\"aether.vcluster.namespace\"], attributes[\"k8s.namespace.name\"]) where attributes[\"aether.vcluster.namespace\"] == nil and attributes[\"k8s.namespace.name\"] != nil and IsMatch(attributes[\"k8s.namespace.name\"], \"^vc-seven30($|-).*\")",
+    "set(attributes[\"service.namespace\"], \"seven30\") where attributes[\"k8s.namespace.name\"] != nil and IsMatch(attributes[\"k8s.namespace.name\"], \"^vc-seven30($|-).*\")",
+    "set(attributes[\"aether.tenant\"], \"seven30\") where attributes[\"service.namespace\"] == \"seven30\"",
   ]
 
+  # Bounded identity completeness status for traces and logs only (not added to metrics).
+  otel_identity_status_statements = [
+    "set(attributes[\"aether.identity.status\"], \"missing_service\") where attributes[\"service.name\"] == nil or attributes[\"service.name\"] == \"\" or IsMatch(attributes[\"service.name\"], \"^unknown_service(:.*)?$\")",
+    "set(attributes[\"aether.identity.status\"], \"missing_pod_uid\") where attributes[\"aether.identity.status\"] == nil and attributes[\"k8s.pod.name\"] != nil and attributes[\"k8s.pod.uid\"] == nil",
+    "set(attributes[\"aether.identity.status\"], \"resolved\") where attributes[\"aether.identity.status\"] == nil and attributes[\"k8s.pod.uid\"] != nil",
+    "set(attributes[\"aether.identity.status\"], \"unassociated\") where attributes[\"aether.identity.status\"] == nil",
+  ]
+
+  # Istio Ambient: map vc-seven30 workload namespaces to canonical tenant for scoping.
+  otel_istio_seven30_datapoint_statements = [
+    "set(resource.attributes[\"service.namespace\"], \"seven30\") where attributes[\"destination_workload_namespace\"] == \"vc-seven30\"",
+    "set(resource.attributes[\"service.namespace\"], \"seven30\") where attributes[\"source_workload_namespace\"] == \"vc-seven30\"",
+  ]
+
+  # Prevent high-cardinality ephemeral container/RS identifiers from entering metric dimensions.
+  otel_metric_cardinality_guard_statements = [
+    "delete_key(attributes, \"container.id\")",
+    "delete_key(attributes, \"k8s.replicaset.name\")",
+  ]
+
+  # General OTLP application metrics also omit k8s.pod.uid (native kubeletstats/k8s_cluster
+  # pod metrics retain theirs on the cluster/node metrics pipeline).
+  otel_otlp_metric_cardinality_guard_statements = concat(
+    local.otel_metric_cardinality_guard_statements,
+    ["delete_key(attributes, \"k8s.pod.uid\")"],
+  )
+
+  # Uses only pods, namespaces, and apps/replicasets RBAC already granted by the
+  # kubernetesAttributes preset (k8s.cronjob.name uses heuristic extraction without a Job informer).
+  otel_k8sattributes_base = {
+    auth_type   = "serviceAccount"
+    passthrough = false
+    extract = {
+      otel_annotations = true
+      metadata = [
+        "k8s.namespace.name",
+        "k8s.pod.name",
+        "k8s.pod.uid",
+        "k8s.node.name",
+        "k8s.deployment.name",
+        "k8s.replicaset.name",
+        "k8s.statefulset.name",
+        "k8s.daemonset.name",
+        "k8s.job.name",
+        "k8s.cronjob.name",
+        "k8s.container.name",
+        "container.id",
+        "service.namespace",
+        "service.name",
+        "service.version",
+        "service.instance.id",
+      ]
+      labels = [
+        { tag_name = "aether.tier", key = "aether.shdr.ch/tier", from = "namespace" },
+        { tag_name = "aether.owner", key = "aether.shdr.ch/owner", from = "namespace" },
+        { tag_name = "aether.criticality", key = "aether.shdr.ch/criticality", from = "namespace" },
+      ]
+    }
+    pod_association = [
+      { sources = [{ from = "resource_attribute", name = "k8s.pod.uid" }] },
+      { sources = [{ from = "resource_attribute", name = "k8s.pod.ip" }] },
+      { sources = [{ from = "resource_attribute", name = "k8s.pod.name" }, { from = "resource_attribute", name = "k8s.namespace.name" }] },
+      { sources = [{ from = "resource_attribute", name = "container.id" }] },
+      { sources = [{ from = "connection" }] },
+    ]
+  }
+
   otel_processors = {
+    # Disable the chart's default batch processor; batching runs inside otlphttp
+    # sending_queue.batch to avoid double buffering in Collector 0.167.0.
+    batch = null
     resource = {
       attributes = [
         { key = "k8s.cluster.name", value = local.cluster_name, action = "insert" }
       ]
     }
-    k8sattributes = {
-      extract = {
-        metadata = ["k8s.namespace.name", "k8s.pod.name", "k8s.node.name"]
-        labels = [
-          { tag_name = "aether.tier", key = "aether.shdr.ch/tier", from = "namespace" },
-          { tag_name = "aether.owner", key = "aether.shdr.ch/owner", from = "namespace" },
-          { tag_name = "aether.criticality", key = "aether.shdr.ch/criticality", from = "namespace" },
-        ]
-      }
-      pod_association = [
-        { sources = [{ from = "resource_attribute", name = "k8s.pod.uid" }] },
-        { sources = [{ from = "resource_attribute", name = "k8s.pod.name" }, { from = "resource_attribute", name = "k8s.namespace.name" }] },
-        { sources = [{ from = "connection" }] },
-      ]
-    }
+    k8sattributes = local.otel_k8sattributes_base
     "transform/k8s_labels" = {
+      error_mode = "ignore"
       metric_statements = [
-        { context = "resource", statements = local.otel_k8s_label_statements },
-        # Istio Ambient: map vc-seven30 workload namespaces to canonical tenant for Janus scoping
         {
-          context = "datapoint"
-          statements = [
-            "set(resource.attributes[\"service.namespace\"], \"seven30\") where attributes[\"destination_workload_namespace\"] == \"vc-seven30\"",
-            "set(resource.attributes[\"service.namespace\"], \"seven30\") where attributes[\"source_workload_namespace\"] == \"vc-seven30\"",
-          ]
+          context    = "resource"
+          statements = concat(local.otel_k8s_label_statements, local.otel_metric_cardinality_guard_statements)
+        },
+        {
+          context    = "datapoint"
+          statements = local.otel_istio_seven30_datapoint_statements
         },
       ]
-      log_statements = [{ context = "resource", statements = local.otel_k8s_label_statements }]
+      log_statements = [{
+        context    = "resource"
+        statements = concat(local.otel_k8s_label_statements, local.otel_identity_status_statements)
+      }]
+      trace_statements = [{
+        context    = "resource"
+        statements = concat(local.otel_k8s_label_statements, local.otel_identity_status_statements)
+      }]
     }
     memory_limiter = {
       check_interval         = "5s"
       limit_percentage       = 80
       spike_limit_percentage = 25
     }
-    batch = {
-      send_batch_size     = 1000
-      send_batch_max_size = 2000
-      timeout             = "10s"
+  }
+
+  otel_otlp_retry_on_failure = {
+    enabled              = true
+    initial_interval     = "5s"
+    randomization_factor = 0.5
+    multiplier           = 1.5
+    max_interval         = "30s"
+    max_elapsed_time     = "5m"
+  }
+
+  otel_otlp_batch = {
+    flush_timeout = "5s"
+    min_size      = 1000
+    max_size      = 2000
+    sizer         = "items"
+  }
+
+  # Bounded exporter queues buffer transient central monitoring-stack restarts
+  # without exceeding container memory limits or double-buffering with batch processor.
+  otel_daemonset_exporters = {
+    debug = null
+    otlphttp = {
+      endpoint    = local.otlp_endpoint
+      compression = "gzip"
+      timeout     = "30s"
+      sending_queue = {
+        enabled           = true
+        num_consumers     = 4
+        sizer             = "items"
+        queue_size        = 25000
+        block_on_overflow = false
+        batch             = local.otel_otlp_batch
+      }
+      retry_on_failure = local.otel_otlp_retry_on_failure
     }
   }
 
-  otel_exporters = { otlphttp = { endpoint = local.otlp_endpoint } }
+  otel_cluster_exporters = {
+    debug = null
+    otlphttp = {
+      endpoint    = local.otlp_endpoint
+      compression = "gzip"
+      timeout     = "30s"
+      sending_queue = {
+        enabled           = true
+        num_consumers     = 4
+        sizer             = "items"
+        queue_size        = 100000
+        block_on_overflow = false
+        batch             = local.otel_otlp_batch
+      }
+      retry_on_failure = local.otel_otlp_retry_on_failure
+    }
+  }
+
   # 1Gi: trivy-operator per-CVE metrics (~88k samples/scrape, heavy labels)
   # tripped the 80% memory_limiter at 512Mi and refused every scrape pool.
   otel_resources = { requests = { cpu = "100m", memory = "512Mi" }, limits = { cpu = "500m", memory = "1Gi" } }
   # 30d: ARM-pool p95 152Mi, fleet max 208Mi, ARM-pool CPU p50 416m.
   # Over 30d, old limit throttled 47-70% of CFS periods (CPU p95 341-429m); raised to 1500m for scrape/export bursts.
-  otel_daemonset_resources = { requests = { cpu = "420m", memory = "160Mi" }, limits = { cpu = "1500m", memory = "512Mi" } }
-  otel_processor_chain     = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "batch"]
+  otel_daemonset_resources         = { requests = { cpu = "420m", memory = "160Mi" }, limits = { cpu = "1500m", memory = "512Mi" } }
+  otel_processor_chain             = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels"]
+  otel_otlp_metrics_processor_chain = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_otlp_metrics"]
 }
 
 # =============================================================================
@@ -93,7 +245,7 @@ resource "helm_release" "otel_collector_daemonset" {
   timeout    = 600
 
   values = [yamlencode({
-    image = { repository = "otel/opentelemetry-collector-k8s" }
+    image = local.otel_image
     mode  = "daemonset"
 
     priorityClassName = local.node_agent_priority_class
@@ -149,6 +301,8 @@ resource "helm_release" "otel_collector_daemonset" {
 
     config = {
       receivers = {
+        jaeger = null
+        zipkin = null
         otlp = {
           protocols = {
             grpc = { endpoint = "0.0.0.0:4317" }
@@ -205,16 +359,35 @@ resource "helm_release" "otel_collector_daemonset" {
         }
       }
       # The central collector routes on log.source (nix/hosts/niobe/monitoring-stack/collector.nix).
+      # Pair the node-filtered k8sattributes cache with internal_traffic_policy = "Local" on the
+      # DaemonSet Service so in-cluster OTLP stays node-local and pod association matches reliably.
       processors = merge(local.otel_processors, {
+        k8sattributes = merge(local.otel_k8sattributes_base, {
+          filter = { node_from_env_var = "K8S_NODE_NAME" }
+        })
+        "transform/k8s_otlp_metrics" = {
+          error_mode = "ignore"
+          metric_statements = [
+            {
+              context    = "resource"
+              statements = concat(local.otel_k8s_label_statements, local.otel_otlp_metric_cardinality_guard_statements)
+            },
+            {
+              context    = "datapoint"
+              statements = local.otel_istio_seven30_datapoint_statements
+            },
+          ]
+        }
         "resource/k8s_flows" = { attributes = [{ key = "log.source", value = "k8s_flows", action = "upsert" }] }
       })
-      exporters = local.otel_exporters
+      exporters = local.otel_daemonset_exporters
       service = {
-        telemetry = { logs = { level = "warn" } }
+        telemetry = local.otel_telemetry
         pipelines = {
           logs             = { receivers = ["filelog", "otlp"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
-          "logs/k8s_flows" = { receivers = ["filelog/hubble"], processors = ["memory_limiter", "resource/k8s_flows", "batch"], exporters = ["otlphttp"] }
-          metrics          = { receivers = ["hostmetrics", "kubeletstats", "otlp", "prometheus"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
+          "logs/k8s_flows" = { receivers = ["filelog/hubble"], processors = ["memory_limiter", "resource/k8s_flows"], exporters = ["otlphttp"] }
+          metrics          = { receivers = ["hostmetrics", "kubeletstats", "prometheus"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
+          "metrics/otlp"   = { receivers = ["otlp"], processors = local.otel_otlp_metrics_processor_chain, exporters = ["otlphttp"] }
           traces           = { receivers = ["otlp"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
         }
       }
@@ -262,7 +435,8 @@ resource "kubernetes_service_v1" "otel_collector_daemonset" {
       protocol    = "TCP"
     }
 
-    type = "ClusterIP"
+    type                    = "ClusterIP"
+    internal_traffic_policy = "Local"
   }
 }
 
@@ -320,7 +494,7 @@ resource "helm_release" "otel_collector_deployment" {
   timeout    = 600
 
   values = [yamlencode({
-    image        = { repository = "otel/opentelemetry-collector-k8s" }
+    image        = local.otel_image
     mode         = "deployment"
     replicaCount = 1
 
@@ -351,6 +525,12 @@ resource "helm_release" "otel_collector_deployment" {
 
     config = {
       receivers = {
+        jaeger = null
+        zipkin = null
+        otlp   = null
+        k8s_cluster = {
+          metadata_collection_interval = "5m"
+        }
         prometheus = {
           config = {
             scrape_configs = [
@@ -810,13 +990,29 @@ resource "helm_release" "otel_collector_deployment" {
           }
         }
       }
-      processors = local.otel_processors
-      exporters  = local.otel_exporters
+      processors = merge(local.otel_processors, {
+        "transform/entity_events" = {
+          error_mode = "ignore"
+          log_statements = [{
+            context = "resource"
+            statements = [
+              "set(attributes[\"service.name\"], \"k8s-cluster\") where attributes[\"service.name\"] == nil",
+              "set(attributes[\"service.namespace\"], \"observability\") where attributes[\"service.namespace\"] == nil",
+              "set(attributes[\"aether.vcluster.namespace\"], attributes[\"k8s.namespace.name\"]) where attributes[\"aether.vcluster.namespace\"] == nil and attributes[\"k8s.namespace.name\"] != nil and IsMatch(attributes[\"k8s.namespace.name\"], \"^vc-seven30($|-).*\")",
+              "set(attributes[\"service.namespace\"], \"seven30\") where attributes[\"k8s.namespace.name\"] != nil and IsMatch(attributes[\"k8s.namespace.name\"], \"^vc-seven30($|-).*\")",
+              "set(attributes[\"aether.tenant\"], \"seven30\") where attributes[\"service.namespace\"] == \"seven30\"",
+            ]
+          }]
+        }
+      })
+      exporters = local.otel_cluster_exporters
       service = {
-        telemetry = { logs = { level = "warn" } }
+        telemetry = local.otel_telemetry
         pipelines = {
-          logs    = { receivers = ["k8sobjects"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
-          metrics = { receivers = ["k8s_cluster", "prometheus"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
+          logs                 = { receivers = ["k8sobjects"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
+          "logs/entity_events" = { receivers = ["k8s_cluster"], processors = ["memory_limiter", "resource", "transform/entity_events"], exporters = ["otlphttp"] }
+          metrics              = { receivers = ["k8s_cluster", "prometheus"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
+          traces               = null
         }
       }
     }

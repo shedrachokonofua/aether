@@ -119,7 +119,14 @@ provider "cloudflare" {
   api_token = local.cloudflare.token_admin
 }
 
+variable "talos_ebpf_profiling_ready" {
+  type        = bool
+  default     = false
+  description = "Allow symbol access for the all-node OTel profiler only after the private receiver is verified."
+}
+
 module "home" {
+  talos_ebpf_profiling_ready = var.talos_ebpf_profiling_ready
   notifications_ses_smtp_username  = module.aws.ses_smtp_username
   notifications_ses_smtp_password  = module.aws.ses_smtp_password
   notification_email               = local.aws.notification_email

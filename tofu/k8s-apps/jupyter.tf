@@ -2,7 +2,8 @@
 # JupyterLab — GPU Notebook Environment
 # =============================================================================
 # PyTorch + CUDA notebook for ML experimentation and OpenWebUI code execution.
-# Uses upstream jupyter/pytorch-notebook image with no-auth config.
+# Defense in depth: native token auth (consumed in-cluster by OpenWebUI) PLUS
+# Caddy oauth2-proxy (Keycloak realm `admin`) on jupyter.home.shdr.ch.
 
 locals {
   jupyter_image  = "quay.io/jupyter/pytorch-notebook:cuda12-latest"
@@ -10,6 +11,29 @@ locals {
   jupyter_port   = 8888
   jupyter_ns     = local.namespaces["jupyter"]
   jupyter_labels = { app = "jupyter" }
+}
+
+# =============================================================================
+# Auth — Native Token Secret (shared with OpenWebUI code execution)
+# =============================================================================
+
+resource "random_password" "jupyter_token" {
+  length  = 48
+  special = false
+}
+
+resource "kubernetes_secret_v1" "jupyter_auth" {
+  metadata {
+    name      = "jupyter-auth"
+    namespace = local.jupyter_ns
+    labels    = local.jupyter_labels
+  }
+
+  data = {
+    JUPYTER_TOKEN = random_password.jupyter_token.result
+  }
+
+  type = "Opaque"
 }
 
 # =============================================================================
@@ -40,6 +64,7 @@ resource "kubernetes_persistent_volume_claim_v1" "jupyter_workspace" {
 resource "kubernetes_deployment_v1" "jupyter" {
   depends_on = [
     kubernetes_persistent_volume_claim_v1.jupyter_workspace,
+    kubernetes_secret_v1.jupyter_auth,
   ]
 
   metadata {
@@ -62,6 +87,9 @@ resource "kubernetes_deployment_v1" "jupyter" {
     template {
       metadata {
         labels = local.jupyter_labels
+        annotations = {
+          "aether.shdr.ch/auth-sha" = nonsensitive(sha256(random_password.jupyter_token.result))
+        }
       }
 
       spec {
@@ -76,7 +104,7 @@ resource "kubernetes_deployment_v1" "jupyter" {
         container {
           name  = "jupyter"
           image = local.jupyter_image
-          args  = ["jupyter", "lab", "--ip=0.0.0.0", "--port=8888", "--no-browser", "--ServerApp.token=", "--ServerApp.password=", "--ServerApp.allow_origin=*", "--ServerApp.allow_remote_access=True", "--ServerApp.disable_check_xsrf=True", "--ServerApp.trust_xheaders=True"]
+          args  = ["jupyter", "lab", "--ip=0.0.0.0", "--port=8888", "--no-browser", "--ServerApp.password=", "--ServerApp.allow_remote_access=True", "--ServerApp.trust_xheaders=True"]
 
           port {
             container_port = local.jupyter_port
@@ -84,8 +112,13 @@ resource "kubernetes_deployment_v1" "jupyter" {
           }
 
           env {
-            name  = "JUPYTER_TOKEN"
-            value = ""
+            name = "JUPYTER_TOKEN"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.jupyter_auth.metadata[0].name
+                key  = "JUPYTER_TOKEN"
+              }
+            }
           }
 
           env {

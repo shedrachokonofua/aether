@@ -1,0 +1,1064 @@
+{
+  "uid": "otel-correlation-health",
+  "title": "OTel correlation coverage & health",
+  "description": "Bounded ClickHouse overview of OpenTelemetry identity completeness (service/version, pod UID), trace-log and metric exemplar association, rolling latency enrichment, entity events, and collector ingest health.",
+  "schemaVersion": 40,
+  "version": 1,
+  "editable": false,
+  "tags": [
+    "otel",
+    "observability",
+    "correlation",
+    "health"
+  ],
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "utc",
+  "links": [
+    {
+      "title": "Talos kubelet CPU & kernel/user alert investigation",
+      "type": "link",
+      "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles",
+      "icon": "external link",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "query",
+        "name": "environment",
+        "label": "Environment",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT ResourceAttributes['deployment.environment.name'] AS env FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ResourceAttributes['deployment.environment.name'] != '' ORDER BY env LIMIT 100",
+        "query": {
+          "query": "SELECT DISTINCT ResourceAttributes['deployment.environment.name'] AS env FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ResourceAttributes['deployment.environment.name'] != '' ORDER BY env LIMIT 100",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "options": [],
+        "multi": true,
+        "includeAll": true,
+        "allValue": "'__ALL__'",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "type": "query",
+        "name": "service",
+        "label": "Service",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT ServiceName AS service FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName != '' AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring})) ORDER BY service LIMIT 200",
+        "query": {
+          "query": "SELECT DISTINCT ServiceName AS service FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName != '' AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring})) ORDER BY service LIMIT 200",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "options": [],
+        "multi": true,
+        "includeAll": true,
+        "allValue": "'__ALL__'",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "type": "query",
+        "name": "k8s_namespace",
+        "label": "K8s Namespace",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT ResourceAttributes['k8s.namespace.name'] AS ns FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ResourceAttributes['k8s.namespace.name'] != '' AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring})) AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring})) ORDER BY ns LIMIT 200",
+        "query": {
+          "query": "SELECT DISTINCT ResourceAttributes['k8s.namespace.name'] AS ns FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ResourceAttributes['k8s.namespace.name'] != '' AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring})) AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring})) ORDER BY ns LIMIT 200",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "options": [],
+        "multi": true,
+        "includeAll": true,
+        "allValue": "'__ALL__'",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "Coverage & correlation overview",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Queries central ClickHouse `otel.*` tables (`otel_traces`, `otel_logs`, `otel_metrics_histogram`, `otel_metrics_sum`). Trace lookups extend `-30m..+1m` for logs and `-2h..+1m` for exemplars; all-zero trace IDs are excluded from valid matches. Operations with `<30` server/consumer spans are flagged as low-volume (`warmup_count = 30`). Raw profile tables are intentionally excluded from this shared datasource; continuous CPU aggregate panels will be added once the sanitized aggregate view schema is provisioned."
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Service version coverage",
+      "description": "Percentage of spans in range carrying a non-empty `service.version` resource attribute.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT round(100.0 * countIf(ResourceAttributes['service.version'] != '') / nullIf(count(), 0), 1) AS version_pct\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n  AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nLIMIT 1"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No spans",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 50
+              },
+              {
+                "color": "green",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Pod UID coverage (K8s)",
+      "description": "Percentage of Kubernetes-attributed spans (`k8s.namespace.name` or `k8s.pod.name` present) carrying `k8s.pod.uid`. Non-K8s spans are excluded from the denominator.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 3,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT round(100.0 * countIf(ResourceAttributes['k8s.pod.uid'] != '') / nullIf(countIf(ResourceAttributes['k8s.namespace.name'] != '' OR ResourceAttributes['k8s.pod.name'] != ''), 0), 1) AS k8s_pod_uid_pct\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n  AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nLIMIT 1"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No K8s spans",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 50
+              },
+              {
+                "color": "green",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Log -> trace match",
+      "description": "Percentage of distinct valid non-zero log TraceIds (capped at 50k) matching a stored trace in `otel_traces` across `-30m..+1m`.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 3,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH log_tids AS (\n  SELECT DISTINCT TraceId\n  FROM otel.otel_logs\n  WHERE $__timeFilter(Timestamp)\n    AND TraceId != ''\n    AND TraceId != '00000000000000000000000000000000'\n    AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n    AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n    AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\n  LIMIT 50000\n),\nstored AS (\n  SELECT DISTINCT TraceId\n  FROM otel.otel_traces\n  WHERE Timestamp >= $__fromTime - INTERVAL 30 MINUTE\n    AND Timestamp <= $__toTime + INTERVAL 1 MINUTE\n    AND TraceId IN (SELECT TraceId FROM log_tids)\n)\nSELECT round(100.0 * countIf(TraceId IN (SELECT TraceId FROM stored)) / nullIf(count(), 0), 1) AS match_pct\nFROM log_tids\nLIMIT 1"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No linked logs",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 80
+              },
+              {
+                "color": "green",
+                "value": 95
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Exemplar -> trace match",
+      "description": "Percentage of distinct valid non-zero histogram exemplar TraceIds (capped at 50k) matching `otel_traces` across `-2h..+1m`.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH ex_tids AS (\n  SELECT DISTINCT ex_tid AS TraceId\n  FROM (\n    SELECT `Exemplars.TraceId` AS ex_tids\n    FROM otel.otel_metrics_histogram\n    WHERE $__timeFilter(TimeUnix)\n      AND notEmpty(`Exemplars.TraceId`)\n      AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n      AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n      AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\n  )\n  ARRAY JOIN ex_tids AS ex_tid\n  WHERE ex_tid != ''\n    AND ex_tid != '00000000000000000000000000000000'\n  LIMIT 50000\n),\nstored AS (\n  SELECT DISTINCT TraceId\n  FROM otel.otel_traces\n  WHERE Timestamp >= $__fromTime - INTERVAL 2 HOUR\n    AND Timestamp <= $__toTime + INTERVAL 1 MINUTE\n    AND TraceId IN (SELECT TraceId FROM ex_tids)\n)\nSELECT round(100.0 * countIf(TraceId IN (SELECT TraceId FROM stored)) / nullIf(count(), 0), 1) AS match_pct\nFROM ex_tids\nLIMIT 1"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No exemplars",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 75
+              },
+              {
+                "color": "green",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Rolling latency anomalies",
+      "description": "Server and consumer spans tagged `slow` or `very_slow` in `SpanAttributes['latency.category']`.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 3,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT countIf(SpanAttributes['latency.category'] IN ('slow', 'very_slow')) AS anomalous_spans\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND SpanKind IN ('SPAN_KIND_SERVER', 'SPAN_KIND_CONSUMER', 'Server', 'Consumer')\n  AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n  AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nLIMIT 1"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 50
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Entity events received",
+      "description": "Count of OTel entity lifecycle events (`entity_state`, `entity_delete`) recorded in `otel_logs` during the selected range.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 3,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT count() AS entity_events\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (\n    startsWith(EventName, 'entity.')\n    OR startsWith(EventName, 'otel.entity.')\n    OR mapContains(LogAttributes, 'otel.entity.event.type')\n    OR mapContains(LogAttributes, 'otel.entity.type')\n    OR mapContains(LogAttributes, 'otel.entity.id')\n    OR mapContains(LogAttributes, 'entity.id')\n    OR ScopeAttributes['otel.entity.event_as_log'] = 'true'\n  )\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}) OR LogAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nLIMIT 1"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0 (not enabled)",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "Service identity, version & pod UID coverage",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Service identity completeness (traces)",
+      "description": "Per-service version and pod UID coverage with explicit span and trace denominators. Low-volume services (<30 spans) are marked explicitly.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  if(ServiceName != '', ServiceName, '(empty)') AS service,\n  ResourceAttributes['service.namespace'] AS service_namespace,\n  ResourceAttributes['deployment.environment.name'] AS environment,\n  ResourceAttributes['k8s.namespace.name'] AS k8s_namespace,\n  count() AS spans,\n  uniq(TraceId) AS traces,\n  uniqExactIf(ResourceAttributes['service.version'], ResourceAttributes['service.version'] != '') AS distinct_versions,\n  round(100.0 * countIf(ResourceAttributes['service.version'] != '') / nullIf(count(), 0), 1) AS version_pct,\n  countIf(ResourceAttributes['k8s.namespace.name'] != '' OR ResourceAttributes['k8s.pod.name'] != '') AS k8s_spans,\n  round(100.0 * countIf(ResourceAttributes['k8s.pod.uid'] != '') / nullIf(countIf(ResourceAttributes['k8s.namespace.name'] != '' OR ResourceAttributes['k8s.pod.name'] != ''), 0), 1) AS k8s_pod_uid_pct,\n  round(100.0 * countIf(ResourceAttributes['k8s.pod.uid'] != '') / nullIf(count(), 0), 1) AS all_pod_uid_pct,\n  arrayStringConcat(arraySlice(groupUniqArrayIf(10)(ResourceAttributes['service.version'], ResourceAttributes['service.version'] != ''), 1, 3), ', ') AS sample_versions,\n  if(count() < 30, 'low_volume (<30)', 'active') AS volume_status\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n  AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nGROUP BY service, service_namespace, environment, k8s_namespace\nORDER BY spans DESC\nLIMIT 200"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Span identity coverage trend (%)",
+      "description": "Share of spans with `service.version` and `k8s.pod.uid` over time (both all spans and K8s-attributed spans).",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  $__timeInterval(Timestamp) AS time,\n  round(100.0 * countIf(ResourceAttributes['service.version'] != '') / nullIf(count(), 0), 1) AS version_pct,\n  round(100.0 * countIf(ResourceAttributes['k8s.pod.uid'] != '') / nullIf(countIf(ResourceAttributes['k8s.namespace.name'] != '' OR ResourceAttributes['k8s.pod.name'] != ''), 0), 1) AS k8s_pod_uid_pct,\n  round(100.0 * countIf(ResourceAttributes['k8s.pod.uid'] != '') / nullIf(count(), 0), 1) AS all_pod_uid_pct\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n  AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nGROUP BY time\nORDER BY time\nLIMIT 5000"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Missing identity & low-volume services",
+      "description": "Services missing `service.version`, `service.namespace`, or `k8s.pod.uid` (when K8s attributes exist), or reporting fewer than 30 spans in range.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  if(ServiceName != '', ServiceName, '(empty)') AS service,\n  ResourceAttributes['k8s.namespace.name'] AS k8s_namespace,\n  count() AS spans,\n  countIf(ResourceAttributes['service.version'] = '') AS missing_version_spans,\n  countIf((ResourceAttributes['k8s.namespace.name'] != '' OR ResourceAttributes['k8s.pod.name'] != '') AND ResourceAttributes['k8s.pod.uid'] = '') AS missing_pod_uid_spans,\n  arrayStringConcat(\n    arrayFilter(x -> x != '', [\n      if(count() < 30, 'low_volume(<30)', ''),\n      if(countIf(ResourceAttributes['service.version'] = '') > 0, 'missing_version', ''),\n      if(countIf(ResourceAttributes['service.namespace'] = '') > 0, 'missing_service_ns', ''),\n      if(countIf((ResourceAttributes['k8s.namespace.name'] != '' OR ResourceAttributes['k8s.pod.name'] != '') AND ResourceAttributes['k8s.pod.uid'] = '') > 0, 'missing_pod_uid', '')\n    ]),\n    ', '\n  ) AS gaps\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n  AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nGROUP BY service, k8s_namespace\nHAVING gaps != ''\nORDER BY missing_pod_uid_spans DESC, missing_version_spans DESC, spans DESC\nLIMIT 100"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "type": "row",
+      "title": "Trace-log association & metric exemplar coverage",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Log -> trace association by service (app vs infra)",
+      "description": "Separates application logs from infrastructure/system/entity logs. Valid non-zero TraceIds are matched against `otel_traces` over `-30m..+1m`.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH log_tids AS (\n  SELECT DISTINCT TraceId\n  FROM otel.otel_logs\n  WHERE $__timeFilter(Timestamp)\n    AND TraceId != ''\n    AND TraceId != '00000000000000000000000000000000'\n    AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n    AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n    AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\n  LIMIT 50000\n),\nstored_traces AS (\n  SELECT DISTINCT TraceId\n  FROM otel.otel_traces\n  WHERE Timestamp >= $__fromTime - INTERVAL 30 MINUTE\n    AND Timestamp <= $__toTime + INTERVAL 1 MINUTE\n    AND TraceId IN (SELECT TraceId FROM log_tids)\n)\nSELECT\n  if(ServiceName != '', ServiceName, '(empty)') AS service,\n  if(\n    ServiceName IN ('journald', 'systemd', 'syslog', 'auditd', 'hubble', 'vyos', 'talos', 'k8sobjects')\n    OR startsWith(ScopeName, 'github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8sobjects')\n    OR startsWith(ScopeName, 'github.com/open-telemetry/opentelemetry-collector-contrib/receiver/journald')\n    OR mapContains(LogAttributes, 'otel.entity.event.type')\n    OR startsWith(EventName, 'entity.')\n    OR startsWith(EventName, 'otel.entity.'),\n    'infra_or_system',\n    'application'\n  ) AS log_class,\n  count() AS total_logs,\n  countIf(TraceId != '' AND TraceId != '00000000000000000000000000000000') AS linked_logs,\n  countIf(TraceId = '00000000000000000000000000000000') AS all_zero_tid_logs,\n  round(100.0 * linked_logs / nullIf(total_logs, 0), 2) AS linked_pct,\n  uniqIf(TraceId, TraceId != '' AND TraceId != '00000000000000000000000000000000') AS distinct_tids,\n  uniqIf(TraceId, TraceId IN (SELECT TraceId FROM stored_traces)) AS matched_tids,\n  round(100.0 * matched_tids / nullIf(distinct_tids, 0), 1) AS trace_match_pct,\n  multiIf(total_logs < 30, 'low_volume(<30)', linked_logs = 0, 'no_trace_links', 'ok') AS status\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n  AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nGROUP BY service, log_class\nORDER BY linked_logs DESC, total_logs DESC\nLIMIT 150"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Histogram exemplar coverage & trace lookup",
+      "description": "Reports total histogram rows, valid vs all-zero exemplar TraceIds, aged-out exemplars (`ex_ts < $__fromTime - 2h`), and trace matches in `otel_traces` over `-2h..+1m`.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH hist_rows AS (\n  SELECT\n    if(ServiceName != '', ServiceName, '(empty)') AS service,\n    MetricName AS metric,\n    count() AS histogram_rows,\n    countIf(notEmpty(`Exemplars.TraceId`)) AS rows_with_exemplars\n  FROM otel.otel_metrics_histogram\n  WHERE $__timeFilter(TimeUnix)\n    AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n    AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n    AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\n  GROUP BY service, metric\n),\nex_flat AS (\n  SELECT\n    if(ServiceName != '', ServiceName, '(empty)') AS service,\n    MetricName AS metric,\n    ex_tid,\n    ex_ts\n  FROM (\n    SELECT ServiceName, MetricName, `Exemplars.TraceId` AS ex_tids, `Exemplars.TimeUnix` AS ex_tss\n    FROM otel.otel_metrics_histogram\n    WHERE $__timeFilter(TimeUnix)\n      AND notEmpty(`Exemplars.TraceId`)\n      AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n      AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n      AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\n  )\n  ARRAY JOIN ex_tids AS ex_tid, ex_tss AS ex_ts\n),\nex_tids AS (\n  SELECT DISTINCT ex_tid AS TraceId\n  FROM ex_flat\n  WHERE ex_tid != ''\n    AND ex_tid != '00000000000000000000000000000000'\n  LIMIT 50000\n),\nstored_traces AS (\n  SELECT DISTINCT TraceId\n  FROM otel.otel_traces\n  WHERE Timestamp >= $__fromTime - INTERVAL 2 HOUR\n    AND Timestamp <= $__toTime + INTERVAL 1 MINUTE\n    AND TraceId IN (SELECT TraceId FROM ex_tids)\n),\nex_agg AS (\n  SELECT\n    service,\n    metric,\n    countIf(ex_tid != '' AND ex_tid != '00000000000000000000000000000000') AS valid_exemplars,\n    countIf(ex_tid = '00000000000000000000000000000000') AS invalid_zero_exemplars,\n    countIf(ex_tid != '' AND ex_tid != '00000000000000000000000000000000' AND ex_ts > toDateTime64(0, 9) AND ex_ts < $__fromTime - INTERVAL 2 HOUR) AS aged_out_exemplars,\n    uniqIf(ex_tid, ex_tid != '' AND ex_tid != '00000000000000000000000000000000') AS distinct_valid_tids,\n    uniqIf(ex_tid, ex_tid IN (SELECT TraceId FROM stored_traces)) AS matched_tids,\n    uniqIf(ex_tid, ex_tid != '' AND ex_tid != '00000000000000000000000000000000' AND ex_ts >= $__fromTime - INTERVAL 2 HOUR AND ex_tid NOT IN (SELECT TraceId FROM stored_traces)) AS unmatched_in_window_tids\n  FROM ex_flat\n  GROUP BY service, metric\n)\nSELECT\n  h.service AS service,\n  h.metric AS metric,\n  h.histogram_rows AS histogram_rows,\n  h.rows_with_exemplars AS rows_with_exemplars,\n  coalesce(e.valid_exemplars, 0) AS valid_exemplars,\n  coalesce(e.invalid_zero_exemplars, 0) AS invalid_zero_exemplars,\n  coalesce(e.aged_out_exemplars, 0) AS aged_out_exemplars,\n  coalesce(e.distinct_valid_tids, 0) AS distinct_valid_tids,\n  coalesce(e.matched_tids, 0) AS matched_tids,\n  coalesce(e.unmatched_in_window_tids, 0) AS unmatched_in_window_tids,\n  round(100.0 * coalesce(e.matched_tids, 0) / nullIf(coalesce(e.distinct_valid_tids, 0), 0), 1) AS trace_match_pct,\n  multiIf(h.histogram_rows < 30, 'low_volume(<30)', coalesce(e.valid_exemplars, 0) = 0 AND coalesce(e.invalid_zero_exemplars, 0) > 0, 'invalid_zero_only', coalesce(e.valid_exemplars, 0) = 0, 'no_exemplars', 'ok') AS status\nFROM hist_rows AS h\nLEFT JOIN ex_agg AS e ON h.service = e.service AND h.metric = e.metric\nORDER BY h.rows_with_exemplars DESC, h.histogram_rows DESC\nLIMIT 150"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Trace-linked vs unlinked logs over time",
+      "description": "Log volume split by valid non-zero TraceId, invalid all-zero TraceId, and unlinked logs.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  $__timeInterval(Timestamp) AS time,\n  countIf(TraceId != '' AND TraceId != '00000000000000000000000000000000') AS linked_logs,\n  countIf(TraceId = '00000000000000000000000000000000') AS zero_tid_logs,\n  countIf(TraceId = '') AS unlinked_logs\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n  AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nGROUP BY time\nORDER BY time\nLIMIT 5000"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Collector ingest health (refused & exporter failures)",
+      "description": "Counter deltas for OTel Collector receiver refusals and ClickHouse exporter send failures. Non-zero values explain missing telemetry or coverage gaps.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH samples AS (\n  SELECT\n    TimeUnix,\n    MetricName,\n    Value,\n    row_number() OVER (\n      PARTITION BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], cityHash64(Attributes), StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS rn,\n    lagInFrame(Value) OVER (\n      PARTITION BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], cityHash64(Attributes), StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_val,\n    lagInFrame(TimeUnix) OVER (\n      PARTITION BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], cityHash64(Attributes), StartTimeUnix\n      ORDER BY TimeUnix\n    ) AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE MetricName IN (\n      'otelcol_receiver_refused_metric_points',\n      'otelcol_receiver_refused_log_records',\n      'otelcol_receiver_refused_spans',\n      'otelcol_exporter_send_failed_metric_points',\n      'otelcol_exporter_send_failed_log_records',\n      'otelcol_exporter_send_failed_spans'\n    )\n    AND $__timeFilter(TimeUnix)\n)\nSELECT\n  $__timeInterval(TimeUnix) AS time,\n  MetricName AS metric,\n  sum(if(Value >= prev_val, Value - prev_val, Value)) AS dropped_or_refused\nFROM samples\nWHERE rn > 1 AND TimeUnix > prev_ts\nGROUP BY time, metric\nORDER BY time\nLIMIT 5000"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 17,
+      "type": "row",
+      "title": "Rolling span latency & low-volume baselines",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 39,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Rolling latency categories over time (server/consumer)",
+      "description": "Counts of server and consumer spans classified by `SpanAttributes['latency.category']` (`very_slow`, `slow`, or normal/untagged).",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  $__timeInterval(Timestamp) AS time,\n  countIf(SpanAttributes['latency.category'] = 'very_slow') AS very_slow,\n  countIf(SpanAttributes['latency.category'] = 'slow') AS slow,\n  countIf(SpanAttributes['latency.category'] NOT IN ('slow', 'very_slow')) AS normal_or_untagged\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND SpanKind IN ('SPAN_KIND_SERVER', 'SPAN_KIND_CONSUMER', 'Server', 'Consumer')\n  AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n  AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nGROUP BY time\nORDER BY time\nLIMIT 5000"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 19,
+      "type": "table",
+      "title": "Rolling latency & baseline coverage by operation",
+      "description": "Server/consumer operations grouped by service, namespace, environment and span name. Operations under 30 spans are marked `low_volume (<30)` (below warmup threshold).",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  if(ServiceName != '', ServiceName, '(empty)') AS service,\n  ResourceAttributes['service.namespace'] AS service_namespace,\n  ResourceAttributes['deployment.environment.name'] AS environment,\n  SpanName AS operation,\n  count() AS spans,\n  countIf(SpanAttributes['latency.category'] = 'slow') AS slow_spans,\n  countIf(SpanAttributes['latency.category'] = 'very_slow') AS very_slow_spans,\n  countIf(StatusCode IN ('STATUS_CODE_ERROR', 'Error')) AS error_spans,\n  round(quantile(0.50)(Duration) / 1e6, 2) AS p50_ms,\n  round(quantile(0.95)(Duration) / 1e6, 2) AS p95_ms,\n  round(quantile(0.99)(Duration) / 1e6, 2) AS p99_ms,\n  multiIf(count() < 30, 'low_volume (<30)', countIf(SpanAttributes['latency.category'] != '') > 0, 'labeled', 'untagged_or_normal') AS baseline_state\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND SpanKind IN ('SPAN_KIND_SERVER', 'SPAN_KIND_CONSUMER', 'Server', 'Consumer')\n  AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n  AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nGROUP BY service, service_namespace, environment, operation\nORDER BY very_slow_spans DESC, slow_spans DESC, spans DESC\nLIMIT 150"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 20,
+      "type": "table",
+      "title": "Recent slow / very_slow spans",
+      "description": "Bounded list of server/consumer spans flagged by rolling span latency enrichment, with version, pod UID, and trace/span IDs for drill-down.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  Timestamp,\n  ServiceName AS service,\n  SpanName AS operation,\n  SpanAttributes['latency.category'] AS latency_category,\n  round(Duration / 1e6, 2) AS duration_ms,\n  StatusCode AS status,\n  ResourceAttributes['service.version'] AS service_version,\n  ResourceAttributes['k8s.pod.uid'] AS pod_uid,\n  TraceId,\n  SpanId\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND SpanKind IN ('SPAN_KIND_SERVER', 'SPAN_KIND_CONSUMER', 'Server', 'Consumer')\n  AND SpanAttributes['latency.category'] IN ('slow', 'very_slow')\n  AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n  AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nORDER BY Timestamp DESC\nLIMIT 100"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 21,
+      "type": "row",
+      "title": "Entity events & trace cardinality watch",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 54,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Entity events over time",
+      "description": "OTel entity lifecycle events (`entity_state`, `entity_delete`) from `otel_logs`. Empty until the cluster collector `logs/entity_events` pipeline is enabled.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 55,
+        "w": 10,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  $__timeInterval(Timestamp) AS time,\n  multiIf(\n    LogAttributes['otel.entity.event.type'] != '', LogAttributes['otel.entity.event.type'],\n    EventName != '', EventName,\n    'entity_event'\n  ) AS event_type,\n  count() AS events\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (\n    startsWith(EventName, 'entity.')\n    OR startsWith(EventName, 'otel.entity.')\n    OR mapContains(LogAttributes, 'otel.entity.event.type')\n    OR mapContains(LogAttributes, 'otel.entity.type')\n    OR mapContains(LogAttributes, 'otel.entity.id')\n    OR mapContains(LogAttributes, 'entity.id')\n    OR ScopeAttributes['otel.entity.event_as_log'] = 'true'\n  )\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}) OR LogAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nGROUP BY time, event_type\nORDER BY time\nLIMIT 5000"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No entity events"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 23,
+      "type": "table",
+      "title": "Recent entity events",
+      "description": "Latest OTel entity events stored in `otel_logs` (shows entity type, event type, immutable entity ID, namespace, and node when supported).",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 55,
+        "w": 14,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  Timestamp,\n  if(LogAttributes['otel.entity.event.type'] != '', LogAttributes['otel.entity.event.type'], EventName) AS event_type,\n  LogAttributes['otel.entity.type'] AS entity_type,\n  if(LogAttributes['otel.entity.id'] != '', LogAttributes['otel.entity.id'], LogAttributes['entity.id']) AS entity_id,\n  if(ResourceAttributes['k8s.namespace.name'] != '', ResourceAttributes['k8s.namespace.name'], LogAttributes['k8s.namespace.name']) AS k8s_namespace,\n  if(ResourceAttributes['k8s.node.name'] != '', ResourceAttributes['k8s.node.name'], LogAttributes['k8s.node.name']) AS node,\n  ServiceName AS service,\n  ScopeName AS scope\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (\n    startsWith(EventName, 'entity.')\n    OR startsWith(EventName, 'otel.entity.')\n    OR mapContains(LogAttributes, 'otel.entity.event.type')\n    OR mapContains(LogAttributes, 'otel.entity.type')\n    OR mapContains(LogAttributes, 'otel.entity.id')\n    OR mapContains(LogAttributes, 'entity.id')\n    OR ScopeAttributes['otel.entity.event_as_log'] = 'true'\n  )\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}) OR LogAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nORDER BY Timestamp DESC\nLIMIT 100"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 24,
+      "type": "table",
+      "title": "Large trace outliers (>= 500 spans)",
+      "description": "Identifies oversized or long-lived traces (such as shared-parent background loops) without enabling lossy span pruning.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 62,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  ServiceName AS service,\n  ScopeName AS scope,\n  TraceId,\n  count() AS spans,\n  countIf(ParentSpanId = '') AS root_spans,\n  countIf(StatusCode IN ('STATUS_CODE_ERROR', 'Error')) AS error_spans,\n  min(Timestamp) AS first_span,\n  max(Timestamp) AS last_span\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND TraceId != ''\n  AND (has([${environment:sqlstring}], '__ALL__') OR ResourceAttributes['deployment.environment.name'] IN (${environment:sqlstring}))\n  AND (has([${service:sqlstring}], '__ALL__') OR ServiceName IN (${service:sqlstring}))\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nGROUP BY service, scope, TraceId\nHAVING spans >= 500\nORDER BY spans DESC\nLIMIT 50"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    }
+  ]
+}

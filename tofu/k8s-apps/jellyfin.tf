@@ -6,7 +6,7 @@
 # Includes rclone sidecar for nzbdav WebDAV mount.
 
 locals {
-  jellyfin_image = "docker.io/jellyfin/jellyfin:12.1@sha256:78d3ea1207d1322471fcac39a614f004f2ccf7e878f95ab2977d752f07e4dd7e" # digest of the running pod (status imageID), pinned 2026-12-04; move tag and digest together
+  jellyfin_image = "docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771" # digest of the running pod (status imageID), pinned 2026-12-04; move tag and digest together
   # Gateway API matches the Host header from Caddy (header_up Host …); public URL is tv.shdr.ch.
   jellyfin_host           = "jellyfin.home.shdr.ch"
   jellyfin_public_url     = "https://tv.shdr.ch"
@@ -14,7 +14,7 @@ locals {
   media_ns                = local.namespaces["media"]
   jellyfin_ns             = local.namespaces["jellyfin"]
   jellyfin_labels         = { app = "jellyfin" }
-  jellyfin_exporter_image = "docker.io/rebelcore/jellyfin-exporter:v1.5.2"
+  jellyfin_exporter_image = "docker.io/rebelcore/jellyfin-exporter:v1.6.1"
   jellyfin_exporter_port  = 9594
 
   rclone_image = "rclone/rclone:latest"

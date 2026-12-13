@@ -1,8 +1,12 @@
 ---
 # OTEL Collector configuration
-otel_collector_version: "0.139.0"
+otel_collector_version: "0.167.0"
+otel_collector_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_architecture] }}"
+otel_collector_sha256:
+  amd64: "d18d46290e760f6bdd3bed1a5d867e3431609532f429976d70082f37418872b8"
+  arm64: "2d5c09d39b8bfb3d5d86c6d5646388ffbd59c08262129e1efa0e24a969ee14ad"
 otel_collector_download_url:
-  "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v{{ otel_collector_version }}/otelcol-contrib_{{ otel_collector_version }}_linux_amd64.tar.gz"
+  "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v{{ otel_collector_version }}/otelcol-contrib_{{ otel_collector_version }}_linux_{{ otel_collector_arch }}.tar.gz"
 otel_collector_binary_path: "/usr/local/bin/otelcol-contrib"
 otel_collector_config_path: "/etc/aether-monitoring-agent/otel-config.yml"
 otel_collector_storage_path: "/var/lib/otelcol/storage"

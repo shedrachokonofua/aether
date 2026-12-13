@@ -30,7 +30,7 @@ locals {
   seshi_image_digest     = "sha256:c99f0042ab483612eeb5189d77cc50632e9e53c652630eb49e3b3baa6c95a70a"
   # Pre-built Debian mcp-proxy image (zero runtime pip install / zero internet egress)
   # bridging `seshi mcp` (stdio-only) onto Streamable HTTP for Meridian.
-  seshi_mcp_image = "ghcr.io/sparfenyuk/mcp-proxy:v0.15.0-debian@sha256:6eefcdb42f320e5ee9f7121e87a9f9d8cb95721f4d562fd87d97f13d48e43d30"
+  seshi_mcp_image = "ghcr.io/sparfenyuk/mcp-proxy:v0.15.2-debian@sha256:d2cc471eebc274390851b8d461d3716e72968d78f55bc4661087cc7201f2c33e"
   seshi_mcp_port  = 7201
 }
 

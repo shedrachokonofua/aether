@@ -30,6 +30,17 @@ in
   options.aether.otel-agent = {
     enable = mkEnableOption "Aether OTEL monitoring agent";
 
+    package = mkOption {
+      type = types.package;
+      default = pkgs.opentelemetry-collector-contrib;
+      defaultText = literalExpression "pkgs.opentelemetry-collector-contrib";
+      description = ''
+        OpenTelemetry Collector Contrib package to run. Reuses the pinned
+        nixpkgs package by default to preserve reproducible offline builds;
+        override with a validated 0.167.0 package once available.
+      '';
+    };
+
     otlpEndpoint = mkOption {
       type = types.str;
       default = "https://otel.home.shdr.ch";
@@ -281,7 +292,7 @@ in
       ${if options.services.opentelemetry-collector ? validateConfigFile then "validateConfigFile" else null} =
         !hasRuntimeTokenFile && cfg.featureGates == [];
       enable = true;
-      package = pkgs.opentelemetry-collector-contrib;
+      package = mkDefault cfg.package;
       settings = {
         receivers = mkMerge [
           # OTLP receiver for apps to send telemetry
@@ -451,6 +462,55 @@ in
                 ''attributes["syslog.identifier"] == "otelcol-contrib"'';
             };
           };
+          # Map Caddy JSON access-log traceID/spanID into native OTLP trace_id/span_id
+          # at ingestion without altering body, attributes, or non-Caddy logs.
+          "transform/caddy_trace_context" = {
+            error_mode = "ignore";
+            log_statements = [
+              {
+                context = "log";
+                conditions = [
+                  ''attributes["journald.unit.name"] == "caddy.service"''
+                  ''IsString(attributes["journald.unit.name"]) and IsMatch(attributes["journald.unit.name"], "^(podman|container)-caddy\\.service$")''
+                  ''attributes["syslog.identifier"] == "caddy"''
+                  ''attributes["container.name"] == "caddy"''
+                  ''resource.attributes["log.source"] == "caddy"''
+                  ''IsString(attributes["log.file.name"]) and IsMatch(attributes["log.file.name"], "^caddy.*\\.log$")''
+                  ''IsString(attributes["log.file.path"]) and IsMatch(attributes["log.file.path"], "(^|/)caddy(/|[^/]*\\.log$)")''
+                  ''IsString(attributes["log.file.name"]) and IsString(body) and IsMatch(body, "\\x22logger\\x22\\s*:\\s*\\x22http\\.log\\.access(\\.|\\x22)")''
+                ];
+                statements = [
+                  ''merge_maps(cache, ParseJSON(body), "upsert") where IsString(body) and IsMatch(body, "^\\s*\\{")''
+                  ''set(trace_id.string, cache["traceID"]) where trace_id == TraceID(0x00000000000000000000000000000000) and IsString(cache["logger"]) and IsMatch(cache["logger"], "^http\\.log\\.access(\\.|$)") and IsString(cache["traceID"]) and IsMatch(cache["traceID"], "^[0-9a-fA-F]{32}$") and cache["traceID"] != "00000000000000000000000000000000"''
+                  ''set(span_id.string, cache["spanID"]) where span_id == SpanID(0x0000000000000000) and IsString(cache["logger"]) and IsMatch(cache["logger"], "^http\\.log\\.access(\\.|$)") and IsString(cache["spanID"]) and IsMatch(cache["spanID"], "^[0-9a-fA-F]{16}$") and cache["spanID"] != "0000000000000000"''
+                ];
+              }
+            ] ++ optional (cfg.journald.enable && !cfg.journald.flattenEntries) {
+              context = "log";
+              conditions = [
+                ''IsMap(body) and body["_SYSTEMD_UNIT"] == "caddy.service"''
+                ''IsMap(body) and IsString(body["_SYSTEMD_UNIT"]) and IsMatch(body["_SYSTEMD_UNIT"], "^(podman|container)-caddy\\.service$")''
+                ''IsMap(body) and body["SYSLOG_IDENTIFIER"] == "caddy"''
+                ''IsMap(body) and body["CONTAINER_NAME"] == "caddy"''
+              ];
+              statements = [
+                ''merge_maps(cache, ParseJSON(body["MESSAGE"]), "upsert") where IsString(body["MESSAGE"]) and IsMatch(body["MESSAGE"], "^\\s*\\{")''
+                ''set(trace_id.string, cache["traceID"]) where trace_id == TraceID(0x00000000000000000000000000000000) and IsString(cache["logger"]) and IsMatch(cache["logger"], "^http\\.log\\.access(\\.|$)") and IsString(cache["traceID"]) and IsMatch(cache["traceID"], "^[0-9a-fA-F]{32}$") and cache["traceID"] != "00000000000000000000000000000000"''
+                ''set(span_id.string, cache["spanID"]) where span_id == SpanID(0x0000000000000000) and IsString(cache["logger"]) and IsMatch(cache["logger"], "^http\\.log\\.access(\\.|$)") and IsString(cache["spanID"]) and IsMatch(cache["spanID"], "^[0-9a-fA-F]{16}$") and cache["spanID"] != "0000000000000000"''
+              ];
+            } ++ optional (cfg.jsonFilelogs != {}) {
+              context = "log";
+              conditions = [
+                ''resource.attributes["log.source"] == "caddy"''
+                ''IsString(attributes["log.file.name"]) and IsMatch(attributes["log.file.name"], "^caddy.*\\.log$")''
+                ''IsString(attributes["log.file.name"]) and IsString(attributes["logger"]) and IsMatch(attributes["logger"], "^http\\.log\\.access(\\.|$)")''
+              ];
+              statements = [
+                ''set(trace_id.string, attributes["traceID"]) where trace_id == TraceID(0x00000000000000000000000000000000) and IsString(attributes["logger"]) and IsMatch(attributes["logger"], "^http\\.log\\.access(\\.|$)") and IsString(attributes["traceID"]) and IsMatch(attributes["traceID"], "^[0-9a-fA-F]{32}$") and attributes["traceID"] != "00000000000000000000000000000000"''
+                ''set(span_id.string, attributes["spanID"]) where span_id == SpanID(0x0000000000000000) and IsString(attributes["logger"]) and IsMatch(attributes["logger"], "^http\\.log\\.access(\\.|$)") and IsString(attributes["spanID"]) and IsMatch(attributes["spanID"], "^[0-9a-fA-F]{16}$") and attributes["spanID"] != "0000000000000000"''
+              ];
+            };
+          };
           # Use resourcedetection to auto-detect hostname from OS
           resourcedetection = {
             detectors = [ "system" ];
@@ -536,7 +596,7 @@ in
                 (optional cfg.journald.enable "journald") ++
                 (optional cfg.filelog.enable "filelog") ++
                 (map (name: "filelog/${name}") (attrNames cfg.jsonFilelogs));
-              processors = [ "filter/drop_otel_noise" "batch" "resourcedetection" "transform" "resource" ];
+              processors = [ "filter/drop_otel_noise" "transform/caddy_trace_context" "batch" "resourcedetection" "transform" "resource" ];
               exporters = [ "otlphttp" ];
             };
             traces = mkIf cfg.otlpReceiver.enable {

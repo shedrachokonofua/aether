@@ -3,7 +3,7 @@
 # =============================================================================
 
 locals {
-  remux_image  = "ghcr.io/lostb1t/remux:0.19.0"
+  remux_image  = "ghcr.io/lostb1t/remux:0.44.0"
   remux_host   = "remux.home.shdr.ch"
   remux_port   = 3000
   remux_ns     = local.namespaces["remux"]

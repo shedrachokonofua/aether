@@ -183,6 +183,35 @@
 }
 {% endif %}
 
+{% if caddy_tracing_enabled | default(false) | bool %}
+# Public edge OpenTelemetry tracing (opt-in via caddy_tracing_enabled in
+# caddy/site.yml). Strip untrusted external propagation, baggage, and Envoy
+# sampling-force headers inside `route` BEFORE `tracing` runs (outside `route`,
+# Caddy sorts `tracing` ahead of `request_header`). This establishes a fresh
+# trusted root context at the public edge, drops untrusted baggage, and prevents
+# external clients from forcing arbitrary sampling decisions.
+(public_edge_strip_trace_headers) {
+  request_header -Traceparent
+  request_header -Tracestate
+  request_header -Baggage
+  request_header -B3
+  request_header -X-B3-Traceid
+  request_header -X-B3-Spanid
+  request_header -X-B3-Parentspanid
+  request_header -X-B3-Sampled
+  request_header -X-B3-Flags
+  request_header -Uber-Trace-Id
+  request_header -X-Ot-Span-Context
+  request_header -X-Envoy-Force-Trace
+  request_header -X-Client-Trace-Id
+}
+
+# Exclude health, readiness, and metrics endpoints from public edge tracing.
+(public_edge_tracing_matchers) {
+  @public_tracing_exclude path /health /healthz /ready /readyz /livez /metrics /ping /-/health /-/ready /api/health
+}
+
+{% endif %}
 # Shared reverse-proxy body for Cloudflare-proxied vhosts.
 (cloudflare_proxied_route) {
   import access_logs
@@ -190,6 +219,9 @@
   # Caddy sets the trusted_proxy var from the peer address (see
   # trusted_proxies above), which no request header can influence.
   @direct_access not vars trusted_proxy true
+{% if caddy_tracing_enabled | default(false) | bool %}
+  import public_edge_tracing_matchers
+{% endif %}
 
   route {
     # First inside route: directives here run in the order written. Beside
@@ -202,6 +234,30 @@
     crowdsec
     appsec
 {% endif %}
+{% if caddy_tracing_enabled | default(false) | bool %}
+    import public_edge_strip_trace_headers
+    handle @public_tracing_exclude {
+      reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+        import home_origin_tls
+        header_up Host {host}
+        header_up X-Real-IP {client_ip}
+        header_up X-Forwarded-For {client_ip}
+        header_up X-Forwarded-Proto {scheme}
+      }
+    }
+    handle {
+      tracing {
+        span public_edge_proxied
+      }
+      reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+        import home_origin_tls
+        header_up Host {host}
+        header_up X-Real-IP {client_ip}
+        header_up X-Forwarded-For {client_ip}
+        header_up X-Forwarded-Proto {scheme}
+      }
+    }
+{% else %}
     reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
       import home_origin_tls
       header_up Host {host}
@@ -209,6 +265,7 @@
       header_up X-Forwarded-For {client_ip}
       header_up X-Forwarded-Proto {scheme}
     }
+{% endif %}
   }
 }
 
@@ -220,6 +277,9 @@
 {% endif %}
 tv.shdr.ch {
   import access_logs
+{% if caddy_tracing_enabled | default(false) | bool %}
+  import public_edge_tracing_matchers
+{% endif %}
   route {
 {% if metatron_pqc_guard_enabled | default(false) | bool %}
     import metatron_pqc_guard
@@ -227,6 +287,32 @@ tv.shdr.ch {
     crowdsec
     appsec
 {% endif %}
+{% if caddy_tracing_enabled | default(false) | bool %}
+    import public_edge_strip_trace_headers
+    handle @public_tracing_exclude {
+      reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+        import home_origin_tls
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+        flush_interval -1
+      }
+    }
+    handle {
+      tracing {
+        span public_edge_tv
+      }
+      reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+        import home_origin_tls
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+        flush_interval -1
+      }
+    }
+{% else %}
     reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
       import home_origin_tls
       header_up Host {host}
@@ -235,12 +321,16 @@ tv.shdr.ch {
       header_up X-Forwarded-Proto {scheme}
       flush_interval -1
     }
+{% endif %}
   }
 }
 
 nextcloud.shdr.ch {
   import access_logs
   header Strict-Transport-Security "max-age=15552000; includeSubDomains"
+{% if caddy_tracing_enabled | default(false) | bool %}
+  import public_edge_tracing_matchers
+{% endif %}
 
   route {
 {% if metatron_pqc_guard_enabled | default(false) | bool %}
@@ -249,6 +339,30 @@ nextcloud.shdr.ch {
     crowdsec
     appsec
 {% endif %}
+{% if caddy_tracing_enabled | default(false) | bool %}
+    import public_edge_strip_trace_headers
+    handle @public_tracing_exclude {
+      reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+        import home_origin_tls
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+      }
+    }
+    handle {
+      tracing {
+        span public_edge_nextcloud
+      }
+      reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
+        import home_origin_tls
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+      }
+    }
+{% else %}
     reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
       import home_origin_tls
       header_up Host {host}
@@ -256,6 +370,7 @@ nextcloud.shdr.ch {
       header_up X-Forwarded-For {remote_host}
       header_up X-Forwarded-Proto {scheme}
     }
+{% endif %}
   }
 }
 

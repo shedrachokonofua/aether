@@ -44,7 +44,7 @@ locals {
   # loads under Proton and which listens on 127.0.0.1:18765 in this pod's network
   # namespace. The server is built in place on the home PVC (~/fm-mcp, a git repo)
   # and mounted read-only; see docs/football-manager-mcp.md.
-  fm_mcp_image = "docker.io/node:24.19.0-alpine3.23@sha256:244cc2b53f46f9e876304391d17682b0ddae9ac33491f4857e25e35a36ba7995"
+  fm_mcp_image = "docker.io/node:24.23.0-alpine3.23@sha256:5628fc5dfc8988bba1d56977ef27a39c4d42e3f33f6cf59c207e19e1379c8b35"
   fm_mcp_port  = 18766
 }
 

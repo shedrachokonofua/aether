@@ -407,8 +407,11 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?var-node={{ $labels.node }}'
+          __dashboardUid__: talos-kubelet-cpu
+          __panelId__: "3"
           summary: '{{ $labels.node }} spends more CPU in the kernel than in user code ({{ $values.B.Value | printf "%.2f" }}x)'
-          description: 'The trailing one-hour system/user CPU ratio stayed above 1 for two hours. This signal does not identify the clocksource or the source of kernel work. On x86, compare current_clocksource and available_clocksource under /sys/devices/system/clocksource/clocksource0 and look for a watchdog demotion in kernel logs before considering a reboot. The x86 TSC/acpi_pm diagnosis does not apply to ARM. On any architecture, check I/O wait and cgroup OOM/restart activity. See docs/monitoring.md.'
+          description: 'The trailing one-hour system/user CPU ratio stayed above 1 for two hours. This signal does not identify the clocksource or the source of kernel work. On x86, compare current_clocksource and available_clocksource under /sys/devices/system/clocksource/clocksource0 and look for a watchdog demotion in kernel logs before considering a reboot. The x86 TSC/acpi_pm diagnosis does not apply to ARM. On any architecture, check I/O wait and cgroup OOM/restart activity. If kubelet is a leading consumer, capture CPU with task talos:profile-kubelet -- {{ $labels.node }} in the dev shell. See docs/monitoring.md.'
 
       - uid: talos-oom-sweep-detected
         title: Talos OOM Sweep Detected

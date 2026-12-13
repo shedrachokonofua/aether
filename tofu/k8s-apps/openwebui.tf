@@ -8,7 +8,7 @@ locals {
   openwebui_host      = "openwebui.home.shdr.ch"
   # Pinned for reproducible upgrades (was :latest). Bump intentionally.
   openwebui_image        = "ghcr.io/open-webui/open-webui:v0.14.0@sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10"
-  open_terminal_image    = "ghcr.io/open-webui/open-terminal:0.19.0@sha256:7573ee1240e3d175b768beeb5d93cd9448e55a3533739a3f12777d32e7b23fd3" # full image (multi-user mode, pandoc, LibreOffice, python-docx); move tag and digest together
+  open_terminal_image    = "ghcr.io/open-webui/open-terminal:0.19.1@sha256:b3d522abeb4cf62a4cdbdc63575bb8631205b361bcfab9052131b1f951f7ba19" # full image (multi-user mode, pandoc, LibreOffice, python-docx); move tag and digest together
   postgres_image         = "pgvector/pgvector:pg16"
   postgres_service       = "openwebui-postgres"
   postgres_db            = "openwebui"
@@ -121,8 +121,10 @@ resource "kubernetes_secret_v1" "openwebui_env" {
     PGVECTOR_DB_URL             = local.postgres_url
     OAUTH_CLIENT_SECRET         = local.openwebui_oauth_client_secret
     TOOL_SERVER_CONNECTIONS     = local.openwebui_tool_server_connections
-    OPEN_TERMINAL_API_KEY       = random_password.openwebui_terminal_api_key.result
-    TERMINAL_SERVER_CONNECTIONS = local.openwebui_terminal_server_connections
+    OPEN_TERMINAL_API_KEY               = random_password.openwebui_terminal_api_key.result
+    TERMINAL_SERVER_CONNECTIONS         = local.openwebui_terminal_server_connections
+    CODE_EXECUTION_JUPYTER_AUTH_TOKEN   = random_password.jupyter_token.result
+    CODE_INTERPRETER_JUPYTER_AUTH_TOKEN = random_password.jupyter_token.result
   }
 
   type = "Opaque"
@@ -307,6 +309,7 @@ resource "kubernetes_deployment_v1" "openwebui" {
         annotations = {
           "aether.shdr.ch/litellm-config-sha"   = sha256(local.litellm_config_yaml)
           "aether.shdr.ch/tool-connections-sha" = nonsensitive(sha256(local.openwebui_tool_server_connections))
+          "aether.shdr.ch/jupyter-auth-sha"     = nonsensitive(sha256(random_password.jupyter_token.result))
         }
       }
 
@@ -326,7 +329,7 @@ resource "kubernetes_deployment_v1" "openwebui" {
         # connections do not race a co-rollout of LiteLLM.
         init_container {
           name  = "wait-for-litellm"
-          image = "curlimages/curl:8.21.0"
+          image = "curlimages/curl:8.24.0"
           command = [
             "sh", "-c",
             "until curl -sf http://litellm.${local.litellm_ns}.svc.cluster.local:${local.litellm_port}/health/liveliness; do sleep 2; done; sleep 5",
@@ -521,12 +524,38 @@ resource "kubernetes_deployment_v1" "openwebui" {
             value = "http://jupyter.${local.jupyter_ns}.svc.cluster.local:${local.jupyter_port}"
           }
           env {
+            name  = "CODE_EXECUTION_JUPYTER_AUTH"
+            value = "token"
+          }
+          env {
+            name = "CODE_EXECUTION_JUPYTER_AUTH_TOKEN"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.openwebui_env.metadata[0].name
+                key  = "CODE_EXECUTION_JUPYTER_AUTH_TOKEN"
+              }
+            }
+          }
+          env {
             name  = "CODE_INTERPRETER_ENGINE"
             value = "jupyter"
           }
           env {
             name  = "CODE_INTERPRETER_JUPYTER_URL"
             value = "http://jupyter.${local.jupyter_ns}.svc.cluster.local:${local.jupyter_port}"
+          }
+          env {
+            name  = "CODE_INTERPRETER_JUPYTER_AUTH"
+            value = "token"
+          }
+          env {
+            name = "CODE_INTERPRETER_JUPYTER_AUTH_TOKEN"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.openwebui_env.metadata[0].name
+                key  = "CODE_INTERPRETER_JUPYTER_AUTH_TOKEN"
+              }
+            }
           }
           env {
             name = "TOOL_SERVER_CONNECTIONS"

@@ -106,22 +106,6 @@
         "type": "github"
       }
     },
-    "nixpkgs2511": {
-      "locked": {
-        "lastModified": 1767480499,
-        "narHash": "sha256-8IQQUorUGiSmFaPnLSo2+T+rjHtiNWc+OAzeHck7N48=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "30a3c519afcf3f99e2c6df3b359aec5692054d92",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "30a3c519afcf3f99e2c6df3b359aec5692054d92",
-        "type": "github"
-      }
-    },
     "nixpkgsUnstable": {
       "locked": {
         "lastModified": 1783522502,
@@ -176,7 +160,6 @@
         "nixos": "nixos",
         "nixos-generators": "nixos-generators",
         "nixpkgs": "nixpkgs",
-        "nixpkgs2511": "nixpkgs2511",
         "nixpkgsUnstable": "nixpkgsUnstable",
         "quadlet-nix": "quadlet-nix",
         "sops-nix": "sops-nix",

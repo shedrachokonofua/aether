@@ -163,6 +163,25 @@ processors:
     limit_mib: {{ otel_memory_limit_mib }}
     spike_limit_mib: {{ otel_memory_spike_limit_mib }}
 {% endif %}
+  # Map Caddy JSON access-log traceID/spanID into native OTLP trace_id/span_id
+  # at ingestion without altering body, attributes, or non-Caddy logs.
+  transform/caddy_trace_context:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        conditions:
+          - 'attributes["journald.unit.name"] == "caddy.service"'
+          - 'IsString(attributes["journald.unit.name"]) and IsMatch(attributes["journald.unit.name"], "^(podman|container)-caddy\\.service$")'
+          - 'attributes["syslog.identifier"] == "caddy"'
+          - 'attributes["container.name"] == "caddy"'
+          - 'resource.attributes["log.source"] == "caddy"'
+          - 'IsString(attributes["log.file.name"]) and IsMatch(attributes["log.file.name"], "^caddy.*\\.log$")'
+          - 'IsString(attributes["log.file.path"]) and IsMatch(attributes["log.file.path"], "(^|/)caddy(/|[^/]*\\.log$)")'
+          - 'IsString(attributes["log.file.name"]) and IsString(body) and IsMatch(body, "\\x22logger\\x22\\s*:\\s*\\x22http\\.log\\.access(\\.|\\x22)")'
+        statements:
+          - 'merge_maps(cache, ParseJSON(body), "upsert") where IsString(body) and IsMatch(body, "^\\s*\\{")'
+          - 'set(trace_id.string, cache["traceID"]) where trace_id == TraceID(0x00000000000000000000000000000000) and IsString(cache["logger"]) and IsMatch(cache["logger"], "^http\\.log\\.access(\\.|$)") and IsString(cache["traceID"]) and IsMatch(cache["traceID"], "^[0-9a-fA-F]{32}$") and cache["traceID"] != "00000000000000000000000000000000"'
+          - 'set(span_id.string, cache["spanID"]) where span_id == SpanID(0x0000000000000000) and IsString(cache["logger"]) and IsMatch(cache["logger"], "^http\\.log\\.access(\\.|$)") and IsString(cache["spanID"]) and IsMatch(cache["spanID"], "^[0-9a-fA-F]{16}$") and cache["spanID"] != "0000000000000000"'
   batch:
     send_batch_size: 1000
     timeout: 10s
@@ -276,7 +295,7 @@ service:
       exporters: [otlphttp]
     logs:
       receivers: [{% if otlp_receiver_enabled | default(true) %}otlp, {% endif %}journald, filelog]
-      processors: [{% if otel_memory_limit_mib | int > 0 %}memory_limiter, {% endif %}batch, resource]
+      processors: [{% if otel_memory_limit_mib | int > 0 %}memory_limiter, {% endif %}transform/caddy_trace_context, batch, resource]
       exporters: [otlphttp]
 {% if qss_observations_enabled | default(false) %}
     logs/qss_observations:

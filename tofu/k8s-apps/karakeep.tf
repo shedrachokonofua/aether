@@ -27,10 +27,10 @@ resource "random_password" "karakeep_meili_master_key" {
 }
 
 locals {
-  karakeep_image = "ghcr.io/karakeep-app/karakeep:0.34.1@sha256:69ae5315c618b7c14c1af3e34c6e211acdb231793af424ecd1cab0b70691d987"
+  karakeep_image = "ghcr.io/karakeep-app/karakeep:0.36.0@sha256:b6edd18580d4db13093fcddc6cd1fafc9787524a265c4060352f34c91ca8c9d2"
   # Karakeep's own Chrome image (the `release` tag at 0.34.1): Google Chrome on
   # amd64, Debian Chromium on arm64, DevTools forwarded to :9222 by socat.
-  karakeep_chrome_image = "ghcr.io/karakeep-app/karakeep-chrome:156.0.8078.47-r2@sha256:49b5eaf63cac3b6ad6a28b2ce0cd421486f440a49db41221af6c1b3229d139bd"
+  karakeep_chrome_image = "ghcr.io/karakeep-app/karakeep-chrome:158.0.8127.88-r2@sha256:c3c6c4c0ec25cc0a843bbf3bc92f51f6c4ba0bbf2bbcbef97854fc83cf88196d"
   karakeep_meili_image  = "getmeili/meilisearch:v1.13.3"
 
   karakeep_host = "karakeep.home.shdr.ch"

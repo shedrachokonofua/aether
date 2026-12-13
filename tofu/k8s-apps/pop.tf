@@ -31,11 +31,11 @@ locals {
   # pop-api and pop-origin: so/pop main 012443f (first-class project domains,
   # direct Host routing, Turmeric origins sync, LAN consent=auto, and
   # authenticated deploy file-read endpoints/MCP/CLI).
-  # pop-api and pop-origin: so/pop main 6000e90 (longest-prefix ci_project_paths
-  # matching, pop deploy --preserve-prefix, pop-cli OCI image).
+  # pop-api and pop-origin: so/pop main 818b8cc (OrgConfig.ci_roles, longest-prefix
+  # ci_project_paths matching, pop deploy --create / --preserve-prefix, pop-cli OCI).
   # The precondition on helm_release.pop keeps refusing to apply if either tag
   # is ever reset to null.
-  pop_api_image_tag    = "sha256:a32dc01b7edf729d1ae462b4ffd9fed244b7c497fc88957dcdd5f8f99e17066c"
+  pop_api_image_tag    = "sha256:fc65d6d48d3618388bec509890f5e452d59606544d7564eea7fa3cdbcdbdb43c"
   pop_origin_image_tag = "sha256:55afc1c2082c901c4cedbd4c2f38ee2d5477f35e58c874d4bedd1a479c3501a6"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
@@ -58,9 +58,11 @@ locals {
       clients            = { cli = "pop-cli", mcp = "pop-mcp", visitor = "pop-visitor", agent = "pop-agent" }
       visitor_secret_ref = { file = "/var/run/pop/visitor/aether" }
       # Any personal `so/*` repo can deploy declaratively via zero-secret GitLab
-      # CI `id_tokens` (`aud: pop`). pop-api uses longest-prefix matching, so
-      # `seven30`'s more specific `so/attaining/*` rule still routes to seven30.
+      # CI `id_tokens` (`aud: pop`), including idempotent project creation
+      # (`--create`), without per-site Aether edits or clickops. pop-api uses
+      # longest-prefix matching, so `seven30`'s `so/attaining/*` wins.
       ci_project_paths = ["so/*"]
+      ci_roles         = ["pop:deploy", "pop:create"]
       # Daimyo task tokens from org `personal` (daimyo.tf `pop` grant,
       # auth.taskToken audience pop): pop:deploy and pop:create, never admin;
       # pop's audit records the task as actor and the delegating person from
@@ -85,6 +87,7 @@ locals {
       # Seven30 and Attaining repos publish via zero-secret GitLab CI OIDC
       # (`so/attaining/*` wins over `aether`'s `so/*` via longest-prefix match).
       ci_project_paths = ["seven30/*", "so/attaining/*"]
+      ci_roles         = ["pop:deploy", "pop:create"]
       agent_issuers = [
         { issuer = "https://daimyo.home.shdr.ch/orgs/seven30", audience = "pop", roles = ["pop:deploy", "pop:create"] },
       ]
@@ -196,7 +199,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "6000e90ffe59b426f565030cfc88bb1143babdc1"
+  pop_chart_release = "818b8cc044b1b116cdd211317c0434948992738a"
 }
 
 resource "terraform_data" "pop_chart" {

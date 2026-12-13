@@ -102,7 +102,7 @@ locals {
   mcp_time_image          = "docker.io/theo01/mcp-time:latest"
   mcp_google_maps_image   = "docker.io/node:22-slim"
   mcp_google_maps_package = "@cablate/mcp-google-map@0.0.52"
-  mcp_tmdb_image          = "ghcr.io/cyanheads/tmdb-mcp-server:0.1.1"
+  mcp_tmdb_image          = "ghcr.io/cyanheads/tmdb-mcp-server:0.3.0"
   # Pinned: the mutable `mcp` tag moved to a build whose MCP SDK refuses a
   # 0.0.0.0 listener without MCP_ALLOWED_HOSTS/TLS, and crashlooped
   # (2026-10-31).
@@ -110,17 +110,17 @@ locals {
   # homeassistant-ai/ha-mcp 9.0.0 (ha-mcp-web, streamable HTTP). Admin token:
   # its 77 default tools include automation, dashboard, registry and system
   # edits; Orion's grant asks before those.
-  mcp_homeassistant_image = "ghcr.io/homeassistant-ai/ha-mcp:9.0.0@sha256:0298113732140c9d725171dc3f1dc5b6a53b03815482536ee2236e17e8cd1bdd"
+  mcp_homeassistant_image = "ghcr.io/homeassistant-ai/ha-mcp:9.5.0@sha256:ac52bdc92f4b4c88f5aff85f5e1660860823d3486147f82b6726ea9b9d06cbe6"
   # qbittorrent-mcp-rs: granular tools (per-tool gateway and grant policy),
   # distroless multi-arch image. HTTP mode is SSE only, port 3000 hardcoded.
-  mcp_qbittorrent_image = "docker.io/nicholaswilde/qbittorrent-mcp-rs:0.3.9@sha256:f800f77f03d4ee3bcd98ff5cc07a8938197e8bdb1dde2f753af11e8459d8b1e3"
+  mcp_qbittorrent_image = "docker.io/nicholaswilde/qbittorrent-mcp-rs:0.3.11@sha256:4091db7d02c0d2aeaae58f99e9105e882cc747cfe823a906e2d16215bb07eb4b"
   # Karakeep's official MCP (@karakeep/mcp) is stdio-only; supergateway serves
   # it as stateless streamable HTTP, one karakeep-mcp process per request.
   mcp_karakeep_image    = "docker.io/node:22-slim"
   mcp_karakeep_packages = "@karakeep/mcp@0.34.0 supergateway@4.2.1"
   # cbcoutinho/nextcloud-mcp-server 0.213.2 (multi-arch index digest): native
   # streamable HTTP, single-user BasicAuth as Shedrach's Nextcloud account.
-  mcp_nextcloud_image = "ghcr.io/cbcoutinho/nextcloud-mcp-server:0.213.2@sha256:655c2864b48fd3f0696480ebe19a165ff114a582b30b9cec1d6ab4923586d325"
+  mcp_nextcloud_image = "ghcr.io/cbcoutinho/nextcloud-mcp-server:0.265.0@sha256:91a28c888ea0994be0af6c726d58e0e02a9fcb9535efe95202d0586bec940d74"
   # pentafive/your-spotify-mcp v0.2.3 (commit 9e0e606, Apache-2.0, not on npm):
   # Your Spotify listening-history analytics, stdio-only. Built at start from
   # the commit tarball (sha256 checked) and served by supergateway like Karakeep.
@@ -140,19 +140,19 @@ locals {
   }
   # cyanheads/pubmed-mcp-server 2.12.2: NCBI E-utilities PubMed/PMC server,
   # native streamable HTTP (multi-arch index digest). Read-only, keyless.
-  mcp_pubmed_image = "ghcr.io/cyanheads/pubmed-mcp-server:2.12.2@sha256:18a156d2c0f6fa16332943dfb3fe89a09ba64cdd5757530d4015187d914a7721"
+  mcp_pubmed_image = "ghcr.io/cyanheads/pubmed-mcp-server:2.12.6@sha256:d0e46fb8c7524b03e1aef3fdc5b53ccb508918af1a44ab6ddd37e44d7d737f95"
   # cyanheads/openfda-mcp-server 0.10.0: openFDA drug/device/food/tobacco
   # server, native streamable HTTP (multi-arch index digest). Read-only, keyless.
-  mcp_openfda_image = "ghcr.io/cyanheads/openfda-mcp-server:0.10.0@sha256:6bade603ec477979f10c2d73289276c30dfd7958a84bbb29a232ab778970577a"
+  mcp_openfda_image = "ghcr.io/cyanheads/openfda-mcp-server:0.11.4@sha256:095be543ec6db15539a64265e92f1abf08c5e671fe806dfa01ad342e01e7125d"
   # cyanheads/openalex-mcp-server 0.11.1: OpenAlex scholarly-works server,
   # native streamable HTTP (multi-arch index digest). Read-only; account key
   # (openalex.api_key) for the larger daily budget.
-  mcp_openalex_image = "ghcr.io/cyanheads/openalex-mcp-server:0.11.1@sha256:7404b67e2203607ecb616b75f805d25f037b58f01859ca50b5f6281a4b23a780"
+  mcp_openalex_image = "ghcr.io/cyanheads/openalex-mcp-server:0.11.3@sha256:dc54ba6d9a553b81bed1019f652b38f774e1bc14d56c293a598c6df207008d63"
   # sourabhmadur/ticketmaster-mcp (commit bc3367d, tarball sha256 4825ec19...):
   # Ticketmaster Discovery API v2 events/attractions/venues, stdio only, so it
   # runs behind the same mcp-proxy bridge as comfy-mcp. Dependencies are pinned
   # explicitly (its own pins are open ranges); the base image by index digest.
-  mcp_ticketmaster_image   = "docker.io/python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90"
+  mcp_ticketmaster_image   = "docker.io/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
   mcp_ticketmaster_package = "https://github.com/sourabhmadur/ticketmaster-mcp/archive/bc3367d251e5d1877f7222d23826a2bbe2be383e.tar.gz#sha256=4825ec19ecd764b6c76e1a977fe875c62fe0f27741c912129ae80881e0a99603"
   mcp_ticketmaster_deps    = "mcp==1.30.0 httpx==0.28.1 python-dotenv==1.2.4"
   # Official Comfy-Org comfy-mcp is stdio-only and needs mcp>=2; mcp-proxy
@@ -166,7 +166,7 @@ locals {
   # inspection. Runs non-root (65532:65532) with read_only = true and
   # v1/Secret denied in TOML, enforced at the API boundary by a dedicated
   # get/list/watch-only ClusterRole (k8s-ro-mcp).
-  mcp_k8s_ro_image = "quay.io/containers/kubernetes_mcp_server:v0.1.3@sha256:6347155616c49c78512114500688b50d275ddde7597b6a38cefe6f40a8c42c16"
+  mcp_k8s_ro_image = "quay.io/containers/kubernetes_mcp_server:v0.2.0@sha256:2435ffc744a763df4df29369b222ff4dac98a23ac10493ecf464b7ececd483e0"
 }
 
 resource "kubernetes_secret_v1" "mcp" {

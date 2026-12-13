@@ -40,6 +40,7 @@ locals {
 
   google_foundation_services = [
     "apikeys.googleapis.com",
+    "cloudbilling.googleapis.com",
     "cloudresourcemanager.googleapis.com",
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",

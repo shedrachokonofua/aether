@@ -16,6 +16,12 @@
 #   - API VIP       (10.0.3.20) - Talos native VIP for kubectl/API server
 #   - Workload VIP  (10.0.3.19) - Cilium L2 announced LoadBalancer IP
 
+variable "talos_ebpf_profiling_ready" {
+  type        = bool
+  default     = false
+  description = "Enable cluster-wide kernel.kptr_restrict=1 across all Talos nodes for otelcol-ebpf-profiler once the central mTLS profiles receiver and privileged-reader review are complete. No per-node rollout."
+}
+
 locals {
   # Talos roles are explicit so worker-only nodes do not accidentally join etcd.
   talos_nodes = { for k, v in local.vm : k => v if startswith(k, "talos_") }
@@ -461,6 +467,16 @@ resource "talos_machine_configuration_apply" "this" {
               # default (2) makes it fail with "Access denied" and the FM bridge
               # never loads. 1 = parent/descendant only (Oct 2026 node reboot).
               "kernel.yama.ptrace_scope" = "1"
+              } : {}, var.talos_ebpf_profiling_ready ? {
+              # Cluster-wide eBPF continuous CPU profiling (otel-profiles.md):
+              # Talos defaults kernel.kptr_restrict to 2, which hides /proc/kallsyms
+              # even from CAP_SYSLOG readers and blocks otelcol-ebpf-profiler startup.
+              # Setting 1 gates /proc/kallsyms on CAP_SYSLOG in the initial user
+              # namespace (affecting all qualifying privileged readers on the node)
+              # while leaving perf_event_paranoid, unprivileged_bpf_disabled, Yama
+              # and SELinux at Talos defaults. Roll back by removing the profiler
+              # DaemonSet in k8s-platform first, then setting this switch to false.
+              "kernel.kptr_restrict" = "1"
             } : {})
           },
           try(each.value.pool, null) != null || try(each.value.hardware, null) != null ? {

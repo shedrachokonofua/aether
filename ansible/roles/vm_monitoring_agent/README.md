@@ -35,7 +35,7 @@ All variables have sensible defaults defined in `defaults/main.yml`:
 
 | Variable                              | Default                                        | Description                                    |
 | ------------------------------------- | ---------------------------------------------- | ---------------------------------------------- |
-| `otel_collector_version`              | `0.139.0`                                      | OpenTelemetry Collector Contrib version        |
+| `otel_collector_version`              | `0.167.0`                                      | OpenTelemetry Collector Contrib version        |
 | `otlp_endpoint`                       | `https://otel.home.shdr.ch`                    | OTLP HTTP exporter endpoint                    |
 | `host_metrics_collection_interval`    | `15s`                                          | Interval for collecting host metrics           |
 | `host_metrics_initial_delay`          | `1s`                                           | Initial delay before collecting metrics        |
@@ -160,6 +160,7 @@ The role will automatically:
 
 #### Processors
 
+- **transform/caddy_trace_context**: Maps `traceID` and `spanID` from Caddy JSON access logs into native OTLP `trace_id` and `span_id` fields without mutating log bodies or non-Caddy logs
 - **batch**: Groups telemetry data before exporting (batch size: 1000, timeout: 10s)
 - **resource**: Adds resource attributes (hostname, OS info, service name)
 

@@ -160,6 +160,51 @@ let
     FOR SELECT USING 1 TO staff_reader_role, metatron_service_role, grafana_readonly, hyperdx_reader, agent_reader, aether__DEFAULT_GRANTEE__;
     '') otelTables}
 
+    -- Raw profiles live in restricted otel_private.otel_profiles outside all
+    -- otel.* reader grants. Keep any legacy otel.otel_profiles table closed to
+    -- non-admin readers; Grafana queries only otel.profile_cpu_by_workload
+    -- (SQL SECURITY DEFINER view).
+    DROP ROW POLICY IF EXISTS profile_readers ON otel.otel_profiles;
+    CREATE ROW POLICY OR REPLACE profile_private ON otel.otel_profiles
+    AS RESTRICTIVE FOR SELECT USING 0 TO ALL EXCEPT aether;
+
+    CREATE ROLE IF NOT EXISTS profiles_admin_reader_role;
+    GRANT SELECT, SHOW TABLES, SHOW COLUMNS ON otel_private.otel_profiles TO profiles_admin_reader_role;
+    GRANT SHOW DATABASES ON otel_private.* TO profiles_admin_reader_role;
+    CREATE SETTINGS PROFILE OR REPLACE profiles_admin_reader_profile SETTINGS
+        readonly = 1 READONLY,
+        max_execution_time = 60 MIN 1 MAX 60 CHANGEABLE_IN_READONLY,
+        max_memory_usage = 2000000000 READONLY,
+        max_threads = 4 READONLY,
+        max_concurrent_queries_for_user = 4 READONLY,
+        max_result_rows = 200000 READONLY,
+        result_overflow_mode = 'throw' READONLY
+    TO profiles_admin_reader_role;
+    CREATE ROW POLICY OR REPLACE otel_private_profiles_restrict ON otel_private.otel_profiles
+    AS RESTRICTIVE FOR SELECT USING 0 TO ALL EXCEPT profiles_admin_reader_role, aether;
+    CREATE ROW POLICY OR REPLACE otel_private_profiles_allow_admin ON otel_private.otel_profiles
+    FOR SELECT USING 1 TO profiles_admin_reader_role, aether;
+
+    -- Explicit least-privilege writer for OTel profiles collectors (loopback
+    -- kubelet pprof and private mTLS continuous ingress). INSERT + SHOW COLUMNS
+    -- on otel_private.otel_profiles only; no SELECT, DDL, or otel.* access.
+    CREATE ROLE OR REPLACE otel_profiles_writer_role SETTINGS
+      readonly = 0,
+      max_execution_time = 60,
+      max_memory_usage = 1000000000,
+      max_threads = 2,
+      max_concurrent_queries_for_user = 8;
+    GRANT INSERT ON otel_private.otel_profiles TO otel_profiles_writer_role;
+    GRANT SHOW COLUMNS ON otel_private.otel_profiles TO otel_profiles_writer_role;
+    CREATE USER IF NOT EXISTS otel_profiles_writer
+      IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_profiles_writer_password"}'
+      HOST LOCAL GRANTEES NONE;
+    ALTER USER otel_profiles_writer
+      IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_profiles_writer_password"}'
+      HOST LOCAL GRANTEES NONE;
+    GRANT otel_profiles_writer_role TO otel_profiles_writer;
+    ALTER USER otel_profiles_writer DEFAULT ROLE otel_profiles_writer_role;
+
     ${lib.concatMapStrings (tenant: let name = tenant.name; in ''
     CREATE ROLE OR REPLACE tenant_${name}_role;
     -- Only the raw tables that carry tenant row policies (otelTables). A wildcard
@@ -308,7 +353,7 @@ let
       done
       ch --query "INSERT INTO network.mac_first_seen SELECT lower(mac_address) AS mac, min(timestamp), max(timestamp), anyLast(hostname) FROM network.observations WHERE mac_address IS NOT NULL AND mac_address != ''' AND lower(substring(mac_address, 2, 1)) NOT IN ('1', '3', '5', '7', '9', 'b', 'd', 'f') GROUP BY mac"
       ch --query "INSERT INTO network.mac_ip_history SELECT lower(mac_address) AS mac, lower(ip_address) AS ip, min(timestamp), max(timestamp), anyLast(hostname), source_type FROM network.observations WHERE mac_address IS NOT NULL AND mac_address != ''' AND ip_address IS NOT NULL AND ip_address != ''' AND source_type != ''' AND lower(substring(mac_address, 2, 1)) NOT IN ('1', '3', '5', '7', '9', 'b', 'd', 'f') GROUP BY mac, ip, source_type"
-      for f in 20-otel-schema.sql 02-typed-tables.sql 21-host-auth-events.sql 22-router-firewall-events.sql 23-tailnet-gateway-flows.sql 24-address-identity.sql 25-suricata-dns-v3.sql 26-estate-updates.sql 27-metatron.sql 28-metatron-zeek-pqc-enrichment.sql 29-k8s-flows.sql 31-tailnet-flow-logs.sql 32-proxmox-kernel-events.sql 33-neighbor-sightings.sql 34-alert-rollups.sql 35-openbao-audit.sql 36-alert-metric-slices.sql 37-alert-log-hits.sql 38-namespace-contract-view.sql 39-alert-counter-slices.sql 41-openbao-audit-v2.sql 42-metatron-ct-sbom.sql 30-zeek-sensor.sql 09-vyos-observations.sql; do
+      for f in 20-otel-schema.sql 02-typed-tables.sql 21-host-auth-events.sql 22-router-firewall-events.sql 23-tailnet-gateway-flows.sql 24-address-identity.sql 25-suricata-dns-v3.sql 26-estate-updates.sql 27-metatron.sql 28-metatron-zeek-pqc-enrichment.sql 29-k8s-flows.sql 31-tailnet-flow-logs.sql 32-proxmox-kernel-events.sql 33-neighbor-sightings.sql 34-alert-rollups.sql 35-openbao-audit.sql 36-alert-metric-slices.sql 37-alert-log-hits.sql 38-namespace-contract-view.sql 39-alert-counter-slices.sql 41-openbao-audit-v2.sql 42-metatron-ct-sbom.sql 43-otel-profiles.sql 30-zeek-sensor.sql 09-vyos-observations.sql; do
         apply "${playbook}/clickhouse/$f"
       done
 

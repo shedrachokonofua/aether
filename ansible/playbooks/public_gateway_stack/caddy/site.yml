@@ -27,6 +27,19 @@
     # first so Cloudflare presents client certs, then deploy this playbook.
     # tv.shdr.ch and nextcloud.shdr.ch stay 100% direct (Barnacle #10).
     cloudflare_aop_mtls_enabled: true
+    # OpenTelemetry tracing on public app routes (opt-in until http.handlers.tracing
+    # is verified in aether-link-caddy and an authorized OTLP/gRPC receiver is
+    # reachable from link). Caddy runs natively on host net on link, but link
+    # has no local OTel collector on 127.0.0.1:4317 by default — do not set
+    # 127.0.0.1:4317 until a local agent is deployed and listening there.
+    caddy_tracing_enabled: false
+    caddy_tracing_otlp_endpoint: ""
+    caddy_tracing_otlp_insecure: false
+    caddy_tracing_otlp_headers: ""
+    caddy_tracing_service_name: "caddy-public-gateway"
+    caddy_tracing_service_namespace: "gateway"
+    caddy_tracing_environment: "public"
+    caddy_tracing_sampler: "always_on"
   roles:
     - common
   tasks:
@@ -77,6 +90,38 @@
       vars:
         caddy_semver: "{{ (caddy_version_cmd.stdout | regex_search('v?([0-9]+\\.[0-9]+\\.[0-9]+)', '\\1')) | default([''], true) | first }}"
 
+    - name: List installed Caddy modules when tracing is enabled
+      command: /usr/local/bin/caddy list-modules
+      register: caddy_modules_cmd
+      changed_when: false
+      check_mode: false
+      when: caddy_tracing_enabled | default(false) | bool
+
+    - name: Confirm http.handlers.tracing module and OTLP receiver config
+      ansible.builtin.assert:
+        that:
+          - "'http.handlers.tracing' in caddy_modules_cmd.stdout_lines"
+          - caddy_tracing_otlp_endpoint | trim | length > 0
+          - caddy_tracing_otlp_endpoint is match('^https?://')
+          - not (caddy_tracing_sampler | string | lower is match('^parentbased_'))
+        fail_msg: >-
+          Cannot enable Caddy tracing: verify aether-link-caddy includes
+          http.handlers.tracing, set caddy_tracing_otlp_endpoint to an authorized
+          http(s):// OTLP/gRPC receiver, and use a non-parentbased sampler at the
+          public edge so external clients cannot force sampling.
+      when: caddy_tracing_enabled | default(false) | bool
+
+    - name: Verify local OTLP/gRPC receiver on 127.0.0.1:4317 is reachable when selected
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 4317
+        state: started
+        timeout: 2
+      when:
+        - caddy_tracing_enabled | default(false) | bool
+        - not ansible_check_mode
+        - caddy_tracing_otlp_endpoint is search('^https?://(127\\.0\\.0\\.1|localhost):4317(/|$)')
+
     - name: Create Caddy directories
       file:
         path: "{{ item }}"
@@ -102,6 +147,32 @@
         mode: "0644"
       when: cloudflare_aop_mtls_enabled | default(true) | bool
       notify: Force reload Caddy
+
+    - name: Write Caddy OpenTelemetry environment file when tracing is enabled
+      copy:
+        dest: /etc/caddy/otel.env
+        mode: "0600"
+        content: |
+          OTEL_SERVICE_NAME={{ caddy_tracing_service_name }}
+          OTEL_RESOURCE_ATTRIBUTES=service.namespace={{ caddy_tracing_service_namespace }},deployment.environment.name={{ caddy_tracing_environment }}
+          OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+          OTEL_EXPORTER_OTLP_ENDPOINT={{ caddy_tracing_otlp_endpoint | trim }}
+          OTEL_EXPORTER_OTLP_INSECURE={{ 'true' if (caddy_tracing_otlp_insecure | default(false) | bool) else 'false' }}
+          OTEL_TRACES_SAMPLER={{ caddy_tracing_sampler }}
+          OTEL_PROPAGATORS=tracecontext
+          {% if caddy_tracing_otlp_headers | default('') | trim | length > 0 %}
+          OTEL_EXPORTER_OTLP_HEADERS={{ caddy_tracing_otlp_headers | trim }}
+          {% endif %}
+      no_log: "{{ (caddy_tracing_otlp_headers | default('') | trim | length) > 0 }}"
+      when: caddy_tracing_enabled | default(false) | bool
+      notify: Restart Caddy
+
+    - name: Remove Caddy OpenTelemetry environment file when tracing is disabled
+      file:
+        path: /etc/caddy/otel.env
+        state: absent
+      when: not (caddy_tracing_enabled | default(false) | bool)
+      notify: Restart Caddy
 
     # Validated with the gateway's own binary before it replaces the live
     # file, then reloaded rather than restarted: a reload keeps open
