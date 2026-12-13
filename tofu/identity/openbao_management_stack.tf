@@ -27,10 +27,10 @@ resource "vault_policy" "aether_yuba_apply" {
     path "sops/*" {
       capabilities = ["create", "read", "update", "delete", "list"]
     }
-    path "daimyo-transit/*" {
+    path "transit/*" {
       capabilities = ["create", "read", "update", "delete", "list"]
     }
-    path "farms-transit/*" {
+    path "osemu-ehis-farms/*" {
       capabilities = ["create", "read", "update", "delete", "list"]
     }
     path "pki-journal-client/*" {
