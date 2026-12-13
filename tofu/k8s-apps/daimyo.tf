@@ -1709,9 +1709,13 @@ resource "helm_release" "daimyo" {
         }
       }
       database = {
+        # api and engine connections run with synchronous_commit=off (2026-12-13):
+        # a commit returns before its WAL flush, so a primary crash can lose the
+        # last few hundred ms of Daimyo commits (no corruption). Scoped to
+        # Daimyo roles; Cicada and Metatron on daimyo-pg keep synchronous commits.
         ownerUrl  = "postgres://daimyo:__DB_PASSWORD_owner__@daimyo-pg-rw:5432/daimyo"
-        apiUrl    = "postgres://daimyo_api:__DB_PASSWORD_api__@daimyo-pg-rw:5432/daimyo"
-        engineUrl = "postgres://daimyo_engine:__DB_PASSWORD_engine__@daimyo-pg-rw:5432/daimyo"
+        apiUrl    = "postgres://daimyo_api:__DB_PASSWORD_api__@daimyo-pg-rw:5432/daimyo?options=-c%20synchronous_commit%3Doff"
+        engineUrl = "postgres://daimyo_engine:__DB_PASSWORD_engine__@daimyo-pg-rw:5432/daimyo?options=-c%20synchronous_commit%3Doff"
       }
       nats = {
         default = {
@@ -1873,6 +1877,14 @@ resource "helm_release" "daimyo" {
         # (HTTP 503). 60s bounds leaked row locks; shared_buffers (512MB in 2Gi
         # limit), wal_compression, max_wal_size (2GB), and random_page_cost (1.1)
         # cut WAL/read churn on Ceph RBD. shared_buffers rolls via switchover.
+        #
+        # WAL flush batching (2026-12-13): every commit waited on a ~25 ms Ceph RBD
+        # fdatasync (pg_stat_wal since restart), and Daimyo holds its per-org audit
+        # lock until commit, so requests queued behind it: 3,020 COMMITs over 1 s
+        # (avg 2.25 s) and 1,156 audit-lock waits over 1 s (avg 2.7 s) since
+        # 2026-12-12 22:00 UTC. The 4 MB WAL buffer filled 56,740 times. 64MB
+        # wal_buffers (restart, same switchover as shared_buffers) and a 1 ms
+        # commit_delay so concurrent commits share one flush. No durability change.
         postgresql = {
           parameters = {
             track_wal_io_timing                 = "on"
@@ -1885,6 +1897,9 @@ resource "helm_release" "daimyo" {
             max_wal_size                        = "2GB"
             wal_compression                     = "on"
             random_page_cost                    = "1.1"
+            wal_buffers                         = "64MB"
+            commit_delay                        = "1000"
+            commit_siblings                     = "5"
           }
         }
       }
