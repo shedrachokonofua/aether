@@ -156,3 +156,42 @@ resource "vault_kv_secret_v2" "inquest" {
     gitlab_project = "so/incidents"
   })
 }
+
+# -----------------------------------------------------------------------------
+# 4. `shdrch-ci` — strictly bound to `so/shdrch` main (LiteLLM virtual key only)
+# -----------------------------------------------------------------------------
+
+resource "vault_kv_secret_v2" "shdrch_litellm" {
+  mount = vault_mount.kv.path
+  name  = "shdrch/litellm"
+
+  data_json = jsonencode({
+    api_key = local.secrets["litellm.virtual_keys.dokku_shdrch"]
+  })
+}
+
+resource "vault_policy" "shdrch_ci" {
+  name   = "shdrch-ci"
+  policy = <<-EOT
+    path "kv/data/shdrch/litellm" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+resource "vault_jwt_auth_backend_role" "gitlab_shdrch_ci" {
+  backend        = vault_jwt_auth_backend.gitlab.path
+  role_name      = "shdrch-ci"
+  role_type      = "jwt"
+  token_policies = [vault_policy.shdrch_ci.name]
+  token_ttl      = 300
+
+  user_claim        = "user_email"
+  bound_claims_type = "string"
+  bound_claims = {
+    "project_path" = "so/shdrch"
+    "ref_type"     = "branch"
+    "ref"          = "main"
+  }
+  bound_audiences = ["https://bao.home.shdr.ch"]
+}

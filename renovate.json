@@ -31,12 +31,12 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Pinned third-party container images inside OpenTofu Kubernetes stacks (ignores mutable :latest/:main tags rolled by aether-k8s-roller)",
+      "description": "Pinned third-party container images inside OpenTofu Kubernetes stacks (including *_image locals and Docker Hub shorthand; ignores registry.gitlab.home.shdr.ch and mutable :latest/:main tags rolled by aether-k8s-roller)",
       "managerFilePatterns": [
         "/^tofu/(k8s-platform|k8s-apps)/.*\\.tf$/"
       ],
       "matchStrings": [
-        "image\\s*=\\s*\"(?<depName>(?:ghcr\\.io|quay\\.io|registry\\.k8s\\.io|docker\\.io|lscr\\.io|cr\\.step\\.sm|docker\\.hyperdx\\.io|reg\\.kyverno\\.io)/[a-z0-9._/-]+):(?<currentValue>v?[0-9]+\\.[0-9]+[^\"@\\s]*)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""
+        "(?:^|[^a-zA-Z0-9_-])(?:[a-z0-9_]*_)?image\\s*=\\s*\"(?<depName>(?!registry\\.gitlab\\.home\\.shdr\\.ch/|https?://)(?:(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)+/)?(?:[a-z0-9._-]+/)?[a-z0-9._-]+)):(?<currentValue>v?[0-9]+\\.[0-9]+[^\"@\\s$]*)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""
       ],
       "datasourceTemplate": "docker"
     }
