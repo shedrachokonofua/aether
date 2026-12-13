@@ -69,6 +69,7 @@ monitoring_stack:
   ports:
     otel_grpc: 4317
     otel_http: 4318
+    otel_profiles: 14319
     loki_push: 3500
     talos_kmsg: 5140 # collector tcplog receiver for Talos kernel logs (KmsgLogConfig)
     otel_metrics: 8888

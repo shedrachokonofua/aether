@@ -13,8 +13,8 @@ OpenTelemetry-native observability: ClickHouse on `monitoring-stack` (`10.0.2.3`
 
 ## Central Stack
 
-This describes the declared release. The all-node profiler and gateway tracing
-default to disabled. The profiling rollout requires the core writer credential
+The declared release enables continuous profiling across all Talos nodes.
+Gateway tracing remains opt-in. Profiling requires the core writer credential
 and a verified receiver. See [deployment dependencies](#talos-kubelet-cpu-profiles).
 
 
@@ -253,6 +253,41 @@ Metrics on `127.0.0.1:9091` (`ojgf_*`) are scraped by the VM agent; the
 `Journal Forwarder` Grafana group alerts on poll-stale, poll-errors, and absent
 (all `severity: warning`).
 
+### Continuous Talos CPU profiles
+
+The dedicated profiler samples on-CPU work at 19 Hz on every node. The
+profiler sends OTLP over mutual TLS directly to the monitoring VM on port
+14319. A pod host alias maps `monitoring-stack.home.shdr.ch` to the address
+from `config/vm.yml` so the HTTP Host and TLS server name agree. Wildcard DNS
+routes traffic to the home gateway, where this listener does not exist.
+VyOS rule 29 in `SERVICES-to-TRUSTED` permits only the `TALOS-NODES`
+address group to reach this port. Run `task configure:router-talos-profiles`
+to apply the rule independently. Check `aether.router_fw_events` for drops
+on the destination port if Cilium reports delivery but the export times out.
+
+Each pod requests 50 millicores and 128 MiB. The limits are 500 millicores
+and 1 GiB. The Go runtime targets 320 MiB. Compare the pod working set with
+the collector's RSS when diagnosing memory pressure. On `talos-neo`, the
+original 512 MiB container limit led to OOM kills during rollout.
+
+Check the node list against Ready nodes in Kubernetes. A Ready profiler pod
+can still be queuing or dropping exports. Query the staff view for recent
+samples, workload attribution and direct trace links separately.
+
+```sql
+SELECT node, max(bucket) AS latest, sum(sample_count) AS samples,
+       uniqExactIf((k8s_namespace, workload), k8s_namespace != '') AS workloads,
+       sumIf(sample_count, k8s_namespace != '') AS attributed_samples,
+       sum(trace_linked_rows) AS trace_linked_rows_total
+FROM otel.profile_cpu_by_workload
+WHERE bucket >= now() - INTERVAL 10 MINUTE AND sample_source = 'ebpf'
+GROUP BY node ORDER BY node
+```
+
+Host processes also consume CPU. Samples without a namespace may reflect
+host work or missing container metadata. A workload match alone does not
+prove that a sample belongs to a particular request.
+
 ### Talos kubelet CPU profiles
 
 For **Talos Node Kernel CPU Above User CPU**, check absolute CPU by mode,
@@ -288,7 +323,8 @@ role. Check the certificate identity on port 14319 before enabling agents.
 In k8s-platform, `otel_profiling_pki_ready` requests the client certificate.
 Set core's `talos_ebpf_profiling_ready` and then k8s-platform's
 `otel_profiling_ready` together in the same maintenance window. Both switches
-default to false. Remove the DaemonSet before restoring the Talos setting.
+default to true. For rollback set the platform switch to false and verify the
+DaemonSet is gone before restoring the Talos setting in core.
 The ordinary Kubernetes collectors do not require host PID access.
 
 See the [node-wide eBPF proposal](exploration/otel-profiles.md) for the

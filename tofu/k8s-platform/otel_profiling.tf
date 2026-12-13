@@ -4,7 +4,7 @@
 # Isolated from the ordinary node/cluster OTel collectors (otel_collector.tf) so
 # hostPID, read-only tracefs and the six tested Linux capabilities remain scoped
 # strictly to profiling. Ships OTLP/HTTP profiles over dedicated step-ca mTLS to
-# the planned central Contrib receiver at https://monitoring-stack.home.shdr.ch:14319
+# the private central Contrib receiver on monitoring-stack:14319
 # with client common name "otel-profiler".
 #
 # Rollout order (no per-node pilot):
@@ -25,7 +25,7 @@
 
 variable "otel_profiling_ready" {
   type        = bool
-  default     = false
+  default     = true
   description = "Enable the cluster-wide otelcol-ebpf-profiler DaemonSet across all Talos nodes once central mTLS receiver trust and core kernel.kptr_restrict=1 are verified. No per-node rollout."
 }
 
@@ -43,9 +43,13 @@ locals {
   otel_profiler_namespace             = module.namespace["observability"].name
   otel_profiler_version               = "0.167.0"
   otel_profiler_image                 = "otel/opentelemetry-collector-ebpf-profiler:${local.otel_profiler_version}@sha256:03ac5a8e7efb99236b110e52327d5c3c43b789f3e67d7505fb7c0c68f15bc7d1"
-  otel_profiler_receiver_host         = "monitoring-stack.home.shdr.ch"
-  otel_profiler_receiver_port         = 14319
-  otel_profiler_receiver_endpoint     = "https://${local.otel_profiler_receiver_host}:${local.otel_profiler_receiver_port}"
+  # The wildcard DNS record points to the gateway. Use the VM inventory
+  # for the direct connection and its machine certificate name for TLS.
+  otel_profiler_monitoring_vm         = yamldecode(file("${path.module}/../../config/vm.yml")).monitoring_stack
+  otel_profiler_receiver_host         = local.otel_profiler_monitoring_vm.ip
+  otel_profiler_receiver_port         = local.otel_profiler_monitoring_vm.ports.otel_profiles
+  otel_profiler_receiver_name         = "${local.otel_profiler_monitoring_vm.name}.home.shdr.ch"
+  otel_profiler_receiver_endpoint     = "https://${local.otel_profiler_receiver_name}:${local.otel_profiler_receiver_port}"
   otel_profiler_client_cn             = "otel-profiler"
   otel_profiler_step_issuer_name      = "otel-profiler-step-ca"
   otel_profiler_provisioner_secret    = "otel-profiler-step-ca-provisioner"
@@ -94,9 +98,10 @@ locals {
 
     processors = {
       memory_limiter = {
-        check_interval         = "5s"
-        limit_percentage       = 80
-        spike_limit_percentage = 25
+        # Keep the original heap budget independent of the container limit.
+        check_interval  = "5s"
+        limit_mib       = 410
+        spike_limit_mib = 128
       }
 
       k8s_attributes = {
@@ -180,11 +185,11 @@ locals {
         compression = "gzip"
         timeout     = "15s"
         tls = {
-          ca_file         = "/etc/otel-profiler/ca/ca.crt"
-          cert_file       = "/etc/otel-profiler/tls/tls.crt"
-          key_file        = "/etc/otel-profiler/tls/tls.key"
-          min_version     = "1.3"
-          reload_interval = "15m"
+          ca_file              = "/etc/otel-profiler/ca/ca.crt"
+          cert_file            = "/etc/otel-profiler/tls/tls.crt"
+          key_file             = "/etc/otel-profiler/tls/tls.key"
+          min_version          = "1.3"
+          reload_interval      = "15m"
         }
         keepalive = {
           enabled                 = true
@@ -369,6 +374,11 @@ resource "kubernetes_service_account_v1" "otel_profiler" {
   }
 
   automount_service_account_token = true
+
+  lifecycle {
+    # The namespace registry policy in kyverno.tf manages this attachment.
+    ignore_changes = [image_pull_secret]
+  }
 }
 
 resource "kubernetes_cluster_role_v1" "otel_profiler" {
@@ -440,8 +450,7 @@ resource "kubernetes_config_map_v1" "otel_profiler_config" {
 }
 
 # Enforce zero public/cluster listeners (kubelet host probes on :13133 only)
-# and restrict egress solely to kube-dns (receiver FQDN only), kube-apiserver,
-# and monitoring-stack.home.shdr.ch:14319.
+# and allow only the API server and the private receiver IP on TCP 14319.
 resource "kubectl_manifest" "otel_profiler_network_policy" {
   count = local.otel_profiling_enabled ? 1 : 0
 
@@ -479,33 +488,6 @@ resource "kubectl_manifest" "otel_profiler_network_policy" {
       ]
       egress = [
         {
-          toEndpoints = [
-            {
-              matchLabels = {
-                "k8s:io.kubernetes.pod.namespace" = "kube-system"
-                "k8s:k8s-app"                     = "kube-dns"
-              }
-            },
-          ]
-          toPorts = [
-            {
-              ports = [
-                {
-                  port     = "53"
-                  protocol = "ANY"
-                },
-              ]
-              rules = {
-                dns = [
-                  {
-                    matchName = local.otel_profiler_receiver_host
-                  },
-                ]
-              }
-            },
-          ]
-        },
-        {
           toEntities = ["kube-apiserver"]
           toPorts = [
             {
@@ -523,11 +505,7 @@ resource "kubectl_manifest" "otel_profiler_network_policy" {
           ]
         },
         {
-          toFQDNs = [
-            {
-              matchName = local.otel_profiler_receiver_host
-            },
-          ]
+          toCIDR = ["${local.otel_profiler_receiver_host}/32"]
           toPorts = [
             {
               ports = [
@@ -599,6 +577,13 @@ resource "kubernetes_daemon_set_v1" "otel_profiler" {
         host_network                    = false
         host_ipc                        = false
         termination_grace_period_seconds = 30
+
+        # Caddy requires the HTTP authority and TLS SNI to agree for mTLS.
+        # Resolve the certificate name locally, bypassing wildcard gateway DNS.
+        host_aliases {
+          ip        = local.otel_profiler_receiver_host
+          hostnames = [local.otel_profiler_receiver_name]
+        }
 
         toleration {
           key      = "node-role.kubernetes.io/control-plane"
@@ -678,7 +663,9 @@ resource "kubernetes_daemon_set_v1" "otel_profiler" {
             }
             limits = {
               cpu    = "500m"
-              memory = "512Mi"
+              # Process mappings on busy nodes need headroom outside the Go
+              # heap. The 512 MiB ceiling resulted in OOM kills on talos-neo.
+              memory = "1Gi"
             }
           }
 

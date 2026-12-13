@@ -1159,6 +1159,20 @@
           - set firewall zone SERVICES from UNTRUSTED firewall name UNTRUSTED-to-SERVICES
       tags: [site-wireguard]
 
+    # Rule 26 defines TALOS-NODES. Keep the private mTLS receiver separate
+    # from the general OTLP ports in rule 22.
+    - name: Allow Talos nodes to send CPU profiles to monitoring-stack
+      vyos.vyos.vyos_config:
+        save: true
+        lines:
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 29 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 29 protocol tcp
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 29 source group address-group TALOS-NODES
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 29 destination address {{ vm.monitoring_stack.ip }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 29 destination port {{ vm.monitoring_stack.ports.otel_profiles }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 29 description 'Allow Talos CPU profiles to Monitoring Stack'
+      tags: [talos-profiles]
+
     # Optional roaming PERSONAL_WG zone, NAT, DNS, and strict firewall policies
     # (enabled together with wg20 when vm.home_router.personal_wg_enabled=true
     # and secrets.wireguard.vyos_personal_private_key is provisioned).

@@ -706,7 +706,7 @@ in
       };
       port = lib.mkOption {
         type = lib.types.port;
-        default = 14319;
+        default = ports.otel_profiles;
         description = "Publicly firewalled private mTLS listen port for OTLP HTTP profiles ingest.";
       };
       backendPort = lib.mkOption {

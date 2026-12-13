@@ -515,6 +515,13 @@ resource "helm_release" "otel_collector_deployment" {
           resources = ["endpoints", "services", "pods", "nodes", "namespaces"]
           verbs     = ["get", "list", "watch"]
         },
+        # The 0.167 k8s_cluster receiver also watches volume lifecycle.
+        # Chart 0.114 does not grant these informer permissions.
+        {
+          apiGroups = [""]
+          resources = ["persistentvolumes", "persistentvolumeclaims"]
+          verbs     = ["list", "watch"]
+        },
         {
           apiGroups = ["discovery.k8s.io"]
           resources = ["endpointslices"]
