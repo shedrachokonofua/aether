@@ -298,8 +298,8 @@ resource "kubernetes_deployment_v1" "remux" {
               path = "/system/info/public"
               port = local.remux_port
             }
-            failure_threshold = 30
-            period_seconds    = 2
+            failure_threshold = 60
+            period_seconds    = 10
             timeout_seconds   = 2
           }
         }

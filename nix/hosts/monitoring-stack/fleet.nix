@@ -33,6 +33,7 @@ let
   port = vm.monitoring_stack.ports.fleet;
   fleetImage = "docker.io/fleetdm/fleet:v4.96.0@sha256:43462c4d02d7fb147c876eef17d2a0fabb5eb9801e14a13fa0bbf2d4d28042d2";
   kv = field: ''{{ with secret "kv/data/aether/monitoring-stack-fleet" }}{{ .Data.data.${field} }}{{ end }}'';
+  ntfyKv = field: ''{{ with secret "kv/data/aether/monitoring-stack-ntfy" }}{{ .Data.data.${field} }}{{ end }}'';
 
   service = { Restart = "on-failure"; RestartSec = "5"; };
 
@@ -166,9 +167,9 @@ let
         echo "expected ${toString (builtins.length policies)} managed Fleet policies, got $ids" >&2
         exit 1
       fi
-      jq -n --argjson ids "$ids" '{webhook_settings:{failing_policies_webhook:{
+      jq -n --argjson ids "$ids" --arg auth "$NTFY_FLEET_AUTH_B64" '{webhook_settings:{failing_policies_webhook:{
           enable_failing_policies_webhook:true,
-          destination_url:"http://${vm.notifications_stack.ip}:${toString vm.notifications_stack.ports.ntfy}/security",
+          destination_url:("http://${vm.notifications_stack.ip}:${toString vm.notifications_stack.ports.ntfy}/security?auth=" + $auth),
           policy_ids:$ids, host_batch_size:0}}}' | call PATCH /api/v1/fleet/config
       echo "fleet configured"
     '';
@@ -202,8 +203,10 @@ in
         ADMIN_NAME='${kv "admin_name"}'
         ADMIN_PASSWORD='${kv "admin_password"}'
         ENROLL_SECRET='${kv "enroll_secret"}'
+        NTFY_FLEET_AUTH_B64='${ntfyKv "ntfy_fleet_auth_b64"}'
       '';
       perms = "0400";
+      restartServices = [ "fleet-configure.service" ];
     };
   };
 

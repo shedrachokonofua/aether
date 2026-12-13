@@ -9,9 +9,9 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release                 = "1a7e24e98c9174a7fe29284335868500160a8dcf"
+  metatron_release                 = "8e7fb4469c8eb13354baff55573ea40ae12de28c"
   metatron_image_repo              = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest            = "sha256:3758e938a7833557deccdafec3c809b8039315cc51baed90883298a6b3df4cbc"
+  metatron_image_digest            = "sha256:e5c25a08d6b9902eb6e02ddbb6117156343836b89eb72ce5bb758d608c4cc144"
   metatron_interactsh_image_digest = "sha256:b635930764c12f106a03cdbf395d32c9425903fa1b4c035dfad7d251edfdcdd6"
   metatron_kali_image_digest       = "sha256:b72edb4583aea9e085e3e2790cec33598be3882f51f42f5fa971e61547d0e082"
   metatron_ns                      = local.namespaces["metatron"]
@@ -163,6 +163,7 @@ resource "kubernetes_secret_v1" "metatron_secrets" {
       "s3_secret_key"       = random_password.metatron_s3_secret_key.result
       "session_secret"      = random_password.metatron_session_secret.result
       "interactsh_token"    = random_password.metatron_interactsh_token.result
+      "ntfy_token"          = local.id_sec.ntfy_metatron_token
     },
     local.morpheus_in_par_url != "" && local.morpheus_out_par_url != "" ? {
       "morpheus_in_par_url"  = local.morpheus_in_par_url
@@ -259,7 +260,7 @@ resource "helm_release" "metatron" {
       postgres   = { enabled = true, urlFile = "/var/run/secrets/metatron/postgres_url", maxConnections = 10 }
       clickhouse = { enabled = true, url = "https://clickhouse.home.shdr.ch", database = "metatron", username = "metatron", passwordFile = "/var/run/secrets/metatron/clickhouse_password" }
       pqcAuth    = { macKeyFile = "/var/run/secrets/metatron/scan_mac_key", maxTokenTtlSecs = 600 }
-      ntfy       = { enabled = true, baseUrl = "https://ntfy.home.shdr.ch", topic = nonsensitive(random_password.metatron_core_ntfy_topic.result), tokenFile = "" }
+      ntfy       = { enabled = true, baseUrl = "https://ntfy.home.shdr.ch", topic = nonsensitive(random_password.metatron_core_ntfy_topic.result), tokenFile = "/var/run/secrets/metatron/ntfy_token" }
       cicada     = { enabled = true, baseUrl = "http://cicada.cicada.svc.cluster.local:8080", tokenUrl = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token", clientId = "metatron", clientSecretFile = "/var/run/secrets/metatron/oidc_client_secret", defaultHomeRepo = "so/aether" }
       otel       = { enabled = true, endpoint = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318/v1/traces", bearerTokenFile = "", tlsEnabled = false }
       interactsh = { enabled = true, baseUrl = "http://interactsh-server.${local.metatron_probes_ns}.svc.cluster.local:8080", domain = local.metatron_oast_host, tokenFile = "/var/run/secrets/metatron/interactsh_token" }

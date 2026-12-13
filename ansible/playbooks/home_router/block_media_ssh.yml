@@ -1,0 +1,24 @@
+---
+# Surgical: block legacy Dropbear SHA-1 SSH (TCP/22) from TRUSTED and SERVICES
+# into MEDIA VLAN consumer devices (apr-36hh84 / 10.0.5.3:22).
+# Kept in lockstep with ansible/playbooks/home_router/configure_router.yml.
+- name: Block legacy SSH (TCP/22) into MEDIA VLAN
+  hosts: router
+  gather_facts: false
+  roles:
+    - common
+  vars:
+    ansible_persistent_connect_timeout: 0
+  tasks:
+    - name: Drop TCP/22 on TRUSTED-to-MEDIA and SERVICES-to-MEDIA
+      vyos.vyos.vyos_config:
+        lines:
+          - set firewall ipv4 name TRUSTED-to-MEDIA rule 10 action drop
+          - set firewall ipv4 name TRUSTED-to-MEDIA rule 10 protocol tcp
+          - set firewall ipv4 name TRUSTED-to-MEDIA rule 10 destination port 22
+          - set firewall ipv4 name TRUSTED-to-MEDIA rule 10 description 'Block SSH (22) to MEDIA VLAN consumer devices'
+          - set firewall ipv4 name SERVICES-to-MEDIA rule 10 action drop
+          - set firewall ipv4 name SERVICES-to-MEDIA rule 10 protocol tcp
+          - set firewall ipv4 name SERVICES-to-MEDIA rule 10 destination port 22
+          - set firewall ipv4 name SERVICES-to-MEDIA rule 10 description 'Block SSH (22) from Services to MEDIA VLAN consumer devices'
+        save: true

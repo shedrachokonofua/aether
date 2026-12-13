@@ -825,6 +825,11 @@
           # Configure trusted zones full access
           - set firewall ipv4 name TRUSTED-to-MGMT default-action accept
           - set firewall ipv4 name TRUSTED-to-MEDIA default-action accept
+          # Block legacy Dropbear SHA-1 SSH admin port on MEDIA VLAN consumer devices (apr-36hh84)
+          - set firewall ipv4 name TRUSTED-to-MEDIA rule 10 action drop
+          - set firewall ipv4 name TRUSTED-to-MEDIA rule 10 protocol tcp
+          - set firewall ipv4 name TRUSTED-to-MEDIA rule 10 destination port 22
+          - set firewall ipv4 name TRUSTED-to-MEDIA rule 10 description 'Block SSH (22) to MEDIA VLAN consumer devices'
           - set firewall ipv4 name TRUSTED-to-UNTRUSTED default-action accept
           - set firewall ipv4 name TRUSTED-to-SERVICES default-action accept
           - set firewall ipv4 name MGMT-to-TRUSTED default-action accept
@@ -996,6 +1001,10 @@
           - set firewall ipv4 name SERVICES-to-CLOUD rule 30 destination port 53
           - set firewall ipv4 name SERVICES-to-CLOUD rule 30 description 'DNS to DNS anycast 10.53.0.1 via rama failover'
           - set firewall ipv4 name SERVICES-to-MEDIA default-action accept
+          - set firewall ipv4 name SERVICES-to-MEDIA rule 10 action drop
+          - set firewall ipv4 name SERVICES-to-MEDIA rule 10 protocol tcp
+          - set firewall ipv4 name SERVICES-to-MEDIA rule 10 destination port 22
+          - set firewall ipv4 name SERVICES-to-MEDIA rule 10 description 'Block SSH (22) from Services to MEDIA VLAN consumer devices'
           - set firewall ipv4 name SERVICES-to-UNTRUSTED default-action drop
           - set firewall ipv4 name SERVICES-to-UNTRUSTED rule 10 action accept
           - set firewall ipv4 name SERVICES-to-UNTRUSTED rule 10 state established

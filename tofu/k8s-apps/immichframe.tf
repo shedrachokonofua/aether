@@ -99,6 +99,11 @@ resource "kubernetes_deployment_v1" "immichframe" {
             value = "/etc/immichframe"
           }
 
+          env {
+            name  = "IMMICHFRAME_CONFIG_SOURCE"
+            value = "file"
+          }
+
           volume_mount {
             name       = "config"
             mount_path = "/etc/immichframe"

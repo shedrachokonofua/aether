@@ -17,6 +17,7 @@ let
   svc = facts.vm.notifications_stack;
   ports = svc.ports;
   secret = field: ''{{ with secret "kv/data/aether/notifications-stack" }}{{ .Data.data.${field} }}{{ end }}'';
+  ntfySecret = field: ''{{ with secret "kv/data/aether/notifications-stack-ntfy" }}{{ .Data.data.${field} }}{{ end }}'';
 in
 {
   imports = [
@@ -58,13 +59,13 @@ in
         version: 1
 
         urls:
-          - "ntfy://127.0.0.1:${toString ports.ntfy}/alerts":
+          - "ntfy://${ntfySecret "ntfy_apprise_token"}@127.0.0.1:${toString ports.ntfy}/alerts?auth=token":
               tag: alerts
 
-          - "ntfy://127.0.0.1:${toString ports.ntfy}/system":
+          - "ntfy://${ntfySecret "ntfy_apprise_token"}@127.0.0.1:${toString ports.ntfy}/system?auth=token":
               tag: system
 
-          - "ntfy://127.0.0.1:${toString ports.ntfy}/security":
+          - "ntfy://${ntfySecret "ntfy_apprise_token"}@127.0.0.1:${toString ports.ntfy}/security?auth=token":
               tag: security-feed
 
           - "matrixs://${secret "matrix_bot_user"}:${secret "matrix_bot_password"}@matrix.home.shdr.ch/#alerts":
@@ -83,6 +84,15 @@ in
       perms = "0444"; # read by the container's own user; /run/secrets is root-owned tmpfs
       restartServices = [ "apprise.service" ];
     };
+    templates."ntfy.env" = {
+      contents = ''
+        NTFY_AUTH_USERS=${ntfySecret "ntfy_auth_users"}
+        NTFY_AUTH_TOKENS=${ntfySecret "ntfy_auth_tokens"}
+        NTFY_AUTH_ACCESS=${ntfySecret "ntfy_auth_access"}
+      '';
+      perms = "0400";
+      restartServices = [ "ntfy-sh.service" ];
+    };
   };
 
   # --- ntfy ---------------------------------------------------------------
@@ -93,6 +103,8 @@ in
       listen-http = ":${toString ports.ntfy}";
       cache-file = "/var/lib/ntfy-sh/cache.db";
       cache-duration = "12h";
+      auth-file = "/var/lib/ntfy-sh/user.db";
+      auth-default-access = "deny-all";
       attachment-cache-dir = "/var/lib/ntfy-sh/attachments";
       attachment-total-size-limit = "5G";
       attachment-file-size-limit = "100M";
@@ -100,6 +112,12 @@ in
       behind-proxy = true;
       metrics-listen-http = ":${toString ports.ntfy_metrics}";
     };
+  };
+  systemd.services.ntfy-sh = {
+    after = [ "vault-agent.service" ];
+    wants = [ "vault-agent.service" ];
+    serviceConfig.EnvironmentFile = "/run/secrets/ntfy.env";
+    unitConfig.ConditionPathExists = "/run/secrets/ntfy.env";
   };
 
   # --- Postfix relay to SES -------------------------------------------------

@@ -110,5 +110,14 @@ output "identity_secrets" {
     metatron_proxy_auth_client_secret  = keycloak_openid_client.metatron_proxy_auth.client_secret
     metatron_pentest_user_a_password   = random_password.metatron_pentest_user_a.result
     metatron_pentest_user_b_password   = random_password.metatron_pentest_user_b.result
+    ntfy_shdrch_password               = random_password.ntfy_shdrch_password.result
+    ntfy_shdrch_bcrypt                 = random_password.ntfy_shdrch_password.bcrypt_hash
+    ntfy_shdrch_token                  = "tk_${random_string.ntfy_shdrch_token_suffix.result}"
+    ntfy_apprise_bcrypt                = random_password.ntfy_apprise_password.bcrypt_hash
+    ntfy_apprise_token                 = "tk_${random_string.ntfy_apprise_token_suffix.result}"
+    ntfy_fleet_bcrypt                  = random_password.ntfy_fleet_password.bcrypt_hash
+    ntfy_fleet_token                   = "tk_${random_string.ntfy_fleet_token_suffix.result}"
+    ntfy_metatron_bcrypt               = random_password.ntfy_metatron_password.bcrypt_hash
+    ntfy_metatron_token                = "tk_${random_string.ntfy_metatron_token_suffix.result}"
   }
 }

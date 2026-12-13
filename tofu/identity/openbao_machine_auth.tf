@@ -113,6 +113,7 @@ locals {
       exact_kv_paths = [
         "aether/monitoring-stack",
         "aether/monitoring-stack-fleet",
+        "aether/monitoring-stack-ntfy",
         "aether/monitoring-stack-probes",
         "aether/argos",
         "aether/fleet",
@@ -134,6 +135,7 @@ locals {
       ]
       exact_kv_paths = [
         "aether/notifications-stack",
+        "aether/notifications-stack-ntfy",
         "aether/fleet",
       ]
     }
