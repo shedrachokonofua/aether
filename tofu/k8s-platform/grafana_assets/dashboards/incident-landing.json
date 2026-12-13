@@ -1,0 +1,1164 @@
+{
+  "uid": "incident-landing",
+  "title": "Incident landing",
+  "description": "Unified operator incident landing view combining 4-signal coverage & evidence quality, Service RED & exemplars, dependency graph, slow/failed trace drilldowns, correlated logs, sanitized CPU profile deltas, and rollout/entity timelines.",
+  "schemaVersion": 40,
+  "version": 1,
+  "editable": false,
+  "tags": [
+    "incident",
+    "otel",
+    "triage",
+    "observability"
+  ],
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "utc",
+  "refresh": "1m",
+  "links": [
+    {
+      "title": "Talos kubelet CPU profiles",
+      "type": "link",
+      "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?var-target=${node:percentencode}",
+      "icon": "external link",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "OTel correlation coverage & health",
+      "type": "link",
+      "url": "/d/otel-correlation-health/otel-correlation-coverage-and-health",
+      "icon": "external link",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "HyperDX Search",
+      "type": "link",
+      "url": "https://hyperdx.home.shdr.ch/search",
+      "icon": "external link",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": true
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "query",
+        "name": "service",
+        "label": "Service",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT ServiceName AS service FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName != '' ORDER BY service LIMIT 200",
+        "query": {
+          "rawSql": "SELECT DISTINCT ServiceName AS service FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName != '' ORDER BY service LIMIT 200",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "options": [],
+        "multi": false,
+        "includeAll": true,
+        "allValue": "__ALL__",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "type": "query",
+        "name": "namespace",
+        "label": "K8s Namespace",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT ResourceAttributes['k8s.namespace.name'] AS ns FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ResourceAttributes['k8s.namespace.name'] != '' ORDER BY ns LIMIT 200",
+        "query": {
+          "rawSql": "SELECT DISTINCT ResourceAttributes['k8s.namespace.name'] AS ns FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ResourceAttributes['k8s.namespace.name'] != '' ORDER BY ns LIMIT 200",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "options": [],
+        "multi": false,
+        "includeAll": true,
+        "allValue": "__ALL__",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "type": "query",
+        "name": "node",
+        "label": "Node",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT Attributes['node'] AS node FROM otel.otel_metrics_sum WHERE ServiceName = 'node-exporter' AND MetricName = 'node_cpu_seconds_total' AND TimeUnix > now() - INTERVAL 6 HOUR AND startsWith(Attributes['node'], 'talos-') ORDER BY node LIMIT 100",
+        "query": {
+          "rawSql": "SELECT DISTINCT Attributes['node'] AS node FROM otel.otel_metrics_sum WHERE ServiceName = 'node-exporter' AND MetricName = 'node_cpu_seconds_total' AND TimeUnix > now() - INTERVAL 6 HOUR AND startsWith(Attributes['node'], 'talos-') ORDER BY node LIMIT 100",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "options": [],
+        "multi": false,
+        "includeAll": true,
+        "allValue": "__ALL__",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "type": "textbox",
+        "name": "trace_id",
+        "label": "Trace ID",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "description": "Optional TraceId to focus representative spans and correlated logs."
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "Incident triage workflow",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Start here:** 1. Check **Coverage & Evidence Quality** first so missing signals or profiler blackouts never look healthy. 2. Read **Service RED** and **Dependency Graph** to separate user impact from downstream failures. 3. Click any `TraceId` or exemplar to pivot **Correlated Logs**, **Explore Waterfall**, or **HyperDX** with time preserved. 4. Compare **Workload CPU Delta** (explicitly labeled when unlinked) alongside **Release / Entity / Restart** changes. CLI equivalent: `task ctl -- triage --service <svc>` and `task ctl -- coverage`."
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Coverage & evidence quality (4 signals + Talos profiler fleet)",
+      "description": "Freshness and volume across metrics, logs, traces, and sanitized eBPF CPU profiles. Highlights missing Talos nodes so blind spots are immediately visible.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH fleet_nodes AS (\n  SELECT DISTINCT Attributes['node'] AS node\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'node-exporter'\n    AND MetricName = 'node_cpu_seconds_total'\n    AND $__timeFilter(TimeUnix)\n    AND startsWith(Attributes['node'], 'talos-')\n),\nprof_nodes AS (\n  SELECT\n    node,\n    uniqExact(bucket) AS mins,\n    max(bucket) AS latest,\n    sum(sample_count) AS samples,\n    sum(span_linked_rows) AS span_linked\n  FROM otel.profile_cpu_by_workload\n  WHERE sample_source = 'ebpf' AND $__timeFilter(bucket)\n  GROUP BY node\n),\nexpected_mins AS (\n  SELECT greatest(1, toInt64(ceil(dateDiff('second', $__fromTime, $__toTime) / 60.0))) AS m\n),\nprof_summary AS (\n  SELECT\n    count() AS total_nodes,\n    countIf(ifNull(p.mins, 0) >= greatest(1, toInt64((SELECT m FROM expected_mins) * 0.8)) AND dateDiff('second', ifNull(p.latest, toDateTime(0)), $__toTime) <= 180) AS healthy_nodes,\n    arrayStringConcat(groupArrayIf(f.node, ifNull(p.mins, 0) < greatest(1, toInt64((SELECT m FROM expected_mins) * 0.8)) OR dateDiff('second', ifNull(p.latest, toDateTime(0)), $__toTime) > 180), ', ') AS degraded_nodes,\n    sum(ifNull(p.samples, 0)) AS total_samples,\n    sum(ifNull(p.span_linked, 0)) AS span_linked_rows,\n    max(p.latest) AS latest_bucket\n  FROM fleet_nodes AS f\n  LEFT JOIN prof_nodes AS p ON f.node = p.node\n)\nSELECT\n  'metrics (span_metrics)' AS Signal,\n  toUInt64(count()) AS RowsInWindow,\n  if(count() = 0, NULL, dateDiff('second', max(TimeUnix), $__toTime)) AS AgeSec,\n  multiIf(count() = 0, 'Missing', dateDiff('second', max(TimeUnix), $__toTime) > 180, 'Stale', 'OK') AS Status,\n  concat(toString(uniq(Attributes['service.name'])), ' services reporting RED metrics') AS Detail\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'traces.span.metrics.calls' AND $__timeFilter(TimeUnix) AND (${service:sqlstring} = '__ALL__' OR Attributes['service.name'] = ${service:sqlstring} OR ServiceName = ${service:sqlstring}) AND (${namespace:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.namespace.name'] = ${namespace:sqlstring} OR Attributes['service.namespace'] = ${namespace:sqlstring}) AND (${node:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.node.name'] = ${node:sqlstring} OR Attributes['host_name'] = ${node:sqlstring})\nUNION ALL\nSELECT\n  'traces (otel_traces)' AS Signal,\n  toUInt64(count()) AS RowsInWindow,\n  if(count() = 0, NULL, dateDiff('second', max(Timestamp), $__toTime)) AS AgeSec,\n  multiIf(count() = 0, 'Missing', dateDiff('second', max(Timestamp), $__toTime) > 180, 'Stale', 'OK') AS Status,\n  concat(toString(uniq(TraceId)), ' traces; ', toString(countIf(StatusCode IN ('STATUS_CODE_ERROR', 'Error'))), ' error spans; ', toString(countIf(SpanAttributes['latency.category'] IN ('slow','very_slow'))), ' slow spans') AS Detail\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp) AND (${service:sqlstring} = '__ALL__' OR ServiceName = ${service:sqlstring}) AND (${namespace:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.namespace.name'] = ${namespace:sqlstring}) AND (${node:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.node.name'] = ${node:sqlstring} OR ResourceAttributes['host.name'] = ${node:sqlstring})\nUNION ALL\nSELECT\n  'logs (otel_logs)' AS Signal,\n  toUInt64(count()) AS RowsInWindow,\n  if(count() = 0, NULL, dateDiff('second', max(Timestamp), $__toTime)) AS AgeSec,\n  multiIf(count() = 0, 'Missing', dateDiff('second', max(Timestamp), $__toTime) > 180, 'Stale', 'OK') AS Status,\n  concat(toString(countIf(TraceId != '' AND TraceId != '00000000000000000000000000000000')), ' trace-linked logs') AS Detail\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp) AND (${service:sqlstring} = '__ALL__' OR ServiceName = ${service:sqlstring}) AND (${namespace:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.namespace.name'] = ${namespace:sqlstring}) AND (${node:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.node.name'] = ${node:sqlstring} OR ResourceAttributes['host.name'] = ${node:sqlstring})\nUNION ALL\nSELECT\n  'profiles (ebpf aggregate)' AS Signal,\n  toUInt64(total_samples) AS RowsInWindow,\n  if(total_samples = 0, NULL, dateDiff('second', latest_bucket, $__toTime)) AS AgeSec,\n  multiIf(total_nodes = 0 OR healthy_nodes = 0, 'Missing', healthy_nodes < total_nodes, 'Degraded', 'OK') AS Status,\n  concat(toString(healthy_nodes), '/', toString(total_nodes), ' Talos nodes covered', if(degraded_nodes != '', concat(' \u2014 MISSING/DEGRADED: ', degraded_nodes), ''), '; span-linked rows: ', toString(span_linked_rows))\nFROM prof_summary"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AgeSec"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Age (s)"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "OK": {
+                        "text": "OK",
+                        "color": "green"
+                      },
+                      "Degraded": {
+                        "text": "Degraded",
+                        "color": "orange"
+                      },
+                      "Stale": {
+                        "text": "Stale",
+                        "color": "orange"
+                      },
+                      "Missing": {
+                        "text": "Missing",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "type": "row",
+      "title": "Service RED overview & latency distribution",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "RED summary \u00b7 $service",
+      "description": "Derived from traces.span.metrics.calls and traces.span.metrics.duration over the selected range.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 24,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH calls_series AS (\n  SELECT\n    Attributes['status.code'] AS status_code,\n    toFloat64(if(argMax(Value, TimeUnix) >= argMin(Value, TimeUnix), argMax(Value, TimeUnix) - argMin(Value, TimeUnix), argMax(Value, TimeUnix))) AS inc\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'traces.span.metrics.calls'\n    AND $__timeFilter(TimeUnix)\n    AND (${service:sqlstring} = '__ALL__' OR Attributes['service.name'] = ${service:sqlstring} OR ServiceName = ${service:sqlstring})\n    AND (${namespace:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.namespace.name'] = ${namespace:sqlstring} OR Attributes['service.namespace'] = ${namespace:sqlstring})\n    AND (${node:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.node.name'] = ${node:sqlstring} OR Attributes['host_name'] = ${node:sqlstring})\n  GROUP BY Attributes, StartTimeUnix\n),\ncalls_agg AS (\n  SELECT\n    sum(inc) AS total_calls,\n    sumIf(inc, status_code IN ('STATUS_CODE_ERROR', 'Error')) AS err_calls\n  FROM calls_series\n),\nhist_series AS (\n  SELECT\n    argMax(ExplicitBounds, TimeUnix) AS bounds,\n    arrayMap((a, b) -> toFloat64(if(a >= b, toInt64(a) - toInt64(b), toInt64(a))), argMax(BucketCounts, TimeUnix), argMin(BucketCounts, TimeUnix)) AS d_counts,\n    toFloat64(if(argMax(Count, TimeUnix) >= argMin(Count, TimeUnix), toInt64(argMax(Count, TimeUnix)) - toInt64(argMin(Count, TimeUnix)), toInt64(argMax(Count, TimeUnix)))) AS d_count\n  FROM otel.otel_metrics_histogram\n  WHERE MetricName = 'traces.span.metrics.duration'\n    AND $__timeFilter(TimeUnix)\n    AND (${service:sqlstring} = '__ALL__' OR Attributes['service.name'] = ${service:sqlstring} OR ServiceName = ${service:sqlstring})\n    AND (${namespace:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.namespace.name'] = ${namespace:sqlstring} OR Attributes['service.namespace'] = ${namespace:sqlstring})\n    AND (${node:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.node.name'] = ${node:sqlstring} OR Attributes['host_name'] = ${node:sqlstring})\n  GROUP BY Attributes, StartTimeUnix\n  HAVING d_count > 0\n),\nhist_agg AS (\n  SELECT\n    sum(d_count) AS total_cnt,\n    any(bounds) AS bounds,\n    sumForEach(d_counts) AS buckets\n  FROM hist_series\n)\nSELECT\n  round(c.total_calls / greatest(1, dateDiff('second', $__fromTime, $__toTime)), 2) AS ReqPerSec,\n  round(100.0 * c.err_calls / nullIf(c.total_calls, 0), 2) AS ErrorPct,\n  if(h.total_cnt > 0 AND notEmpty(h.bounds), arrayElement(arrayConcat(h.bounds, [h.bounds[length(h.bounds)] * 2]), greatest(1, arrayFirstIndex(x -> x >= h.total_cnt * 0.50, arrayCumSum(h.buckets)))), NULL) AS P50Ms,\n  if(h.total_cnt > 0 AND notEmpty(h.bounds), arrayElement(arrayConcat(h.bounds, [h.bounds[length(h.bounds)] * 2]), greatest(1, arrayFirstIndex(x -> x >= h.total_cnt * 0.95, arrayCumSum(h.buckets)))), NULL) AS P95Ms,\n  if(h.total_cnt > 0 AND notEmpty(h.bounds), arrayElement(arrayConcat(h.bounds, [h.bounds[length(h.bounds)] * 2]), greatest(1, arrayFirstIndex(x -> x >= h.total_cnt * 0.99, arrayCumSum(h.buckets)))), NULL) AS P99Ms\nFROM calls_agg AS c\nCROSS JOIN hist_agg AS h"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ReqPerSec"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Request rate"
+              },
+              {
+                "id": "unit",
+                "value": "reqps"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ErrorPct"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Error rate"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 1
+                    },
+                    {
+                      "color": "red",
+                      "value": 5
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P50Ms"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "p50 (upper)"
+              },
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P95Ms"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "p95 (upper)"
+              },
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P99Ms"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "p99 (upper)"
+              },
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Request rate & error rate over time",
+      "description": "Server/consumer span call rate per second from traces.span.metrics.calls split by status.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH pts AS (\n  SELECT\n    TimeUnix,\n    if(Attributes['status.code'] IN ('STATUS_CODE_ERROR', 'Error'), 'Error', 'OK') AS status,\n    Value,\n    lagInFrame(Value) OVER w AS prev_val,\n    lagInFrame(TimeUnix) OVER w AS prev_ts\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'traces.span.metrics.calls'\n    AND $__timeFilter(TimeUnix)\n    AND (${service:sqlstring} = '__ALL__' OR Attributes['service.name'] = ${service:sqlstring} OR ServiceName = ${service:sqlstring})\n    AND (${namespace:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.namespace.name'] = ${namespace:sqlstring} OR Attributes['service.namespace'] = ${namespace:sqlstring})\n    AND (${node:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.node.name'] = ${node:sqlstring} OR Attributes['host_name'] = ${node:sqlstring})\n  WINDOW w AS (PARTITION BY ServiceName, cityHash64(Attributes), StartTimeUnix ORDER BY TimeUnix)\n)\nSELECT\n  $__timeInterval(TimeUnix) AS time,\n  status,\n  round(sum(toFloat64(if(Value >= prev_val, Value - prev_val, Value))) / greatest(1, dateDiff('second', min(prev_ts), max(TimeUnix))), 3) AS req_per_sec\nFROM pts\nWHERE prev_ts > toDateTime64(0, 9) AND TimeUnix > prev_ts\nGROUP BY time, status\nORDER BY time\nLIMIT 5000"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Latency percentiles over time (p50 / p95 / p99)",
+      "description": "Server/consumer span duration quantiles from otel.otel_traces (exact ms) complementing span_metrics buckets.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  $__timeInterval(Timestamp) AS time,\n  round(quantile(0.50)(Duration) / 1e6, 2) AS p50_ms,\n  round(quantile(0.95)(Duration) / 1e6, 2) AS p95_ms,\n  round(quantile(0.99)(Duration) / 1e6, 2) AS p99_ms\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND SpanKind IN ('SPAN_KIND_SERVER', 'SPAN_KIND_CONSUMER', 'Server', 'Consumer')\n  AND (${service:sqlstring} = '__ALL__' OR ServiceName = ${service:sqlstring})\n  AND (${namespace:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.namespace.name'] = ${namespace:sqlstring})\n  AND (${node:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.node.name'] = ${node:sqlstring} OR ResourceAttributes['host.name'] = ${node:sqlstring})\nGROUP BY time\nORDER BY time\nLIMIT 5000"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Top operations & histogram exemplars (traces.span.metrics.duration)",
+      "description": "Per-operation RED breakdown with p50/p95/p99 upper bucket bounds and latest valid non-zero exemplar TraceId. Click an ExemplarTraceId to open the trace waterfall or correlated logs.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH series AS (\n  SELECT\n    Attributes['service.name'] AS svc,\n    Attributes['span.name'] AS op,\n    Attributes['status.code'] AS status_code,\n    argMax(ExplicitBounds, TimeUnix) AS bounds,\n    arrayMap((a, b) -> toFloat64(if(a >= b, toInt64(a) - toInt64(b), toInt64(a))), argMax(BucketCounts, TimeUnix), argMin(BucketCounts, TimeUnix)) AS d_counts,\n    toFloat64(if(argMax(Count, TimeUnix) >= argMin(Count, TimeUnix), toInt64(argMax(Count, TimeUnix)) - toInt64(argMin(Count, TimeUnix)), toInt64(argMax(Count, TimeUnix)))) AS d_count,\n    toFloat64(if(argMax(Sum, TimeUnix) >= argMin(Sum, TimeUnix), argMax(Sum, TimeUnix) - argMin(Sum, TimeUnix), argMax(Sum, TimeUnix))) AS d_sum,\n    argMaxIf(`Exemplars.TraceId`[1], TimeUnix, notEmpty(`Exemplars.TraceId`) AND `Exemplars.TraceId`[1] != '' AND `Exemplars.TraceId`[1] != '00000000000000000000000000000000') AS exemplar_tid\n  FROM otel.otel_metrics_histogram\n  WHERE MetricName = 'traces.span.metrics.duration'\n    AND $__timeFilter(TimeUnix)\n    AND (${service:sqlstring} = '__ALL__' OR Attributes['service.name'] = ${service:sqlstring} OR ServiceName = ${service:sqlstring})\n    AND (${namespace:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.namespace.name'] = ${namespace:sqlstring} OR Attributes['service.namespace'] = ${namespace:sqlstring})\n    AND (${node:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.node.name'] = ${node:sqlstring} OR Attributes['host_name'] = ${node:sqlstring})\n  GROUP BY svc, op, status_code, Attributes, StartTimeUnix\n  HAVING d_count > 0\n),\nagg AS (\n  SELECT\n    svc,\n    op,\n    sum(d_count) AS calls,\n    sumIf(d_count, status_code IN ('STATUS_CODE_ERROR', 'Error')) AS err_calls,\n    sum(d_sum) AS total_ms,\n    any(bounds) AS bounds,\n    sumForEach(d_counts) AS buckets,\n    anyIf(exemplar_tid, exemplar_tid != '') AS exemplar_tid\n  FROM series\n  GROUP BY svc, op\n)\nSELECT\n  svc AS Service,\n  op AS Operation,\n  round(calls, 0) AS Calls,\n  round(100.0 * err_calls / nullIf(calls, 0), 2) AS ErrorPct,\n  round(total_ms / nullIf(calls, 0), 2) AS AvgMs,\n  if(notEmpty(bounds), arrayElement(arrayConcat(bounds, [bounds[length(bounds)] * 2]), greatest(1, arrayFirstIndex(c -> c >= calls * 0.95, arrayCumSum(buckets)))), NULL) AS P95Ms,\n  exemplar_tid AS ExemplarTraceId\nFROM agg\nORDER BY ErrorPct DESC, Calls DESC\nLIMIT 50"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Service"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Filter Incident landing to ${__data.fields.Service}",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.Service:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ExemplarTraceId"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Focus trace & correlated logs here",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.Service:percentencode}&var-namespace=${namespace:percentencode}&var-node=${node:percentencode}&var-trace_id=${__data.fields.ExemplarTraceId:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "Explore \u00b7 Trace waterfall",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes={%22t1%22:{%22datasource%22:%22clickhouse%22%2C%22queries%22:%5B{%22refId%22:%22A%22%2C%22datasource%22:{%22type%22:%22grafana-clickhouse-datasource%22%2C%22uid%22:%22clickhouse%22}%2C%22queryType%22:%22traces%22%2C%22editorType%22:%22sql%22%2C%22format%22:1%2C%22rawSql%22:%22SELECT%20TraceId%20AS%20traceID%2C%20SpanId%20AS%20spanID%2C%20ParentSpanId%20AS%20parentSpanID%2C%20ServiceName%20AS%20serviceName%2C%20SpanName%20AS%20operationName%2C%20Timestamp%20AS%20startTime%2C%20Duration%20%2F%201e6%20AS%20duration%2C%20StatusCode%20AS%20statusCode%20FROM%20otel.otel_traces%20WHERE%20TraceId%20%3D%20%27${__data.fields.ExemplarTraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%201000%22}%5D%2C%22range%22:{%22from%22:%22${__from}%22%2C%22to%22:%22${__to}%22}}}",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Explore \u00b7 Correlated logs",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes={%22l1%22:{%22datasource%22:%22clickhouse%22%2C%22queries%22:%5B{%22refId%22:%22A%22%2C%22datasource%22:{%22type%22:%22grafana-clickhouse-datasource%22%2C%22uid%22:%22clickhouse%22}%2C%22queryType%22:%22logs%22%2C%22editorType%22:%22sql%22%2C%22format%22:2%2C%22rawSql%22:%22SELECT%20Timestamp%2C%20SeverityText%2C%20ServiceName%2C%20SpanId%2C%20Body%20FROM%20otel.otel_logs%20WHERE%20TraceId%20%3D%20%27${__data.fields.ExemplarTraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%20500%22}%5D%2C%22range%22:{%22from%22:%22${__from}%22%2C%22to%22:%22${__to}%22}}}",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Open in HyperDX",
+                    "url": "https://hyperdx.home.shdr.ch/search?q=TraceId%3A%22${__data.fields.ExemplarTraceId:percentencode}%22&from=${__from}&to=${__to}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ErrorPct"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AvgMs"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P95Ms"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Observed dependency graph (traces_service_graph_*)",
+      "description": "Observed client -> server edges, call counts, failures, and average client/server latency from the central service_graph connector.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH reqs AS (\n  SELECT\n    Attributes['client'] AS client,\n    Attributes['server'] AS server,\n    Attributes['connection_type'] AS conn_type,\n    MetricName,\n    toFloat64(if(argMax(Value, TimeUnix) >= argMin(Value, TimeUnix), argMax(Value, TimeUnix) - argMin(Value, TimeUnix), argMax(Value, TimeUnix))) AS inc\n  FROM otel.otel_metrics_sum\n  WHERE MetricName IN ('traces_service_graph_request_total', 'traces_service_graph_request_failed_total')\n    AND $__timeFilter(TimeUnix)\n    AND (${service:sqlstring} = '__ALL__' OR Attributes['client'] = ${service:sqlstring} OR Attributes['server'] = ${service:sqlstring})\n  GROUP BY client, server, conn_type, MetricName, Attributes, StartTimeUnix\n),\nlat AS (\n  SELECT\n    Attributes['client'] AS client,\n    Attributes['server'] AS server,\n    MetricName,\n    toFloat64(if(argMax(Sum, TimeUnix) >= argMin(Sum, TimeUnix), argMax(Sum, TimeUnix) - argMin(Sum, TimeUnix), argMax(Sum, TimeUnix))) AS d_sum,\n    toFloat64(if(argMax(Count, TimeUnix) >= argMin(Count, TimeUnix), toInt64(argMax(Count, TimeUnix)) - toInt64(argMin(Count, TimeUnix)), toInt64(argMax(Count, TimeUnix)))) AS d_count\n  FROM otel.otel_metrics_histogram\n  WHERE MetricName IN ('traces_service_graph_request_client', 'traces_service_graph_request_server')\n    AND $__timeFilter(TimeUnix)\n    AND (${service:sqlstring} = '__ALL__' OR Attributes['client'] = ${service:sqlstring} OR Attributes['server'] = ${service:sqlstring})\n  GROUP BY client, server, MetricName, Attributes, StartTimeUnix\n),\nlat_agg AS (\n  SELECT\n    client,\n    server,\n    round(sumIf(d_sum, MetricName = 'traces_service_graph_request_client') / nullIf(sumIf(d_count, MetricName = 'traces_service_graph_request_client'), 0), 2) AS client_avg_ms,\n    round(sumIf(d_sum, MetricName = 'traces_service_graph_request_server') / nullIf(sumIf(d_count, MetricName = 'traces_service_graph_request_server'), 0), 2) AS server_avg_ms\n  FROM lat\n  GROUP BY client, server\n)\nSELECT\n  r.client AS Client,\n  r.server AS Server,\n  any(r.conn_type) AS Connection,\n  round(sumIf(r.inc, r.MetricName = 'traces_service_graph_request_total'), 0) AS Calls,\n  round(sumIf(r.inc, r.MetricName = 'traces_service_graph_request_failed_total'), 0) AS Failed,\n  round(100.0 * sumIf(r.inc, r.MetricName = 'traces_service_graph_request_failed_total') / nullIf(sumIf(r.inc, r.MetricName = 'traces_service_graph_request_total'), 0), 2) AS ErrorPct,\n  any(l.client_avg_ms) AS ClientAvgMs,\n  any(l.server_avg_ms) AS ServerAvgMs\nFROM reqs AS r\nLEFT JOIN lat_agg AS l ON r.client = l.client AND r.server = l.server\nGROUP BY r.client, r.server\nHAVING Calls > 0 OR Failed > 0\nORDER BY Failed DESC, ErrorPct DESC NULLS LAST, Calls DESC\nLIMIT 50"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Client"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Pivot to client ${__data.fields.Client}",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.Client:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Server"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Pivot to server ${__data.fields.Server}",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.Server:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ErrorPct"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ClientAvgMs"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ServerAvgMs"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "type": "row",
+      "title": "Slow / failed requests & correlated logs",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Slow & failed representative requests (otel_traces)",
+      "description": "Slow/very_slow rolling-latency spans and Error spans (or all spans matching $trace_id). Click TraceId to focus Correlated Logs below, open Explore Trace Waterfall, or jump to HyperDX.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  Timestamp,\n  ServiceName AS Service,\n  SpanName AS Operation,\n  SpanKind AS Kind,\n  round(Duration / 1e6, 2) AS DurationMs,\n  StatusCode AS Status,\n  SpanAttributes['latency.category'] AS LatencyCategory,\n  ResourceAttributes['service.version'] AS Version,\n  ResourceAttributes['k8s.namespace.name'] AS Namespace,\n  coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), ResourceAttributes['host.name']) AS Node,\n  TraceId,\n  SpanId\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND (\n    (${trace_id:sqlstring} != '' AND TraceId = ${trace_id:sqlstring})\n    OR (\n      ${trace_id:sqlstring} = ''\n      AND (SpanAttributes['latency.category'] IN ('slow', 'very_slow') OR StatusCode IN ('STATUS_CODE_ERROR', 'Error'))\n      AND (${service:sqlstring} = '__ALL__' OR ServiceName = ${service:sqlstring})\n      AND (${namespace:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.namespace.name'] = ${namespace:sqlstring})\n      AND (${node:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.node.name'] = ${node:sqlstring} OR ResourceAttributes['host.name'] = ${node:sqlstring})\n    )\n  )\nORDER BY (StatusCode IN ('STATUS_CODE_ERROR', 'Error')) DESC, Duration DESC\nLIMIT 100"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DurationMs"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TraceId"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Focus trace & correlated logs here",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.Service:percentencode}&var-namespace=${namespace:percentencode}&var-node=${node:percentencode}&var-trace_id=${__data.fields.TraceId:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "Explore \u00b7 Trace waterfall",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes={%22t1%22:{%22datasource%22:%22clickhouse%22%2C%22queries%22:%5B{%22refId%22:%22A%22%2C%22datasource%22:{%22type%22:%22grafana-clickhouse-datasource%22%2C%22uid%22:%22clickhouse%22}%2C%22queryType%22:%22traces%22%2C%22editorType%22:%22sql%22%2C%22format%22:1%2C%22rawSql%22:%22SELECT%20TraceId%20AS%20traceID%2C%20SpanId%20AS%20spanID%2C%20ParentSpanId%20AS%20parentSpanID%2C%20ServiceName%20AS%20serviceName%2C%20SpanName%20AS%20operationName%2C%20Timestamp%20AS%20startTime%2C%20Duration%20%2F%201e6%20AS%20duration%2C%20StatusCode%20AS%20statusCode%20FROM%20otel.otel_traces%20WHERE%20TraceId%20%3D%20%27${__data.fields.TraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%201000%22}%5D%2C%22range%22:{%22from%22:%22${__from}%22%2C%22to%22:%22${__to}%22}}}",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Explore \u00b7 Correlated logs",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes={%22l1%22:{%22datasource%22:%22clickhouse%22%2C%22queries%22:%5B{%22refId%22:%22A%22%2C%22datasource%22:{%22type%22:%22grafana-clickhouse-datasource%22%2C%22uid%22:%22clickhouse%22}%2C%22queryType%22:%22logs%22%2C%22editorType%22:%22sql%22%2C%22format%22:2%2C%22rawSql%22:%22SELECT%20Timestamp%2C%20SeverityText%2C%20ServiceName%2C%20SpanId%2C%20Body%20FROM%20otel.otel_logs%20WHERE%20TraceId%20%3D%20%27${__data.fields.TraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%20500%22}%5D%2C%22range%22:{%22from%22:%22${__from}%22%2C%22to%22:%22${__to}%22}}}",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Open in HyperDX",
+                    "url": "https://hyperdx.home.shdr.ch/search?q=TraceId%3A%22${__data.fields.TraceId:percentencode}%22&from=${__from}&to=${__to}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Node"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Inspect ${__data.fields.Node} CPU profiles",
+                    "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?${__url_time_range}&var-target=${__data.fields.Node:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Correlated request logs (otel_logs \u00b7 $trace_id or ERROR/WARN)",
+      "description": "When $trace_id is set, displays all logs sharing that TraceId (with exact span/trace join status). Otherwise shows recent ERROR/WARN logs for the selected service/namespace/node.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  Timestamp,\n  SeverityText AS Severity,\n  ServiceName AS Service,\n  ResourceAttributes['k8s.namespace.name'] AS Namespace,\n  multiIf(\n    TraceId != '' AND TraceId != '00000000000000000000000000000000' AND SpanId != '' AND SpanId != '0000000000000000', 'linked_span',\n    TraceId != '' AND TraceId != '00000000000000000000000000000000', 'linked_trace_only',\n    'unlinked'\n  ) AS JoinStatus,\n  TraceId,\n  SpanId,\n  substring(Body, 1, 300) AS Body\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (\n    (${trace_id:sqlstring} != '' AND TraceId = ${trace_id:sqlstring})\n    OR (\n      ${trace_id:sqlstring} = ''\n      AND upper(SeverityText) IN ('ERROR', 'FATAL', 'WARN', 'WARNING', 'ERR')\n      AND (${service:sqlstring} = '__ALL__' OR ServiceName = ${service:sqlstring})\n      AND (${namespace:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.namespace.name'] = ${namespace:sqlstring})\n      AND (${node:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.node.name'] = ${node:sqlstring} OR ResourceAttributes['host.name'] = ${node:sqlstring})\n    )\n  )\nORDER BY Timestamp DESC\nLIMIT 100"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TraceId"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Focus trace & correlated logs here",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.Service:percentencode}&var-namespace=${namespace:percentencode}&var-node=${node:percentencode}&var-trace_id=${__data.fields.TraceId:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "Explore \u00b7 Trace waterfall",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes={%22t1%22:{%22datasource%22:%22clickhouse%22%2C%22queries%22:%5B{%22refId%22:%22A%22%2C%22datasource%22:{%22type%22:%22grafana-clickhouse-datasource%22%2C%22uid%22:%22clickhouse%22}%2C%22queryType%22:%22traces%22%2C%22editorType%22:%22sql%22%2C%22format%22:1%2C%22rawSql%22:%22SELECT%20TraceId%20AS%20traceID%2C%20SpanId%20AS%20spanID%2C%20ParentSpanId%20AS%20parentSpanID%2C%20ServiceName%20AS%20serviceName%2C%20SpanName%20AS%20operationName%2C%20Timestamp%20AS%20startTime%2C%20Duration%20%2F%201e6%20AS%20duration%2C%20StatusCode%20AS%20statusCode%20FROM%20otel.otel_traces%20WHERE%20TraceId%20%3D%20%27${__data.fields.TraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%201000%22}%5D%2C%22range%22:{%22from%22:%22${__from}%22%2C%22to%22:%22${__to}%22}}}",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Explore \u00b7 Correlated logs",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes={%22l1%22:{%22datasource%22:%22clickhouse%22%2C%22queries%22:%5B{%22refId%22:%22A%22%2C%22datasource%22:{%22type%22:%22grafana-clickhouse-datasource%22%2C%22uid%22:%22clickhouse%22}%2C%22queryType%22:%22logs%22%2C%22editorType%22:%22sql%22%2C%22format%22:2%2C%22rawSql%22:%22SELECT%20Timestamp%2C%20SeverityText%2C%20ServiceName%2C%20SpanId%2C%20Body%20FROM%20otel.otel_logs%20WHERE%20TraceId%20%3D%20%27${__data.fields.TraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%20500%22}%5D%2C%22range%22:{%22from%22:%22${__from}%22%2C%22to%22:%22${__to}%22}}}",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Open in HyperDX",
+                    "url": "https://hyperdx.home.shdr.ch/search?q=TraceId%3A%22${__data.fields.TraceId:percentencode}%22&from=${__from}&to=${__to}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "JoinStatus"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "linked_span": {
+                        "text": "linked_span",
+                        "color": "green"
+                      },
+                      "linked_trace_only": {
+                        "text": "linked_trace_only",
+                        "color": "yellow"
+                      },
+                      "unlinked": {
+                        "text": "unlinked",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "type": "row",
+      "title": "Workload CPU profile delta & deployment / entity timeline",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Workload CPU profile & baseline delta (otel.profile_cpu_by_workload)",
+      "description": "Sanitized eBPF CPU comparison (current range vs immediately preceding range of equal duration). Explicitly distinguishes exact span-linked profiles from same-workload/time overlap.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH $__fromTime AS start_t, $__toTime AS end_t,\ngreatest(60, dateDiff('second', start_t, end_t)) AS span_sec,\nrows AS (\n  SELECT\n    node,\n    k8s_namespace AS ns,\n    workload,\n    service_name,\n    bucket >= start_t AS is_curr,\n    bucket,\n    estimated_cpu_seconds AS cpu,\n    sample_count AS n,\n    trace_linked_rows AS t_linked,\n    span_linked_rows AS s_linked\n  FROM otel.profile_cpu_by_workload\n  WHERE sample_source = 'ebpf'\n    AND bucket >= subtractSeconds(start_t, span_sec)\n    AND bucket < end_t\n    AND (${service:sqlstring} = '__ALL__' OR service_name = ${service:sqlstring} OR workload = ${service:sqlstring})\n    AND (${namespace:sqlstring} = '__ALL__' OR k8s_namespace = ${namespace:sqlstring})\n    AND (${node:sqlstring} = '__ALL__' OR node = ${node:sqlstring})\n),\nnode_mins AS (\n  SELECT\n    node,\n    uniqExactIf(bucket, NOT is_curr) AS prev_mins,\n    uniqExactIf(bucket, is_curr) AS curr_mins\n  FROM rows\n  GROUP BY node\n),\nagg AS (\n  SELECT\n    r.node AS node,\n    r.ns AS ns,\n    r.workload AS workload,\n    anyIf(r.service_name, r.service_name != '') AS svc,\n    round(1000.0 * sumIf(r.cpu, NOT r.is_curr) / nullIf(60.0 * any(m.prev_mins), 0), 1) AS prev_mcpu,\n    round(1000.0 * sumIf(r.cpu, r.is_curr) / nullIf(60.0 * any(m.curr_mins), 0), 1) AS curr_mcpu,\n    sumIf(r.n, r.is_curr) AS samples,\n    sumIf(r.t_linked, r.is_curr) AS trace_linked,\n    sumIf(r.s_linked, r.is_curr) AS span_linked\n  FROM rows AS r\n  INNER JOIN node_mins AS m ON r.node = m.node\n  GROUP BY r.node, r.ns, r.workload\n)\nSELECT\n  workload AS Workload,\n  if(ns = '', '\u2014', ns) AS Namespace,\n  node AS Node,\n  prev_mcpu AS BaselineMcpu,\n  curr_mcpu AS CurrentMcpu,\n  round(curr_mcpu - ifNull(prev_mcpu, 0), 1) AS DeltaMcpu,\n  samples AS Samples,\n  span_linked AS SpanLinkedRows,\n  multiIf(\n    span_linked > 0, 'Exact span-linked',\n    trace_linked > 0, 'Trace-linked only',\n    'Same workload & time (unlinked)'\n  ) AS CorrelationConfidence\nFROM agg\nWHERE samples > 0\nORDER BY DeltaMcpu DESC NULLS LAST, CurrentMcpu DESC\nLIMIT 50"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "BaselineMcpu"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Baseline"
+              },
+              {
+                "id": "unit",
+                "value": "suffix: m"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CurrentMcpu"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Current"
+              },
+              {
+                "id": "unit",
+                "value": "suffix: m"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DeltaMcpu"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "\u0394 CPU"
+              },
+              {
+                "id": "unit",
+                "value": "suffix: m"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Node"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Inspect ${__data.fields.Node} CPU profiles",
+                    "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?${__url_time_range}&var-target=${__data.fields.Node:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Service version & release observations (otel_traces)",
+      "description": "Distinct service.version values observed in range with first/last seen timestamps to spot rollouts coinciding with regressions.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 55,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  ServiceName AS Service,\n  if(ResourceAttributes['service.version'] != '', ResourceAttributes['service.version'], '(unversioned)') AS Version,\n  ResourceAttributes['k8s.namespace.name'] AS Namespace,\n  min(Timestamp) AS FirstSeen,\n  max(Timestamp) AS LastSeen,\n  count() AS Spans,\n  uniq(ResourceAttributes['k8s.pod.uid']) AS Pods\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp)\n  AND (${service:sqlstring} = '__ALL__' OR ServiceName = ${service:sqlstring})\n  AND (${namespace:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.namespace.name'] = ${namespace:sqlstring})\n  AND (${node:sqlstring} = '__ALL__' OR ResourceAttributes['k8s.node.name'] = ${node:sqlstring} OR ResourceAttributes['host.name'] = ${node:sqlstring})\nGROUP BY Service, Version, Namespace\nORDER BY FirstSeen DESC\nLIMIT 50"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Entity changes, pod restarts & OOM timeline",
+      "description": "Combines k8s-cluster OTel entity events (entity_state/entity_delete via JSONExtractString) with container restart increases and OOM events in the same window.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 55,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT * FROM (\n  SELECT\n    Timestamp AS Time,\n    LogAttributes['otel.entity.event.type'] AS Kind,\n    coalesce(nullIf(ResourceAttributes['k8s.namespace.name'], ''), nullIf(LogAttributes['k8s.namespace.name'], ''), JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.namespace.name')) AS Namespace,\n    coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), nullIf(LogAttributes['k8s.node.name'], ''), JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.node.name')) AS Node,\n    coalesce(nullIf(JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.pod.name'), ''), nullIf(JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.node.name'), ''), LogAttributes['otel.entity.type']) AS Target,\n    concat(LogAttributes['otel.entity.type'], ' ', JSONExtractString(LogAttributes['otel.entity.attributes'], 'container.status'), ' ', JSONExtractString(LogAttributes['otel.entity.attributes'], 'container.image.tag')) AS Detail\n  FROM otel.otel_logs\n  WHERE $__timeFilter(Timestamp)\n    AND ServiceName = 'k8s-cluster'\n    AND LogAttributes['otel.entity.event.type'] IN ('entity_state', 'entity_delete')\n    AND (${namespace:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'], ''), nullIf(LogAttributes['k8s.namespace.name'], ''), JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.namespace.name')) = ${namespace:sqlstring})\n    AND (${node:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), nullIf(LogAttributes['k8s.node.name'], ''), JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.node.name')) = ${node:sqlstring})\n  ORDER BY Timestamp DESC\n  LIMIT 60\n)\nUNION ALL\nSELECT * FROM (\n  SELECT\n    max(TimeUnix) AS Time,\n    'container_restart' AS Kind,\n    Attributes['namespace'] AS Namespace,\n    '' AS Node,\n    concat(Attributes['pod'], '/', Attributes['container']) AS Target,\n    concat('+', toString(round(toFloat64(if(argMax(Value, TimeUnix) >= argMin(Value, TimeUnix), argMax(Value, TimeUnix) - argMin(Value, TimeUnix), argMax(Value, TimeUnix))), 0)), ' restarts in window') AS Detail\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'kube-state-metrics'\n    AND MetricName = 'kube_pod_container_status_restarts_total'\n    AND $__timeFilter(TimeUnix)\n    AND (${namespace:sqlstring} = '__ALL__' OR Attributes['namespace'] = ${namespace:sqlstring})\n  GROUP BY Namespace, Attributes['pod'], Attributes['container'], StartTimeUnix\n  HAVING argMax(Value, TimeUnix) > argMin(Value, TimeUnix)\n  ORDER BY Time DESC\n  LIMIT 40\n)\nORDER BY Time DESC\nLIMIT 100"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No events"
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

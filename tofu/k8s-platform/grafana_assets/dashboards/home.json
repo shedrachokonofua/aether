@@ -21,6 +21,35 @@
   },
   "editable": true,
   "graphTooltip": 1,
+  "links": [
+    {
+      "title": "Incident landing",
+      "type": "link",
+      "url": "/d/incident-landing/incident-landing",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Talos kubelet CPU profiles",
+      "type": "link",
+      "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles",
+      "icon": "external link",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "OTel correlation coverage & health",
+      "type": "link",
+      "url": "/d/otel-correlation-health/otel-correlation-coverage-and-health",
+      "icon": "external link",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ],
   "panels": [
     {
       "type": "row",

@@ -290,6 +290,12 @@ resource "helm_release" "wasmcloud" {
             requests = { cpu = "75m", memory = "128Mi" }
             limits   = { cpu = "500m", memory = "1Gi" }
           }
+          extraArgs = ["--wasi-otel"]
+          env = [
+            { name = "OTEL_EXPORTER_OTLP_ENDPOINT", value = local.pop_otel_grpc_endpoint },
+            { name = "OTEL_EXPORTER_OTLP_PROTOCOL", value = "grpc" },
+            { name = "OTEL_RESOURCE_ATTRIBUTES", value = "service.namespace=wasmcloud-system,deployment.environment.name=home" },
+          ]
         },
         {
           name      = "pop"
@@ -315,7 +321,7 @@ resource "helm_release" "wasmcloud" {
           env = [
             { name = "OTEL_EXPORTER_OTLP_ENDPOINT", value = local.pop_otel_grpc_endpoint },
             { name = "OTEL_EXPORTER_OTLP_PROTOCOL", value = "grpc" },
-            { name = "OTEL_RESOURCE_ATTRIBUTES", value = "service.namespace=pop,deployment.environment=home" },
+            { name = "OTEL_RESOURCE_ATTRIBUTES", value = "service.namespace=pop,deployment.environment.name=home" },
           ]
         },
         # molecule spike: wasm agents with a shell (brush) and files. Kept off
@@ -335,6 +341,12 @@ resource "helm_release" "wasmcloud" {
             requests = { cpu = "50m", memory = "256Mi" }
             limits   = { cpu = "2", memory = "2Gi" }
           }
+          extraArgs = ["--wasi-otel"]
+          env = [
+            { name = "OTEL_EXPORTER_OTLP_ENDPOINT", value = local.pop_otel_grpc_endpoint },
+            { name = "OTEL_EXPORTER_OTLP_PROTOCOL", value = "grpc" },
+            { name = "OTEL_RESOURCE_ATTRIBUTES", value = "service.namespace=daimyo,deployment.environment.name=home" },
+          ]
           volumes      = [{ name = "workspace", emptyDir = { sizeLimit = "2Gi" } }]
           volumeMounts = [{ name = "workspace", mountPath = "/var/molecule/workspace" }]
         },
@@ -357,6 +369,12 @@ resource "helm_release" "wasmcloud" {
             requests = { cpu = "50m", memory = "128Mi" }
             limits   = { cpu = "500m", memory = "512Mi" }
           }
+          extraArgs = ["--wasi-otel"]
+          env = [
+            { name = "OTEL_EXPORTER_OTLP_ENDPOINT", value = local.pop_otel_grpc_endpoint },
+            { name = "OTEL_EXPORTER_OTLP_PROTOCOL", value = "grpc" },
+            { name = "OTEL_RESOURCE_ATTRIBUTES", value = "service.namespace=wasmcloud-ops,deployment.environment.name=home" },
+          ]
           volumes = [
             {
               name      = "k8s-ca"

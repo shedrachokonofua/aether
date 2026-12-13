@@ -85,9 +85,9 @@ let
   # Opt-in OpenTelemetry tracing for Caddy application routes.
   # Caddy runs in the host network namespace (--network=host below), so the
   # host's aether.otel-agent OTLP/gRPC receiver on 127.0.0.1:4317 is directly
-  # reachable. Keep false until http.handlers.tracing is confirmed in the
-  # locally built caddyImage (`caddy list-modules`) and rollout is approved.
-  caddyTracingEnabled = false;
+  # Central collector redaction is live on monitoring-stack and
+  # http.handlers.tracing is built into caddyImage; enable home-gateway tracing.
+  caddyTracingEnabled = true;
 
   # Note: Pop-hosted apps (e.g. `metatron`) get Turmeric injected directly by
   # `pop-origin` via first-class Pop project domains + `[analytics]` rather than
@@ -729,8 +729,9 @@ in
       environmentFiles = [ "/run/secrets/caddy.env" ];
       # Caddy runs with --network=host below, so 127.0.0.1:4317 reaches the
       # local aether.otel-agent OTLP/gRPC receiver directly. Retain incoming
-      # traceparent/baggage (parentbased_always_on) for internal callers and
-      # public-edge (:9444) links.
+      # W3C traceparent/tracestate (parentbased_always_on) for internal callers
+      # and public-edge (:9444) links; do not propagate arbitrary unfiltered
+      # baggage (OTEL_PROPAGATORS = "tracecontext").
       environments = lib.optionalAttrs caddyTracingEnabled {
         OTEL_SERVICE_NAME = "caddy-home-gateway";
         OTEL_RESOURCE_ATTRIBUTES = "service.namespace=gateway,deployment.environment.name=home";
@@ -738,7 +739,7 @@ in
         OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:4317";
         OTEL_EXPORTER_OTLP_INSECURE = "true";
         OTEL_TRACES_SAMPLER = "parentbased_always_on";
-        OTEL_PROPAGATORS = "tracecontext,baggage";
+        OTEL_PROPAGATORS = "tracecontext";
       };
       volumes = [
         "/etc/caddy:/etc/caddy:ro"

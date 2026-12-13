@@ -1268,7 +1268,22 @@ resource "kubernetes_deployment_v1" "mcp_jellyfin" {
 
           env {
             name  = "ENABLE_OTEL"
-            value = "False"
+            value = "True"
+          }
+
+          env {
+            name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
+            value = "http://otel-daemonset-opentelemetry-collector.${local.namespaces["observability"]}.svc.cluster.local:4318"
+          }
+
+          env {
+            name  = "OTEL_SERVICE_NAME"
+            value = "jellyfin-mcp"
+          }
+
+          env {
+            name  = "OTEL_RESOURCE_ATTRIBUTES"
+            value = "service.namespace=mcp,deployment.environment.name=home"
           }
 
           env {

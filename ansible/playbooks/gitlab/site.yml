@@ -1,3 +1,5 @@
+# Targets the independent-kernel Fedora KVM VM `gitlab` ONLY.
+# Explicitly excludes backup-stack LXC, router, link, vigilant, rama, and morpheus.
 - hosts: gitlab
   gather_facts: true
   roles:
@@ -5,6 +7,12 @@
     - dnf
     - vm_baseline
     - vm_monitoring_agent
+    - role: host_ebpf_profiler
+      vars:
+        host_ebpf_profiler_host_role: "vm"
+        host_ebpf_profiler_shared_kernel_lxcs: false
+      tags:
+        - ebpf-profiler
 
 - name: Deploy GitLab
   import_playbook: gitlab.yml

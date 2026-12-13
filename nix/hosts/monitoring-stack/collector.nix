@@ -21,6 +21,7 @@
 let
   cfg = config.aether.monitoring-stack;
   pi = cfg.profilesIngress;
+  eti = cfg.edgeTracesIngress;
   derivedMetricsEnabled = cfg.spanMetrics.enable || cfg.serviceGraph.enable;
 
   vm = facts.vm;
@@ -36,7 +37,18 @@ let
     { target_label = "__address__"; replacement = "localhost:9115"; }
   ];
 
-  proxmoxHosts = [ "192.168.2.201" "192.168.2.202" "192.168.2.203" "192.168.2.204" "192.168.2.205" ];
+  # Authoritative Proxmox hypervisor inventory (ansible/inventory/hosts.yml).
+  proxmoxNodes = [
+    { name = "niobe"; ip = "192.168.2.201"; }
+    { name = "trinity"; ip = "192.168.2.202"; }
+    { name = "oracle"; ip = "192.168.2.203"; }
+    { name = "smith"; ip = "192.168.2.204"; }
+    { name = "neo"; ip = "192.168.2.205"; }
+  ];
+  proxmoxHosts = map (n: n.ip) proxmoxNodes;
+
+  # Sensitive URL query parameter redaction (shared pattern for url.query and full URLs).
+  sensitiveQueryKeys = "api_key|apikey|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key";
 
   site = host: siteName: role: service: {
     fabric = "aether"; site = siteName; inherit host service; topology_role = role;
@@ -53,6 +65,11 @@ let
   # clickhouseexporter. Existing pipelines retain their batch processors, so
   # disable exporter-level batching by default here to avoid double buffering
   # and startup conflicts; batch-processor-free pipelines opt in explicitly.
+  # file_storage extension is intentionally omitted on otel-central and
+  # otel-profiles-ingress: both Quadlet containers mount only read-only config/
+  # probe files with no persistent bounded writable queue volume (UID 10001 on
+  # ephemeral container overlay), and export over loopback to local ClickHouse.
+  # Durable disk-backed queues live on VM edge agents (nix/modules/otel-agent.nix).
   chExporter = database: extra: lib.recursiveUpdate {
     endpoint = "tcp://localhost:9000";
     username = "aether";
@@ -131,9 +148,20 @@ let
         global.scrape_interval = "30s";
         scrape_configs = [
           { job_name = "otel-collector"; static_configs = [ { targets = [ "localhost:8888" ]; } ]; }
+        ] ++ lib.optional pi.enable {
+          job_name = "otel-profiles-ingress";
+          static_configs = [ { targets = [ "localhost:8890" ]; } ];
+        } ++ [
           {
             job_name = "proxmox-hosts-node";
-            static_configs = [ { targets = map (h: "${h}:9100") proxmoxHosts; labels.instance_type = "proxmox_host"; } ];
+            static_configs = map (n: {
+              targets = [ "${n.ip}:9100" ];
+              labels = {
+                instance_type = "proxmox_host";
+                host = n.name;
+                host_name = n.name;
+              };
+            }) proxmoxNodes;
           }
           {
             job_name = "site-node-exporter";
@@ -158,7 +186,14 @@ let
           {
             job_name = "proxmox-hosts-smart";
             scrape_interval = "60s";
-            static_configs = [ { targets = map (h: "${h}:9633") proxmoxHosts; labels.instance_type = "proxmox_host"; } ];
+            static_configs = map (n: {
+              targets = [ "${n.ip}:9633" ];
+              labels = {
+                instance_type = "proxmox_host";
+                host = n.name;
+                host_name = n.name;
+              };
+            }) proxmoxNodes;
           }
           {
             job_name = "proxmox-cluster";
@@ -264,12 +299,80 @@ let
           ''set(attributes["container_name"], resource.attributes["k8s.container.name"]) where attributes["container_name"] == nil and resource.attributes["k8s.container.name"] != nil''
         ];
       } ];
+      "transform/scrape_host_identity" = {
+        error_mode = "ignore";
+        metric_statements = [ {
+          context = "datapoint";
+          statements = [
+            ''set(resource.attributes["host.name"], attributes["host"]) where (resource.attributes["host.name"] == nil or resource.attributes["host.name"] == "") and attributes["host"] != nil and attributes["host"] != ""''
+            ''set(resource.attributes["host.name"], attributes["host_name"]) where (resource.attributes["host.name"] == nil or resource.attributes["host.name"] == "") and attributes["host_name"] != nil and attributes["host_name"] != ""''
+            ''set(attributes["host_name"], attributes["host"]) where (attributes["host_name"] == nil or attributes["host_name"] == "") and attributes["host"] != nil and attributes["host"] != ""''
+          ];
+        } ];
+      };
       "transform/journal_forwarder_identity" = {
         error_mode = "ignore";
         log_statements = [ {
           context = "resource";
           statements = [
             ''set(attributes["service.name"], attributes["host.name"]) where attributes["instance_type"] != nil and attributes["host.name"] != nil''
+          ];
+        } ];
+      };
+      # Map Caddy JSON access-log traceID/spanID into native OTLP trace_id/span_id
+      # for logs arriving via otel-journal-gatewayd-forwarder (e.g. link) or agents
+      # without altering log bodies, attributes, or non-Caddy logs.
+      "transform/caddy_trace_context" = {
+        error_mode = "ignore";
+        log_statements = [ {
+          context = "log";
+          conditions = [
+            ''attributes["journald.unit.name"] == "caddy.service"''
+            ''IsString(attributes["journald.unit.name"]) and IsMatch(attributes["journald.unit.name"], "^(podman|container)-caddy\\.service$")''
+            ''attributes["systemd.unit"] == "caddy.service"''
+            ''attributes["_SYSTEMD_UNIT"] == "caddy.service"''
+            ''attributes["syslog.identifier"] == "caddy"''
+            ''attributes["container.name"] == "caddy"''
+            ''resource.attributes["log.source"] == "caddy"''
+            ''IsString(attributes["log.file.name"]) and IsMatch(attributes["log.file.name"], "^caddy.*\\.log$")''
+            ''IsString(attributes["log.file.path"]) and IsMatch(attributes["log.file.path"], "(^|/)caddy(/|[^/]*\\.log$)")''
+            ''IsString(attributes["log.file.name"]) and IsString(body) and IsMatch(body, "\\x22logger\\x22\\s*:\\s*\\x22http\\.log\\.access(\\.|\\x22)")''
+          ];
+          statements = [
+            ''merge_maps(cache, ParseJSON(body), "upsert") where IsString(body) and IsMatch(body, "^\\s*\\{")''
+            ''set(trace_id.string, cache["traceID"]) where trace_id == TraceID(0x00000000000000000000000000000000) and IsString(cache["logger"]) and IsMatch(cache["logger"], "^http\\.log\\.access(\\.|$)") and IsString(cache["traceID"]) and IsMatch(cache["traceID"], "^[0-9a-fA-F]{32}$") and cache["traceID"] != "00000000000000000000000000000000"''
+            ''set(span_id.string, cache["spanID"]) where span_id == SpanID(0x0000000000000000) and IsString(cache["logger"]) and IsMatch(cache["logger"], "^http\\.log\\.access(\\.|$)") and IsString(cache["spanID"]) and IsMatch(cache["spanID"], "^[0-9a-fA-F]{16}$") and cache["spanID"] != "0000000000000000"''
+          ];
+        } ];
+      };
+      # Defense-in-depth trace redaction: scrub sensitive query parameters,
+      # mask Kestra webhook path keys, and strip auth/cookie/GenAI content
+      # attributes before storage or derived metric/graph generation.
+      "transform/redact_traces" = {
+        error_mode = "ignore";
+        trace_statements = [ {
+          context = "span";
+          statements = [
+            ''replace_pattern(span.attributes["url.query"], "(?i)((?:^|&)(?:${sensitiveQueryKeys})=)[^&#]*", "$1[REDACTED]") where IsString(span.attributes["url.query"])''
+            ''replace_pattern(span.attributes["url.full"], "(?i)((?:[?&])(?:${sensitiveQueryKeys})=)[^&#]*", "$1[REDACTED]") where IsString(span.attributes["url.full"])''
+            ''replace_pattern(span.attributes["http.url"], "(?i)((?:[?&])(?:${sensitiveQueryKeys})=)[^&#]*", "$1[REDACTED]") where IsString(span.attributes["http.url"])''
+            ''replace_pattern(span.attributes["http.target"], "(?i)((?:[?&])(?:${sensitiveQueryKeys})=)[^&#]*", "$1[REDACTED]") where IsString(span.attributes["http.target"])''
+            ''replace_pattern(span.attributes["url.path"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["url.path"])''
+            ''replace_pattern(span.attributes["url.full"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["url.full"])''
+            ''replace_pattern(span.attributes["http.url"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["http.url"])''
+            ''replace_pattern(span.attributes["http.target"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["http.target"])''
+            ''replace_pattern(span.attributes["http.route"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["http.route"])''
+            ''delete_key(span.attributes, "http.request.header.authorization")''
+            ''delete_key(span.attributes, "http.request.header.cookie")''
+            ''delete_key(span.attributes, "http.request.header.set_cookie")''
+            ''delete_key(span.attributes, "http.response.header.set_cookie")''
+            ''delete_key(span.attributes, "http.request.header.x_api_key")''
+            ''delete_key(span.attributes, "http.request.header.proxy_authorization")''
+            ''delete_key(span.attributes, "gen_ai.prompt")''
+            ''delete_key(span.attributes, "gen_ai.completion")''
+            ''delete_key(span.attributes, "gen_ai.input.messages")''
+            ''delete_key(span.attributes, "gen_ai.output.messages")''
+            ''delete_key(span.attributes, "gen_ai.tool.call.arguments")''
           ];
         } ];
       };
@@ -387,7 +490,7 @@ let
           "deployment.environment.name"
         ];
         store = {
-          ttl = "5s";
+          ttl = "15s";
           max_items = 10000;
         };
         cache_loop = "2m";
@@ -486,12 +589,12 @@ let
         };
         "metrics/scrape" = {
           receivers = [ "prometheus" ];
-          processors = [ "memory_limiter" "metric_start_time" "batch" ];
+          processors = [ "memory_limiter" "metric_start_time" "transform/scrape_host_identity" "batch" ];
           exporters = [ "clickhouse/otel" ];
         };
         logs = {
           receivers = [ "otlp" ];
-          processors = [ "memory_limiter" "transform/journal_forwarder_identity" "batch" ];
+          processors = [ "memory_limiter" "transform/journal_forwarder_identity" "transform/caddy_trace_context" "batch" ];
           exporters = [ "routing/logs" ];
         };
         "logs/clickhouse/zeek" = { receivers = [ "routing/logs" ]; exporters = [ "clickhouse/zeek" ]; };
@@ -534,7 +637,7 @@ let
         };
         traces = {
           receivers = [ "otlp" ];
-          processors = [ "memory_limiter" ]
+          processors = [ "memory_limiter" "transform/redact_traces" ]
             ++ lib.optional cfg.rollingSpanLatency.enable "rolling_span_latency"
             ++ [ "batch" ];
           exporters = [ "clickhouse/otel" ]
@@ -607,14 +710,25 @@ let
           enabled = true;
           flush_timeout = "5s";
           min_size = 512;
-          max_size = 4096;
+          max_size = 32768;
           sizer = "items";
         };
       };
     };
     service = {
-      telemetry.logs.level = "warn";
-      telemetry.metrics.level = "none";
+      telemetry = {
+        logs.level = "warn";
+        resource."host.name" = config.networking.hostName;
+        metrics = {
+          level = "normal";
+          readers = [ {
+            pull.exporter.prometheus = {
+              host = "127.0.0.1";
+              port = 8890;
+            };
+          } ];
+        };
+      };
       pipelines.profiles = {
         receivers = [ "otlp" ];
         processors = [ "memory_limiter" ];
@@ -625,16 +739,26 @@ let
 
   caddyQuote = s: ''"${lib.escape [ "\\" "\"" ] s}"'';
 
-  caddyMatcherBlock = name: field: values: lib.optionalString (values != [ ]) ''
+  mkCaddyMtlsMatcherBlock = { path, backendPort }: name: field: values: lib.optionalString (values != [ ]) ''
     @${name} {
       method POST
-      path /v1development/profiles
+      path ${path}
       vars {${field}} ${lib.concatMapStringsSep " " caddyQuote values}
     }
     handle @${name} {
-      reverse_proxy 127.0.0.1:${toString pi.backendPort}
+      reverse_proxy 127.0.0.1:${toString backendPort}
     }
   '';
+
+  profilesMatcherBlock = mkCaddyMtlsMatcherBlock {
+    path = "/v1development/profiles";
+    backendPort = pi.backendPort;
+  };
+
+  edgeTracesMatcherBlock = mkCaddyMtlsMatcherBlock {
+    path = "/v1/traces";
+    backendPort = eti.backendPort;
+  };
 
   # Private OTLP HTTP mTLS ingress (:14319): accepts only certificates signed
   # by the existing trusted machine CA AND matching an explicit authorized
@@ -658,9 +782,43 @@ let
       request_body {
         max_size ${pi.maxBodySize}
       }
-      ${caddyMatcherBlock "authorized_dns" "http.request.tls.client.san.dns_names.0" pi.allowedClientDnsNames}
-      ${caddyMatcherBlock "authorized_uri" "http.request.tls.client.san.uris.0" pi.allowedClientUris}
-      ${caddyMatcherBlock "authorized_subject" "http.request.tls.client.subject" pi.allowedClientSubjects}
+      ${profilesMatcherBlock "authorized_dns" "http.request.tls.client.san.dns_names.0" pi.allowedClientDnsNames}
+      ${profilesMatcherBlock "authorized_uri" "http.request.tls.client.san.uris.0" pi.allowedClientUris}
+      ${profilesMatcherBlock "authorized_subject" "http.request.tls.client.subject" pi.allowedClientSubjects}
+      handle {
+        respond "forbidden" 403
+      }
+    }
+  '';
+
+  # Private OTLP HTTP mTLS trace ingress (:14321) for the public edge gateway
+  # (link): accepts only TLS 1.3 certificates signed by the existing trusted
+  # machine CA AND matching an explicit authorized client identity (default:
+  # link.home.shdr.ch) on POST /v1/traces, forwarding to loopback otel-central
+  # (127.0.0.1:4318, which already runs transform/redact_traces,
+  # rolling_span_latency, span_metrics, and service_graph). All other callers
+  # or paths receive 403.
+  edgeTracesIngressCaddyfile = pkgs.writeText "otel-edge-traces-ingress.Caddyfile" ''
+    {
+      admin off
+      auto_https off
+    }
+    https://:${toString eti.port} {
+      tls {$CREDENTIALS_DIRECTORY}/server.crt {$CREDENTIALS_DIRECTORY}/server.key {
+        protocols tls1.3
+        client_auth {
+          mode require_and_verify
+          trust_pool file {
+            pem_file {$CREDENTIALS_DIRECTORY}/client-ca.crt
+          }
+        }
+      }
+      request_body {
+        max_size ${eti.maxBodySize}
+      }
+      ${edgeTracesMatcherBlock "authorized_dns" "http.request.tls.client.san.dns_names.0" eti.allowedClientDnsNames}
+      ${edgeTracesMatcherBlock "authorized_uri" "http.request.tls.client.san.uris.0" eti.allowedClientUris}
+      ${edgeTracesMatcherBlock "authorized_subject" "http.request.tls.client.subject" eti.allowedClientSubjects}
       handle {
         respond "forbidden" 403
       }
@@ -731,7 +889,23 @@ in
       };
       allowedClientDnsNames = lib.mkOption {
         type = lib.types.listOf lib.types.str;
-        default = [ "otel-ebpf-profiler.home.shdr.ch" ];
+        default = [
+          "otel-ebpf-profiler.home.shdr.ch"
+          "monitoring-stack.home.shdr.ch"
+          "home-gateway-stack.home.shdr.ch"
+          "intrusion-detection-stack.home.shdr.ch"
+          "nix-builder.home.shdr.ch"
+          "management-stack.home.shdr.ch"
+          "iot-management-stack.home.shdr.ch"
+          "notifications-stack.home.shdr.ch"
+          "gitlab.home.shdr.ch"
+          "niobe.home.shdr.ch"
+          "trinity.home.shdr.ch"
+          "oracle.home.shdr.ch"
+          "smith.home.shdr.ch"
+          "neo.home.shdr.ch"
+          "rama.home.shdr.ch"
+        ];
         description = "Authorized profiler client certificate SAN DNS names permitted to push profiles.";
       };
       allowedClientUris = lib.mkOption {
@@ -750,6 +924,63 @@ in
         description = "Maximum OTLP HTTP profiles request body size accepted by the mTLS proxy.";
       };
     };
+
+    edgeTracesIngress = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable private OTLP HTTP mTLS trace ingress on port 14321 for the public gateway (link), forwarding to loopback otel-central (:4318).";
+      };
+      port = lib.mkOption {
+        type = lib.types.port;
+        default = ports.otel_edge_traces;
+        description = "Private mTLS listen port for public-edge OTLP HTTP trace ingest.";
+      };
+      backendPort = lib.mkOption {
+        type = lib.types.port;
+        default = ports.otel_http;
+        description = "Loopback OTLP HTTP backend port on otel-central (127.0.0.1:4318).";
+      };
+      serverCertFile = lib.mkOption {
+        type = lib.types.str;
+        default = "/etc/ssl/certs/machine.crt";
+        description = "Server certificate path issued by the existing trusted machine CA (monitoring-stack.home.shdr.ch).";
+      };
+      serverKeyFile = lib.mkOption {
+        type = lib.types.str;
+        default = "/etc/ssl/private/machine.key";
+        description = "Private key path matching serverCertFile.";
+      };
+      clientCaFile = lib.mkOption {
+        type = lib.types.str;
+        default = "/etc/ssl/certs/step-ca-root.crt";
+        description = "Existing trusted machine CA certificate bundle used exclusively for mTLS client verification.";
+      };
+      allowedClientDnsNames = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [
+          "link.home.shdr.ch"
+          "vigilant.home.shdr.ch"
+          "rama.home.shdr.ch"
+        ];
+        description = "Authorized cloud-edge client certificate SAN DNS names permitted to push traces.";
+      };
+      allowedClientUris = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Authorized public-edge client certificate SAN URIs permitted to push traces.";
+      };
+      allowedClientSubjects = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Authorized public-edge client certificate Subject DNs permitted to push traces.";
+      };
+      maxBodySize = lib.mkOption {
+        type = lib.types.str;
+        default = "8MB";
+        description = "Maximum OTLP HTTP trace request body size accepted by the edge mTLS proxy.";
+      };
+    };
   };
 
   config = {
@@ -761,6 +992,14 @@ in
       {
         assertion = !pi.enable || (pi.port != 14318 && pi.backendPort != 14318 && pi.port != pi.backendPort);
         message = "aether.monitoring-stack.profilesIngress ports must not collide with loopback 14318 or each other.";
+      }
+      {
+        assertion = !eti.enable || (eti.allowedClientDnsNames != [ ] || eti.allowedClientUris != [ ] || eti.allowedClientSubjects != [ ]);
+        message = "aether.monitoring-stack.edgeTracesIngress requires at least one authorized client identity (DNS SAN, URI SAN, or Subject DN).";
+      }
+      {
+        assertion = !eti.enable || (eti.port != 14318 && eti.port != pi.port && eti.port != pi.backendPort && eti.port != eti.backendPort);
+        message = "aether.monitoring-stack.edgeTracesIngress port must not collide with profiles ports or its backend port.";
       }
     ];
 
@@ -786,9 +1025,13 @@ in
       };
     };
 
-    aether.step-ca-cert.onRenew = lib.mkIf pi.enable [ "otel-profiles-ingress-proxy.service" ];
+    aether.step-ca-cert.onRenew =
+      lib.optional pi.enable "otel-profiles-ingress-proxy.service"
+      ++ lib.optional eti.enable "otel-edge-traces-ingress-proxy.service";
 
-    networking.firewall.allowedTCPPorts = lib.mkIf pi.enable [ pi.port ];
+    networking.firewall.allowedTCPPorts =
+      lib.optional pi.enable pi.port
+      ++ lib.optional eti.enable eti.port;
 
     systemd.tmpfiles.rules = [ "d ${probeDir} 0755 root root -" ];
 
@@ -866,6 +1109,36 @@ in
       };
     };
 
+    systemd.services.otel-edge-traces-ingress-proxy = lib.mkIf eti.enable {
+      description = "Private mTLS OTLP HTTP edge traces ingress proxy (:${toString eti.port})";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network-online.target" "otel-central.service" ];
+      wants = [ "network-online.target" "otel-central.service" ];
+      serviceConfig = {
+        DynamicUser = true;
+        LoadCredential = [
+          "server.crt:${eti.serverCertFile}"
+          "server.key:${eti.serverKeyFile}"
+          "client-ca.crt:${eti.clientCaFile}"
+        ];
+        ExecStart = "${pkgs.caddy}/bin/caddy run --config ${edgeTracesIngressCaddyfile} --adapter caddyfile";
+        Restart = "on-failure";
+        RestartSec = "15s";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        LockPersonality = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+        CapabilityBoundingSet = "";
+      };
+    };
+
     # The node agent and this collector share the host network here, and the
     # unit name opentelemetry-collector.service belongs to the node agent.
     virtualisation.quadlet.containers.otel-central = {
@@ -906,6 +1179,12 @@ in
     environment.etc."otel-profiles/config.yaml".source = profilesConfig;
     environment.etc."otel-profiles-ingress/config.yaml" = lib.mkIf pi.enable {
       source = profilesIngressConfig;
+    };
+    environment.etc."otel-profiles-ingress/Caddyfile" = lib.mkIf pi.enable {
+      source = profilesIngressCaddyfile;
+    };
+    environment.etc."otel-edge-traces-ingress/Caddyfile" = lib.mkIf eti.enable {
+      source = edgeTracesIngressCaddyfile;
     };
   };
 }

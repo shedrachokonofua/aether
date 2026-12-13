@@ -21,8 +21,8 @@
 locals {
   temporal_namespace      = "temporal"
   temporal_host           = "temporal.home.shdr.ch"
-  temporal_image          = "docker.io/temporalio/auto-setup:latest"
-  temporal_ui_image       = "docker.io/temporalio/ui:latest"
+  temporal_image          = "docker.io/temporalio/auto-setup@sha256:9be7b8d98f60d00f4f2ff74731c071a17848d8182bbc8429e314a24c94ea105b"
+  temporal_ui_image       = "docker.io/temporalio/ui@sha256:d36185e811d0ce1720b8d3ca4d9ac4dac504b67181e9b5e3d3ca72b2294f3590"
   temporal_postgres_image = "docker.io/postgres:17-alpine"
   temporal_pg_db          = "temporal"
   temporal_pg_user        = "temporal"
@@ -348,7 +348,7 @@ resource "kubernetes_deployment_v1" "temporal_server" {
         container {
           name              = "temporal-server"
           image             = local.temporal_image
-          image_pull_policy = "Always"
+          image_pull_policy = "IfNotPresent"
 
           port {
             container_port = 7233
@@ -396,6 +396,18 @@ resource "kubernetes_deployment_v1" "temporal_server" {
           env {
             name  = "BIND_ON_IP"
             value = "0.0.0.0"
+          }
+          env {
+            name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
+            value = "http://otel-daemonset-opentelemetry-collector.${module.namespace["observability"].name}.svc.cluster.local:4317"
+          }
+          env {
+            name  = "OTEL_SERVICE_NAME"
+            value = "temporal-server"
+          }
+          env {
+            name  = "OTEL_RESOURCE_ATTRIBUTES"
+            value = "service.namespace=temporal,deployment.environment.name=home"
           }
 
           volume_mount {
@@ -490,7 +502,7 @@ resource "kubernetes_deployment_v1" "temporal_ui" {
         container {
           name              = "temporal-ui"
           image             = local.temporal_ui_image
-          image_pull_policy = "Always"
+          image_pull_policy = "IfNotPresent"
 
           port {
             container_port = 8080

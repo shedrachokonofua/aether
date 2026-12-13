@@ -625,6 +625,14 @@ tasks:
   configure:oci-dns:
     desc: Deploy the OCI offsite AdGuard DNS resolver and its routed WireGuard spoke
     cmds: [ansible-playbook ansible/playbooks/oci_dns_stack/site.yml]
+  configure:rama-profiler:
+    desc: Mint/refresh rama step-ca mTLS cert from controller and reconcile its host eBPF profiler
+    cmds: [ansible-playbook ansible/playbooks/oci_dns_stack/site.yml --tags ebpf-profiler]
+  configure:cloud-telemetry-certs:
+    desc: Mint/refresh 30-day step-ca mTLS telemetry certs on cloud spokes (link + rama) from controller
+    cmds:
+      - ansible-playbook ansible/playbooks/public_gateway_stack/otel_agent/site.yml --tags otel-agent
+      - ansible-playbook ansible/playbooks/oci_dns_stack/site.yml --tags ebpf-profiler
   provision:step-ca-trust:
     cmds: [ansible-playbook ansible/playbooks/step_ca/provision_aws_trust.yml]
   backup:step-ca:

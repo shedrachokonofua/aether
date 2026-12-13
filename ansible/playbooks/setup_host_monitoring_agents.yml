@@ -1,4 +1,8 @@
 ---
+# Targets the 5 Proxmox VE hypervisors ONLY.
+# Shared-kernel Proxmox LXCs (including backup-stack) are profiled once from
+# their parent hypervisor and NEVER inside the LXC; router, link, vigilant,
+# rama, and morpheus are explicitly excluded.
 - name: Setup host monitoring agents on Proxmox nodes
   hosts:
     - niobe
@@ -9,4 +13,11 @@
   become: true
   gather_facts: true
   roles:
-    - host_monitoring_agent
+    - role: common
+    - role: host_monitoring_agent
+    - role: host_ebpf_profiler
+      vars:
+        host_ebpf_profiler_host_role: "proxmox_hypervisor"
+        host_ebpf_profiler_shared_kernel_lxcs: true
+      tags:
+        - ebpf-profiler

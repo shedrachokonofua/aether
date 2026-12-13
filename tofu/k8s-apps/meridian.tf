@@ -493,6 +493,8 @@ resource "helm_release" "meridian" {
     # credential is not: restart the Deployment after rotating one.
     env = {
       OTEL_EXPORTER_OTLP_ENDPOINT = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
+      OTEL_SERVICE_NAME           = "meridian"
+      OTEL_RESOURCE_ATTRIBUTES    = "service.namespace=meridian,deployment.environment.name=home"
     }
     config = local.meridian_config
   })]

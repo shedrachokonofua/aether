@@ -60,6 +60,7 @@
   aether.osquery-agent.enable = true;
 
   # Firewall - SSH only (opened by base.nix); the sensors listen on nothing.
+  networking.hostName = facts.vm.ids_stack.name;
   networking.firewall.enable = true;
 
   # Bring up ens19 (mirror interface) without IP - just for promiscuous capture

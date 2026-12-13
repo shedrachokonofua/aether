@@ -94,9 +94,9 @@ resource "kubernetes_secret_v1" "kestra_inquest" {
     # Non-secret flow vars: ENV_* → {{ envs.<lowercase> }}
     ENV_INQUEST_GITLAB_URL     = "https://gitlab.home.shdr.ch"
     ENV_INQUEST_GITLAB_PROJECT = "so/incidents"
-    ENV_LITELLM_URL        = "https://litellm.home.shdr.ch"
-    ENV_APPRISE_NOTIFY_URL = "https://apprise.home.shdr.ch/notify/aether"
-    ENV_APPRISE_TAG        = "standard"
+    ENV_LITELLM_URL            = "https://litellm.home.shdr.ch"
+    ENV_APPRISE_NOTIFY_URL     = "https://apprise.home.shdr.ch/notify/aether"
+    ENV_APPRISE_TAG            = "standard"
     # Secrets: SECRET_* must be base64 → {{ secret('NAME') }} (no SECRET_ prefix)
     SECRET_INQUEST_GITLAB_TOKEN = base64encode(local.secrets["inquest.gitlab_token"])
     SECRET_INQUEST_WEBHOOK_KEY  = base64encode(local.secrets["inquest.webhook_key"])
@@ -262,6 +262,8 @@ resource "helm_release" "kestra" {
       # heap, matching the 40h observed profile (median 1.62Gi, peak 2.74Gi).
       extraEnv = [
         { name = "JAVA_TOOL_OPTIONS", value = "-XX:MaxRAMPercentage=50.0" },
+        { name = "OTEL_SERVICE_NAME", value = "kestra" },
+        { name = "OTEL_RESOURCE_ATTRIBUTES", value = "service.namespace=kestra,deployment.environment.name=home" },
       ]
       extraEnvFrom = [
         { secretRef = { name = kubernetes_secret_v1.kestra_inquest.metadata[0].name } },
@@ -299,6 +301,9 @@ resource "helm_release" "kestra" {
         # out of it (the home gateway still logs them, with the key masked).
         # This list replaces the image's default, so the defaults are repeated.
         micronaut = {
+          otel = {
+            enabled = true
+          }
           server = {
             netty = {
               access-logger = {
@@ -315,7 +320,24 @@ resource "helm_release" "kestra" {
             }
           }
         }
+        otel = {
+          exporter = {
+            otlp = {
+              endpoint = "http://otel-daemonset-opentelemetry-collector.${module.namespace["observability"].name}.svc.cluster.local:4317"
+            }
+          }
+          traces = {
+            exporter = "otlp"
+          }
+          metrics = {
+            exporter = "none"
+          }
+          logs = {
+            exporter = "none"
+          }
+        }
         kestra = {
+          traces     = { root = "DEFAULT" }
           queue      = { type = "postgres" }
           repository = { type = "postgres" }
           storage = {

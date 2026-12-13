@@ -73,7 +73,7 @@ deleted deliberately.
 
 ### Grafana, HyperDX, and tenancy
 
-`tofu/k8s-platform/grafana.tf` declares Grafana 13.2.3, pinned plugins,
+`tofu/k8s-platform/grafana.tf` declares Grafana 13.4.0, pinned plugins,
 CloudNativePG Postgres state, and provisioning from `grafana_assets/dashboards` and
 `grafana_assets/alerting` beneath that directory. The single datasource UID `clickhouse`
 uses `https://clickhouse.home.shdr.ch` with `queryTimeout = 30`.
@@ -83,7 +83,12 @@ orion, and investigation scripts use `agent_reader`. Tenant organizations,
 datasources, and service accounts are declared from `config/tenants.yml` in
 `grafana.tf`; each datasource uses its `tenant_<name>` ClickHouse identity.
 `nix/hosts/monitoring-stack/clickhouse.nix` defines the row policies.
-Raw profiles are stored in `otel_private.otel_profiles` with a seven-day TTL. Staff dashboards read `otel.profile_cpu_by_workload` and `otel.profile_kubelet_cpu`. The latter groups host kubelet eBPF samples into three fixed categories. The flame graph uses `otel.profile_kubelet_paths`, which exposes CPU time and ordered lists of fixed operation labels. Raw frames stay private. Tenant roles have no profile grants.
+Raw profiles are stored in `otel_private.otel_profiles` with a seven-day TTL. Staff dashboards read `otel.profile_cpu_by_workload`, `otel.profile_coverage_census_minute`, `otel.profile_kubelet_cpu`, and `otel.profile_kubelet_paths`. `otel.profile_cpu_by_workload` separates matched pods, Kata hypervisor processes (`kata_hypervisor`), unmatched containers, and host processes; `otel.profile_coverage_census_minute` provides bounded recurring coverage counts without exposing frames, symbols, or addresses. Raw frames stay private and tenant roles have no profile grants. `44-k8s-entity-history.sql` also materializes `k8s-cluster` entity events into `otel.k8s_entity_events` and `otel.k8s_entity_intervals` (30d TTL) for as-of lookups after pod deletion, rollouts, and IP reuse.
+
+Operator entry points:
+- `task ctl -- triage` / `task ctl -- cpu` / `task ctl -- coverage` (`scripts/aetherctl.bb`)
+- Dashboards: `incident-landing`, `talos-kubelet-cpu`, and `otel-correlation-health`
+- Fleet inventory & census: [`docs/observability-inventory.md`](observability-inventory.md), `config/observability-inventory.yaml`, and `scripts/otel-fleet-census.py`
 For the tenant-facing tables,
 `service.namespace` scopes all signals, `vc-<tenant>/` ServiceName prefixes also
 scope logs/session replay, and `service_namespace` metric attributes also scope

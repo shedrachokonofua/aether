@@ -22,9 +22,9 @@ locals {
   # uses `postgres:alpine` (unpinned) — confirm version with
   #   ssh aether@10.0.3.4 'podman exec postgres pg_dumpall --version'
   # before tofu apply. pg_restore from newer dump → older server fails.
-  matrix_postgres_image   = "postgres:17-alpine"
-  synapse_image           = "docker.io/matrixdotorg/synapse:latest@sha256:1909bcc07d4180945464712a7f4d4bb6f644c4c1774d026d77cdadc196b91eb8" # digest of the running pod, pinned 2026-12-04; move tag and digest together
-  element_image           = "docker.io/vectorim/element-web:latest@sha256:b0aa4b5a4fc1afaaff62e2dbd0c92d57e2b20724f3ccb2fef53aae949088c3d2" # digest of the running pod, pinned 2026-12-04; move tag and digest together
+  matrix_postgres_image = "postgres:17-alpine"
+  synapse_image         = "docker.io/matrixdotorg/synapse:latest@sha256:1909bcc07d4180945464712a7f4d4bb6f644c4c1774d026d77cdadc196b91eb8" # digest of the running pod, pinned 2026-12-04; move tag and digest together
+  element_image         = "docker.io/vectorim/element-web:latest@sha256:b0aa4b5a4fc1afaaff62e2dbd0c92d57e2b20724f3ccb2fef53aae949088c3d2" # digest of the running pod, pinned 2026-12-04; move tag and digest together
   # dock.mau.dev deletes a digest when :latest moves (a restart failed to pull on
   # 2026-12-04), so the bridges run byte-identical copies from so/image-mirror
   # (public; images.txt there). To upgrade: add the new upstream digest to that

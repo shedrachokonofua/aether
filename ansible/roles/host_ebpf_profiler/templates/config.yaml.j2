@@ -1,0 +1,98 @@
+# Managed by Ansible role host_ebpf_profiler (Track F).
+# Pinned image: {{ host_ebpf_profiler_image }}
+{% if host_ebpf_profiler_shared_kernel_lxcs | bool %}
+# Shared-kernel Proxmox LXC accounting policy (NO DOUBLE SAMPLING):
+# This Proxmox hypervisor ({{ inventory_hostname }}) runs the SOLE host eBPF CPU
+# profiler for host processes AND all child Proxmox LXCs sharing its Linux kernel.
+# All 10 Proxmox LXCs (adguard, adguard-secondary, backup-stack, bastion,
+# estate-scanner, keycloak, network-file-server, openbao, seaweedfs, step-ca)
+# are sampled ONCE on their parent hypervisor and NEVER inside the LXC.
+{% endif %}
+
+extensions:
+  health_check:
+    endpoint: "127.0.0.1:{{ host_ebpf_profiler_health_port }}"
+
+receivers:
+  profiling:
+    samples_per_second: {{ host_ebpf_profiler_samples_per_second }}
+    reporter_interval: "{{ host_ebpf_profiler_reporter_interval }}"
+
+processors:
+  memory_limiter:
+    check_interval: "5s"
+    limit_mib: {{ host_ebpf_profiler_memory_limit_mib }}
+    spike_limit_mib: {{ host_ebpf_profiler_memory_spike_limit_mib }}
+
+  resource:
+    attributes:
+      - key: host.name
+        value: "{{ inventory_hostname }}"
+        action: upsert
+      - key: service.namespace
+        value: "host"
+        action: upsert
+      - key: service.name
+        value: "{{ inventory_hostname }}"
+        action: insert
+      - key: deployment.environment.name
+        value: "{{ host_ebpf_profiler_environment }}"
+        action: upsert
+      - key: aether.profile.scope
+        value: "host"
+        action: upsert
+      - key: aether.host.role
+        value: "{{ host_ebpf_profiler_host_role }}"
+        action: upsert
+{% if host_ebpf_profiler_shared_kernel_lxcs | bool %}
+      - key: aether.shared_kernel_lxcs
+        value: true
+        action: upsert
+{% endif %}
+      - key: os.type
+        value: "linux"
+        action: insert
+
+exporters:
+  otlp_http/profiles:
+    endpoint: "https://{{ host_ebpf_profiler_receiver_name }}:{{ host_ebpf_profiler_receiver_port }}"
+    compression: gzip
+    timeout: 15s
+    tls:
+      ca_file: /etc/otel-profiler/ca/step-ca-root.crt
+      cert_file: /etc/otel-profiler/tls/machine.crt
+      key_file: /etc/otel-profiler/tls/machine.key
+      min_version: "1.3"
+      reload_interval: 15m
+    keepalive:
+      enabled: true
+      idle_conn_timeout: 90s
+      max_idle_conns: 4
+      max_idle_conns_per_host: 4
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 120s
+    sending_queue:
+      enabled: true
+      num_consumers: 2
+      queue_size: 64
+
+service:
+  extensions:
+    - health_check
+  telemetry:
+    logs:
+      level: warn
+    metrics:
+      level: none
+  pipelines:
+    profiles:
+      receivers:
+        - profiling
+      processors:
+        - memory_limiter
+        - resource
+      exporters:
+        - otlp_http/profiles

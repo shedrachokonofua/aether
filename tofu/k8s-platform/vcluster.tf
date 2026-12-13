@@ -142,7 +142,7 @@ locals {
       }]
     }),
 
-    # OTel gateway — stamps service.namespace for tenant telemetry
+    # OTel gateway — stamps service.namespace and redacts sensitive span fields for tenant telemetry
     yamlencode({
       apiVersion = "v1"
       kind       = "ConfigMap"
@@ -160,29 +160,65 @@ locals {
                 http:
                   endpoint: "0.0.0.0:4318"
           processors:
+            memory_limiter:
+              check_interval: 5s
+              limit_mib: 180
+              spike_limit_mib: 40
             resource/tenant:
               attributes:
                 - key: service.namespace
                   value: seven30
                   action: upsert
+                - key: deployment.environment.name
+                  value: home
+                  action: insert
+                - key: aether.tenant
+                  value: seven30
+                  action: upsert
+            filter/drop_health:
+              error_mode: ignore
+              traces:
+                span:
+                  - 'IsMatch(name, "^GET /health($|/.*)")'
+                  - 'attributes["http.route"] != nil and IsMatch(attributes["http.route"], "^/health($|/.*)")'
+            transform/redact_traces:
+              error_mode: ignore
+              trace_statements:
+                - context: span
+                  statements:
+                    - 'replace_pattern(attributes["url.query"], "(?i)((?:^|&)(?:api_?key|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&]+", "$$1[REDACTED]") where attributes["url.query"] != nil'
+                    - 'replace_pattern(attributes["url.full"], "(?i)([?&](?:api_?key|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]+", "$$1[REDACTED]") where attributes["url.full"] != nil'
+                    - 'replace_pattern(attributes["http.url"], "(?i)([?&](?:api_?key|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]+", "$$1[REDACTED]") where attributes["http.url"] != nil'
+                    - 'replace_pattern(attributes["http.target"], "(?i)([?&](?:api_?key|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]+", "$$1[REDACTED]") where attributes["http.target"] != nil'
+                    - 'replace_pattern(attributes["url.path"], "(/executions/webhook/[^/]+/[^/]+/)[^/?#]+", "$$1[REDACTED]") where attributes["url.path"] != nil'
+                    - 'replace_pattern(attributes["url.full"], "(/executions/webhook/[^/]+/[^/]+/)[^/?#]+", "$$1[REDACTED]") where attributes["url.full"] != nil'
+                    - 'delete_key(attributes, "http.request.header.authorization")'
+                    - 'delete_key(attributes, "http.request.header.cookie")'
+                    - 'delete_key(attributes, "http.request.header.x_api_key")'
+                    - 'delete_key(attributes, "gen_ai.prompt")'
+                    - 'delete_key(attributes, "gen_ai.completion")'
             batch:
               timeout: 10s
           exporters:
             otlphttp:
               endpoint: https://otel.home.shdr.ch
+              compression: gzip
           service:
+            telemetry:
+              logs:
+                level: warn
             pipelines:
               metrics:
                 receivers: [otlp]
-                processors: [resource/tenant, batch]
+                processors: [memory_limiter, resource/tenant, batch]
                 exporters: [otlphttp]
               logs:
                 receivers: [otlp]
-                processors: [resource/tenant, batch]
+                processors: [memory_limiter, resource/tenant, batch]
                 exporters: [otlphttp]
               traces:
                 receivers: [otlp]
-                processors: [resource/tenant, batch]
+                processors: [memory_limiter, resource/tenant, filter/drop_health, transform/redact_traces, batch]
                 exporters: [otlphttp]
         OTELCONFIG
       }
@@ -206,7 +242,7 @@ locals {
           spec = {
             containers = [{
               name  = "collector"
-              image = "otel/opentelemetry-collector-contrib:latest"
+              image = trimspace(file("${path.module}/../../config/otel-collector-image.txt"))
               args  = ["--config=/etc/otelcol/config.yaml"]
               ports = [
                 { containerPort = 4317, name = "otlp-grpc" },

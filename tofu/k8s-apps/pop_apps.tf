@@ -34,7 +34,7 @@ resource "random_password" "pop_apps" {
 
 # CNPG passwordSecret (username/password) per login role.
 resource "kubernetes_secret_v1" "pop_apps_cnpg" {
-  for_each   = local.pop_apps_roles
+  for_each = local.pop_apps_roles
   metadata {
     name      = "pop-apps-${each.key}-cnpg"
     namespace = local.pop_namespace
@@ -45,7 +45,7 @@ resource "kubernetes_secret_v1" "pop_apps_cnpg" {
 
 # Connection URIs the chart consumes (apps.<role>.secretName, key `uri`).
 resource "kubernetes_secret_v1" "pop_apps_uri" {
-  for_each   = local.pop_apps_roles
+  for_each = local.pop_apps_roles
   metadata {
     name      = "pop-apps-${each.key}"
     namespace = local.pop_namespace

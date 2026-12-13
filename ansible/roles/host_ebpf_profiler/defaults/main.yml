@@ -1,0 +1,92 @@
+---
+# Host eBPF Continuous CPU Profiler (Track F)
+# Targets Proxmox VE hypervisors (niobe, trinity, oracle, smith, neo) and
+# independent-kernel non-NixOS KVM VMs (gitlab). Never run inside shared-kernel
+# Proxmox LXCs, VyOS router, offsite cloud VMs, or airgapped morpheus.
+
+host_ebpf_profiler_enabled: false
+
+# Pinned multi-arch digest matching tofu/k8s-platform/otel_profiling.tf
+host_ebpf_profiler_image: "docker.io/otel/opentelemetry-collector-ebpf-profiler:0.167.0@sha256:03ac5a8e7efb99236b110e52327d5c3c43b789f3e67d7505fb7c0c68f15bc7d1"
+host_ebpf_profiler_container_runtime: "/usr/bin/podman"
+host_ebpf_profiler_container_name: "aether-otel-profiler"
+host_ebpf_profiler_service_name: "aether-otel-profiler"
+
+host_ebpf_profiler_config_dir: "/etc/otel-profiler"
+host_ebpf_profiler_config_path: "/etc/otel-profiler/config.yaml"
+
+# Direct monitoring-stack private mTLS profiles ingress (:14319)
+host_ebpf_profiler_receiver_ip: "{{ vm.monitoring_stack.ip | default('10.0.2.3') }}"
+host_ebpf_profiler_receiver_port: "{{ vm.monitoring_stack.ports.otel_profiles | default(14319) }}"
+host_ebpf_profiler_receiver_name: "{{ vm.monitoring_stack.name | default('monitoring-stack') }}.home.shdr.ch"
+
+# Standard Aether step-ca machine certificate paths
+host_ebpf_profiler_ca_file: "/etc/ssl/certs/step-ca-root.crt"
+host_ebpf_profiler_cert_file: "/etc/ssl/certs/machine.crt"
+host_ebpf_profiler_key_file: "/etc/ssl/private/machine.key"
+
+# Optional step-ca bootstrap and 24h auto-renewal (matches openbao_agent / gitlab-stream)
+host_ebpf_profiler_manage_cert: true
+# Alternative for cloud hosts without direct CLOUD-to-MGMT step-ca reachability
+# (e.g. rama): mint the step-ca client cert on the Ansible controller and stage
+# it over SSH/WireGuard (mirrors public_gateway_stack/otel_agent/site.yml).
+host_ebpf_profiler_issue_cert_from_controller: false
+host_ebpf_profiler_cert_renew_before_seconds: 28800
+host_ebpf_profiler_cert_not_after: ""
+host_ebpf_profiler_cert_local_dir: "/tmp/aether-host-profiler-cert-{{ inventory_hostname }}"
+host_ebpf_profiler_step_dir: "/etc/step-otel-profiler"
+host_ebpf_profiler_step_ca_url: "https://{{ vm.step_ca.ip | default('10.0.2.15') }}:{{ vm.step_ca.ports.https | default(8443) }}"
+host_ebpf_profiler_step_ca_provisioner: "machine-bootstrap"
+host_ebpf_profiler_step_ca_provisioner_password: "{{ secrets.step_ca.provisioner_password | default('') }}"
+host_ebpf_profiler_step_arch: "{{ 'arm64' if (ansible_architecture | default('x86_64')) in ['aarch64', 'arm64'] else 'amd64' }}"
+host_ebpf_profiler_step_download_url: "https://dl.smallstep.com/cli/docs-ca-install/latest/step_linux_{{ host_ebpf_profiler_step_arch }}.tar.gz"
+host_ebpf_profiler_cert_cn: "{{ inventory_hostname }}.home.shdr.ch"
+host_ebpf_profiler_cert_renew_before: "8h"
+
+# Sampling & resource budgets
+host_ebpf_profiler_samples_per_second: 19
+host_ebpf_profiler_reporter_interval: "15s"
+host_ebpf_profiler_health_port: 13133
+host_ebpf_profiler_memory_limit_mib: 256
+host_ebpf_profiler_memory_spike_limit_mib: 64
+host_ebpf_profiler_go_mem_limit: "200MiB"
+host_ebpf_profiler_memory_max: "512M"
+host_ebpf_profiler_cpu_quota: "25%"
+
+# Resource identity tags
+host_ebpf_profiler_environment: "home"
+host_ebpf_profiler_host_role: "vm"
+host_ebpf_profiler_shared_kernel_lxcs: false
+
+# Reversible kernel symbol access (matches Talos talos_cluster.tf)
+host_ebpf_profiler_set_kptr_restrict: true
+host_ebpf_profiler_sysctl_path: "/etc/sysctl.d/90-otel-profiler.conf"
+
+# Tested minimal 6-capability set (no privileged mode, no CAP_SYS_ADMIN)
+host_ebpf_profiler_capabilities:
+  - BPF
+  - PERFMON
+  - SYSLOG
+  - SYS_RESOURCE
+  - SYS_PTRACE
+  - CHECKPOINT_RESTORE
+
+# Explicit exclusion list: shared-kernel LXCs, VyOS router, 1 GiB cloud VMs, airgapped morpheus
+host_ebpf_profiler_excluded_hosts:
+  - backup-stack
+  - router
+  - vyos-router
+  - link
+  - vigilant
+  - morpheus
+  - adguard
+  - adguard-secondary
+  - bastion
+  - estate-scanner
+  - keycloak
+  - metatron-vantage
+  - network-file-server
+  - nfs
+  - openbao
+  - seaweedfs
+  - step-ca

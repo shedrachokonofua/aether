@@ -183,13 +183,14 @@
 }
 {% endif %}
 
-{% if caddy_tracing_enabled | default(false) | bool %}
-# Public edge OpenTelemetry tracing (opt-in via caddy_tracing_enabled in
-# caddy/site.yml). Strip untrusted external propagation, baggage, and Envoy
-# sampling-force headers inside `route` BEFORE `tracing` runs (outside `route`,
-# Caddy sorts `tracing` ahead of `request_header`). This establishes a fresh
-# trusted root context at the public edge, drops untrusted baggage, and prevents
-# external clients from forcing arbitrary sampling decisions.
+# Always strip untrusted external trace propagation, baggage, and Envoy
+# sampling-force headers inside `route` BEFORE `tracing` or `reverse_proxy`
+# runs (outside `route`, Caddy sorts `tracing` ahead of `request_header`).
+# Keeping this active even when `caddy_tracing_enabled` is false ensures no
+# forged client context ever crosses link into home Caddy or internal services.
+# When tracing is enabled, this establishes a fresh trusted root context at the
+# public edge, drops untrusted baggage, and prevents external clients from
+# forcing arbitrary sampling decisions.
 (public_edge_strip_trace_headers) {
   request_header -Traceparent
   request_header -Tracestate
@@ -206,14 +207,17 @@
   request_header -X-Client-Trace-Id
 }
 
-# Exclude health, readiness, and metrics endpoints from public edge tracing.
+{% if caddy_tracing_enabled | default(false) | bool %}
+# Public edge OpenTelemetry tracing (opt-in via caddy_tracing_enabled in
+# caddy/site.yml). Exclude health, readiness, metrics, and OTLP ingest paths.
 (public_edge_tracing_matchers) {
-  @public_tracing_exclude path /health /healthz /ready /readyz /livez /metrics /ping /-/health /-/ready /api/health
+  @public_tracing_exclude path /health /healthz /ready /readyz /livez /metrics /ping /-/health /-/ready /api/health /v1/traces /v1/metrics /v1/logs /v1/profiles /opentelemetry.proto.*
 }
 
 {% endif %}
-# Shared reverse-proxy body for Cloudflare-proxied vhosts.
-(cloudflare_proxied_route) {
+# Shared reverse-proxy body for Cloudflare-proxied vhosts with bounded per-vhost
+# span names (never dynamic request URIs or unbounded host labels).
+{% macro cloudflare_proxied_route(span_name) %}
   import access_logs
   # Block direct access: the connection itself must come from Cloudflare.
   # Caddy sets the trusted_proxy var from the peer address (see
@@ -234,8 +238,8 @@
     crowdsec
     appsec
 {% endif %}
-{% if caddy_tracing_enabled | default(false) | bool %}
     import public_edge_strip_trace_headers
+{% if caddy_tracing_enabled | default(false) | bool %}
     handle @public_tracing_exclude {
       reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
         import home_origin_tls
@@ -247,7 +251,7 @@
     }
     handle {
       tracing {
-        span public_edge_proxied
+        span {{ span_name }}
       }
       reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
         import home_origin_tls
@@ -267,7 +271,7 @@
     }
 {% endif %}
   }
-}
+{% endmacro %}
 
 # tv.shdr.ch - Direct access (bypasses Cloudflare proxy; NO mTLS per Barnacle #10)
 {% if metatron_pqc_guard_enabled | default(false) | bool %}
@@ -287,8 +291,8 @@ tv.shdr.ch {
     crowdsec
     appsec
 {% endif %}
-{% if caddy_tracing_enabled | default(false) | bool %}
     import public_edge_strip_trace_headers
+{% if caddy_tracing_enabled | default(false) | bool %}
     handle @public_tracing_exclude {
       reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
         import home_origin_tls
@@ -339,8 +343,8 @@ nextcloud.shdr.ch {
     crowdsec
     appsec
 {% endif %}
-{% if caddy_tracing_enabled | default(false) | bool %}
     import public_edge_strip_trace_headers
+{% if caddy_tracing_enabled | default(false) | bool %}
     handle @public_tracing_exclude {
       reverse_proxy https://10.0.2.2:{{ vm.home_gateway_stack.ports.caddy_public_tls }} {
         import home_origin_tls
@@ -378,29 +382,38 @@ seven30.xyz, *.seven30.xyz {
 {% if cloudflare_aop_mtls_enabled | default(true) | bool %}
   import cloudflare_aop_mtls
 {% endif %}
-  import cloudflare_proxied_route
+{{ cloudflare_proxied_route('public_edge_seven30') }}
 }
 
 attain.ing, *.attain.ing {
 {% if cloudflare_aop_mtls_enabled | default(true) | bool %}
   import cloudflare_aop_mtls
 {% endif %}
-  import cloudflare_proxied_route
+{{ cloudflare_proxied_route('public_edge_attaining') }}
 }
 
 # Explicit Cloudflare-proxied shdr.ch vhosts: enforce Cloudflare Authenticated
 # Origin Pulls mTLS per-vhost so direct subdomains (tv.shdr.ch, nextcloud.shdr.ch)
-# keep clean non-mTLS TLS handshakes (Barnacle #10).
-auth.shdr.ch, shdr.ch, helios.shdr.ch, ai.shdr.ch, pdf.shdr.ch {
+# keep clean non-mTLS TLS handshakes (Barnacle #10). Each vhost gets its own
+# bounded static span name.
+{% for host, span_name in [
+  ('auth.shdr.ch', 'public_edge_auth'),
+  ('shdr.ch', 'public_edge_shdrch'),
+  ('helios.shdr.ch', 'public_edge_helios'),
+  ('ai.shdr.ch', 'public_edge_ai'),
+  ('pdf.shdr.ch', 'public_edge_pdf'),
+] %}
+{{ host }} {
 {% if cloudflare_aop_mtls_enabled | default(true) | bool %}
   import cloudflare_aop_mtls
 {% endif %}
-  import cloudflare_proxied_route
+{{ cloudflare_proxied_route(span_name) }}
 }
 
+{% endfor %}
 # Catch-all for any other proxied *.shdr.ch hostnames: enforce Cloudflare proxy
 # IP verification without a wildcard client_auth policy (which would hijack
 # tv.shdr.ch / nextcloud.shdr.ch TLS handshakes).
 *.shdr.ch {
-  import cloudflare_proxied_route
+{{ cloudflare_proxied_route('public_edge_shdrch_wildcard') }}
 }

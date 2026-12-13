@@ -103,8 +103,8 @@ resource "kubernetes_secret_v1" "mnemo_env" {
     # OTEL (Aether in-cluster collector)
     # opentelemetry_exporter uses HTTP (:httpc); collector HTTP receiver is 4318 (4317 is gRPC).
     OTEL_SERVICE_NAME           = "mnemo"
-    OTEL_EXPORTER_OTLP_ENDPOINT = "http://otel-daemonset-opentelemetry-collector.system.svc.cluster.local:4318"
-    OTEL_RESOURCE_ATTRIBUTES    = "service.namespace=mnemo,deployment.environment=home"
+    OTEL_EXPORTER_OTLP_ENDPOINT = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
+    OTEL_RESOURCE_ATTRIBUTES    = "service.namespace=mnemo,deployment.environment.name=home"
   }
 
   type = "Opaque"

@@ -5,7 +5,9 @@
     "provisioners": [
       {
         "claims": {
-          "enableSSHCA": true
+          "defaultTLSCertDuration": "24h",
+          "enableSSHCA": true,
+          "maxTLSCertDuration": "720h"
         },
         "encryptedKey": "eyJhbGciOiJQQkVTMi1IUzI1NitBMTI4S1ciLCJjdHkiOiJqd2sranNvbiIsImVuYyI6IkEyNTZHQ00iLCJwMmMiOjYwMDAwMCwicDJzIjoiaW5pM21PUzE1YkdiX0hoWGdnaWZYQSJ9.EsaTDlc9_ubOkbO4uTP5m3DJCtXJs6aTwgYuM0mY2DPXbRYf_jLONQ.0yr36_rVPlqYEyk5.oUd7661IZxcLHrzOxGts1D06-Bav1PUgU-giAxq0aJe4T5VASh4XrI5sSxZZGG8iyyhKBiNXtLXH4IZXSCmIlp9E94sv-PLo1Syz_O6sxsaZo-VpUzHYtP8_2WFP-4tj7lYpeDLqX5O0580xXdIJQ3NzciQh-JBso0gBvVdOuk8q4Ln8K60WbR_anE41iW3FUqZpxvHu2bFZ8bf3zry6Q1a_lrg3ygXSfplXNX7NX2mVvvb4gM9Q9lWDlY-unmSOHGkYkz48g56xUIrTtA2oYqzoRNs2IxP2rlk0IlElTmZHjJmaKGDLtXT9w6txh0d_Y45KBSwnj-29gCUjlwM.Yzvu1roH55MeLo5jEo0beQ",
         "key": {
@@ -22,7 +24,9 @@
       },
       {
         "claims": {
-          "enableSSHCA": true
+          "defaultTLSCertDuration": "24h",
+          "enableSSHCA": true,
+          "maxTLSCertDuration": "720h"
         },
         "name": "sshpop",
         "type": "SSHPOP"

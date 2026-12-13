@@ -113,14 +113,14 @@ resource "kubernetes_secret_v1" "openwebui_env" {
   }
 
   data = {
-    WEBUI_SECRET_KEY            = local.secrets["openwebui.secret_key"]
-    OPENAI_API_KEY              = local.secrets["litellm.virtual_keys.openwebui"]
-    RAG_OPENAI_API_KEY          = local.secrets["litellm.virtual_keys.openwebui"]
-    RERANKER_API_KEY            = local.secrets["litellm.virtual_keys.openwebui"]
-    DATABASE_URL                = local.postgres_url
-    PGVECTOR_DB_URL             = local.postgres_url
-    OAUTH_CLIENT_SECRET         = local.openwebui_oauth_client_secret
-    TOOL_SERVER_CONNECTIONS     = local.openwebui_tool_server_connections
+    WEBUI_SECRET_KEY                    = local.secrets["openwebui.secret_key"]
+    OPENAI_API_KEY                      = local.secrets["litellm.virtual_keys.openwebui"]
+    RAG_OPENAI_API_KEY                  = local.secrets["litellm.virtual_keys.openwebui"]
+    RERANKER_API_KEY                    = local.secrets["litellm.virtual_keys.openwebui"]
+    DATABASE_URL                        = local.postgres_url
+    PGVECTOR_DB_URL                     = local.postgres_url
+    OAUTH_CLIENT_SECRET                 = local.openwebui_oauth_client_secret
+    TOOL_SERVER_CONNECTIONS             = local.openwebui_tool_server_connections
     OPEN_TERMINAL_API_KEY               = random_password.openwebui_terminal_api_key.result
     TERMINAL_SERVER_CONNECTIONS         = local.openwebui_terminal_server_connections
     CODE_EXECUTION_JUPYTER_AUTH_TOKEN   = random_password.jupyter_token.result
@@ -582,6 +582,38 @@ resource "kubernetes_deployment_v1" "openwebui" {
           env {
             name  = "FORWARDED_ALLOW_IPS"
             value = "*"
+          }
+          env {
+            name  = "ENABLE_OTEL"
+            value = "true"
+          }
+          env {
+            name  = "ENABLE_OTEL_TRACES"
+            value = "true"
+          }
+          env {
+            name  = "ENABLE_OTEL_METRICS"
+            value = "false"
+          }
+          env {
+            name  = "ENABLE_OTEL_LOGS"
+            value = "false"
+          }
+          env {
+            name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
+            value = "http://otel-daemonset-opentelemetry-collector.${local.namespaces["observability"]}.svc.cluster.local:4317"
+          }
+          env {
+            name  = "OTEL_EXPORTER_OTLP_INSECURE"
+            value = "true"
+          }
+          env {
+            name  = "OTEL_SERVICE_NAME"
+            value = "openwebui"
+          }
+          env {
+            name  = "OTEL_RESOURCE_ATTRIBUTES"
+            value = "service.namespace=openwebui,deployment.environment.name=home"
           }
           env {
             name  = "ENABLE_LOGIN_FORM"

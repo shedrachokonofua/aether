@@ -3,7 +3,7 @@
   "title": "OTel correlation coverage & health",
   "description": "Bounded ClickHouse overview of OpenTelemetry identity completeness (service/version, pod UID), trace-log and metric exemplar association, rolling latency enrichment, entity events, and collector ingest health.",
   "schemaVersion": 40,
-  "version": 2,
+  "version": 3,
   "editable": false,
   "tags": [
     "otel",
@@ -18,13 +18,31 @@
   "timezone": "utc",
   "links": [
     {
-      "title": "Talos kubelet CPU & kernel/user alert investigation",
+      "title": "Incident landing",
+      "type": "link",
+      "url": "/d/incident-landing/incident-landing",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Talos kubelet CPU profiles",
       "type": "link",
       "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles",
       "icon": "external link",
       "keepTime": true,
       "includeVars": false,
       "targetBlank": false
+    },
+    {
+      "title": "HyperDX Search",
+      "type": "link",
+      "url": "https://hyperdx.home.shdr.ch/search",
+      "icon": "external link",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": true
     }
   ],
   "templating": {
@@ -49,7 +67,7 @@
         "options": [],
         "multi": true,
         "includeAll": true,
-        "allValue": "'__ALL__'",
+        "allValue": "__ALL__",
         "current": {
           "selected": true,
           "text": [
@@ -80,7 +98,7 @@
         "options": [],
         "multi": true,
         "includeAll": true,
-        "allValue": "'__ALL__'",
+        "allValue": "__ALL__",
         "current": {
           "selected": true,
           "text": [
@@ -111,7 +129,7 @@
         "options": [],
         "multi": true,
         "includeAll": true,
-        "allValue": "'__ALL__'",
+        "allValue": "__ALL__",
         "current": {
           "selected": true,
           "text": [
@@ -137,7 +155,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "Queries central ClickHouse `otel.*` tables (`otel_traces`, `otel_logs`, `otel_metrics_histogram`, `otel_metrics_sum`). Trace lookups extend `-30m..+1m` for logs and `-2h..+1m` for exemplars; all-zero trace IDs are excluded from valid matches. Operations with `<30` server/consumer spans are flagged as low-volume (`warmup_count = 30`). Raw profile tables are intentionally excluded from this shared datasource; continuous CPU aggregate panels will be added once the sanitized aggregate view schema is provisioned."
+        "content": "Queries central ClickHouse `otel.*` tables (`otel_traces`, `otel_logs`, `otel_metrics_histogram`, `otel_metrics_sum`) and the sanitized `otel.profile_cpu_by_workload` eBPF aggregate view (raw stacks in `otel_private.otel_profiles` remain excluded from this Viewer datasource). Trace lookups extend `-30m..+1m` for logs and `-2h..+1m` for exemplars; all-zero trace IDs are excluded. Operations with `<30` server/consumer spans are flagged as low-volume (`warmup_count = 30`). Click any service, node, or `TraceId` to jump to **Incident landing**, **Explore**, **HyperDX**, or **Talos kubelet CPU profiles** preserving time context."
       }
     },
     {
@@ -485,7 +503,7 @@
           "format": 1,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "SELECT count() AS entity_events\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (\n    startsWith(EventName, 'entity.')\n    OR startsWith(EventName, 'otel.entity.')\n    OR mapContains(LogAttributes, 'otel.entity.event.type')\n    OR mapContains(LogAttributes, 'otel.entity.type')\n    OR mapContains(LogAttributes, 'otel.entity.id')\n    OR mapContains(LogAttributes, 'entity.id')\n    OR ScopeAttributes['otel.entity.event_as_log'] = 'true'\n  )\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}) OR LogAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nLIMIT 1"
+          "rawSql": "SELECT count() AS entity_events\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (\n    startsWith(EventName, 'entity.')\n    OR startsWith(EventName, 'otel.entity.')\n    OR mapContains(LogAttributes, 'otel.entity.event.type')\n    OR mapContains(LogAttributes, 'otel.entity.type')\n    OR mapContains(LogAttributes, 'otel.entity.id')\n    OR mapContains(LogAttributes, 'entity.id')\n    OR ScopeAttributes['otel.entity.event_as_log'] = 'true'\n  )\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'], ''), nullIf(LogAttributes['k8s.namespace.name'], ''), JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.namespace.name')) IN (${k8s_namespace:sqlstring}))\nLIMIT 1"
         }
       ],
       "options": {
@@ -521,13 +539,209 @@
       }
     },
     {
+      "id": 26,
+      "type": "row",
+      "title": "Per-node eBPF profiler coverage & freshness",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 25,
+      "type": "table",
+      "title": "Per-node eBPF profiler coverage & freshness",
+      "description": "Joins all Talos nodes observed by node-exporter against sanitized otel.profile_cpu_by_workload (ebpf). Missing or stale (>180s) nodes turn red immediately \u2014 CPU regression alerts are blind on uncovered nodes.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH expected_mins AS (\n  SELECT greatest(1, toInt64(ceil(dateDiff('second', $__fromTime, $__toTime) / 60.0))) AS mins\n),\nfleet_nodes AS (\n  SELECT DISTINCT Attributes['node'] AS node\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'node-exporter'\n    AND MetricName = 'node_cpu_seconds_total'\n    AND $__timeFilter(TimeUnix)\n    AND startsWith(Attributes['node'], 'talos-')\n),\nprof AS (\n  SELECT\n    node,\n    toInt64(uniqExact(bucket)) AS observed_minutes,\n    max(bucket) AS latest_bucket,\n    sum(sample_count) AS samples,\n    sum(trace_linked_rows) AS trace_linked_rows,\n    sum(span_linked_rows) AS span_linked_rows\n  FROM otel.profile_cpu_by_workload\n  WHERE sample_source = 'ebpf'\n    AND $__timeFilter(bucket)\n  GROUP BY node\n),\nall_nodes AS (\n  SELECT node FROM fleet_nodes\n  UNION DISTINCT\n  SELECT node FROM prof WHERE node != '' AND node != 'unknown'\n)\nSELECT\n  a.node AS Node,\n  ifNull(p.observed_minutes, toInt64(0)) AS ObservedMinutes,\n  (SELECT mins FROM expected_mins) AS ExpectedMinutes,\n  round(100.0 * least(ifNull(p.observed_minutes, toInt64(0)), (SELECT mins FROM expected_mins)) / (SELECT mins FROM expected_mins), 1) AS CoveragePct,\n  if(p.observed_minutes IS NULL OR p.observed_minutes = 0, NULL, dateDiff('second', p.latest_bucket, $__toTime)) AS FreshnessSec,\n  ifNull(p.samples, toUInt64(0)) AS Samples,\n  ifNull(p.trace_linked_rows, toUInt64(0)) AS TraceLinkedRows,\n  ifNull(p.span_linked_rows, toUInt64(0)) AS SpanLinkedRows,\n  multiIf(\n    ifNull(p.observed_minutes, toInt64(0)) = 0, 'Missing',\n    dateDiff('second', p.latest_bucket, $__toTime) > 180 OR (100.0 * p.observed_minutes / (SELECT mins FROM expected_mins)) < 80, 'Degraded',\n    'OK'\n  ) AS Status\nFROM all_nodes AS a\nLEFT JOIN prof AS p ON a.node = p.node\nORDER BY CoveragePct ASC, FreshnessSec DESC NULLS FIRST, Node ASC"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Node"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Inspect ${__data.fields.Node} CPU profiles",
+                    "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?${__url_time_range}&var-target=${__data.fields.Node:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "Incident landing \u00b7 ${__data.fields.Node}",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-node=${__data.fields.Node:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CoveragePct"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Coverage %"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 80
+                    },
+                    {
+                      "color": "green",
+                      "value": 95
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "FreshnessSec"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Age (s)"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 90
+                    },
+                    {
+                      "color": "red",
+                      "value": 180
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "OK": {
+                        "text": "OK",
+                        "color": "green"
+                      },
+                      "Degraded": {
+                        "text": "Degraded",
+                        "color": "red"
+                      },
+                      "Missing": {
+                        "text": "Missing",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": 8,
       "type": "row",
       "title": "Service identity, version & pod UID coverage",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 7,
+        "y": 15,
         "w": 24,
         "h": 1
       },
@@ -544,7 +758,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 8,
+        "y": 16,
         "w": 24,
         "h": 8
       },
@@ -566,7 +780,44 @@
       },
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "service"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Triage ${__data.fields.service} in Incident landing",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.service:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "k8s_namespace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Incident landing \u00b7 namespace ${__data.fields.k8s_namespace}",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-namespace=${__data.fields.k8s_namespace:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -580,7 +831,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 24,
         "w": 12,
         "h": 7
       },
@@ -623,7 +874,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 16,
+        "y": 24,
         "w": 12,
         "h": 7
       },
@@ -655,7 +906,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 31,
         "w": 24,
         "h": 1
       },
@@ -672,7 +923,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 32,
         "w": 12,
         "h": 8
       },
@@ -694,7 +945,26 @@
       },
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "service"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Triage ${__data.fields.service} in Incident landing",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.service:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -708,7 +978,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 24,
+        "y": 32,
         "w": 12,
         "h": 8
       },
@@ -744,7 +1014,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 40,
         "w": 12,
         "h": 7
       },
@@ -785,7 +1055,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 32,
+        "y": 40,
         "w": 12,
         "h": 7
       },
@@ -823,7 +1093,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 47,
         "w": 24,
         "h": 1
       },
@@ -840,7 +1110,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 48,
         "w": 12,
         "h": 7
       },
@@ -881,7 +1151,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 40,
+        "y": 48,
         "w": 12,
         "h": 7
       },
@@ -903,7 +1173,26 @@
       },
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "service"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Triage ${__data.fields.service} in Incident landing",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.service:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -917,7 +1206,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 47,
+        "y": 55,
         "w": 24,
         "h": 7
       },
@@ -939,7 +1228,59 @@
       },
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "service"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Triage ${__data.fields.service} in Incident landing",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.service:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TraceId"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open in Incident landing",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.service:percentencode}&var-trace_id=${__data.fields.TraceId:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "Explore \u00b7 Trace waterfall",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes={%22t1%22:{%22datasource%22:%22clickhouse%22%2C%22queries%22:%5B{%22refId%22:%22A%22%2C%22datasource%22:{%22type%22:%22grafana-clickhouse-datasource%22%2C%22uid%22:%22clickhouse%22}%2C%22queryType%22:%22traces%22%2C%22editorType%22:%22sql%22%2C%22format%22:1%2C%22rawSql%22:%22SELECT%20TraceId%20AS%20traceID%2C%20SpanId%20AS%20spanID%2C%20ParentSpanId%20AS%20parentSpanID%2C%20ServiceName%20AS%20serviceName%2C%20SpanName%20AS%20operationName%2C%20Timestamp%20AS%20startTime%2C%20Duration%20%2F%201e6%20AS%20duration%2C%20StatusCode%20AS%20statusCode%20FROM%20otel.otel_traces%20WHERE%20TraceId%20%3D%20%27${__data.fields.TraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%201000%22}%5D%2C%22range%22:{%22from%22:%22${__from}%22%2C%22to%22:%22${__to}%22}}}",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Explore \u00b7 Correlated logs",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes={%22l1%22:{%22datasource%22:%22clickhouse%22%2C%22queries%22:%5B{%22refId%22:%22A%22%2C%22datasource%22:{%22type%22:%22grafana-clickhouse-datasource%22%2C%22uid%22:%22clickhouse%22}%2C%22queryType%22:%22logs%22%2C%22editorType%22:%22sql%22%2C%22format%22:2%2C%22rawSql%22:%22SELECT%20Timestamp%2C%20SeverityText%2C%20ServiceName%2C%20SpanId%2C%20Body%20FROM%20otel.otel_logs%20WHERE%20TraceId%20%3D%20%27${__data.fields.TraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%20500%22}%5D%2C%22range%22:{%22from%22:%22${__from}%22%2C%22to%22:%22${__to}%22}}}",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Open in HyperDX",
+                    "url": "https://hyperdx.home.shdr.ch/search?q=TraceId%3A%22${__data.fields.TraceId:percentencode}%22&from=${__from}&to=${__to}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -949,7 +1290,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 54,
+        "y": 62,
         "w": 24,
         "h": 1
       },
@@ -959,14 +1300,14 @@
       "id": 22,
       "type": "timeseries",
       "title": "Entity events over time",
-      "description": "OTel entity lifecycle events (`entity_state`, `entity_delete`) from `otel_logs`. Empty until the cluster collector `logs/entity_events` pipeline is enabled.",
+      "description": "OTel entity lifecycle events (`entity_state`, `entity_delete`) from `otel_logs`. Namespace filter inspects both top-level attributes and `LogAttributes['otel.entity.attributes']` JSON.",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
       "gridPos": {
         "x": 0,
-        "y": 55,
+        "y": 63,
         "w": 10,
         "h": 7
       },
@@ -980,7 +1321,7 @@
           "format": 0,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "SELECT\n  $__timeInterval(Timestamp) AS time,\n  multiIf(\n    LogAttributes['otel.entity.event.type'] != '', LogAttributes['otel.entity.event.type'],\n    EventName != '', EventName,\n    'entity_event'\n  ) AS event_type,\n  count() AS events\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (\n    startsWith(EventName, 'entity.')\n    OR startsWith(EventName, 'otel.entity.')\n    OR mapContains(LogAttributes, 'otel.entity.event.type')\n    OR mapContains(LogAttributes, 'otel.entity.type')\n    OR mapContains(LogAttributes, 'otel.entity.id')\n    OR mapContains(LogAttributes, 'entity.id')\n    OR ScopeAttributes['otel.entity.event_as_log'] = 'true'\n  )\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}) OR LogAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nGROUP BY time, event_type\nORDER BY time\nLIMIT 5000"
+          "rawSql": "SELECT\n  $__timeInterval(Timestamp) AS time,\n  multiIf(\n    LogAttributes['otel.entity.event.type'] != '', LogAttributes['otel.entity.event.type'],\n    EventName != '', EventName,\n    'entity_event'\n  ) AS event_type,\n  count() AS events\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (\n    startsWith(EventName, 'entity.')\n    OR startsWith(EventName, 'otel.entity.')\n    OR mapContains(LogAttributes, 'otel.entity.event.type')\n    OR mapContains(LogAttributes, 'otel.entity.type')\n    OR mapContains(LogAttributes, 'otel.entity.id')\n    OR mapContains(LogAttributes, 'entity.id')\n    OR ScopeAttributes['otel.entity.event_as_log'] = 'true'\n  )\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'], ''), nullIf(LogAttributes['k8s.namespace.name'], ''), JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.namespace.name')) IN (${k8s_namespace:sqlstring}))\nGROUP BY time, event_type\nORDER BY time\nLIMIT 5000"
         }
       ],
       "options": {
@@ -1008,7 +1349,7 @@
       },
       "gridPos": {
         "x": 10,
-        "y": 55,
+        "y": 63,
         "w": 14,
         "h": 7
       },
@@ -1022,7 +1363,7 @@
           "format": 1,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "SELECT\n  Timestamp,\n  if(LogAttributes['otel.entity.event.type'] != '', LogAttributes['otel.entity.event.type'], EventName) AS event_type,\n  LogAttributes['otel.entity.type'] AS entity_type,\n  if(LogAttributes['otel.entity.id'] != '', LogAttributes['otel.entity.id'], LogAttributes['entity.id']) AS entity_id,\n  if(ResourceAttributes['k8s.namespace.name'] != '', ResourceAttributes['k8s.namespace.name'], LogAttributes['k8s.namespace.name']) AS k8s_namespace,\n  if(ResourceAttributes['k8s.node.name'] != '', ResourceAttributes['k8s.node.name'], LogAttributes['k8s.node.name']) AS node,\n  ServiceName AS service,\n  ScopeName AS scope\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (\n    startsWith(EventName, 'entity.')\n    OR startsWith(EventName, 'otel.entity.')\n    OR mapContains(LogAttributes, 'otel.entity.event.type')\n    OR mapContains(LogAttributes, 'otel.entity.type')\n    OR mapContains(LogAttributes, 'otel.entity.id')\n    OR mapContains(LogAttributes, 'entity.id')\n    OR ScopeAttributes['otel.entity.event_as_log'] = 'true'\n  )\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR ResourceAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}) OR LogAttributes['k8s.namespace.name'] IN (${k8s_namespace:sqlstring}))\nORDER BY Timestamp DESC\nLIMIT 100"
+          "rawSql": "SELECT\n  Timestamp,\n  if(LogAttributes['otel.entity.event.type'] != '', LogAttributes['otel.entity.event.type'], EventName) AS event_type,\n  LogAttributes['otel.entity.type'] AS entity_type,\n  if(LogAttributes['otel.entity.id'] != '', LogAttributes['otel.entity.id'], LogAttributes['entity.id']) AS entity_id,\n  coalesce(nullIf(ResourceAttributes['k8s.namespace.name'], ''), nullIf(LogAttributes['k8s.namespace.name'], ''), JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.namespace.name')) AS k8s_namespace,\n  coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), nullIf(LogAttributes['k8s.node.name'], ''), JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.node.name')) AS node,\n  ServiceName AS service,\n  ScopeName AS scope\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND (\n    startsWith(EventName, 'entity.')\n    OR startsWith(EventName, 'otel.entity.')\n    OR mapContains(LogAttributes, 'otel.entity.event.type')\n    OR mapContains(LogAttributes, 'otel.entity.type')\n    OR mapContains(LogAttributes, 'otel.entity.id')\n    OR mapContains(LogAttributes, 'entity.id')\n    OR ScopeAttributes['otel.entity.event_as_log'] = 'true'\n  )\n  AND (has([${k8s_namespace:sqlstring}], '__ALL__') OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'], ''), nullIf(LogAttributes['k8s.namespace.name'], ''), JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.namespace.name')) IN (${k8s_namespace:sqlstring}))\nORDER BY Timestamp DESC\nLIMIT 100"
         }
       ],
       "options": {
@@ -1030,7 +1371,49 @@
       },
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "node"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Inspect ${__data.fields.node} CPU profiles",
+                    "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?${__url_time_range}&var-target=${__data.fields.node:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "Incident landing \u00b7 ${__data.fields.node}",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-node=${__data.fields.node:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "k8s_namespace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Incident landing \u00b7 namespace ${__data.fields.k8s_namespace}",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-namespace=${__data.fields.k8s_namespace:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -1044,7 +1427,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 62,
+        "y": 70,
         "w": 24,
         "h": 7
       },
@@ -1066,7 +1449,59 @@
       },
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "service"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Triage ${__data.fields.service} in Incident landing",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.service:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TraceId"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open in Incident landing",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-service=${__data.fields.service:percentencode}&var-trace_id=${__data.fields.TraceId:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "Explore \u00b7 Trace waterfall",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes={%22t1%22:{%22datasource%22:%22clickhouse%22%2C%22queries%22:%5B{%22refId%22:%22A%22%2C%22datasource%22:{%22type%22:%22grafana-clickhouse-datasource%22%2C%22uid%22:%22clickhouse%22}%2C%22queryType%22:%22traces%22%2C%22editorType%22:%22sql%22%2C%22format%22:1%2C%22rawSql%22:%22SELECT%20TraceId%20AS%20traceID%2C%20SpanId%20AS%20spanID%2C%20ParentSpanId%20AS%20parentSpanID%2C%20ServiceName%20AS%20serviceName%2C%20SpanName%20AS%20operationName%2C%20Timestamp%20AS%20startTime%2C%20Duration%20%2F%201e6%20AS%20duration%2C%20StatusCode%20AS%20statusCode%20FROM%20otel.otel_traces%20WHERE%20TraceId%20%3D%20%27${__data.fields.TraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%201000%22}%5D%2C%22range%22:{%22from%22:%22${__from}%22%2C%22to%22:%22${__to}%22}}}",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Explore \u00b7 Correlated logs",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes={%22l1%22:{%22datasource%22:%22clickhouse%22%2C%22queries%22:%5B{%22refId%22:%22A%22%2C%22datasource%22:{%22type%22:%22grafana-clickhouse-datasource%22%2C%22uid%22:%22clickhouse%22}%2C%22queryType%22:%22logs%22%2C%22editorType%22:%22sql%22%2C%22format%22:2%2C%22rawSql%22:%22SELECT%20Timestamp%2C%20SeverityText%2C%20ServiceName%2C%20SpanId%2C%20Body%20FROM%20otel.otel_logs%20WHERE%20TraceId%20%3D%20%27${__data.fields.TraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%20500%22}%5D%2C%22range%22:{%22from%22:%22${__from}%22%2C%22to%22:%22${__to}%22}}}",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Open in HyperDX",
+                    "url": "https://hyperdx.home.shdr.ch/search?q=TraceId%3A%22${__data.fields.TraceId:percentencode}%22&from=${__from}&to=${__to}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     }
   ]

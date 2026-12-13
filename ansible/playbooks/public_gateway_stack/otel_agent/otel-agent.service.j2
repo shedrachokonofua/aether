@@ -1,0 +1,36 @@
+[Unit]
+Description=Aether Public Gateway Local OpenTelemetry Trace Agent
+After=network-online.target wg-quick@wg-site.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ otel_agent_user }}
+Group={{ otel_agent_group }}
+Environment="GOMEMLIMIT={{ otel_agent_gomemlimit }}"
+MemoryHigh={{ otel_agent_memory_high }}
+MemoryMax={{ otel_agent_memory_max }}
+CPUQuota={{ otel_agent_cpu_quota }}
+ExecStart={{ otel_agent_binary_path }} --config=file:{{ otel_agent_config_path }}
+Restart=on-failure
+RestartSec=10s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=aether-otel-edge-agent
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+ReadOnlyPaths={{ otel_agent_config_dir }} /etc/ssl/certs /etc/ssl/private
+
+[Install]
+WantedBy=multi-user.target

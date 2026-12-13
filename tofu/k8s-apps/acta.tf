@@ -322,7 +322,7 @@ resource "kubernetes_deployment_v1" "acta" {
           }
           env {
             name  = "OTEL_RESOURCE_ATTRIBUTES"
-            value = "service.namespace=acta,deployment.environment=home"
+            value = "service.namespace=acta,deployment.environment.name=home"
           }
 
           security_context {

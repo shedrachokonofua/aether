@@ -350,7 +350,7 @@ resource "kubernetes_deployment_v1" "x_bridge" {
           }
           env {
             name  = "OTEL_RESOURCE_ATTRIBUTES"
-            value = "service.namespace=x-bridge,deployment.environment=home"
+            value = "service.namespace=x-bridge,deployment.environment.name=home"
           }
 
           security_context {

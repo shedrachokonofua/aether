@@ -7,6 +7,9 @@ with lib;
 let
   cfg = config.aether.otel-agent;
 
+  # Sensitive URL query parameter redaction (shared pattern with central collector).
+  sensitiveQueryKeys = "api_key|apikey|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key";
+
   # A scrape that reads its token from a file rendered at runtime (vault-agent)
   # cannot be validated at build time: the file does not exist there.
   hasRuntimeTokenFile = any (sc: sc.bearer_token_file != null) cfg.prometheusScrapeConfigs;
@@ -424,8 +427,20 @@ in
           })) cfg.jsonFilelogs)
         ];
 
-        # Extensions for persistent storage (cursor positions)
+        # Extensions for persistent storage (cursor positions and durable export queue)
         extensions = mkMerge [
+          # Bounded disk-backed sending_queue under StateDirectory (/var/lib/opentelemetry-collector)
+          # so both DynamicUser and runAsRoot agents survive monitoring-stack restarts without losing backlog.
+          {
+            "file_storage/queue" = {
+              directory = "${cfg.storagePath}/queue";
+              create_directory = true;
+              compaction = {
+                on_start = true;
+                directory = "${cfg.storagePath}/queue";
+              };
+            };
+          }
           (mkIf cfg.journald.enable {
             "file_storage/journald_checkpoint" = {
               directory = cfg.storagePath;
@@ -447,9 +462,45 @@ in
         ];
 
         processors = {
+          memory_limiter = {
+            check_interval = mkDefault "5s";
+            limit_mib = mkDefault 400;
+            spike_limit_mib = mkDefault 100;
+          };
           batch = {
             send_batch_size = 1000;
             timeout = "10s";
+          };
+          # Source-side trace redaction matching central collector: scrub sensitive
+          # query parameters, mask Kestra webhook path keys, and strip auth/cookie/
+          # GenAI content attributes before traces leave the host.
+          "transform/redact_traces" = {
+            error_mode = "ignore";
+            trace_statements = [ {
+              context = "span";
+              statements = [
+                ''replace_pattern(span.attributes["url.query"], "(?i)((?:^|&)(?:${sensitiveQueryKeys})=)[^&#]*", "$1[REDACTED]") where IsString(span.attributes["url.query"])''
+                ''replace_pattern(span.attributes["url.full"], "(?i)((?:[?&])(?:${sensitiveQueryKeys})=)[^&#]*", "$1[REDACTED]") where IsString(span.attributes["url.full"])''
+                ''replace_pattern(span.attributes["http.url"], "(?i)((?:[?&])(?:${sensitiveQueryKeys})=)[^&#]*", "$1[REDACTED]") where IsString(span.attributes["http.url"])''
+                ''replace_pattern(span.attributes["http.target"], "(?i)((?:[?&])(?:${sensitiveQueryKeys})=)[^&#]*", "$1[REDACTED]") where IsString(span.attributes["http.target"])''
+                ''replace_pattern(span.attributes["url.path"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["url.path"])''
+                ''replace_pattern(span.attributes["url.full"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["url.full"])''
+                ''replace_pattern(span.attributes["http.url"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["http.url"])''
+                ''replace_pattern(span.attributes["http.target"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["http.target"])''
+                ''replace_pattern(span.attributes["http.route"], "(/executions/webhook/[^/?#]+/[^/?#]+/)[^/?#]+", "$1[REDACTED]") where IsString(span.attributes["http.route"])''
+                ''delete_key(span.attributes, "http.request.header.authorization")''
+                ''delete_key(span.attributes, "http.request.header.cookie")''
+                ''delete_key(span.attributes, "http.request.header.set_cookie")''
+                ''delete_key(span.attributes, "http.response.header.set_cookie")''
+                ''delete_key(span.attributes, "http.request.header.x_api_key")''
+                ''delete_key(span.attributes, "http.request.header.proxy_authorization")''
+                ''delete_key(span.attributes, "gen_ai.prompt")''
+                ''delete_key(span.attributes, "gen_ai.completion")''
+                ''delete_key(span.attributes, "gen_ai.input.messages")''
+                ''delete_key(span.attributes, "gen_ai.output.messages")''
+                ''delete_key(span.attributes, "gen_ai.tool.call.arguments")''
+              ];
+            } ];
           };
           # Drop otelcol-contrib file discovery spam from journald before export
           "filter/drop_otel_noise" = {
@@ -556,6 +607,22 @@ in
         exporters = {
           otlphttp = {
             endpoint = cfg.otlpEndpoint;
+            compression = "gzip";
+            timeout = "30s";
+            retry_on_failure = {
+              enabled = true;
+              initial_interval = "5s";
+              max_interval = "30s";
+              max_elapsed_time = "10m";
+            };
+            sending_queue = {
+              enabled = true;
+              num_consumers = 2;
+              queue_size = 500;
+              storage = "file_storage/queue";
+              block_on_overflow = false;
+              batch.enabled = false;
+            };
           };
         };
 
@@ -566,6 +633,7 @@ in
               level = "WARN";
               encoding = "json";
             };
+            resource."host.name" = config.networking.hostName;
           } // optionalAttrs cfg.selfTelemetryOtlp {
             metrics.readers = [{
               periodic.exporter.otlp = {
@@ -576,6 +644,7 @@ in
           };
 
           extensions =
+            [ "file_storage/queue" ] ++
             (optional cfg.journald.enable "file_storage/journald_checkpoint") ++
             (optional cfg.filelog.enable "file_storage/filelog_checkpoint") ++
             (map (name: "file_storage/${name}_checkpoint") (attrNames cfg.jsonFilelogs)) ++
@@ -587,7 +656,7 @@ in
                 (optional (cfg.prometheusScrapeConfigs != []) "prometheus") ++
                 (optional cfg.hostMetrics.enable "hostmetrics") ++
                 (optional (cfg.podmanStats.endpoint != null) "podman_stats");
-              processors = [ "batch" "resourcedetection" "transform" "resource" ];
+              processors = [ "memory_limiter" "batch" "resourcedetection" "transform" "resource" ];
               exporters = [ "otlphttp" ];
             };
             logs = {
@@ -596,17 +665,17 @@ in
                 (optional cfg.journald.enable "journald") ++
                 (optional cfg.filelog.enable "filelog") ++
                 (map (name: "filelog/${name}") (attrNames cfg.jsonFilelogs));
-              processors = [ "filter/drop_otel_noise" "transform/caddy_trace_context" "batch" "resourcedetection" "transform" "resource" ];
+              processors = [ "memory_limiter" "filter/drop_otel_noise" "transform/caddy_trace_context" "batch" "resourcedetection" "transform" "resource" ];
               exporters = [ "otlphttp" ];
             };
             traces = mkIf cfg.otlpReceiver.enable {
               receivers = [ "otlp" ];
-              processors = [ "batch" "resourcedetection" "transform" "resource" ];
+              processors = [ "memory_limiter" "transform/redact_traces" "batch" "resourcedetection" "transform" "resource" ];
               exporters = [ "otlphttp" ];
             };
           } // mapAttrs' (name: p: nameValuePair "logs/${name}" {
             receivers = [ "filelog/${name}" ];
-            processors = [ "batch" "resourcedetection" "transform" "resource" ]
+            processors = [ "memory_limiter" "batch" "resourcedetection" "transform" "resource" ]
               ++ optional (p.resourceAttributes != {}) "resource/${name}";
             exporters = [ "otlphttp" ];
           }) cfg.extraLogPipelines;

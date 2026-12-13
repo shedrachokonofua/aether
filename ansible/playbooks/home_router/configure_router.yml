@@ -704,6 +704,9 @@
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 10 state related
           # Rule 21 (link to the TLS listener) is its own task: "Allow link to
           # the home Caddy TLS listener", tag link-tls-upstream.
+          # Rule 22 (link to monitoring-stack mTLS edge traces ingress) is its
+          # own task: "Allow link to monitoring-stack mTLS edge traces ingress",
+          # tag link-otel-traces.
           - set firewall ipv4 name TRUSTED-to-CLOUD default-action drop
           - set firewall ipv4 name TRUSTED-to-CLOUD rule 10 action accept
           - set firewall ipv4 name TRUSTED-to-CLOUD rule 10 state established
@@ -1173,6 +1176,30 @@
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 29 description 'Allow Talos CPU profiles to Monitoring Stack'
       tags: [talos-profiles]
 
+    - name: Allow GitLab VM to send host CPU profiles to monitoring-stack
+      vyos.vyos.vyos_config:
+        save: true
+        lines:
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 30 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 30 protocol tcp
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 30 source address {{ vm.gitlab.ip }}/32
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 30 destination address {{ vm.monitoring_stack.ip }}/32
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 30 destination port {{ vm.monitoring_stack.ports.otel_profiles }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 30 description 'Allow GitLab VM host CPU profiles to Monitoring Stack'
+      tags: [gitlab-profiles, host-profiles]
+
+    - name: Allow IoT Management Stack VM to send host CPU profiles to monitoring-stack
+      vyos.vyos.vyos_config:
+        save: true
+        lines:
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 31 action accept
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 31 protocol tcp
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 31 source address {{ vm.iot_management_stack.ip }}/32
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 31 destination address {{ vm.monitoring_stack.ip }}/32
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 31 destination port {{ vm.monitoring_stack.ports.otel_profiles }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 31 description 'Allow IoT Management Stack host CPU profiles to Monitoring Stack'
+      tags: [iot-profiles, host-profiles]
+
     # Optional roaming PERSONAL_WG zone, NAT, DNS, and strict firewall policies
     # (enabled together with wg20 when vm.home_router.personal_wg_enabled=true
     # and secrets.wireguard.vyos_personal_private_key is provisioned).
@@ -1302,6 +1329,44 @@
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 21 description 'AWS public gateway to home Caddy TLS listener'
       tags: [link-tls-upstream]
 
+    # Cloud sites (link 10.1.0.10, vigilant 10.2.0.10, rama 10.3.0.10) push
+    # redacted traces over TLS 1.3 mTLS to monitoring-stack (:14321), and rama
+    # (12 GiB OCI ARM64) pushes host eBPF profiles over mTLS to :14319. Own task
+    # and tag so it can be applied alone, without the rest of the firewall set.
+    - name: Allow cloud sites to monitoring-stack mTLS edge traces and rama profiles ingress
+      vyos.vyos.vyos_config:
+        save: true
+        lines:
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 22 action accept
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 22 log
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 22 protocol tcp
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 22 source address 10.1.0.10/32
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 22 destination address {{ vm.monitoring_stack.ip }}/32
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 22 destination port {{ vm.monitoring_stack.ports.otel_edge_traces }}
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 22 description 'AWS public gateway (link) to monitoring-stack mTLS edge traces ingress'
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 23 action accept
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 23 log
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 23 protocol tcp
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 23 source address 10.2.0.10/32
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 23 destination address {{ vm.monitoring_stack.ip }}/32
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 23 destination port {{ vm.monitoring_stack.ports.otel_edge_traces }}
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 23 description 'GCP uptime spoke (vigilant) to monitoring-stack mTLS edge traces ingress'
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 24 action accept
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 24 log
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 24 protocol tcp
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 24 source address 10.3.0.10/32
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 24 destination address {{ vm.monitoring_stack.ip }}/32
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 24 destination port {{ vm.monitoring_stack.ports.otel_edge_traces }}
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 24 description 'OCI DNS spoke (rama) to monitoring-stack mTLS edge traces ingress'
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 25 action accept
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 25 log
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 25 protocol tcp
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 25 source address 10.3.0.10/32
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 25 destination address {{ vm.monitoring_stack.ip }}/32
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 25 destination port {{ vm.monitoring_stack.ports.otel_profiles }}
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 25 description 'OCI DNS spoke (rama) to monitoring-stack mTLS profiles ingress'
+      tags: [link-otel-traces, cloud-otel-ingress]
+
     # Rules 20 (link, 10.1.0.10) and 30 (vigilant, 10.2.0.10) admitted the
     # cloud sites to home Caddy's plain-HTTP listener (caddy_public). link
     # moved to the TLS listener (rule 21) at 22:05Z on 2026-12-07, after which
@@ -1329,6 +1394,10 @@
         save: true
         lines:
           - set firewall ipv4 name CLOUD-to-TRUSTED rule 21 log
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 22 log
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 23 log
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 24 log
+          - set firewall ipv4 name CLOUD-to-TRUSTED rule 25 log
           - set firewall ipv4 name CLOUD-to-MGMT rule 20 log
           - set firewall ipv4 name CLOUD-to-MGMT rule 21 log
           - set firewall ipv4 name CLOUD-to-MGMT rule 22 log

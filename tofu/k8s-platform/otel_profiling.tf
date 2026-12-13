@@ -39,10 +39,10 @@ locals {
   otel_profiling_enabled     = var.otel_profiling_ready
   otel_profiling_pki_enabled = var.otel_profiling_ready || var.otel_profiling_pki_ready
 
-  otel_profiler_name                  = "otel-profiler"
-  otel_profiler_namespace             = module.namespace["observability"].name
-  otel_profiler_version               = "0.167.0"
-  otel_profiler_image                 = "otel/opentelemetry-collector-ebpf-profiler:${local.otel_profiler_version}@sha256:03ac5a8e7efb99236b110e52327d5c3c43b789f3e67d7505fb7c0c68f15bc7d1"
+  otel_profiler_name      = "otel-profiler"
+  otel_profiler_namespace = module.namespace["observability"].name
+  otel_profiler_version   = "0.167.0"
+  otel_profiler_image     = "otel/opentelemetry-collector-ebpf-profiler:${local.otel_profiler_version}@sha256:03ac5a8e7efb99236b110e52327d5c3c43b789f3e67d7505fb7c0c68f15bc7d1"
   # The wildcard DNS record points to the gateway. Use the VM inventory
   # for the direct connection and its machine certificate name for TLS.
   otel_profiler_monitoring_vm         = yamldecode(file("${path.module}/../../config/vm.yml")).monitoring_stack
@@ -98,10 +98,14 @@ locals {
 
     processors = {
       memory_limiter = {
-        # Keep the original heap budget independent of the container limit.
+        # Busy nodes (e.g. talos-neo with 150+ pods and ~16 proc/s churn) hold
+        # ~287 MiB live Go heap plus ~440 MiB kernel BPF maps in cgroup working
+        # set. Keep soft limit (700 MiB) well above steady-state heap while
+        # leaving ~1.1 GiB cgroup headroom under the 2 GiB limit. Pi workers
+        # use ~100–140 MiB and never approach this ceiling.
         check_interval  = "5s"
-        limit_mib       = 410
-        spike_limit_mib = 128
+        limit_mib       = 900
+        spike_limit_mib = 200
       }
 
       k8s_attributes = {
@@ -185,11 +189,11 @@ locals {
         compression = "gzip"
         timeout     = "15s"
         tls = {
-          ca_file              = "/etc/otel-profiler/ca/ca.crt"
-          cert_file            = "/etc/otel-profiler/tls/tls.crt"
-          key_file             = "/etc/otel-profiler/tls/tls.key"
-          min_version          = "1.3"
-          reload_interval      = "15m"
+          ca_file         = "/etc/otel-profiler/ca/ca.crt"
+          cert_file       = "/etc/otel-profiler/tls/tls.crt"
+          key_file        = "/etc/otel-profiler/tls/tls.key"
+          min_version     = "1.3"
+          reload_interval = "15m"
         }
         keepalive = {
           enabled                 = true
@@ -223,7 +227,7 @@ locals {
               pull = {
                 exporter = {
                   prometheus = {
-                    host = "127.0.0.1"
+                    host = "$${env:MY_POD_IP}"
                     port = local.otel_profiler_internal_metrics_port
                   }
                 }
@@ -485,6 +489,28 @@ resource "kubectl_manifest" "otel_profiler_network_policy" {
             },
           ]
         },
+        {
+          # Allow only the singleton otel-cluster collector in observability
+          # to scrape internal self-telemetry (:8888) for memory/refusal alerts.
+          fromEndpoints = [
+            {
+              matchLabels = {
+                "app.kubernetes.io/instance" = "otel-cluster"
+                "app.kubernetes.io/name"     = "opentelemetry-collector"
+              }
+            },
+          ]
+          toPorts = [
+            {
+              ports = [
+                {
+                  port     = tostring(local.otel_profiler_internal_metrics_port)
+                  protocol = "TCP"
+                },
+              ]
+            },
+          ]
+        },
       ]
       egress = [
         {
@@ -570,12 +596,12 @@ resource "kubernetes_daemon_set_v1" "otel_profiler" {
       }
 
       spec {
-        service_account_name            = kubernetes_service_account_v1.otel_profiler[0].metadata[0].name
-        automount_service_account_token = true
-        priority_class_name             = local.node_agent_priority_class
-        host_pid                        = true
-        host_network                    = false
-        host_ipc                        = false
+        service_account_name             = kubernetes_service_account_v1.otel_profiler[0].metadata[0].name
+        automount_service_account_token  = true
+        priority_class_name              = local.node_agent_priority_class
+        host_pid                         = true
+        host_network                     = false
+        host_ipc                         = false
         termination_grace_period_seconds = 30
 
         # Caddy requires the HTTP authority and TLS SNI to agree for mTLS.
@@ -617,13 +643,28 @@ resource "kubernetes_daemon_set_v1" "otel_profiler" {
           }
 
           env {
+            name = "MY_POD_IP"
+            value_from {
+              field_ref {
+                field_path = "status.podIP"
+              }
+            }
+          }
+
+          env {
             name  = "GOMEMLIMIT"
-            value = "320MiB"
+            value = "640MiB"
           }
 
           port {
             name           = "health"
             container_port = local.otel_profiler_health_port
+            protocol       = "TCP"
+          }
+
+          port {
+            name           = "metrics"
+            container_port = local.otel_profiler_internal_metrics_port
             protocol       = "TCP"
           }
 
@@ -656,16 +697,17 @@ resource "kubernetes_daemon_set_v1" "otel_profiler" {
 
           # Requests satisfy Kyverno arm-pool-guardrails (explicit CPU+memory,
           # memory request <= 512Mi) while leaving headroom on 4 GiB Pi nodes.
+          # Higher burst limits prevent busy amd64 nodes (talos-neo: 150+ pods,
+          # ~440 MiB kernel BPF maps + ~290 MiB Go heap) from CFS-throttling
+          # procfs parsing or tripping memory_limiter refusals.
           resources {
             requests = {
               cpu    = "50m"
               memory = "128Mi"
             }
             limits = {
-              cpu    = "500m"
-              # Process mappings on busy nodes need headroom outside the Go
-              # heap. The 512 MiB ceiling resulted in OOM kills on talos-neo.
-              memory = "1Gi"
+              cpu    = "1500m"
+              memory = "2Gi"
             }
           }
 

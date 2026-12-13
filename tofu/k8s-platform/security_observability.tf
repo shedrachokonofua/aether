@@ -98,11 +98,11 @@ resource "helm_release" "tetragon" {
     priorityClassName = local.node_agent_priority_class
 
     tetragon = {
-      clusterName       = local.cluster_name
+      clusterName = local.cluster_name
       # Tetragon 1.8.0 defaults privileged=false (injecting an un-resourced mount-bpf-fs
       # initContainer that fails arm-pool-guardrails) and allowPrivilegeEscalation=false;
       # set both true so Helm strategic-merge patches override any prior false value.
-      securityContext   = { privileged = true, allowPrivilegeEscalation = true }
+      securityContext = { privileged = true, allowPrivilegeEscalation = true }
       # Tetragon 1.8.0 added a 30s default startupProbe (3x10s) which kills the agent
       # mid-/procRoot scan on busy nodes; allow up to 5m for initial procfs ingestion.
       startupProbe = {

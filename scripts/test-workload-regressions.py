@@ -62,6 +62,10 @@ ALERT = subprocess.check_output(
     ["yq", "-r", ".groups[0].rules[0].data[0].model.rawSql", ASSETS / "alerting/rules/workload-cpu.yml"],
     text=True,
 )
+COVERAGE_ALERT = subprocess.check_output(
+    ["yq", "-r", ".groups[0].rules[1].data[0].model.rawSql", ASSETS / "alerting/rules/workload-cpu.yml"],
+    text=True,
+)
 SCHEMA = FIXTURE.split("-- The test clock")[0]
 # Extra talos-ok workloads; mcpu = seconds per minute * 1000 / 60. Baseline is 100m.
 ALERT_FIXTURE = FIXTURE + """
@@ -111,6 +115,25 @@ class Alert(unittest.TestCase):
         ])
 
     def test_no_data_is_healthy(self):
+        self.assertEqual(run_sql(SCHEMA, self.wrapped()), [])
+
+
+class CoverageAlert(unittest.TestCase):
+    def wrapped(self):
+        self.assertEqual(COVERAGE_ALERT.count("__FLEET_SQL__"), 1)
+        return COVERAGE_ALERT.replace("__FLEET_SQL__", QUERY.strip().rstrip(";"))
+
+    def test_coverage_alert_detects_missing_nodes(self):
+        rows = run_sql(FIXTURE, self.wrapped())
+        self.assertEqual(rows, [
+            {"node": "talos-missing", "value": 25},
+            {"node": "talos-gap", "value": 2},
+            {"node": "talos-no-psi", "value": 0},
+            {"node": "talos-ok", "value": 0},
+        ])
+
+    def test_no_data_returns_empty_for_alerting_nodata(self):
+        # Rule sets noDataState: Alerting so empty output triggers an alert when telemetry vanishes.
         self.assertEqual(run_sql(SCHEMA, self.wrapped()), [])
 
 

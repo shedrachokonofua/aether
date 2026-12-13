@@ -9,11 +9,11 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release                 = "8e7fb4469c8eb13354baff55573ea40ae12de28c"
+  metatron_release                 = "8b67d9786a1c4b039356600aabe6cb7394454973"
   metatron_image_repo              = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest            = "sha256:af637827e8221335d9f307ead8c0d72ac05a554bc556382cb8540a98e636c582"
+  metatron_image_digest            = "sha256:ebbdcd241b36fc0e6b19a186f61d014754a55cfb40f6463f4d43917e5c3a7e3d"
   metatron_interactsh_image_digest = "sha256:b635930764c12f106a03cdbf395d32c9425903fa1b4c035dfad7d251edfdcdd6"
-  metatron_kali_image_digest       = "sha256:b72edb4583aea9e085e3e2790cec33598be3882f51f42f5fa971e61547d0e082"
+  metatron_kali_image_digest       = "sha256:1875632c83040ba8ec9b81b6976f22eee57eb04951a7a7081af1fd6fbffafe0c"
   metatron_ns                      = local.namespaces["metatron"]
   metatron_probes_ns               = local.namespaces["metatron-probes"]
   metatron_host                    = "metatron.home.shdr.ch"
@@ -336,7 +336,7 @@ resource "helm_release" "metatron" {
           username         = "metatron-pentest-a"
           passwordFile     = "/var/run/secrets/metatron-auth/user_a_password"
           scope            = "openid profile email"
-          allowedHosts     = ["metatron.home.shdr.ch", "daimyo.home.shdr.ch", "auth.shdr.ch", "nextcloud.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
+          allowedHosts     = ["*.home.shdr.ch", "auth.shdr.ch", "nextcloud.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
           allowedMethods   = ["GET", "HEAD", "OPTIONS", "POST"]
         }
         "user-b" = {
@@ -346,9 +346,12 @@ resource "helm_release" "metatron" {
           username         = "metatron-pentest-b"
           passwordFile     = "/var/run/secrets/metatron-auth/user_b_password"
           scope            = "openid profile email"
-          allowedHosts     = ["metatron.home.shdr.ch", "daimyo.home.shdr.ch", "auth.shdr.ch", "nextcloud.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
+          allowedHosts     = ["*.home.shdr.ch", "auth.shdr.ch", "nextcloud.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
           allowedMethods   = ["GET", "HEAD", "OPTIONS", "POST"]
         }
+      }
+      networkPolicy = {
+        allowedBrowserNamespaces = [local.deskplane_namespace]
       }
       postgres = {
         secretName   = kubernetes_secret_v1.metatron_recording_proxy_pg.metadata[0].name

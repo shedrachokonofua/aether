@@ -226,6 +226,21 @@ resource "kubernetes_deployment_v1" "moira" {
           }
 
           env {
+            name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
+            value = "http://otel-daemonset-opentelemetry-collector.${local.namespaces["observability"]}.svc.cluster.local:4318"
+          }
+
+          env {
+            name  = "OTEL_SERVICE_NAME"
+            value = "moira"
+          }
+
+          env {
+            name  = "OTEL_RESOURCE_ATTRIBUTES"
+            value = "service.namespace=litellm,deployment.environment.name=home"
+          }
+
+          env {
             name = "MOIRA_DATABASE_URL"
             value_from {
               secret_key_ref {
@@ -403,6 +418,21 @@ resource "kubernetes_deployment_v1" "moira_poller" {
           env {
             name  = "PORT"
             value = tostring(local.moira_port)
+          }
+
+          env {
+            name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
+            value = "http://otel-daemonset-opentelemetry-collector.${local.namespaces["observability"]}.svc.cluster.local:4318"
+          }
+
+          env {
+            name  = "OTEL_SERVICE_NAME"
+            value = "moira-poller"
+          }
+
+          env {
+            name  = "OTEL_RESOURCE_ATTRIBUTES"
+            value = "service.namespace=litellm,deployment.environment.name=home"
           }
 
           env {

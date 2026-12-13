@@ -1,13 +1,15 @@
 # Base configuration shared by all NixOS VMs and LXCs
 # Provides: SSH CA trust, common packages, firewall basics, monitoring
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, options, ... }:
 
 let
   cfg = config.aether.base;
+  isLxc = (config.boot.isContainer or false) || (options ? proxmoxLXC);
 in
 {
   imports = [
     ./otel-agent.nix
+    ./otel-profiler.nix
   ];
 
   options.aether = {
@@ -46,6 +48,11 @@ in
     # Enable monitoring by default on all machines
     # OTEL uses resourcedetection to auto-detect hostname from OS
     aether.otel-agent.enable = lib.mkDefault true;
+
+    # Enable host eBPF CPU profiling by default on independent-kernel KVM VMs
+    # only. Proxmox LXCs share the parent hypervisor's kernel and are excluded
+    # here (and hard-guarded by an assertion in otel-profiler.nix).
+    aether.otel-profiler.enable = lib.mkDefault (!isLxc);
 
     # aether user - standard admin user for all VMs/LXCs
     users.users.aether = {

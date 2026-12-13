@@ -165,6 +165,9 @@
 - name: Deploy Metatron PQC L7 auth verifier and internal WG L4 lease
   import_playbook: metatron/site.yml
 
+- name: Deploy local OTel trace agent
+  import_playbook: otel_agent/site.yml
+
 - name: Deploy caddy
   import_playbook: caddy/site.yml
 

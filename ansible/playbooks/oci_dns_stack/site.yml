@@ -173,3 +173,18 @@
         technitium_memory_limit: "2g"
         technitium_memory_swap_limit: "3g"
       tags: [technitium]
+    # Host eBPF CPU profiler for rama (12 GiB OCI ARM64): ships over WireGuard
+    # mTLS to monitoring-stack:14319 (VyOS rule 25). Since rama has no
+    # CLOUD-to-MGMT route to step-ca, its client cert is minted on the Ansible
+    # controller and staged over WireGuard (mirrors link's otel_agent idiom).
+    - role: host_ebpf_profiler
+      vars:
+        host_ebpf_profiler_enabled: "{{ rama_ebpf_profiler_enabled | default(true) }}"
+        host_ebpf_profiler_host_role: "cloud_vm"
+        host_ebpf_profiler_environment: "oci"
+        host_ebpf_profiler_shared_kernel_lxcs: false
+        host_ebpf_profiler_manage_cert: false
+        host_ebpf_profiler_issue_cert_from_controller: true
+        host_ebpf_profiler_cert_not_after: "720h"
+        host_ebpf_profiler_cert_renew_before_seconds: 604800
+      tags: [ebpf-profiler]

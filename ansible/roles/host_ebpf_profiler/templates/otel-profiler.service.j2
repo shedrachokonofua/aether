@@ -1,0 +1,42 @@
+[Unit]
+Description=Aether Host eBPF Continuous CPU Profiler ({{ host_ebpf_profiler_host_role }})
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists={{ host_ebpf_profiler_ca_file }}
+ConditionPathExists={{ host_ebpf_profiler_cert_file }}
+ConditionPathExists={{ host_ebpf_profiler_key_file }}
+
+[Service]
+Type=simple
+Restart=on-failure
+RestartSec=15s
+MemoryMax={{ host_ebpf_profiler_memory_max }}
+CPUQuota={{ host_ebpf_profiler_cpu_quota }}
+ExecStartPre=-{{ host_ebpf_profiler_container_runtime }} rm -f {{ host_ebpf_profiler_container_name }}
+ExecStart={{ host_ebpf_profiler_container_runtime }} run --rm --replace --name {{ host_ebpf_profiler_container_name }} \
+  --pid=host \
+  --network=host \
+  --read-only \
+  --security-opt=no-new-privileges:true \
+  --security-opt=seccomp=unconfined \
+  --security-opt=apparmor=unconfined \
+  --security-opt=label=disable \
+  --cap-drop=ALL \
+{% for cap in host_ebpf_profiler_capabilities %}
+  --cap-add={{ cap }} \
+{% endfor %}
+  --add-host={{ host_ebpf_profiler_receiver_name }}:{{ host_ebpf_profiler_receiver_ip }} \
+  -e GOMEMLIMIT={{ host_ebpf_profiler_go_mem_limit }} \
+  -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
+  -v {{ host_ebpf_profiler_config_path }}:/etc/otel-profiler/config/config.yaml:ro \
+  -v {{ host_ebpf_profiler_ca_file }}:/etc/otel-profiler/ca/step-ca-root.crt:ro \
+  -v {{ host_ebpf_profiler_cert_file }}:/etc/otel-profiler/tls/machine.crt:ro \
+  -v {{ host_ebpf_profiler_key_file }}:/etc/otel-profiler/tls/machine.key:ro \
+  {{ host_ebpf_profiler_image }} \
+  --config=/etc/otel-profiler/config/config.yaml \
+  --feature-gates=+service.profilesSupport
+ExecStop=-{{ host_ebpf_profiler_container_runtime }} stop -t 15 {{ host_ebpf_profiler_container_name }}
+ExecStopPost=-{{ host_ebpf_profiler_container_runtime }} rm -f {{ host_ebpf_profiler_container_name }}
+
+[Install]
+WantedBy=multi-user.target

@@ -3,7 +3,7 @@
 # =============================================================================
 # Sidecar-less L4 mTLS via ztunnel. Cilium remains CNI and Gateway controller.
 # CA delegated to cert-manager via istio-csr → step-issuer → step-ca.
-# Enrolled namespaces: vc-seven30 (labeled with istio.io/dataplane-mode=ambient)
+# Enrolled namespaces: ai-serving, osemu-ehis-farms (labeled with istio.io/dataplane-mode=ambient)
 
 locals {
   istio_version    = "1.30.5"

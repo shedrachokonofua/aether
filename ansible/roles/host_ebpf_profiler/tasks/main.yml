@@ -1,0 +1,417 @@
+---
+- name: Deploy host eBPF CPU profiler
+  when: (host_ebpf_profiler_enabled | bool) or ('ebpf-profiler' in ansible_run_tags)
+  tags:
+    - ebpf-profiler
+  block:
+    - name: Gather facts if not already gathered
+      ansible.builtin.setup:
+      when: ansible_os_family is not defined
+
+    - name: Assert target host is eligible for host eBPF profiling (no excluded hosts or shared-kernel LXCs)
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname not in host_ebpf_profiler_excluded_hosts
+          - not (
+              (ansible_virtualization_role | default('') == 'guest') and
+              (ansible_virtualization_type | default('') in ['lxc', 'lxc-libvirt', 'docker', 'podman', 'container'])
+            )
+        fail_msg: >-
+          Refusing to deploy host_ebpf_profiler on {{ inventory_hostname }}
+          (virtualization={{ ansible_virtualization_type | default('unknown') }}/{{ ansible_virtualization_role | default('unknown') }}):
+          shared-kernel Proxmox LXCs are sampled once on their parent hypervisor, and
+          backup-stack/router/link/vigilant/rama/morpheus are explicitly excluded.
+
+    - name: Ensure Podman runtime is installed
+      ansible.builtin.package:
+        name:
+          - podman
+          - ca-certificates
+          - curl
+        state: present
+      become: true
+
+    - name: Configure reversible kernel.kptr_restrict=1 sysctl drop-in for kernel stack symbolization
+      ansible.builtin.copy:
+        dest: "{{ host_ebpf_profiler_sysctl_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible role host_ebpf_profiler (Track F).
+          # Allows CAP_SYSLOG-holding eBPF profiler to symbolize kernel stacks via /proc/kallsyms
+          # while keeping kernel pointers hidden from unprivileged users, and honors CAP_PERFMON
+          # on Debian/Proxmox 6.8 kernels (where perf_event_paranoid=4 rejects CAP_PERFMON)
+          # while still blocking all unprivileged perf_event_open access.
+          # Rollback: remove this file and run `sysctl --system`.
+          kernel.kptr_restrict = 1
+          kernel.perf_event_paranoid = 2
+      become: true
+      when: host_ebpf_profiler_set_kptr_restrict | bool
+      register: host_ebpf_profiler_sysctl_dropin
+
+    - name: Apply kernel.kptr_restrict sysctl drop-in
+      ansible.builtin.command:
+        cmd: "sysctl -p {{ host_ebpf_profiler_sysctl_path }}"
+      become: true
+      when:
+        - host_ebpf_profiler_set_kptr_restrict | bool
+        - host_ebpf_profiler_sysctl_dropin.changed
+      changed_when: true
+
+    - name: Provision and auto-renew step-ca mTLS client certificate
+      when: host_ebpf_profiler_manage_cert | bool
+      become: true
+      block:
+        - name: Check whether step-cli is installed
+          ansible.builtin.stat:
+            path: /usr/bin/step
+          register: host_ebpf_profiler_step_stat
+
+        - name: Install step-cli when missing
+          when: not host_ebpf_profiler_step_stat.stat.exists
+          block:
+            - name: Download step-cli tarball
+              ansible.builtin.get_url:
+                url: "{{ host_ebpf_profiler_step_download_url }}"
+                dest: /tmp/step_linux_amd64.tar.gz
+                mode: "0644"
+                timeout: 120
+
+            - name: Extract step-cli tarball
+              ansible.builtin.unarchive:
+                src: /tmp/step_linux_amd64.tar.gz
+                dest: /tmp
+                remote_src: true
+
+            - name: Install step-cli binary
+              ansible.builtin.copy:
+                src: /tmp/step_linux_amd64/bin/step
+                dest: /usr/bin/step
+                remote_src: true
+                owner: root
+                group: root
+                mode: "0755"
+
+            - name: Clean up step-cli temporary download files
+              ansible.builtin.file:
+                path: "{{ item }}"
+                state: absent
+              loop:
+                - /tmp/step_linux_amd64.tar.gz
+                - /tmp/step_linux_amd64
+
+        - name: Ensure TLS and step-ca directories exist
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "{{ item.mode }}"
+          loop:
+            - { path: "/etc/ssl/certs", mode: "0755" }
+            - { path: "/etc/ssl/private", mode: "0700" }
+            - { path: "{{ host_ebpf_profiler_step_dir }}", mode: "0700" }
+
+        - name: Fetch step-ca root CA bundle
+          ansible.builtin.get_url:
+            url: "{{ host_ebpf_profiler_step_ca_url }}/roots.pem"
+            dest: "{{ host_ebpf_profiler_ca_file }}"
+            owner: root
+            group: root
+            mode: "0644"
+            validate_certs: false
+
+        - name: Read step-ca root CA fingerprint
+          ansible.builtin.command:
+            cmd: "step certificate fingerprint {{ host_ebpf_profiler_ca_file }}"
+          register: host_ebpf_profiler_ca_fingerprint
+          changed_when: false
+
+        - name: Bootstrap step-ca trust directory for profiler renewal
+          ansible.builtin.command:
+            cmd: >-
+              step ca bootstrap
+              --ca-url={{ host_ebpf_profiler_step_ca_url }}
+              --fingerprint={{ host_ebpf_profiler_ca_fingerprint.stdout }}
+              --force
+          environment:
+            STEPPATH: "{{ host_ebpf_profiler_step_dir }}"
+          args:
+            creates: "{{ host_ebpf_profiler_step_dir }}/certs/root_ca.crt"
+
+        # rc 0 = expired, 1 = still valid, 2 = missing
+        - name: Check whether machine certificate is missing or expired
+          ansible.builtin.command:
+            cmd: "step certificate needs-renewal {{ host_ebpf_profiler_cert_file }} --expires-in 0s"
+          register: host_ebpf_profiler_cert_check
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Issue machine certificate from step-ca when missing or expired
+          when: host_ebpf_profiler_cert_check.rc != 1
+          block:
+            - name: Assert step-ca provisioner password is available
+              ansible.builtin.assert:
+                that:
+                  - host_ebpf_profiler_step_ca_provisioner_password | length > 0
+                fail_msg: "secrets.step_ca.provisioner_password is required to issue machine certificate"
+                quiet: true
+
+            - name: Write temporary step-ca provisioner password file
+              ansible.builtin.copy:
+                content: "{{ host_ebpf_profiler_step_ca_provisioner_password }}"
+                dest: "{{ host_ebpf_profiler_step_dir }}/provisioner-password.txt"
+                owner: root
+                group: root
+                mode: "0600"
+              no_log: true
+
+            - name: Request step-ca machine certificate
+              ansible.builtin.command:
+                cmd: >-
+                  step ca certificate
+                  {{ host_ebpf_profiler_cert_cn }}
+                  {{ host_ebpf_profiler_cert_file }}
+                  {{ host_ebpf_profiler_key_file }}
+                  --san={{ host_ebpf_profiler_cert_cn }}
+                  --provisioner={{ host_ebpf_profiler_step_ca_provisioner }}
+                  --provisioner-password-file={{ host_ebpf_profiler_step_dir }}/provisioner-password.txt
+                  --force
+              environment:
+                STEPPATH: "{{ host_ebpf_profiler_step_dir }}"
+              no_log: true
+              register: host_ebpf_profiler_cert_issued
+          always:
+            - name: Remove temporary step-ca provisioner password file
+              ansible.builtin.file:
+                path: "{{ host_ebpf_profiler_step_dir }}/provisioner-password.txt"
+                state: absent
+
+        - name: Enforce restrictive permissions on machine private key
+          ansible.builtin.file:
+            path: "{{ host_ebpf_profiler_key_file }}"
+            owner: root
+            group: root
+            mode: "0600"
+
+        - name: Install step-ca certificate renewal daemon for host eBPF profiler
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/aether-otel-profiler-cert-renew.service
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=step-ca Certificate Auto-Renewal for Aether Host eBPF Profiler
+              After=network-online.target
+              Wants=network-online.target
+
+              [Service]
+              Type=simple
+              Restart=on-failure
+              RestartSec=30
+              Environment=STEPPATH={{ host_ebpf_profiler_step_dir }}
+              ExecStart=/usr/bin/step ca renew --ca-url={{ host_ebpf_profiler_step_ca_url }} --root={{ host_ebpf_profiler_step_dir }}/certs/root_ca.crt --daemon --expires-in={{ host_ebpf_profiler_cert_renew_before }} --exec "/bin/systemctl restart {{ host_ebpf_profiler_service_name }}.service" {{ host_ebpf_profiler_cert_file }} {{ host_ebpf_profiler_key_file }}
+
+              [Install]
+              WantedBy=multi-user.target
+          register: host_ebpf_profiler_renew_unit
+
+    - name: Mint and install step-ca machine certificate from controller (cloud hosts without step-ca route)
+      when: host_ebpf_profiler_issue_cert_from_controller | bool
+      become: true
+      block:
+        - name: Ensure TLS directories exist on target host
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "{{ item.mode }}"
+          loop:
+            - { path: /etc/ssl/certs, mode: "0755" }
+            - { path: /etc/ssl/private, mode: "0700" }
+
+        - name: Check existing machine certificate validity on target host
+          ansible.builtin.command: >-
+            openssl x509 -in {{ host_ebpf_profiler_cert_file }} -noout -checkend {{ host_ebpf_profiler_cert_renew_before_seconds }}
+          register: host_ebpf_profiler_ctrl_cert_check
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Check existing machine key and step-ca root on target host
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ host_ebpf_profiler_key_file }}"
+            - "{{ host_ebpf_profiler_ca_file }}"
+          register: host_ebpf_profiler_ctrl_tls_files
+
+        - name: Issue machine certificate on controller and stage to target host
+          when:
+            - not ansible_check_mode
+            - >-
+              (host_ebpf_profiler_ctrl_cert_check.rc != 0)
+              or not (host_ebpf_profiler_ctrl_tls_files.results | map(attribute='stat.exists') | list is all)
+          block:
+            - name: Assert step-ca provisioner password is available on controller
+              ansible.builtin.assert:
+                that:
+                  - host_ebpf_profiler_step_ca_provisioner_password | length > 0
+                fail_msg: "secrets.step_ca.provisioner_password is required to mint machine certificate on controller"
+                quiet: true
+
+            - name: Create temporary controller certificate staging directory
+              ansible.builtin.file:
+                path: "{{ host_ebpf_profiler_cert_local_dir }}"
+                state: directory
+                mode: "0700"
+              delegate_to: localhost
+              become: false
+
+            - name: Fetch current step-ca root CA bundle on controller
+              ansible.builtin.get_url:
+                url: "{{ host_ebpf_profiler_step_ca_url }}/roots.pem"
+                dest: "{{ host_ebpf_profiler_cert_local_dir }}/step-ca-root.crt"
+                validate_certs: false
+                mode: "0644"
+                force: true
+              delegate_to: localhost
+              become: false
+
+            - name: Write temporary step-ca provisioner password on controller
+              ansible.builtin.copy:
+                content: "{{ host_ebpf_profiler_step_ca_provisioner_password }}"
+                dest: "{{ host_ebpf_profiler_cert_local_dir }}/provisioner-password.txt"
+                mode: "0600"
+              delegate_to: localhost
+              become: false
+              no_log: true
+
+            - name: Request step-ca machine certificate on controller
+              ansible.builtin.command:
+                argv: >-
+                  {{
+                    [
+                      'step', 'ca', 'certificate',
+                      host_ebpf_profiler_cert_cn,
+                      host_ebpf_profiler_cert_local_dir ~ '/machine.crt',
+                      host_ebpf_profiler_cert_local_dir ~ '/machine.key',
+                      '--ca-url=' ~ host_ebpf_profiler_step_ca_url,
+                      '--root=' ~ host_ebpf_profiler_cert_local_dir ~ '/step-ca-root.crt',
+                      '--san=' ~ host_ebpf_profiler_cert_cn,
+                      '--provisioner=' ~ host_ebpf_profiler_step_ca_provisioner,
+                      '--provisioner-password-file=' ~ host_ebpf_profiler_cert_local_dir ~ '/provisioner-password.txt',
+                    ]
+                    + (['--not-after=' ~ host_ebpf_profiler_cert_not_after] if (host_ebpf_profiler_cert_not_after | default('') | length > 0) else [])
+                    + ['--force']
+                  }}
+              delegate_to: localhost
+              become: false
+              changed_when: true
+              no_log: true
+
+            - name: Install step-ca root CA bundle on target host
+              ansible.builtin.copy:
+                src: "{{ host_ebpf_profiler_cert_local_dir }}/step-ca-root.crt"
+                dest: "{{ host_ebpf_profiler_ca_file }}"
+                owner: root
+                group: root
+                mode: "0644"
+
+            - name: Install machine certificate on target host
+              ansible.builtin.copy:
+                src: "{{ host_ebpf_profiler_cert_local_dir }}/machine.crt"
+                dest: "{{ host_ebpf_profiler_cert_file }}"
+                owner: root
+                group: root
+                mode: "0644"
+              register: host_ebpf_profiler_controller_cert_installed
+
+            - name: Install machine private key on target host
+              ansible.builtin.copy:
+                src: "{{ host_ebpf_profiler_cert_local_dir }}/machine.key"
+                dest: "{{ host_ebpf_profiler_key_file }}"
+                owner: root
+                group: root
+                mode: "0600"
+              no_log: true
+          always:
+            - name: Clean up temporary controller certificate staging directory
+              ansible.builtin.file:
+                path: "{{ host_ebpf_profiler_cert_local_dir }}"
+                state: absent
+              delegate_to: localhost
+              become: false
+
+    - name: Create host eBPF profiler config directory
+      ansible.builtin.file:
+        path: "{{ host_ebpf_profiler_config_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      become: true
+
+    - name: Render host eBPF profiler configuration
+      ansible.builtin.template:
+        src: config.yaml.j2
+        dest: "{{ host_ebpf_profiler_config_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+      become: true
+      register: host_ebpf_profiler_config_rendered
+
+    - name: Render host eBPF profiler systemd unit
+      ansible.builtin.template:
+        src: otel-profiler.service.j2
+        dest: "/etc/systemd/system/{{ host_ebpf_profiler_service_name }}.service"
+        owner: root
+        group: root
+        mode: "0644"
+      become: true
+      register: host_ebpf_profiler_unit_rendered
+
+    - name: Pull pinned otelcol-ebpf-profiler container image
+      ansible.builtin.command:
+        cmd: "{{ host_ebpf_profiler_container_runtime }} pull {{ host_ebpf_profiler_image }}"
+      become: true
+      register: host_ebpf_profiler_pull
+      changed_when: "'Downloading' in host_ebpf_profiler_pull.stdout or 'Copying' in host_ebpf_profiler_pull.stderr"
+
+    - name: Reload systemd daemon when unit files changed
+      ansible.builtin.systemd:
+        daemon_reload: true
+      become: true
+      when: >-
+        (host_ebpf_profiler_unit_rendered.changed | default(false)) or
+        (host_ebpf_profiler_renew_unit.changed | default(false))
+
+    - name: Enable and start certificate renewal daemon
+      ansible.builtin.systemd:
+        name: aether-otel-profiler-cert-renew
+        enabled: true
+        state: "{{ 'restarted' if (host_ebpf_profiler_renew_unit.changed | default(false)) else 'started' }}"
+      become: true
+      when: host_ebpf_profiler_manage_cert | bool
+
+    - name: Enable and start host eBPF profiler service
+      ansible.builtin.systemd:
+        name: "{{ host_ebpf_profiler_service_name }}"
+        enabled: true
+        state: >-
+          {{
+            'restarted'
+            if (
+              (host_ebpf_profiler_config_rendered.changed | default(false)) or
+              (host_ebpf_profiler_unit_rendered.changed | default(false)) or
+              (host_ebpf_profiler_cert_issued.changed | default(false)) or
+              (host_ebpf_profiler_controller_cert_installed.changed | default(false))
+            )
+            else 'started'
+          }}
+      become: true

@@ -27,19 +27,22 @@
     # first so Cloudflare presents client certs, then deploy this playbook.
     # tv.shdr.ch and nextcloud.shdr.ch stay 100% direct (Barnacle #10).
     cloudflare_aop_mtls_enabled: true
-    # OpenTelemetry tracing on public app routes (opt-in until http.handlers.tracing
-    # is verified in aether-link-caddy and an authorized OTLP/gRPC receiver is
-    # reachable from link). Caddy runs natively on host net on link, but link
-    # has no local OTel collector on 127.0.0.1:4317 by default — do not set
-    # 127.0.0.1:4317 until a local agent is deployed and listening there.
-    caddy_tracing_enabled: false
-    caddy_tracing_otlp_endpoint: ""
-    caddy_tracing_otlp_insecure: false
+    # OpenTelemetry tracing on public app routes (opt-in until approved rollout).
+    # When enabled, Caddy exports spans over loopback gRPC to the local buffered,
+    # redacting otelcol-contrib agent deployed by
+    # public_gateway_stack/otel_agent/site.yml on 127.0.0.1:4317, which forwards
+    # scrubbed traces over TLS 1.3 mTLS to monitoring-stack:14321.
+    caddy_tracing_enabled: true
+    caddy_tracing_otlp_endpoint: "http://127.0.0.1:4317"
+    caddy_tracing_otlp_insecure: true
     caddy_tracing_otlp_headers: ""
     caddy_tracing_service_name: "caddy-public-gateway"
     caddy_tracing_service_namespace: "gateway"
     caddy_tracing_environment: "public"
-    caddy_tracing_sampler: "always_on"
+    # Controlled public-edge sampling (non-parentbased so external clients
+    # cannot force sampling; 10% baseline ratio via traceidratio).
+    caddy_tracing_sampler: "traceidratio"
+    caddy_tracing_sampler_arg: "0.1"
   roles:
     - common
   tasks:
@@ -104,11 +107,13 @@
           - caddy_tracing_otlp_endpoint | trim | length > 0
           - caddy_tracing_otlp_endpoint is match('^https?://')
           - not (caddy_tracing_sampler | string | lower is match('^parentbased_'))
+          - (caddy_tracing_sampler | string | lower != 'traceidratio') or (caddy_tracing_sampler_arg | default('') | string | trim | length > 0)
         fail_msg: >-
           Cannot enable Caddy tracing: verify aether-link-caddy includes
           http.handlers.tracing, set caddy_tracing_otlp_endpoint to an authorized
-          http(s):// OTLP/gRPC receiver, and use a non-parentbased sampler at the
-          public edge so external clients cannot force sampling.
+          http(s):// OTLP/gRPC receiver, use a non-parentbased sampler at the
+          public edge so external clients cannot force sampling, and provide
+          caddy_tracing_sampler_arg when using traceidratio.
       when: caddy_tracing_enabled | default(false) | bool
 
     - name: Verify local OTLP/gRPC receiver on 127.0.0.1:4317 is reachable when selected
@@ -159,6 +164,9 @@
           OTEL_EXPORTER_OTLP_ENDPOINT={{ caddy_tracing_otlp_endpoint | trim }}
           OTEL_EXPORTER_OTLP_INSECURE={{ 'true' if (caddy_tracing_otlp_insecure | default(false) | bool) else 'false' }}
           OTEL_TRACES_SAMPLER={{ caddy_tracing_sampler }}
+          {% if caddy_tracing_sampler_arg | default('') | string | trim | length > 0 %}
+          OTEL_TRACES_SAMPLER_ARG={{ caddy_tracing_sampler_arg | string | trim }}
+          {% endif %}
           OTEL_PROPAGATORS=tracecontext
           {% if caddy_tracing_otlp_headers | default('') | trim | length > 0 %}
           OTEL_EXPORTER_OTLP_HEADERS={{ caddy_tracing_otlp_headers | trim }}

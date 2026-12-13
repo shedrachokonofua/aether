@@ -41,6 +41,7 @@ locals {
   otel_k8s_label_statements = [
     "set(attributes[\"host.name\"], attributes[\"k8s.node.name\"]) where attributes[\"host.name\"] == nil and attributes[\"k8s.node.name\"] != nil",
     "set(attributes[\"deployment.environment.name\"], attributes[\"deployment.environment\"]) where attributes[\"deployment.environment.name\"] == nil and attributes[\"deployment.environment\"] != nil",
+    "set(attributes[\"deployment.environment.name\"], \"home\") where attributes[\"deployment.environment.name\"] == nil or attributes[\"deployment.environment.name\"] == \"\"",
     "set(attributes[\"k8s.workload.name\"], attributes[\"k8s.deployment.name\"]) where attributes[\"k8s.workload.name\"] == nil and attributes[\"k8s.deployment.name\"] != nil",
     "set(attributes[\"k8s.workload.name\"], attributes[\"k8s.statefulset.name\"]) where attributes[\"k8s.workload.name\"] == nil and attributes[\"k8s.statefulset.name\"] != nil",
     "set(attributes[\"k8s.workload.name\"], attributes[\"k8s.daemonset.name\"]) where attributes[\"k8s.workload.name\"] == nil and attributes[\"k8s.daemonset.name\"] != nil",
@@ -155,6 +156,34 @@ locals {
         statements = concat(local.otel_k8s_label_statements, local.otel_identity_status_statements)
       }]
     }
+    "transform/redact_traces" = {
+      error_mode = "ignore"
+      trace_statements = [{
+        context = "span"
+        statements = [
+          # Redact sensitive query params before spans leave the node.
+          "replace_pattern(attributes[\"url.query\"], \"(?i)((?:^|&)(?:api_?key|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&]+\", \"$$1[REDACTED]\") where attributes[\"url.query\"] != nil",
+          "replace_pattern(attributes[\"url.full\"], \"(?i)([?&](?:api_?key|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]+\", \"$$1[REDACTED]\") where attributes[\"url.full\"] != nil",
+          "replace_pattern(attributes[\"http.url\"], \"(?i)([?&](?:api_?key|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]+\", \"$$1[REDACTED]\") where attributes[\"http.url\"] != nil",
+          "replace_pattern(attributes[\"http.target\"], \"(?i)([?&](?:api_?key|token|access_token|auth|code|password|passwd|secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|key)=)[^&#]+\", \"$$1[REDACTED]\") where attributes[\"http.target\"] != nil",
+          # Mask Kestra webhook secret path segment.
+          "replace_pattern(attributes[\"url.path\"], \"(/executions/webhook/[^/]+/[^/]+/)[^/?#]+\", \"$$1[REDACTED]\") where attributes[\"url.path\"] != nil",
+          "replace_pattern(attributes[\"url.full\"], \"(/executions/webhook/[^/]+/[^/]+/)[^/?#]+\", \"$$1[REDACTED]\") where attributes[\"url.full\"] != nil",
+          "replace_pattern(attributes[\"http.url\"], \"(/executions/webhook/[^/]+/[^/]+/)[^/?#]+\", \"$$1[REDACTED]\") where attributes[\"http.url\"] != nil",
+          "replace_pattern(attributes[\"http.target\"], \"(/executions/webhook/[^/]+/[^/]+/)[^/?#]+\", \"$$1[REDACTED]\") where attributes[\"http.target\"] != nil",
+          # Drop sensitive HTTP headers and GenAI prompt/completion payloads.
+          "delete_key(attributes, \"http.request.header.authorization\")",
+          "delete_key(attributes, \"http.request.header.cookie\")",
+          "delete_key(attributes, \"http.request.header.set_cookie\")",
+          "delete_key(attributes, \"http.request.header.x_api_key\")",
+          "delete_key(attributes, \"gen_ai.prompt\")",
+          "delete_key(attributes, \"gen_ai.completion\")",
+          "delete_key(attributes, \"gen_ai.input.messages\")",
+          "delete_key(attributes, \"gen_ai.output.messages\")",
+          "delete_key(attributes, \"gen_ai.tool.call.arguments\")",
+        ]
+      }]
+    }
     memory_limiter = {
       check_interval         = "5s"
       limit_percentage       = 80
@@ -222,12 +251,14 @@ locals {
 
   # 1Gi: trivy-operator per-CVE metrics (~88k samples/scrape, heavy labels)
   # tripped the 80% memory_limiter at 512Mi and refused every scrape pool.
-  otel_resources = { requests = { cpu = "100m", memory = "512Mi" }, limits = { cpu = "500m", memory = "1Gi" } }
+  # 1000m CPU: 500m throttled 5.6% of CFS periods across 19 scrape pools.
+  otel_resources = { requests = { cpu = "100m", memory = "512Mi" }, limits = { cpu = "1000m", memory = "1Gi" } }
   # ARM-pool p95 152Mi, CPU p50 416m. The busiest x86 collector reached
   # 404Mi even before queueing the large scrape. Allow burst headroom.
   # Over 30d, old limit throttled 47-70% of CFS periods (CPU p95 341-429m); raised to 1500m for scrape/export bursts.
-  otel_daemonset_resources         = { requests = { cpu = "420m", memory = "160Mi" }, limits = { cpu = "1500m", memory = "1Gi" } }
-  otel_processor_chain             = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels"]
+  otel_daemonset_resources          = { requests = { cpu = "420m", memory = "160Mi" }, limits = { cpu = "1500m", memory = "1Gi" } }
+  otel_processor_chain              = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels"]
+  otel_traces_processor_chain       = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_traces"]
   otel_otlp_metrics_processor_chain = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_otlp_metrics"]
 }
 
@@ -393,13 +424,14 @@ resource "helm_release" "otel_collector_daemonset" {
           "logs/k8s_flows" = { receivers = ["filelog/hubble"], processors = ["memory_limiter", "resource/k8s_flows"], exporters = ["otlphttp"] }
           metrics          = { receivers = ["hostmetrics", "kubeletstats", "prometheus"], processors = local.otel_processor_chain, exporters = ["otlphttp/scrape"] }
           "metrics/otlp"   = { receivers = ["otlp"], processors = local.otel_otlp_metrics_processor_chain, exporters = ["otlphttp"] }
-          traces           = { receivers = ["otlp"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
+          traces           = { receivers = ["otlp"], processors = local.otel_traces_processor_chain, exporters = ["otlphttp"] }
         }
       }
     }
 
     resources = local.otel_daemonset_resources
     ports = {
+      metrics   = { enabled = true, containerPort = 8888, servicePort = 8888, protocol = "TCP" }
       otlp      = { enabled = true, containerPort = 4317, servicePort = 4317, protocol = "TCP" }
       otlp-http = { enabled = true, containerPort = 4318, servicePort = 4318, protocol = "TCP" }
     }
@@ -998,6 +1030,71 @@ resource "helm_release" "otel_collector_deployment" {
                   },
                 ]
               },
+              {
+                # Self-telemetry for in-cluster OTel collectors (otel-daemonset
+                # and otel-cluster) on :8888 so queue fullness, refused items,
+                # and exporter failures are visible in ClickHouse and alerts.
+                job_name        = "otel-k8s-collectors"
+                scrape_interval = "30s"
+                kubernetes_sd_configs = [{
+                  role       = "pod"
+                  namespaces = { names = [module.namespace["observability"].name] }
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+                    action        = "keep"
+                    regex         = "opentelemetry-collector"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_container_port_name"]
+                    action        = "keep"
+                    regex         = "metrics"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_node_name"]
+                    target_label  = "node"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_name"]
+                    target_label  = "pod"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_instance"]
+                    target_label  = "collector"
+                  },
+                ]
+              },
+              {
+                # Self-telemetry for the all-node eBPF CPU profiler DaemonSet on
+                # :8888 (memory_limiter refusals, heap, BPF map load, parse lag).
+                job_name        = "otel-profiler"
+                scrape_interval = "30s"
+                kubernetes_sd_configs = [{
+                  role       = "pod"
+                  namespaces = { names = [module.namespace["observability"].name] }
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+                    action        = "keep"
+                    regex         = local.otel_profiler_name
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_container_port_name"]
+                    action        = "keep"
+                    regex         = "metrics"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_node_name"]
+                    target_label  = "node"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_name"]
+                    target_label  = "pod"
+                  },
+                ]
+              },
             ]
           }
         }
@@ -1030,6 +1127,10 @@ resource "helm_release" "otel_collector_deployment" {
     }
 
     resources = local.otel_resources
-    ports     = { otlp = { enabled = false }, otlp-http = { enabled = false } }
+    ports = {
+      metrics   = { enabled = true, containerPort = 8888, servicePort = 8888, protocol = "TCP" }
+      otlp      = { enabled = false }
+      otlp-http = { enabled = false }
+    }
   })]
 }

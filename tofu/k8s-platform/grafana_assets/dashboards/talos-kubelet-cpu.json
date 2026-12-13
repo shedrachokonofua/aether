@@ -2,7 +2,7 @@
   "uid": "talos-kubelet-cpu",
   "title": "Talos kubelet CPU profiles",
   "schemaVersion": 40,
-  "version": 5,
+  "version": 6,
   "editable": false,
   "tags": [
     "talos",
@@ -15,9 +15,18 @@
   "timezone": "utc",
   "links": [
     {
+      "title": "Incident landing",
+      "type": "link",
+      "url": "/d/incident-landing/incident-landing?var-node=${target:percentencode}",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
       "title": "OTel correlation coverage & health",
       "type": "link",
-      "url": "/d/otel-correlation-health/otel-correlation-coverage-health",
+      "url": "/d/otel-correlation-health/otel-correlation-coverage-and-health",
       "icon": "external link",
       "keepTime": true,
       "includeVars": false,
@@ -133,7 +142,7 @@
     },
     {
       "id": 12,
-      "title": "Node CPU · $target · change from preceding window",
+      "title": "Node CPU \u00b7 $target \u00b7 change from preceding window",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -179,7 +188,7 @@
             "mode": "fixed",
             "fixedColor": "blue"
           },
-          "noValue": "—"
+          "noValue": "\u2014"
         },
         "overrides": [
           {
@@ -190,7 +199,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "Δ system"
+                "value": "\u0394 system"
               }
             ]
           },
@@ -202,7 +211,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "Δ user"
+                "value": "\u0394 user"
               }
             ]
           },
@@ -234,7 +243,7 @@
     },
     {
       "id": 13,
-      "title": "Inside kubelet · eBPF",
+      "title": "Inside kubelet \u00b7 eBPF",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -280,7 +289,7 @@
             "mode": "fixed",
             "fixedColor": "blue"
           },
-          "noValue": "—"
+          "noValue": "\u2014"
         },
         "overrides": [
           {
@@ -338,7 +347,7 @@
     },
     {
       "id": 15,
-      "title": "Kubelet CPU by node · click a bar to inspect",
+      "title": "Kubelet CPU by node \u00b7 click a bar to inspect",
       "type": "barchart",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -449,7 +458,7 @@
     },
     {
       "id": 11,
-      "title": "Kubelet CPU over time · $target",
+      "title": "Kubelet CPU over time \u00b7 $target",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -554,7 +563,7 @@
     },
     {
       "id": 14,
-      "title": "Kubelet call paths · $target",
+      "title": "Kubelet call paths \u00b7 $target",
       "type": "flamegraph",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -590,13 +599,13 @@
     },
     {
       "id": 16,
-      "title": "Fleet · biggest increases in sampled CPU · 15 min vs previous 15 min",
+      "title": "Fleet \u00b7 biggest increases in sampled CPU \u00b7 15 min vs previous 15 min",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "All nodes. Both windows end relative to the selected range end. CPU is measured in millicores per observed minute. A workload without samples in an observed minute contributes zero. A dash hides the change below 12 of 15 minutes in either window. CPU wait is node-wide pressure, not latency for this workload. Click a node to inspect it. Check the namespace, job schedule, restarts and error rates before acting. Shared names can combine containers.",
+      "description": "All Talos nodes (including 0-minute nodes observed by node-exporter with missing eBPF profile coverage). Both windows end relative to the selected range end. CPU is measured in millicores per observed minute. A dash hides the change below 12 of 15 minutes in either window. CPU wait is node-wide pressure, not latency for this workload. Click a node to inspect it.",
       "gridPos": {
         "x": 0,
         "y": 24,
@@ -613,7 +622,7 @@
           "format": 1,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "WITH toStartOfMinute($__toTime) AS stop, stop - INTERVAL 15 MINUTE AS split,\nminutes AS (\n  SELECT node, bucket, k8s_namespace AS ns,\n    if(ns='', 'Host / unattributed', workload) AS job,\n    sum(estimated_cpu_seconds) AS cpu, sum(sample_count) AS n\n  FROM otel.profile_cpu_by_workload\n  WHERE sample_source='ebpf' AND bucket>=stop-INTERVAL 30 MINUTE AND bucket<stop\n  GROUP BY node,bucket,ns,job\n), windows AS (\n  SELECT *, uniqExactIf(bucket,bucket<split) OVER (PARTITION BY node) AS old_mins,\n    uniqExactIf(bucket,bucket>=split) OVER (PARTITION BY node) AS new_mins\n  FROM minutes\n), costs AS (\n  SELECT node,ns,job,old_mins,new_mins,\n    round(1000 * sumIf(cpu,bucket<split) / nullIf(60 * old_mins,0),1) AS baseline,\n    round(1000 * sumIf(cpu,bucket>=split) / nullIf(60 * new_mins,0),1) AS recent,\n    sumIf(n,bucket>=split) AS samples\n  FROM windows GROUP BY node,ns,job,old_mins,new_mins\n), pressure AS (\n  SELECT Attributes['node'] AS host,\n    round(100 * (argMax(Value,TimeUnix)-argMin(Value,TimeUnix)) / nullIf(dateDiff('second',min(TimeUnix),max(TimeUnix)),0),1) AS wait_pct\n  FROM otel.otel_metrics_sum WHERE ServiceName='node-exporter'\n    AND MetricName='node_pressure_cpu_waiting_seconds_total' AND TimeUnix>=split AND TimeUnix<stop\n  GROUP BY host HAVING min(Value)=argMin(Value,TimeUnix) AND max(Value)=argMax(Value,TimeUnix)\n)\nSELECT job AS Workload, if(ns='','—',ns) AS Namespace, node AS Node,\n  baseline AS Previous, recent AS Current,\n  if(old_mins>=12 AND new_mins>=12,round(recent-baseline,1),NULL) AS Change,\n  wait_pct AS Waiting, samples AS Samples,\n  concat(toString(old_mins),' / ',toString(new_mins)) AS Minutes\nFROM costs LEFT JOIN pressure ON node=host\nORDER BY Change DESC NULLS LAST, node=${target:sqlstring} DESC, Current DESC LIMIT 100"
+          "rawSql": "WITH toStartOfMinute($__toTime) AS stop, stop - INTERVAL 15 MINUTE AS split,\nminutes AS (\n  SELECT node, bucket, k8s_namespace AS ns,\n    if(ns='', 'Host / unattributed', workload) AS job,\n    sum(estimated_cpu_seconds) AS cpu, sum(sample_count) AS n\n  FROM otel.profile_cpu_by_workload\n  WHERE sample_source='ebpf' AND bucket>=stop-INTERVAL 30 MINUTE AND bucket<stop\n  GROUP BY node,bucket,ns,job\n), fleet_nodes AS (\n  SELECT DISTINCT node FROM minutes\n  UNION DISTINCT\n  SELECT DISTINCT Attributes['node'] AS node\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName='node-exporter' AND MetricName='node_cpu_seconds_total'\n    AND TimeUnix>=stop-INTERVAL 30 MINUTE AND TimeUnix<stop\n    AND startsWith(Attributes['node'], 'talos-')\n), windows AS (\n  SELECT *, uniqExactIf(bucket,bucket<split) OVER (PARTITION BY node) AS old_mins,\n    uniqExactIf(bucket,bucket>=split) OVER (PARTITION BY node) AS new_mins\n  FROM minutes\n), costs AS (\n  SELECT node,ns,job,old_mins,new_mins,\n    CAST(round(1000 * sumIf(cpu,bucket<split) / nullIf(60 * old_mins,0),1) AS Nullable(Float64)) AS baseline,\n    CAST(round(1000 * sumIf(cpu,bucket>=split) / nullIf(60 * new_mins,0),1) AS Nullable(Float64)) AS recent,\n    sumIf(n,bucket>=split) AS samples\n  FROM windows GROUP BY node,ns,job,old_mins,new_mins\n), missing_nodes AS (\n  SELECT node, '' AS ns, 'No eBPF profile coverage' AS job,\n    toUInt64(0) AS old_mins, toUInt64(0) AS new_mins,\n    CAST(NULL AS Nullable(Float64)) AS baseline,\n    CAST(NULL AS Nullable(Float64)) AS recent,\n    toUInt64(0) AS samples\n  FROM fleet_nodes\n  WHERE node NOT IN (SELECT DISTINCT node FROM minutes)\n), combined AS (\n  SELECT * FROM costs\n  UNION ALL\n  SELECT * FROM missing_nodes\n), pressure AS (\n  SELECT Attributes['node'] AS host,\n    round(100 * (argMax(Value,TimeUnix)-argMin(Value,TimeUnix)) / nullIf(dateDiff('second',min(TimeUnix),max(TimeUnix)),0),1) AS wait_pct\n  FROM otel.otel_metrics_sum WHERE ServiceName='node-exporter'\n    AND MetricName='node_pressure_cpu_waiting_seconds_total' AND TimeUnix>=split AND TimeUnix<stop\n  GROUP BY host HAVING min(Value)=argMin(Value,TimeUnix) AND max(Value)=argMax(Value,TimeUnix)\n)\nSELECT job AS Workload, if(ns='','\u2014',ns) AS Namespace, node AS Node,\n  baseline AS Previous, recent AS Current,\n  if(old_mins>=12 AND new_mins>=12,round(recent-baseline,1),NULL) AS Change,\n  wait_pct AS Waiting, samples AS Samples,\n  concat(toString(old_mins),' / ',toString(new_mins)) AS Minutes\nFROM combined LEFT JOIN pressure ON node=host\nORDER BY (old_mins = 0 AND new_mins = 0) DESC, Change DESC NULLS LAST, node=${target:sqlstring} DESC, Current DESC NULLS LAST LIMIT 100"
         }
       ],
       "options": {
@@ -623,7 +632,7 @@
       "fieldConfig": {
         "defaults": {
           "decimals": 0,
-          "noValue": "—",
+          "noValue": "\u2014",
           "custom": {
             "minWidth": 58
           }
@@ -723,7 +732,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "Δ CPU"
+                "value": "\u0394 CPU"
               },
               {
                 "id": "unit",
@@ -806,7 +815,7 @@
     },
     {
       "id": 10,
-      "title": "System CPU · millicores by cgroup",
+      "title": "System CPU \u00b7 millicores by cgroup",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -839,7 +848,7 @@
       "fieldConfig": {
         "defaults": {
           "decimals": 0,
-          "noValue": "—",
+          "noValue": "\u2014",
           "custom": {
             "minWidth": 58
           }
@@ -876,6 +885,10 @@
               {
                 "id": "custom.width",
                 "value": 78
+              },
+              {
+                "id": "unit",
+                "value": "suffix: m"
               }
             ]
           },
@@ -888,6 +901,10 @@
               {
                 "id": "custom.width",
                 "value": 78
+              },
+              {
+                "id": "unit",
+                "value": "suffix: m"
               }
             ]
           },
@@ -900,6 +917,10 @@
               {
                 "id": "custom.width",
                 "value": 78
+              },
+              {
+                "id": "unit",
+                "value": "suffix: m"
               }
             ]
           },
@@ -994,7 +1015,7 @@
     },
     {
       "id": 5,
-      "title": "CPU by mode · cores",
+      "title": "CPU by mode \u00b7 cores",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1036,7 +1057,7 @@
     },
     {
       "id": 4,
-      "title": "System / user · threshold at 1",
+      "title": "System / user \u00b7 threshold at 1",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1149,7 +1170,7 @@
     },
     {
       "id": 8,
-      "title": "Profile coverage · $target",
+      "title": "Profile coverage \u00b7 $target",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1240,7 +1261,7 @@
     },
     {
       "id": 2,
-      "title": "CPU by workload · $target",
+      "title": "CPU by workload \u00b7 $target",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1263,7 +1284,7 @@
           "format": 1,
           "queryType": "sql",
           "refId": "A",
-          "rawSql": "SELECT\n  if(k8s_namespace = '' AND workload IN ('', 'host', 'unknown'), 'Host or unattributed', workload) AS Workload,\n  if(k8s_namespace = '', '—', k8s_namespace) AS Namespace,\n  round(sum(estimated_cpu_seconds), 2) AS CPU,\n  sum(sample_count) AS Samples,\n  sample_source AS Source,\n  container AS Container,\n  service_name AS Service,\n  sum(trace_linked_rows) AS Linked\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${target:sqlstring}\nGROUP BY sample_source, k8s_namespace, workload, container, service_name\nORDER BY CPU DESC\nLIMIT 100"
+          "rawSql": "SELECT\n  if(k8s_namespace = '' AND workload IN ('', 'host', 'unknown'), 'Host or unattributed', workload) AS Workload,\n  if(k8s_namespace = '', '\u2014', k8s_namespace) AS Namespace,\n  round(sum(estimated_cpu_seconds), 2) AS CPU,\n  sum(sample_count) AS Samples,\n  sample_source AS Source,\n  container AS Container,\n  service_name AS Service,\n  sum(trace_linked_rows) AS Linked\nFROM otel.profile_cpu_by_workload\nWHERE $__timeFilter(bucket) AND node = ${target:sqlstring}\nGROUP BY sample_source, k8s_namespace, workload, container, service_name\nORDER BY CPU DESC\nLIMIT 100"
         }
       ],
       "options": {
@@ -1363,7 +1384,7 @@
     },
     {
       "id": 6,
-      "title": "Container restarts · $target",
+      "title": "Container restarts \u00b7 $target",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1398,6 +1419,222 @@
       }
     },
     {
+      "id": 17,
+      "title": "CPU CFS throttling \u00b7 $target",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Per-pod CFS throttled periods percentage from kubelet-cadvisor for pods scheduled on $target in the selected range.",
+      "gridPos": {
+        "x": 0,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH node_pods AS (\n  SELECT DISTINCT Attributes['namespace'] AS ns, Attributes['pod'] AS pod\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'kube-state-metrics'\n    AND MetricName = 'kube_pod_info'\n    AND Attributes['node'] = ${target:sqlstring}\n    AND $__timeFilter(TimeUnix)\n),\nseries AS (\n  SELECT\n    Attributes['namespace'] AS ns,\n    Attributes['pod'] AS pod,\n    MetricName,\n    StartTimeUnix,\n    arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))) AS vals\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'kubelet-cadvisor'\n    AND MetricName IN ('container_cpu_cfs_throttled_periods_total', 'container_cpu_cfs_periods_total')\n    AND Attributes['namespace'] != ''\n    AND Attributes['pod'] != ''\n    AND $__timeFilter(TimeUnix)\n    AND (Attributes['namespace'], Attributes['pod']) IN (SELECT ns, pod FROM node_pods)\n  GROUP BY ns, pod, MetricName, Attributes['id'], StartTimeUnix\n),\ndeltas AS (\n  SELECT\n    ns,\n    pod,\n    MetricName,\n    if(length(vals) > 1, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(vals), vals)), 0) AS inc\n  FROM series\n)\nSELECT\n  ns AS Namespace,\n  pod AS Pod,\n  round(sumIf(inc, MetricName = 'container_cpu_cfs_throttled_periods_total'), 0) AS Throttled,\n  round(sumIf(inc, MetricName = 'container_cpu_cfs_periods_total'), 0) AS Periods,\n  round(100.0 * sumIf(inc, MetricName = 'container_cpu_cfs_throttled_periods_total') / nullIf(sumIf(inc, MetricName = 'container_cpu_cfs_periods_total'), 0), 2) AS ThrottledPct\nFROM deltas\nGROUP BY ns, pod\nHAVING Periods > 0\nORDER BY ThrottledPct DESC, Throttled DESC\nLIMIT 50"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No throttling"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ThrottledPct"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Throttled %"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 5
+                    },
+                    {
+                      "color": "red",
+                      "value": 20
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Incident landing \u00b7 ${__data.fields.Namespace}",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-namespace=${__data.fields.Namespace:percentencode}&var-node=${target:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 18,
+      "title": "OOM kills & exit 137 \u00b7 $target",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Container memcg OOM events (container_oom_events_total) and SIGKILL exit-137 terminations on $target in the selected range.",
+      "gridPos": {
+        "x": 12,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "WITH node_pods AS (\n  SELECT DISTINCT Attributes['namespace'] AS ns, Attributes['pod'] AS pod\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'kube-state-metrics'\n    AND MetricName = 'kube_pod_info'\n    AND Attributes['node'] = ${target:sqlstring}\n    AND $__timeFilter(TimeUnix)\n),\noom_series AS (\n  SELECT\n    Attributes['namespace'] AS ns,\n    Attributes['pod'] AS pod,\n    arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))) AS vals\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'kubelet-cadvisor'\n    AND MetricName = 'container_oom_events_total'\n    AND Attributes['namespace'] != ''\n    AND $__timeFilter(TimeUnix)\n    AND (Attributes['namespace'], Attributes['pod']) IN (SELECT ns, pod FROM node_pods)\n  GROUP BY ns, pod, Attributes['id'], StartTimeUnix\n),\noom_inc AS (\n  SELECT\n    ns AS Namespace,\n    pod AS Pod,\n    'memcg_oom' AS Signal,\n    round(sum(if(length(vals) > 1, arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(vals), vals)), 0)), 0) AS Count\n  FROM oom_series\n  GROUP BY ns, pod\n  HAVING Count > 0\n),\nexit137 AS (\n  SELECT\n    Attributes['namespace'] AS Namespace,\n    Attributes['pod'] AS Pod,\n    concat('exit_137 (', Attributes['container'], ')') AS Signal,\n    toFloat64(1) AS Count\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'kube-state-metrics'\n    AND MetricName = 'kube_pod_container_status_last_terminated_exitcode'\n    AND $__timeFilter(TimeUnix)\n    AND (Attributes['namespace'], Attributes['pod']) IN (SELECT ns, pod FROM node_pods)\n  GROUP BY Namespace, Pod, Attributes['container']\n  HAVING argMax(Value, TimeUnix) = 137\n)\nSELECT * FROM oom_inc\nUNION ALL\nSELECT * FROM exit137\nORDER BY Count DESC, Namespace, Pod\nLIMIT 50"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No OOM kills"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Incident landing \u00b7 ${__data.fields.Namespace}",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-namespace=${__data.fields.Namespace:percentencode}&var-node=${target:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 19,
+      "title": "Recent rollouts & entity changes \u00b7 $target",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "OTel k8s-cluster entity lifecycle events (`entity_state`, `entity_delete`) on $target extracted from `LogAttributes['otel.entity.attributes']` JSON.",
+      "gridPos": {
+        "x": 0,
+        "y": 72,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "A",
+          "rawSql": "SELECT\n  Timestamp AS Time,\n  LogAttributes['otel.entity.event.type'] AS Event,\n  LogAttributes['otel.entity.type'] AS EntityType,\n  coalesce(nullIf(ResourceAttributes['k8s.namespace.name'], ''), nullIf(LogAttributes['k8s.namespace.name'], ''), JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.namespace.name')) AS Namespace,\n  coalesce(nullIf(JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.pod.name'), ''), nullIf(JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.container.name'), ''), nullIf(JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.node.name'), ''), LogAttributes['otel.entity.id']) AS Object,\n  concat(JSONExtractString(LogAttributes['otel.entity.attributes'], 'container.image.name'), if(JSONExtractString(LogAttributes['otel.entity.attributes'], 'container.image.tag') != '', concat(':', JSONExtractString(LogAttributes['otel.entity.attributes'], 'container.image.tag')), '')) AS Image,\n  coalesce(nullIf(JSONExtractString(LogAttributes['otel.entity.attributes'], 'container.status'), ''), nullIf(JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.pod.phase'), ''), JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.node.condition_ready')) AS Status\nFROM otel.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ServiceName = 'k8s-cluster'\n  AND LogAttributes['otel.entity.event.type'] IN ('entity_state', 'entity_delete')\n  AND coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), nullIf(LogAttributes['k8s.node.name'], ''), JSONExtractString(LogAttributes['otel.entity.attributes'], 'k8s.node.name')) = ${target:sqlstring}\nORDER BY Timestamp DESC\nLIMIT 100"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No entity changes"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Incident landing \u00b7 ${__data.fields.Namespace}",
+                    "url": "/d/incident-landing/incident-landing?${__url_time_range}&var-namespace=${__data.fields.Namespace:percentencode}&var-node=${target:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": 7,
       "title": "Kubernetes events & latest node state",
       "type": "table",
@@ -1408,7 +1645,7 @@
       "description": "Events reported by this node or concerning it. The latest OTel node state is shown separately from Kubernetes event reasons.",
       "gridPos": {
         "x": 0,
-        "y": 64,
+        "y": 80,
         "w": 24,
         "h": 7
       },
@@ -1439,13 +1676,13 @@
       "title": "Investigating high kernel CPU",
       "gridPos": {
         "x": 0,
-        "y": 71,
+        "y": 87,
         "w": 24,
         "h": 4
       },
       "options": {
         "mode": "markdown",
-        "content": "**Triage**  ·  1,000 m = one CPU core. A rising ratio can mean user CPU fell. Check the absolute changes and idle CPU. In the fleet table, look for a persistent increase alongside CPU wait, errors or latency. Click the node and compare restarts, jobs and deployment times. For kubelet, focus the widest flame graph branch and confirm with `task talos:profile-kubelet -- ${target}`. Samples cover both user and kernel work."
+        "content": "**Triage**  \u00b7  1,000 m = one CPU core. A rising ratio can mean user CPU fell. Check the absolute changes and idle CPU. In the fleet table, look for a persistent increase alongside CPU wait, errors or latency. Click the node and compare restarts, jobs and deployment times. For kubelet, focus the widest flame graph branch and confirm with `task talos:profile-kubelet -- ${target}`. Samples cover both user and kernel work."
       },
       "description": ""
     }

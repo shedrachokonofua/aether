@@ -36,7 +36,7 @@ resource "kubernetes_secret_v1" "metatron_interactsh_auth" {
 # --- 2. Kubescape eBPF Runtime Reachability & OpenVEX (offline/local-only) ----
 
 resource "helm_release" "kubescape" {
-  count      = local.metatron_enable_kubescape ? 1 : 0
+  count = local.metatron_enable_kubescape ? 1 : 0
 
   name       = "kubescape"
   repository = "https://kubescape.github.io/helm-charts/"
@@ -83,7 +83,7 @@ resource "helm_release" "kubescape" {
 # --- 3. Active Probe Secrets (Phase-2/3 gated) --------------------------------
 
 resource "kubernetes_secret_v1" "metatron_assumed_breach_registry" {
-  for_each   = local.metatron_enable_active_probes ? local.metatron_assumed_breach_namespaces : {}
+  for_each = local.metatron_enable_active_probes ? local.metatron_assumed_breach_namespaces : {}
   metadata {
     name      = "metatron-assumed-breach-registry"
     namespace = each.value
@@ -94,7 +94,7 @@ resource "kubernetes_secret_v1" "metatron_assumed_breach_registry" {
 }
 
 resource "kubectl_manifest" "metatron_tailscale_guest_probe_secret" {
-  count      = local.metatron_enable_active_probes ? 1 : 0
+  count = local.metatron_enable_active_probes ? 1 : 0
   yaml_body = yamlencode({
     apiVersion = "external-secrets.io/v1"
     kind       = "ExternalSecret"

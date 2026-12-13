@@ -408,6 +408,7 @@ groups:
           severity: warning
         annotations:
           runbook_url: 'https://grafana.home.shdr.ch/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?var-node={{ $labels.node }}'
+          evidence_cmd: 'task ctl -- cpu && task ctl -- triage --node {{ $labels.node }}'
           __dashboardUid__: talos-kubelet-cpu
           __panelId__: "3"
           summary: '{{ $labels.node }} spends more CPU in the kernel than in user code ({{ $values.B.Value | printf "%.2f" }}x)'
@@ -854,6 +855,8 @@ groups:
           severity: critical
           channel: page
         annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/otel-correlation-health/otel-correlation-coverage-and-health'
+          evidence_cmd: 'task ctl -- coverage && ssh monitoring-stack "journalctl -u otel-central -n 100 --no-pager"'
           summary: Central OTel collector is refusing ingest
           description: Receiver refused counters (memory_limiter downstream) are increasing — OTLP ingest is being rejected and dashboards fed through the collector are silently gapping. Check otelcol heap/RSS on monitoring-stack.
 
@@ -902,8 +905,270 @@ groups:
           severity: critical
           channel: page
         annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/otel-correlation-health/otel-correlation-coverage-and-health'
+          evidence_cmd: 'task ctl -- coverage && ssh monitoring-stack "journalctl -u otel-central -n 100 --no-pager"'
           summary: OTel ClickHouse exporter is dropping telemetry
           description: The clickhouse/otel exporter is failing to deliver batches. Telemetry in ClickHouse is gapping. Check ClickHouse availability and the collector exporter send-failed/queue metrics.
+
+      - uid: otel-profiler-memory-refusals
+        title: OTel Profiler Memory Refusals
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                WITH direct_refusals AS (
+                  SELECT
+                    coalesce(nullIf(Attributes['node'], ''), nullIf(ResourceAttributes['k8s.node.name'], ''), 'unknown') AS node,
+                    sum(delta) AS refused
+                  FROM (
+                    SELECT
+                      Attributes,
+                      ResourceAttributes,
+                      StartTimeUnix,
+                      arraySum(arrayMap((d, x) -> if(d < 0, x, d),
+                        arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),
+                        arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
+                    FROM otel.otel_metrics_sum
+                    WHERE (ServiceName = 'otel-profiler' OR Attributes['exported_job'] = 'otel-profiler')
+                      AND MetricName IN (
+                        'otelcol_processor_refused_profile_samples',
+                        'otelcol_processor_memory_limiter_refused_profile_samples',
+                        'otelcol_processor_refused_metric_points',
+                        'otelcol_processor_refused_log_records',
+                        'otelcol_processor_refused_spans',
+                        'otelcol_receiver_refused_profile_samples',
+                        'otelcol_exporter_send_failed_profile_samples'
+                      )
+                      AND TimeUnix > now() - INTERVAL 300 SECOND
+                    GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, ResourceAttributes, StartTimeUnix
+                  )
+                  GROUP BY node
+                ),
+                mem_limiter_gap AS (
+                  SELECT
+                    coalesce(nullIf(Attributes['node'], ''), nullIf(ResourceAttributes['k8s.node.name'], ''), 'unknown') AS node,
+                    greatest(0, sumIf(delta, MetricName = 'otelcol_processor_incoming_items') - sumIf(delta, MetricName = 'otelcol_processor_outgoing_items')) AS dropped
+                  FROM (
+                    SELECT
+                      MetricName,
+                      Attributes,
+                      ResourceAttributes,
+                      StartTimeUnix,
+                      arraySum(arrayMap((d, x) -> if(d < 0, x, d),
+                        arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),
+                        arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
+                    FROM otel.otel_metrics_sum
+                    WHERE (ServiceName = 'otel-profiler' OR Attributes['exported_job'] = 'otel-profiler')
+                      AND MetricName IN ('otelcol_processor_incoming_items', 'otelcol_processor_outgoing_items')
+                      AND Attributes['processor'] = 'memory_limiter'
+                      AND TimeUnix > now() - INTERVAL 300 SECOND
+                    GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, ResourceAttributes, StartTimeUnix
+                  )
+                  GROUP BY node
+                )
+                SELECT node, toFloat64(sum(val)) AS value
+                FROM (
+                  SELECT node, refused AS val FROM direct_refusals
+                  UNION ALL
+                  SELECT node, dropped AS val FROM mem_limiter_gap
+                )
+                GROUP BY node
+                HAVING value > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          domain: observability
+        annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/otel-correlation-health/otel-correlation-coverage-and-health'
+          evidence_cmd: 'task ctl -- coverage && kubectl -n observability logs -l app.kubernetes.io/name=otel-profiler --field-selector spec.nodeName={{ $labels.node }} --tail=100'
+          summary: 'OTel eBPF profiler refusing samples on {{ $labels.node }} ({{ $values.B.Value | printf "%.0f" }} refused/dropped in 5m)'
+          description: 'The otel-profiler DaemonSet on {{ $labels.node }} is refusing or dropping profile samples at memory_limiter or export. Sustained refusals blind workload CPU profiling on this node. Check profiler RSS, GOMEMLIMIT, and memory_limiter settings in tofu/k8s-platform/otel_profiling.tf.'
+
+      - uid: otel-derived-exporter-failing
+        title: OTel Derived Pipeline Failing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT exporter, reason, toFloat64(val) AS value
+                FROM (
+                  SELECT
+                    Attributes['exporter'] AS exporter,
+                    'send_failed' AS reason,
+                    sum(delta) AS val
+                  FROM (
+                    SELECT
+                      Attributes,
+                      StartTimeUnix,
+                      arraySum(arrayMap((d, x) -> if(d < 0, x, d),
+                        arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),
+                        arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
+                    FROM otel.otel_metrics_sum
+                    WHERE MetricName IN (
+                        'otelcol_exporter_send_failed_metric_points',
+                        'otelcol_exporter_send_failed_log_records',
+                        'otelcol_exporter_send_failed_spans'
+                      )
+                      AND Attributes['exporter'] = 'clickhouse/otel_derived'
+                      AND TimeUnix > now() - INTERVAL 300 SECOND
+                    GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix
+                  )
+                  GROUP BY exporter
+                  HAVING val > 0
+                  UNION ALL
+                  SELECT
+                    exporter,
+                    'queue_saturated' AS reason,
+                    round(100.0 * max_q / nullIf(max_cap, 0), 1) AS val
+                  FROM (
+                    SELECT
+                      Attributes['exporter'] AS exporter,
+                      maxIf(Value, MetricName = 'otelcol_exporter_queue_size') AS max_q,
+                      maxIf(Value, MetricName = 'otelcol_exporter_queue_capacity') AS max_cap
+                    FROM otel.otel_metrics_gauge
+                    WHERE MetricName IN ('otelcol_exporter_queue_size', 'otelcol_exporter_queue_capacity')
+                      AND Attributes['exporter'] = 'clickhouse/otel_derived'
+                      AND TimeUnix > now() - INTERVAL 300 SECOND
+                    GROUP BY exporter
+                  )
+                  WHERE max_cap > 0 AND (max_q / max_cap) >= 0.8
+                )
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          domain: observability
+        annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/otel-correlation-health/otel-correlation-coverage-and-health'
+          evidence_cmd: 'task ctl -- coverage && ssh monitoring-stack "journalctl -u otel-central -n 100 --no-pager"'
+          summary: 'OTel derived exporter {{ $labels.exporter }} degraded ({{ $labels.reason }} = {{ $values.B.Value | printf "%.1f" }})'
+          description: 'The isolated clickhouse/otel_derived exporter (span_metrics and service_graph branches) is failing deliveries or saturating its sending queue (>=80%). Primary raw trace ingestion via clickhouse/otel remains isolated, but RED metrics and dependency graphs will degrade. Inspect otel-central logs and ClickHouse insert latency on monitoring-stack.'
+
+      - uid: otel-servicegraph-drops
+        title: OTel Service Graph Spans Dropped
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT toFloat64(sum(delta)) AS value
+                FROM (
+                  SELECT
+                    arraySum(arrayMap((d, x) -> if(d < 0, x, d),
+                      arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),
+                      arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
+                  FROM otel.otel_metrics_sum
+                  WHERE MetricName = 'otelcol_connector_servicegraph_dropped_spans'
+                    AND TimeUnix > now() - INTERVAL 300 SECOND
+                  GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix
+                )
+                HAVING value > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          domain: observability
+        annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/otel-correlation-health/otel-correlation-coverage-and-health'
+          evidence_cmd: 'task ctl -- coverage && ssh monitoring-stack "journalctl -u otel-central -n 100 --no-pager"'
+          summary: 'OTel service_graph connector is continuously dropping spans ({{ $values.B.Value | printf "%.0f" }} dropped in 5m)'
+          description: 'otelcol_connector_servicegraph_dropped_spans has increased continuously for 10m. Service dependency edges in Incident Landing may be incomplete while raw traces remain stored. Check service_graph.store.max_items and trace volume on monitoring-stack.'
 
       - uid: k8s-cronjob-failing
         title: Kubernetes CronJob Failing

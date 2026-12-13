@@ -569,6 +569,38 @@ resource "kubernetes_deployment_v1" "litellm" {
             value = join(",", keys(local.moira_tiers.groups))
           }
 
+          # Native LiteLLM OpenTelemetry traces (provider/model/tool/usage/latency only;
+          # prompt/completion content capture explicitly disabled per Aether privacy policy).
+          env {
+            name  = "OTEL_EXPORTER"
+            value = "otlp_http"
+          }
+
+          env {
+            name  = "OTEL_ENDPOINT"
+            value = "http://otel-daemonset-opentelemetry-collector.${local.namespaces["observability"]}.svc.cluster.local:4318"
+          }
+
+          env {
+            name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
+            value = "http://otel-daemonset-opentelemetry-collector.${local.namespaces["observability"]}.svc.cluster.local:4318"
+          }
+
+          env {
+            name  = "OTEL_SERVICE_NAME"
+            value = "litellm"
+          }
+
+          env {
+            name  = "OTEL_RESOURCE_ATTRIBUTES"
+            value = "service.namespace=litellm,deployment.environment.name=home"
+          }
+
+          env {
+            name  = "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"
+            value = "no_content"
+          }
+
           # Prisma migrations run before the server listens. Liveness killing a
           # migration mid-flight leaves a half-recorded migration that blocks
           # every later start (P3009, 2026-10-13: a lock wait outlasted the

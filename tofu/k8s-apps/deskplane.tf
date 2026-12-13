@@ -96,6 +96,10 @@ locals {
       name = "aether-rotating"
       url  = "socks5://${local.rotating_proxy_addr}"
     },
+    {
+      name = "metatron"
+      url  = "http://metatron-recording-proxy.${local.metatron_probes_ns}.svc.cluster.local:8081"
+    },
   ]
   # Shedrach's own machines, each running deskplane-device (Deskplane
   # docs/design/devices.md). The daemon dials serve outbound with its token;
@@ -231,7 +235,7 @@ resource "random_password" "deskplane_device_token" {
 }
 
 resource "kubernetes_secret_v1" "deskplane_device" {
-  for_each   = local.deskplane_devices
+  for_each = local.deskplane_devices
   metadata {
     name      = "deskplane-device-${each.key}"
     namespace = local.deskplane_namespace
@@ -352,10 +356,19 @@ resource "helm_release" "deskplane" {
       # The browsers themselves dial the web engine's proxy. The rotating
       # proxy lives on the gateway VM, inside the private ranges the policy
       # otherwise excludes.
-      sessionExtraEgress = [{
-        to    = [{ ipBlock = { cidr = "${local.deskplane_gateway_vm_ip}/32" } }]
-        ports = [{ protocol = "TCP", port = local.deskplane_rotating_proxy_port }]
-      }]
+      sessionExtraEgress = [
+        {
+          to    = [{ ipBlock = { cidr = "${local.deskplane_gateway_vm_ip}/32" } }]
+          ports = [{ protocol = "TCP", port = local.deskplane_rotating_proxy_port }]
+        },
+        {
+          to = [{
+            namespaceSelector = { matchLabels = { "kubernetes.io/metadata.name" = local.metatron_probes_ns } }
+            podSelector       = { matchLabels = { "app.kubernetes.io/name" = "metatron-recording-proxy" } }
+          }]
+          ports = [{ protocol = "TCP", port = 8081 }]
+        },
+      ]
     }
 
     # Workload tokens and the loopback-aware proxy their sessions use (only
@@ -662,11 +675,12 @@ resource "helm_release" "deskplane" {
       # Jobs, monitors and profiles persist in the trace bucket (prefix
       # tasks-web) through the same STS identity as the flight recorder.
       web = {
-        enabled         = true
-        searxngURL      = "http://${kubernetes_service_v1.searxng.metadata[0].name}.${local.searxng_ns}.svc.cluster.local:${local.searxng_port}"
-        headfulImageRef = "chrome-cdp"
-        headfulPoolSize = 1
-        defaultTimezone = "America/Toronto"
+        enabled           = true
+        searxngURL        = "http://${kubernetes_service_v1.searxng.metadata[0].name}.${local.searxng_ns}.svc.cluster.local:${local.searxng_port}"
+        headfulImageRef   = "chrome-cdp"
+        headfulPoolSize   = 1
+        defaultTimezone   = "America/Toronto"
+        allowPrivateHosts = "*.home.shdr.ch,auth.shdr.ch,nextcloud.shdr.ch"
         proxiesSecretRef = {
           name = kubernetes_secret_v1.deskplane_web.metadata[0].name
           key  = "proxies"
@@ -725,6 +739,13 @@ resource "helm_release" "deskplane" {
         {
           to    = [{ ipBlock = { cidr = "${local.deskplane_gateway_vm_ip}/32" } }]
           ports = [{ protocol = "TCP", port = 443 }]
+        },
+        {
+          to = [{
+            namespaceSelector = { matchLabels = { "kubernetes.io/metadata.name" = local.metatron_probes_ns } }
+            podSelector       = { matchLabels = { "app.kubernetes.io/name" = "metatron-recording-proxy" } }
+          }]
+          ports = [{ protocol = "TCP", port = 8081 }]
         },
       ]
     }

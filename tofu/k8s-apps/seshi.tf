@@ -132,10 +132,24 @@ resource "helm_release" "seshi" {
       storageClass = local.platform_cfg.storage_class_ceph_rbd
       size         = "10Gi"
     }
-    extraEnv = [{
-      name      = "SESHI_SESSION_KEY"
-      valueFrom = { secretKeyRef = { name = kubernetes_secret_v1.seshi_auth.metadata[0].name, key = "session-key" } }
-    }]
+    extraEnv = [
+      {
+        name      = "SESHI_SESSION_KEY"
+        valueFrom = { secretKeyRef = { name = kubernetes_secret_v1.seshi_auth.metadata[0].name, key = "session-key" } }
+      },
+      {
+        name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
+        value = "http://otel-daemonset-opentelemetry-collector.${local.namespaces["observability"]}.svc.cluster.local:4318"
+      },
+      {
+        name  = "OTEL_SERVICE_NAME"
+        value = "seshi"
+      },
+      {
+        name  = "OTEL_RESOURCE_ATTRIBUTES"
+        value = "service.namespace=seshi,deployment.environment.name=home"
+      },
+    ]
     config = {
       auth = {
         oidc = {
@@ -228,6 +242,16 @@ resource "kubernetes_manifest" "seshi_egress_pin" {
             { matchName = "auth.shdr.ch" },
           ]
           toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
+        },
+        # local node OTel collector (opt-in hosted server traces)
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.namespaces["observability"]
+              "app.kubernetes.io/instance"  = "otel-daemonset"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "4318", protocol = "TCP" }] }]
         },
       ]
     }

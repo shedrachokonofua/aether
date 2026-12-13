@@ -58,6 +58,9 @@ ALTER TABLE otel_private.otel_profiles MODIFY TTL toDateTime(Timestamp) + INTERV
 -- Supports both eBPF sampled profiles (TimestampsUnixNano * Period) and
 -- pprof CPU nanosecond profiles (sum of positive Values) while excluding
 -- pprof's parallel samples/count profile to avoid double counting.
+-- Explicitly separates Kata hypervisor host processes (cloud-hypervisor,
+-- containerd-shim-kata-v2, virtiofsd), matched pods, unmatched containers,
+-- and ordinary host processes while preserving every existing column.
 CREATE OR REPLACE VIEW otel.profile_cpu_by_workload
 DEFINER = aether
 SQL SECURITY DEFINER
@@ -66,18 +69,34 @@ SELECT
     toStartOfMinute(Timestamp) AS bucket,
     coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), nullIf(ResourceAttributes['host.name'], ''), 'unknown') AS node,
     ResourceAttributes['k8s.cluster.name'] AS cluster,
-    ResourceAttributes['k8s.namespace.name'] AS k8s_namespace,
-    coalesce(
-        nullIf(ResourceAttributes['k8s.deployment.name'], ''),
-        nullIf(ResourceAttributes['k8s.statefulset.name'], ''),
-        nullIf(ResourceAttributes['k8s.daemonset.name'], ''),
-        nullIf(ResourceAttributes['k8s.cronjob.name'], ''),
-        nullIf(ResourceAttributes['k8s.job.name'], ''),
-        nullIf(ResourceAttributes['k8s.replicaset.name'], ''),
-        nullIf(ServiceName, ''),
-        'host'
+    if(
+        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
+        '',
+        ResourceAttributes['k8s.namespace.name']
+    ) AS k8s_namespace,
+    multiIf(
+        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
+            concat('kata-hypervisor/', ResourceAttributes['process.executable.name']),
+        ResourceAttributes['k8s.pod.uid'] != '' OR ResourceAttributes['k8s.namespace.name'] != '',
+            coalesce(
+                nullIf(ResourceAttributes['k8s.deployment.name'], ''),
+                nullIf(ResourceAttributes['k8s.statefulset.name'], ''),
+                nullIf(ResourceAttributes['k8s.daemonset.name'], ''),
+                nullIf(ResourceAttributes['k8s.cronjob.name'], ''),
+                nullIf(ResourceAttributes['k8s.job.name'], ''),
+                nullIf(ResourceAttributes['k8s.replicaset.name'], ''),
+                nullIf(ServiceName, ''),
+                'unknown'
+            ),
+        ResourceAttributes['container.id'] != '' OR ResourceAttributes['aether.profile.scope'] = 'unmatched_container',
+            'unmatched_container',
+        coalesce(nullIf(ServiceName, ''), 'host')
     ) AS workload,
-    coalesce(nullIf(ResourceAttributes['k8s.container.name'], ''), nullIf(ResourceAttributes['container.name'], ''), '') AS container,
+    if(
+        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
+        '',
+        coalesce(nullIf(ResourceAttributes['k8s.container.name'], ''), nullIf(ResourceAttributes['container.name'], ''), '')
+    ) AS container,
     ServiceName AS service_name,
     ResourceAttributes['service.namespace'] AS service_namespace,
     ResourceAttributes['deployment.environment.name'] AS deployment_environment,
@@ -104,7 +123,13 @@ SELECT
             toUInt64(arraySum(v -> if(v > 0, v, toInt64(0)), Values)),
         toUInt64(0)
     ))) AS estimated_cpu_ns,
-    estimated_cpu_ns / 1e9 AS estimated_cpu_seconds
+    estimated_cpu_ns / 1e9 AS estimated_cpu_seconds,
+    multiIf(
+        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'), 'kata_hypervisor',
+        ResourceAttributes['k8s.pod.uid'] != '' OR ResourceAttributes['k8s.namespace.name'] != '', 'pod',
+        ResourceAttributes['container.id'] != '' OR ResourceAttributes['aether.profile.scope'] = 'unmatched_container', 'unmatched_container',
+        'host'
+    ) AS profile_scope
 FROM otel_private.otel_profiles
 WHERE
     (
@@ -127,7 +152,224 @@ GROUP BY
     service_name,
     service_namespace,
     deployment_environment,
-    sample_source;
+    sample_source,
+    profile_scope;
+
+-- Least-privilege per-minute coverage census view for Grafana/operator checks.
+-- Exposes only bounded identity keys, profile_scope, sample counts, and link
+-- counts; never projects raw FunctionNames, FileNames, Addresses, LineNumbers,
+-- MappingFileNames, ProfileAttributes, or SampleAttributes.
+CREATE OR REPLACE VIEW otel.profile_coverage_census_minute
+DEFINER = aether
+SQL SECURITY DEFINER
+AS
+SELECT
+    toStartOfMinute(Timestamp) AS bucket,
+    coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), nullIf(ResourceAttributes['host.name'], ''), 'unknown') AS node,
+    ResourceAttributes['k8s.cluster.name'] AS cluster,
+    if(
+        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
+        '',
+        ResourceAttributes['k8s.namespace.name']
+    ) AS k8s_namespace,
+    if(
+        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
+        '',
+        ResourceAttributes['k8s.pod.uid']
+    ) AS k8s_pod_uid,
+    if(
+        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
+        '',
+        replaceRegexpOne(ResourceAttributes['container.id'], '^[a-zA-Z0-9._-]+://', '')
+    ) AS container_id,
+    multiIf(
+        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'), 'kata_hypervisor',
+        ResourceAttributes['k8s.pod.uid'] != '' OR ResourceAttributes['k8s.namespace.name'] != '', 'pod',
+        ResourceAttributes['container.id'] != '' OR ResourceAttributes['aether.profile.scope'] = 'unmatched_container', 'unmatched_container',
+        'host'
+    ) AS profile_scope,
+    toUInt64(sum(multiIf(
+        SampleType = 'samples' AND SampleUnit = 'count' AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
+            AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0, toUInt64(length(TimestampsUnixNano)),
+        SampleType = 'cpu' AND SampleUnit = 'nanoseconds' AND notEmpty(Values), toUInt64(length(Values)),
+        toUInt64(0)
+    ))) AS sample_count,
+    count() AS profile_rows,
+    countIf(TraceId != '' AND TraceId != '00000000000000000000000000000000') AS trace_linked_rows,
+    countIf(SpanId != '' AND SpanId != '0000000000000000') AS span_linked_rows,
+    countIf(
+        TraceId != '' AND TraceId != '00000000000000000000000000000000'
+        AND SpanId != '' AND SpanId != '0000000000000000'
+    ) AS exact_linked_rows
+FROM otel_private.otel_profiles
+WHERE
+    (
+        SampleType = 'samples' AND SampleUnit = 'count'
+        AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
+        AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0
+    )
+    OR
+    (
+        SampleType = 'cpu' AND SampleUnit = 'nanoseconds'
+        AND notEmpty(Values)
+    )
+GROUP BY
+    bucket,
+    node,
+    cluster,
+    k8s_namespace,
+    k8s_pod_uid,
+    container_id,
+    profile_scope;
+
+-- 1-minute SummingMergeTree rollup table + Materialized View for fast long-range
+-- CPU queries without full-scanning 7 days of raw otel_private.otel_profiles.
+-- otel.profile_cpu_by_workload continues reading raw profiles so historical
+-- pre-MV rows remain visible with zero gap.
+CREATE TABLE IF NOT EXISTS otel_private.otel_profile_cpu_by_workload_1m (
+    bucket DateTime CODEC(Delta, ZSTD(3)),
+    node LowCardinality(String) CODEC(ZSTD(3)),
+    cluster LowCardinality(String) CODEC(ZSTD(3)),
+    k8s_namespace LowCardinality(String) CODEC(ZSTD(3)),
+    workload LowCardinality(String) CODEC(ZSTD(3)),
+    container LowCardinality(String) CODEC(ZSTD(3)),
+    service_name LowCardinality(String) CODEC(ZSTD(3)),
+    service_namespace LowCardinality(String) CODEC(ZSTD(3)),
+    deployment_environment LowCardinality(String) CODEC(ZSTD(3)),
+    sample_source LowCardinality(String) CODEC(ZSTD(3)),
+    profile_scope LowCardinality(String) CODEC(ZSTD(3)),
+    sample_count UInt64 CODEC(ZSTD(3)),
+    profile_rows UInt64 CODEC(ZSTD(3)),
+    trace_linked_rows UInt64 CODEC(ZSTD(3)),
+    span_linked_rows UInt64 CODEC(ZSTD(3)),
+    exact_linked_rows UInt64 CODEC(ZSTD(3)),
+    estimated_cpu_ns UInt64 CODEC(ZSTD(3))
+) ENGINE = SummingMergeTree((
+    sample_count,
+    profile_rows,
+    trace_linked_rows,
+    span_linked_rows,
+    exact_linked_rows,
+    estimated_cpu_ns
+))
+PARTITION BY toDate(bucket)
+ORDER BY (
+    node,
+    bucket,
+    k8s_namespace,
+    workload,
+    container,
+    service_name,
+    service_namespace,
+    deployment_environment,
+    cluster,
+    sample_source,
+    profile_scope
+)
+TTL bucket + INTERVAL 14 DAY
+SETTINGS index_granularity = 4096, ttl_only_drop_parts = 1, storage_policy = 'telemetry';
+
+ALTER TABLE otel_private.otel_profile_cpu_by_workload_1m MODIFY TTL bucket + INTERVAL 14 DAY;
+
+DROP VIEW IF EXISTS otel_private.otel_profile_cpu_by_workload_1m_mv;
+
+CREATE MATERIALIZED VIEW otel_private.otel_profile_cpu_by_workload_1m_mv
+TO otel_private.otel_profile_cpu_by_workload_1m
+DEFINER = aether
+SQL SECURITY DEFINER
+AS
+SELECT
+    toStartOfMinute(Timestamp) AS bucket,
+    coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), nullIf(ResourceAttributes['host.name'], ''), 'unknown') AS node,
+    ResourceAttributes['k8s.cluster.name'] AS cluster,
+    if(
+        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
+        '',
+        ResourceAttributes['k8s.namespace.name']
+    ) AS k8s_namespace,
+    multiIf(
+        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
+            concat('kata-hypervisor/', ResourceAttributes['process.executable.name']),
+        ResourceAttributes['k8s.pod.uid'] != '' OR ResourceAttributes['k8s.namespace.name'] != '',
+            coalesce(
+                nullIf(ResourceAttributes['k8s.deployment.name'], ''),
+                nullIf(ResourceAttributes['k8s.statefulset.name'], ''),
+                nullIf(ResourceAttributes['k8s.daemonset.name'], ''),
+                nullIf(ResourceAttributes['k8s.cronjob.name'], ''),
+                nullIf(ResourceAttributes['k8s.job.name'], ''),
+                nullIf(ResourceAttributes['k8s.replicaset.name'], ''),
+                nullIf(ServiceName, ''),
+                'unknown'
+            ),
+        ResourceAttributes['container.id'] != '' OR ResourceAttributes['aether.profile.scope'] = 'unmatched_container',
+            'unmatched_container',
+        coalesce(nullIf(ServiceName, ''), 'host')
+    ) AS workload,
+    if(
+        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
+        '',
+        coalesce(nullIf(ResourceAttributes['k8s.container.name'], ''), nullIf(ResourceAttributes['container.name'], ''), '')
+    ) AS container,
+    ServiceName AS service_name,
+    ResourceAttributes['service.namespace'] AS service_namespace,
+    ResourceAttributes['deployment.environment.name'] AS deployment_environment,
+    multiIf(
+        SampleType = 'samples' AND SampleUnit = 'count' AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
+            AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0, 'ebpf',
+        SampleType = 'cpu' AND SampleUnit = 'nanoseconds' AND notEmpty(Values), 'pprof',
+        'other'
+    ) AS sample_source,
+    multiIf(
+        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'), 'kata_hypervisor',
+        ResourceAttributes['k8s.pod.uid'] != '' OR ResourceAttributes['k8s.namespace.name'] != '', 'pod',
+        ResourceAttributes['container.id'] != '' OR ResourceAttributes['aether.profile.scope'] = 'unmatched_container', 'unmatched_container',
+        'host'
+    ) AS profile_scope,
+    toUInt64(sum(multiIf(
+        SampleType = 'samples' AND SampleUnit = 'count' AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
+            AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0, toUInt64(length(TimestampsUnixNano)),
+        SampleType = 'cpu' AND SampleUnit = 'nanoseconds' AND notEmpty(Values), toUInt64(length(Values)),
+        toUInt64(0)
+    ))) AS sample_count,
+    count() AS profile_rows,
+    countIf(TraceId != '' AND TraceId != '00000000000000000000000000000000') AS trace_linked_rows,
+    countIf(SpanId != '' AND SpanId != '0000000000000000') AS span_linked_rows,
+    countIf(
+        TraceId != '' AND TraceId != '00000000000000000000000000000000'
+        AND SpanId != '' AND SpanId != '0000000000000000'
+    ) AS exact_linked_rows,
+    toUInt64(sum(multiIf(
+        SampleType = 'samples' AND SampleUnit = 'count' AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
+            AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0,
+            toUInt64(length(TimestampsUnixNano)) * toUInt64(Period),
+        SampleType = 'cpu' AND SampleUnit = 'nanoseconds' AND notEmpty(Values),
+            toUInt64(arraySum(v -> if(v > 0, v, toInt64(0)), Values)),
+        toUInt64(0)
+    ))) AS estimated_cpu_ns
+FROM otel_private.otel_profiles
+WHERE
+    (
+        SampleType = 'samples' AND SampleUnit = 'count'
+        AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
+        AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0
+    )
+    OR
+    (
+        SampleType = 'cpu' AND SampleUnit = 'nanoseconds'
+        AND notEmpty(Values)
+    )
+GROUP BY
+    bucket,
+    node,
+    cluster,
+    k8s_namespace,
+    workload,
+    container,
+    service_name,
+    service_namespace,
+    deployment_environment,
+    sample_source,
+    profile_scope;
 
 -- A fixed classification of host kubelet samples. Each sample contributes
 -- to exactly one category. Never project frame, thread or process strings.

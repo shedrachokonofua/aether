@@ -63,7 +63,70 @@ groups:
         for: 2m
         labels:
           severity: warning
+          domain: observability
         annotations:
           runbook_url: 'https://grafana.home.shdr.ch/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?var-target={{ $labels.node }}'
+          evidence_cmd: 'task ctl -- cpu && task ctl -- triage --node {{ $labels.node }} --namespace {{ $labels.namespace }}'
+          __dashboardUid__: talos-kubelet-cpu
+          __panelId__: "16"
           summary: '{{ $labels.namespace }}/{{ $labels.workload }} gained at least {{ $values.B.Value | printf "%.0f" }} mCPU on {{ $labels.node }} while CPU wait reached 10% or more'
-          description: 'Both five-minute windows exceeded the prior 15-minute baseline by at least 100 mCPU and reached 1.5 times baseline. Run task ctl -- cpu to compare workloads on this node. Check recent deployments, batch jobs, request latency and errors before intervening. Node pressure alone cannot identify the cause.'
+          description: 'Both five-minute windows exceeded the prior 15-minute baseline by at least 100 mCPU and reached 1.5 times baseline. Run task ctl -- cpu or open https://grafana.home.shdr.ch/d/incident-landing/incident-landing?var-node={{ $labels.node }}&var-namespace={{ $labels.namespace }} to correlate with deployments, batch jobs, request latency and errors before intervening. Node pressure alone cannot identify the cause.'
+
+      - uid: talos-profiler-coverage-missing
+        title: Talos Profiler Coverage Missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT
+                    toString(node) AS node,
+                    toFloat64(if(min(covered) = 1, 0, greatest(1, 25 - (min(baseline_minutes) + min(first_minutes) + min(second_minutes))))) AS value
+                FROM (
+                    __FLEET_SQL__
+                )
+                GROUP BY node
+                ORDER BY value DESC, node
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: Alerting
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          domain: observability
+        annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?var-target={{ $labels.node }}'
+          evidence_cmd: 'task ctl -- cpu && task ctl -- coverage && kubectl -n observability logs -l app.kubernetes.io/name=otel-profiler --field-selector spec.nodeName={{ $labels.node }} --tail=100'
+          __dashboardUid__: talos-kubelet-cpu
+          __panelId__: "16"
+          summary: 'Talos eBPF profiler coverage missing on {{ $labels.node }} ({{ $values.B.Value | printf "%.0f" }}/25 minutes missing)'
+          description: 'Continuous eBPF CPU profile coverage on {{ $labels.node }} dropped below the required window (12/15 baseline or 4/5 recent minutes; {{ $values.B.Value | printf "%.0f" }} of 25 minutes missing). Missing profile coverage makes workload CPU regression alerts blind on this node. Next check: run task ctl -- cpu and kubectl -n observability logs -l app.kubernetes.io/name=otel-profiler to inspect memory_limiter refusals, restarts, or mTLS ingest errors.'

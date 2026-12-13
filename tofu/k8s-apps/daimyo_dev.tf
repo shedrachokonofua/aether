@@ -14,7 +14,7 @@
 locals {
   daimyo_dev_ns = local.namespaces["daimyo-dev"]
   daimyo_dev_labels = {
-    app                          = "daimyo-dev"
+    app                            = "daimyo-dev"
     "app.kubernetes.io/managed-by" = "opentofu"
     "app.kubernetes.io/part-of"    = "daimyo"
   }
