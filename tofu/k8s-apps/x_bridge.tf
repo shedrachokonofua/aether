@@ -43,6 +43,8 @@ locals {
   x_bridge_oidc_audience     = "x-bridge"
   x_bridge_s3_endpoint       = "https://s3.seaweed.home.shdr.ch"
   x_bridge_s3_bucket         = "x-bridge-media"
+  x_bridge_delphi_url        = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
+  x_bridge_delphi_collection = "x-bridge"
   x_bridge_otlp_endpoint     = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
 }
 
@@ -132,6 +134,20 @@ resource "kubernetes_secret_v1" "x_bridge_s3" {
   data = {
     "access-key" = random_password.x_bridge_s3_access_key.result
     "secret-key" = random_password.x_bridge_s3_secret_key.result
+  }
+}
+
+resource "kubernetes_secret_v1" "x_bridge_delphi" {
+  metadata {
+    name      = "x-bridge-delphi"
+    namespace = local.x_bridge_ns
+    labels    = local.x_bridge_labels
+  }
+
+  type = "Opaque"
+  data = {
+    "client-id"     = "x-bridge-delphi"
+    "client-secret" = local.id_sec.delphi_service_client_secrets["x-bridge"]
   }
 }
 
@@ -341,6 +357,32 @@ resource "kubernetes_deployment_v1" "x_bridge" {
             }
           }
           env {
+            name  = "XB_DELPHI_URL"
+            value = local.x_bridge_delphi_url
+          }
+          env {
+            name  = "XB_DELPHI_COLLECTION"
+            value = local.x_bridge_delphi_collection
+          }
+          env {
+            name = "XB_DELPHI_CLIENT_ID"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.x_bridge_delphi.metadata[0].name
+                key  = "client-id"
+              }
+            }
+          }
+          env {
+            name = "XB_DELPHI_CLIENT_SECRET"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.x_bridge_delphi.metadata[0].name
+                key  = "client-secret"
+              }
+            }
+          }
+          env {
             name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
             value = local.x_bridge_otlp_endpoint
           }
@@ -538,6 +580,16 @@ resource "kubernetes_manifest" "x_bridge_network" {
               "io.kubernetes.pod.namespace" = local.deskplane_namespace
               "app.kubernetes.io/name"      = "deskplane"
               "app.kubernetes.io/component" = "serve"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
+        },
+        # Delphi: hybrid search and tweet indexing.
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.delphi_namespace
+              "app.kubernetes.io/name"      = "delphi"
             }
           }]
           toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]

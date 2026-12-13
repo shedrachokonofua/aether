@@ -329,7 +329,7 @@ resource "helm_release" "delphi" {
       DELPHI_VISION_MODEL     = "aether/qwen3.8-flash-next"
       DELPHI_DECISION_MODEL   = "gemini/gemini-decision-1"
       DELPHI_OIDC_ISSUERS     = "${local.delphi_oidc_issuer}|delphi"
-      DELPHI_ADMIN_PRINCIPALS = "${local.delphi_oidc_issuer}|${local.operator_oidc_subject}"
+      DELPHI_ADMIN_PRINCIPALS = "${local.delphi_oidc_issuer}|${local.operator_oidc_subject},${local.delphi_oidc_issuer}|${local.id_cfg.delphi_admin_sa_sub}"
       DELPHI_CORS_ORIGINS     = "https://delphi.home.shdr.ch,https://orion.home.shdr.ch,https://mnemo.home.shdr.ch"
       DELPHI_NATS_URL         = local.events_nats_url
       DELPHI_NATS_TLS_CERT    = "/var/run/delphi-nats/tls.crt"

@@ -81,3 +81,58 @@ resource "keycloak_openid_audience_protocol_mapper" "meridian_exchange_delphi_au
   add_to_id_token          = false
   add_to_access_token      = true
 }
+
+# =============================================================================
+# Per-Workload Least-Privilege Service Account Clients (`<app>-delphi`)
+# =============================================================================
+# Each migrated Aether workload authenticates to Delphi via OAuth2
+# client_credentials with `aud: delphi` and its own isolated `sub`, granted
+# read/write strictly on its own collection (never global admin).
+
+locals {
+  delphi_service_apps = toset([
+    "x-bridge",
+    "orion",
+    "pharos",
+    "mnemo",
+  ])
+}
+
+resource "keycloak_openid_client" "delphi_service" {
+  for_each = local.delphi_service_apps
+
+  realm_id  = keycloak_realm.aether.id
+  client_id = "${each.key}-delphi"
+  name      = "${each.key} (Delphi Service)"
+  enabled   = true
+
+  access_type                  = "CONFIDENTIAL"
+  standard_flow_enabled        = false
+  implicit_flow_enabled        = false
+  direct_access_grants_enabled = false
+  service_accounts_enabled     = true
+  full_scope_allowed           = false
+}
+
+resource "keycloak_openid_client_default_scopes" "delphi_service_default_scopes" {
+  for_each = local.delphi_service_apps
+
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.delphi_service[each.key].id
+
+  default_scopes = [
+    "basic",
+  ]
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "delphi_service_audience" {
+  for_each = local.delphi_service_apps
+
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.delphi_service[each.key].id
+  name      = "delphi-audience"
+
+  included_client_audience = keycloak_openid_client.delphi.client_id
+  add_to_id_token          = false
+  add_to_access_token      = true
+}
