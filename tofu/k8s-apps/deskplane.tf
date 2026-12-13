@@ -97,8 +97,9 @@ locals {
       url  = "socks5://${local.rotating_proxy_addr}"
     },
     {
-      name = "metatron"
-      url  = "http://metatron-recording-proxy.${local.metatron_probes_ns}.svc.cluster.local:8081"
+      name               = "metatron"
+      url                = "http://metatron-recording-proxy.${local.metatron_probes_ns}.svc.cluster.local:8081"
+      ignore_cert_errors = true
     },
   ]
   # Shedrach's own machines, each running deskplane-device (Deskplane
