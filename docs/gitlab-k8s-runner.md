@@ -1,7 +1,7 @@
 # GitLab Kubernetes Runner
 
 This repo now defines a dedicated GitLab Runner Helm release for Kubernetes-based
-image builds in `tofu/home/kubernetes/gitlab_runner.tf`.
+image builds in `tofu/k8s-platform/gitlab_runner.tf`.
 
 ## Target State
 
@@ -9,7 +9,7 @@ image builds in `tofu/home/kubernetes/gitlab_runner.tf`.
 - Runner tag: `buildah` (optional selector only)
 - `runUntagged`: `true`
 - Executor: Kubernetes
-- Job pod mode: privileged
+- Job pod mode: unprivileged
 - Manager replicas: `8`
 - Max concurrent jobs: `1` per manager, `8` total
 - Manager pod requests/limits: `100m`/`500m` CPU, `128Mi`/`512Mi` memory
@@ -24,7 +24,7 @@ image builds in `tofu/home/kubernetes/gitlab_runner.tf`.
   Terminating pods, so the default 30s grace caused quota rejections
   (`runner_system_failure`) during pipeline fan-out bursts
 - Namespace ResourceQuota (`namespace_resourcequota_gitlab_runner` in
-  `tofu/home/kubernetes/kyverno.tf`, applied directly by tofu as
+  `tofu/k8s-platform/kyverno.tf`, applied directly by tofu as
   `kubernetes_resource_quota_v1.gitlab_runner_namespace_quota`; the Kyverno
   generating policy no longer matches this namespace): `requests.cpu=32`,
   `limits.cpu=96`, `requests.memory=48Gi`, `limits.memory=96Gi`,
@@ -39,12 +39,13 @@ image builds in `tofu/home/kubernetes/gitlab_runner.tf`.
   backed by a dedicated node-local disk mounted at `/var/mnt/ci`
   (`ci_disk_gb` in `config/vm.yml`: 128 GiB on trinity/neo/niobe, 64 GiB on
   smith's host-local thin LVM)
-- Every job's `pre_build_script` deletes `/ci/tmp` entries untouched for 24h,
-  because canceled or killed jobs leave Buildah/container-storage scratch
-  behind on the shared hostPath. It also deletes `/ci/cache` archives
-  (`cache.zip`) not read for 7 days (the CI disk is mounted `relatime`, so
-  a cache restore refreshes atime); before that `/ci/cache` was never
-  pruned and filled neo's disk on 2026-11-19
+- Before checkout, the runner helper creates `/ci/tmp` and `/ci/cache`. It
+  prunes temporary entries older than 24 hours and archives matching
+  `-atime +2`. At 75% disk usage it removes the oldest `cache.zip` files by
+  modification time until usage falls to 60% or it runs out of archives.
+  Active builds can keep the disk above target. Cleanup is best-effort.
+  Failure to create the required directories still stops the job.
+  Run `bash scripts/check-runner-cache.sh` in the Nix shell to exercise the hook.
 
 ## Manual GitLab Step
 

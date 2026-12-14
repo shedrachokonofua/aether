@@ -19,11 +19,12 @@ yuba-validate:
   script:
     - |
       set -eu
-      sh scripts/ci-nix-run.sh bash yq-go babashka -- bash -c '
+      sh scripts/ci-nix-run.sh bash yq-go babashka coreutils findutils gawk -- bash -c '
         set -euo pipefail
         bash -n scripts/yuba-cred
         bash -n scripts/ci-yuba-env.sh
         bb scripts/check-yuba-ci.bb
+        bash scripts/check-runner-cache.sh
         yq -e ".version == 1 and .repo_id == \"aether\" and (.stacks | length == 5)" yuba.yml >/dev/null
         for d in tofu tofu/identity tofu/k8s-platform tofu/k8s-apps tofu/home/kestra-flows; do
           test -s "$d/.terraform.lock.hcl"

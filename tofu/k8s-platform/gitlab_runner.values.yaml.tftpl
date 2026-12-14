@@ -89,13 +89,21 @@ runners:
       mkdir -p /ci/tmp /ci/cache
       find /ci/tmp -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
       find /ci/cache -type f -name cache.zip -atime +2 -exec rm -f {} + 2>/dev/null || true
-      pct=$(df -P /ci 2>/dev/null | awk 'NR==2 {gsub(/%/,"",$5); print $5+0}')
-      if [ -n "$pct" ] && [ "$pct" -ge 75 ]; then
-        find /ci/cache -type f -name cache.zip -exec stat -c '%Y %n' {} + 2>/dev/null | sort -n | while read -r _ts f; do
-          rm -f "$f" 2>/dev/null || true
-          cur=$(df -P /ci 2>/dev/null | awk 'NR==2 {gsub(/%/,"",$5); print $5+0}')
-          [ -n "$cur" ] && [ "$cur" -le 60 ] && break
-        done
+      ci_used_pct() {
+        df -P /ci 2>/dev/null | awk 'NR == 2 && $5 ~ /^[0-9]+%$/ { print $5+0 }'
+      }
+
+      # Active builds can keep usage above 60% even after the last eviction.
+      # Concurrent prunes and early exits must also be safe under pipefail.
+      if pct=$(ci_used_pct) && [ -n "$pct" ] && [ "$pct" -ge 75 ]; then
+        find /ci/cache -type f -name cache.zip -exec stat -c '%Y %n' {} + 2>/dev/null |
+          sort -n |
+          while read -r _ts f; do
+            rm -f "$f" 2>/dev/null || continue
+            if ! pct=$(ci_used_pct) || [ -z "$pct" ] || [ "$pct" -le 60 ]; then
+              break
+            fi
+          done || true
       fi
       find /ci/cache -mindepth 2 -type d -empty -delete 2>/dev/null || true
       """
