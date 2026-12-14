@@ -11,7 +11,7 @@ locals {
   mnemo_image           = "registry.gitlab.home.shdr.ch/so/mnemo:latest"
   mnemo_port            = 4000
   mnemo_appservice_port = 4001
-  mnemo_chart_version   = "0.1.0-e31ae650"
+  mnemo_chart_version   = "0.1.0-g31d09d237f71572c1f3ab1a685dab35cee77ac0b"
   mnemo_image_tag       = "latest"
   mnemo_cnpg            = "mnemo-cnpg"
   mnemo_db              = "mnemo"
@@ -106,13 +106,11 @@ resource "kubernetes_secret_v1" "mnemo_env" {
     OTEL_EXPORTER_OTLP_ENDPOINT = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
     OTEL_RESOURCE_ATTRIBUTES    = "service.namespace=mnemo,deployment.environment.name=home"
 
-    # Delphi unified search & RAG (least-privilege OIDC client_credentials).
+    # Delphi unified search & RAG (keyless projected K8s ServiceAccount JWT, aud=delphi).
     # Non-bulk archive backfilled & verified; both search and RAG reads routed to Delphi.
     DELPHI_URL                 = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
     DELPHI_COLLECTION          = "mnemo"
-    DELPHI_TOKEN_URL           = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
-    DELPHI_CLIENT_ID           = "mnemo-delphi"
-    DELPHI_CLIENT_SECRET       = local.id_sec.delphi_service_client_secrets["mnemo"]
+    DELPHI_TOKEN_FILE          = "/var/run/secrets/delphi/token"
     DELPHI_SYNC_ENABLED        = "true"
     DELPHI_SEARCH_READ_ENABLED = "true"
     DELPHI_RAG_READ_ENABLED    = "true"
@@ -719,6 +717,13 @@ resource "helm_release" "mnemo" {
     resources = {
       requests = { cpu = "100m", memory = "1Gi" }
       limits   = { cpu = "1000m", memory = "1Gi" }
+    }
+
+    delphiTokenMount = {
+      enabled           = true
+      audience          = "delphi"
+      mountPath         = "/var/run/secrets/delphi"
+      expirationSeconds = 3600
     }
   })]
 

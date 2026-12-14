@@ -1,0 +1,1005 @@
+{
+  "uid": "services-apm",
+  "title": "Services & API Performance (RED)",
+  "tags": [
+    "aether",
+    "otel",
+    "apm",
+    "tracing",
+    "red"
+  ],
+  "timezone": "",
+  "schemaVersion": 39,
+  "version": 0,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') AS ns FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR ORDER BY ns",
+        "query": "SELECT DISTINCT coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') AS ns FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR ORDER BY ns",
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": true,
+        "allValue": "__ALL__",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "graphTooltip": 1,
+  "links": [
+    {
+      "title": "Home",
+      "type": "link",
+      "url": "/d/home/home",
+      "icon": "home",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Edge \u2192 Service E2E",
+      "type": "link",
+      "url": "/d/edge-e2e-tracing/edge-to-service-e2e-tracing",
+      "icon": "cloud",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Services & APIs (RED)",
+      "type": "link",
+      "url": "/d/services-apm/services-and-api-performance",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Service Deep Dive",
+      "type": "link",
+      "url": "/d/service-detail/service-deep-dive",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Pod Health",
+      "type": "link",
+      "url": "/d/pod-health/pod-and-workload-health",
+      "icon": "cube",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "CPU Flamegraphs",
+      "type": "link",
+      "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer",
+      "icon": "fire",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Incident Landing",
+      "type": "link",
+      "url": "/d/incident-landing/incident-landing",
+      "icon": "bell",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "HyperDX Explore",
+      "type": "link",
+      "url": "https://hyperdx.home.shdr.ch/search",
+      "icon": "external link",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Fleet API & Service Health (RED)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Fleet API Success %",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT round(100.0 * countIf(StatusCode NOT IN ('STATUS_CODE_ERROR','Error') AND toInt32OrZero(SpanAttributes['http.response.status_code']) < 500) / greatest(count(),1), 2) AS value FROM otel.otel_traces WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND SpanKind IN ('SPAN_KIND_SERVER','Server','SPAN_KIND_CONSUMER','Consumer') AND (${namespace:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') = ${namespace:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 98
+              },
+              {
+                "color": "green",
+                "value": 99.5
+              }
+            ]
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Total Requests",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT count() AS value FROM otel.otel_traces WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND SpanKind IN ('SPAN_KIND_SERVER','Server','SPAN_KIND_CONSUMER','Consumer') AND (${namespace:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') = ${namespace:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Active Traced Services",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT uniq(ServiceName) AS value FROM otel.otel_traces WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND SpanKind IN ('SPAN_KIND_SERVER','Server','SPAN_KIND_CONSUMER','Consumer') AND (${namespace:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') = ${namespace:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "purple",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Services With Errors",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT uniqIf(ServiceName, StatusCode IN ('STATUS_CODE_ERROR','Error') OR toInt32OrZero(SpanAttributes['http.response.status_code']) >= 500) AS value FROM otel.otel_traces WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND SpanKind IN ('SPAN_KIND_SERVER','Server','SPAN_KIND_CONSUMER','Consumer') AND (${namespace:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') = ${namespace:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Latency Outliers (Slow)",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT countIf(SpanAttributes['latency.category'] IN ('slow','very_slow')) AS value FROM otel.otel_traces WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND SpanKind IN ('SPAN_KIND_SERVER','Server','SPAN_KIND_CONSUMER','Consumer') AND (${namespace:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') = ${namespace:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 25
+              },
+              {
+                "color": "red",
+                "value": 200
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Fleet p95 Latency",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT round(quantile(0.95)(Duration)/1e6, 1) AS value FROM otel.otel_traces WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND SpanKind IN ('SPAN_KIND_SERVER','Server','SPAN_KIND_CONSUMER','Consumer') AND (${namespace:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') = ${namespace:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 500
+              },
+              {
+                "color": "red",
+                "value": 2000
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Service Dependency Topology",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      }
+    },
+    {
+      "id": 11,
+      "type": "nodeGraph",
+      "title": "Live Service Dependency Map (click any node \u2192 Service Deep Dive)",
+      "description": "Parent \u2192 Child service edges stitched from otel_traces. Green/red ring shows success vs error ratio.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT\n                    ServiceName AS id,\n                    ServiceName AS title,\n                    coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') AS subTitle,\n                    concat(toString(count()), ' req') AS mainStat,\n                    concat(toString(round(quantile(0.95)(Duration)/1e6, 1)), ' ms p95') AS secondaryStat,\n                    round(countIf(StatusCode NOT IN ('STATUS_CODE_ERROR','Error') AND toInt32OrZero(SpanAttributes['http.response.status_code']) < 500) / greatest(count(),1), 4) AS arc__passed,\n                    round(countIf(StatusCode IN ('STATUS_CODE_ERROR','Error') OR toInt32OrZero(SpanAttributes['http.response.status_code']) >= 500) / greatest(count(),1), 4) AS arc__failed\n                FROM otel.otel_traces\n                WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND (${namespace:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') = ${namespace:sqlstring})\n                GROUP BY ServiceName, subTitle\n                ORDER BY count() DESC\n                LIMIT 80",
+          "refId": "nodes"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "WITH spans AS (\n                    SELECT TraceId, SpanId, ParentSpanId, ServiceName, Duration, StatusCode\n                    FROM otel.otel_traces\n                    WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND (${namespace:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') = ${namespace:sqlstring})\n                )\n                SELECT\n                    concat(p.ServiceName, '->', c.ServiceName) AS id,\n                    p.ServiceName AS source,\n                    c.ServiceName AS target,\n                    concat(toString(count()), ' calls') AS mainStat,\n                    concat(toString(round(quantile(0.95)(c.Duration)/1e6, 1)), ' ms p95') AS secondaryStat\n                FROM spans c\n                INNER JOIN spans p ON c.TraceId = p.TraceId AND c.ParentSpanId = p.SpanId\n                WHERE p.ServiceName != c.ServiceName\n                GROUP BY source, target\n                ORDER BY count() DESC\n                LIMIT 150",
+          "refId": "edges"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Service Deep Dive: ${__data.fields.id}",
+                    "url": "/d/service-detail/service-deep-dive?${__url_time_range}&var-service=${__data.fields.id:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "CPU Flamegraph: ${__data.fields.id}",
+                    "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer?${__url_time_range}&var-workload=${__data.fields.id:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "Search Logs in HyperDX: ${__data.fields.id}",
+                    "url": "https://hyperdx.home.shdr.ch/search?q=ServiceName%3A%22${__data.fields.id:percentencode}%22&from=${__from}&to=${__to}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "arc__passed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "arc__failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "nodes": {},
+        "edges": {}
+      }
+    },
+    {
+      "id": 20,
+      "type": "row",
+      "title": "Service RED Leaderboard (click any Service \u2192 Service Deep Dive or Flamegraph)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 18
+      }
+    },
+    {
+      "id": 21,
+      "type": "table",
+      "title": "All Services \u2014 Rate, Error %, Latency & Outliers",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "WITH err_logs AS (\n                SELECT ServiceName, count() AS err_logs\n                FROM otel.otel_logs\n                WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND SeverityNumber >= 17\n                GROUP BY ServiceName\n            )\n            SELECT\n                t.ServiceName AS Service,\n                any(coalesce(nullIf(t.ResourceAttributes['k8s.namespace.name'],''), nullIf(t.ResourceAttributes['service.namespace'],''), 'host')) AS Namespace,\n                count() AS Requests,\n                round(100.0 * countIf(t.StatusCode NOT IN ('STATUS_CODE_ERROR','Error') AND toInt32OrZero(t.SpanAttributes['http.response.status_code']) < 500) / greatest(count(),1), 2) AS SuccessPct,\n                countIf(t.StatusCode IN ('STATUS_CODE_ERROR','Error') OR toInt32OrZero(t.SpanAttributes['http.response.status_code']) >= 500) AS Errors,\n                round(quantile(0.50)(t.Duration)/1e6, 1) AS p50_ms,\n                round(quantile(0.95)(t.Duration)/1e6, 1) AS p95_ms,\n                round(quantile(0.99)(t.Duration)/1e6, 1) AS p99_ms,\n                countIf(t.SpanAttributes['latency.category'] IN ('slow','very_slow')) AS SlowOutliers,\n                coalesce(any(l.err_logs), 0) AS ErrorLogs\n            FROM otel.otel_traces t\n            LEFT JOIN err_logs l ON t.ServiceName = l.ServiceName\n            WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND SpanKind IN ('SPAN_KIND_SERVER','Server','SPAN_KIND_CONSUMER','Consumer') AND (${namespace:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') = ${namespace:sqlstring})\n            GROUP BY Service\n            ORDER BY Errors DESC, Requests DESC\n            LIMIT 120",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true,
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Service"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Service Deep Dive: ${__data.fields.Service}",
+                    "url": "/d/service-detail/service-deep-dive?${__url_time_range}&var-service=${__data.fields.Service:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "CPU Flamegraph: ${__data.fields.Service}",
+                    "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer?${__url_time_range}&var-workload=${__data.fields.Service:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "Search Logs in HyperDX: ${__data.fields.Service}",
+                    "url": "https://hyperdx.home.shdr.ch/search?q=ServiceName%3A%22${__data.fields.Service:percentencode}%22&from=${__from}&to=${__to}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "SuccessPct"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 98
+                    },
+                    {
+                      "color": "green",
+                      "value": 99.5
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 30,
+      "type": "row",
+      "title": "Worst Operations Across Fleet",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 30
+      }
+    },
+    {
+      "id": 31,
+      "type": "table",
+      "title": "Top Failing Operations",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 31
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT\n                ServiceName AS Service,\n                SpanName AS Operation,\n                count() AS Requests,\n                countIf(StatusCode IN ('STATUS_CODE_ERROR','Error') OR toInt32OrZero(SpanAttributes['http.response.status_code']) >= 500) AS Errors,\n                round(100.0 * countIf(StatusCode IN ('STATUS_CODE_ERROR','Error') OR toInt32OrZero(SpanAttributes['http.response.status_code']) >= 500) / greatest(count(),1), 2) AS ErrorPct,\n                round(quantile(0.95)(Duration)/1e6, 1) AS p95_ms,\n                anyIf(TraceId, StatusCode IN ('STATUS_CODE_ERROR','Error') OR toInt32OrZero(SpanAttributes['http.response.status_code']) >= 500) AS TraceId\n            FROM otel.otel_traces\n            WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND SpanKind IN ('SPAN_KIND_SERVER','Server','SPAN_KIND_CONSUMER','Consumer') AND (${namespace:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') = ${namespace:sqlstring})\n            GROUP BY Service, Operation\n            HAVING Errors > 0\n            ORDER BY Errors DESC\n            LIMIT 40",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true,
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Service"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Service Deep Dive: ${__data.fields.Service}",
+                    "url": "/d/service-detail/service-deep-dive?${__url_time_range}&var-service=${__data.fields.Service:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "CPU Flamegraph: ${__data.fields.Service}",
+                    "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer?${__url_time_range}&var-workload=${__data.fields.Service:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "Search Logs in HyperDX: ${__data.fields.Service}",
+                    "url": "https://hyperdx.home.shdr.ch/search?q=ServiceName%3A%22${__data.fields.Service:percentencode}%22&from=${__from}&to=${__to}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TraceId"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Trace Waterfall (Grafana Explore)",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22t1%22%3A%7B%22datasource%22%3A%22clickhouse%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22grafana-clickhouse-datasource%22%2C%22uid%22%3A%22clickhouse%22%7D%2C%22queryType%22%3A%22traces%22%2C%22editorType%22%3A%22sql%22%2C%22format%22%3A1%2C%22rawSql%22%3A%22SELECT%20TraceId%20AS%20traceID%2C%20SpanId%20AS%20spanID%2C%20ParentSpanId%20AS%20parentSpanID%2C%20ServiceName%20AS%20serviceName%2C%20SpanName%20AS%20operationName%2C%20Timestamp%20AS%20startTime%2C%20Duration%20%2F%201e6%20AS%20duration%2C%20StatusCode%20AS%20statusCode%20FROM%20otel.otel_traces%20WHERE%20TraceId%20%3D%20%27${__data.fields.TraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%201000%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Correlated Logs (Grafana Explore)",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22l1%22%3A%7B%22datasource%22%3A%22clickhouse%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22grafana-clickhouse-datasource%22%2C%22uid%22%3A%22clickhouse%22%7D%2C%22queryType%22%3A%22logs%22%2C%22editorType%22%3A%22sql%22%2C%22format%22%3A2%2C%22rawSql%22%3A%22SELECT%20Timestamp%2C%20SeverityText%2C%20ServiceName%2C%20SpanId%2C%20Body%20FROM%20otel.otel_logs%20WHERE%20TraceId%20%3D%20%27${__data.fields.TraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%20500%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Open Trace in HyperDX",
+                    "url": "https://hyperdx.home.shdr.ch/search?q=TraceId%3A%22${__data.fields.TraceId:percentencode}%22&from=${__from}&to=${__to}",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "CPU Flamegraph for Trace",
+                    "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer?${__url_time_range}&var-trace_id=${__data.fields.TraceId:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 32,
+      "type": "table",
+      "title": "Top Slowest Operations (by p95, min 5 calls)",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 31
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT\n                ServiceName AS Service,\n                SpanName AS Operation,\n                count() AS Requests,\n                round(quantile(0.50)(Duration)/1e6, 1) AS p50_ms,\n                round(quantile(0.95)(Duration)/1e6, 1) AS p95_ms,\n                round(max(Duration)/1e6, 1) AS Max_ms,\n                argMax(TraceId, Duration) AS TraceId\n            FROM otel.otel_traces\n            WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND SpanKind IN ('SPAN_KIND_SERVER','Server','SPAN_KIND_CONSUMER','Consumer') AND (${namespace:sqlstring} = '__ALL__' OR coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') = ${namespace:sqlstring})\n            GROUP BY Service, Operation\n            HAVING Requests >= 5\n            ORDER BY p95_ms DESC\n            LIMIT 40",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true,
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Service"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Service Deep Dive: ${__data.fields.Service}",
+                    "url": "/d/service-detail/service-deep-dive?${__url_time_range}&var-service=${__data.fields.Service:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "CPU Flamegraph: ${__data.fields.Service}",
+                    "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer?${__url_time_range}&var-workload=${__data.fields.Service:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "Search Logs in HyperDX: ${__data.fields.Service}",
+                    "url": "https://hyperdx.home.shdr.ch/search?q=ServiceName%3A%22${__data.fields.Service:percentencode}%22&from=${__from}&to=${__to}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TraceId"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Trace Waterfall (Grafana Explore)",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22t1%22%3A%7B%22datasource%22%3A%22clickhouse%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22grafana-clickhouse-datasource%22%2C%22uid%22%3A%22clickhouse%22%7D%2C%22queryType%22%3A%22traces%22%2C%22editorType%22%3A%22sql%22%2C%22format%22%3A1%2C%22rawSql%22%3A%22SELECT%20TraceId%20AS%20traceID%2C%20SpanId%20AS%20spanID%2C%20ParentSpanId%20AS%20parentSpanID%2C%20ServiceName%20AS%20serviceName%2C%20SpanName%20AS%20operationName%2C%20Timestamp%20AS%20startTime%2C%20Duration%20%2F%201e6%20AS%20duration%2C%20StatusCode%20AS%20statusCode%20FROM%20otel.otel_traces%20WHERE%20TraceId%20%3D%20%27${__data.fields.TraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%201000%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Correlated Logs (Grafana Explore)",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22l1%22%3A%7B%22datasource%22%3A%22clickhouse%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22grafana-clickhouse-datasource%22%2C%22uid%22%3A%22clickhouse%22%7D%2C%22queryType%22%3A%22logs%22%2C%22editorType%22%3A%22sql%22%2C%22format%22%3A2%2C%22rawSql%22%3A%22SELECT%20Timestamp%2C%20SeverityText%2C%20ServiceName%2C%20SpanId%2C%20Body%20FROM%20otel.otel_logs%20WHERE%20TraceId%20%3D%20%27${__data.fields.TraceId}%27%20ORDER%20BY%20Timestamp%20LIMIT%20500%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "Open Trace in HyperDX",
+                    "url": "https://hyperdx.home.shdr.ch/search?q=TraceId%3A%22${__data.fields.TraceId:percentencode}%22&from=${__from}&to=${__to}",
+                    "targetBlank": true
+                  },
+                  {
+                    "title": "CPU Flamegraph for Trace",
+                    "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer?${__url_time_range}&var-trace_id=${__data.fields.TraceId:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    }
+  ]
+}

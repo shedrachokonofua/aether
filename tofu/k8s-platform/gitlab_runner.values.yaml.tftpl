@@ -78,16 +78,26 @@ runners:
       # CI disk to 96% and failed image builds with ENOSPC. Every job prunes
       # entries untouched for 24h; no job runs that long. Missing `find`
       # or a concurrent prune must not fail the job.
-      # /ci/cache had no pruning at all: every lockfile-hash cache key ever
-      # pushed stayed, and on 2026-11-19 neo's disk hit 100% (125 of 128 GiB
-      # in /ci/cache, 108 GiB of it unchanged for over a week), failing image
-      # builds with ENOSPC. Drop cache archives nobody has read for 7 days;
-      # the mount is relatime, so a restore refreshes atime at least daily,
-      # and a pruned key costs one cold build.
-      pre_build_script = """
-      mkdir -p /ci/tmp
+      # /ci/cache pruning (mirrors buildkitd's 75% maxUsedSpace cap from a81af5ea):
+      # Renovate/Cicada commit bursts create dozens of ~275 MiB per-SHA cache.zip
+      # archives in <48h, so time-only (-atime +7) pruning still allowed talos-neo
+      # to hit 100% (113 GiB in /ci/cache, 124 KiB free on 2026-12-14). Running in
+      # pre_get_sources_script executes in the root helper container BEFORE git
+      # clone/restore_cache: drop caches untouched >2d, and whenever /ci >= 75%
+      # evict oldest cache.zip archives (by mtime) until /ci <= 60%.
+      pre_get_sources_script = """
+      mkdir -p /ci/tmp /ci/cache
       find /ci/tmp -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
-      find /ci/cache -type f -name cache.zip -atime +7 -exec rm -f {} + 2>/dev/null || true
+      find /ci/cache -type f -name cache.zip -atime +2 -exec rm -f {} + 2>/dev/null || true
+      pct=$(df -P /ci 2>/dev/null | awk 'NR==2 {gsub(/%/,"",$5); print $5+0}')
+      if [ -n "$pct" ] && [ "$pct" -ge 75 ]; then
+        find /ci/cache -type f -name cache.zip -exec stat -c '%Y %n' {} + 2>/dev/null | sort -n | while read -r _ts f; do
+          rm -f "$f" 2>/dev/null || true
+          cur=$(df -P /ci 2>/dev/null | awk 'NR==2 {gsub(/%/,"",$5); print $5+0}')
+          [ -n "$cur" ] && [ "$cur" -le 60 ] && break
+        done
+      fi
+      find /ci/cache -mindepth 2 -type d -empty -delete 2>/dev/null || true
       """
 
       [runners.kubernetes]

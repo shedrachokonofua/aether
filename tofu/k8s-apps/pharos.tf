@@ -41,7 +41,7 @@ locals {
   # Chart version pins the Deployment template/shape only; the container image
   # below tracks :latest (retained by GitLab registry cleanup) and is watched by
   # Keel. Bump only when chart templates change.
-  pharos_chart_version = "0.1.0-gf6d18aaae513f9f496507bd107d0ddd92f5b9a6c"
+  pharos_chart_version = "0.1.0-g473214d533e014f09bdfac25de86c819309fa869"
 
   # In-cluster LiteLLM service (same endpoint deskplane and nextcloud use);
   # keeps model traffic off the gateway hairpin.
@@ -122,12 +122,11 @@ resource "kubernetes_secret_v1" "pharos_env" {
 
   type = "Opaque"
   data = {
-    DATABASE_URL                = "postgresql://${local.pharos_database_user}:${random_password.pharos_database_password.result}@${local.pharos_cnpg}-rw.${local.pharos_namespace}.svc.cluster.local:5432/${local.pharos_database}"
-    LITELLM_API_KEY             = local.secrets["litellm.virtual_keys.pharos"]
-    OIDC_CLIENT_SECRET          = local.pharos_oauth_client_secret
-    PHAROS_SESSION_SECRET       = random_password.pharos_session_secret.result
-    PHAROS_MCP_TOKEN            = random_password.pharos_mcp_token.result
-    PHAROS_DELPHI_CLIENT_SECRET = local.id_sec.delphi_service_client_secrets["pharos"]
+    DATABASE_URL          = "postgresql://${local.pharos_database_user}:${random_password.pharos_database_password.result}@${local.pharos_cnpg}-rw.${local.pharos_namespace}.svc.cluster.local:5432/${local.pharos_database}"
+    LITELLM_API_KEY       = local.secrets["litellm.virtual_keys.pharos"]
+    OIDC_CLIENT_SECRET    = local.pharos_oauth_client_secret
+    PHAROS_SESSION_SECRET = random_password.pharos_session_secret.result
+    PHAROS_MCP_TOKEN      = random_password.pharos_mcp_token.result
   }
 }
 
@@ -283,20 +282,20 @@ resource "helm_release" "pharos" {
       "roller.aether.sh/enabled"   = "true"
     }
     config = {
-      baseUrl          = local.pharos_base_url
-      authRequired     = true
-      oidcIssuer       = local.pharos_oidc_issuer
-      oidcClientId     = "pharos"
-      allowedUsers     = local.pharos_allowed_users
-      litellmApiBase   = local.pharos_litellm_api_base
-      model            = "aether/qwen3.8-flash-next"
-      reasoningModel   = "aether/qwen3.8-flash-next:think"
-      embeddingModel   = "aether/qwen3-embedding:0.6b"
-      maxSectionChars  = 16000
-      modelTimeout     = 600
-      delphiUrl        = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
-      delphiCollection = "pharos"
-      delphiClientId   = "pharos-delphi"
+      baseUrl             = local.pharos_base_url
+      authRequired        = true
+      oidcIssuer          = local.pharos_oidc_issuer
+      oidcClientId        = "pharos"
+      allowedUsers        = local.pharos_allowed_users
+      litellmApiBase      = local.pharos_litellm_api_base
+      model               = "aether/qwen3.8-flash-next"
+      reasoningModel      = "aether/qwen3.8-flash-next:think"
+      embeddingModel      = "aether/qwen3-embedding:0.6b"
+      maxSectionChars     = 16000
+      modelTimeout        = 600
+      delphiUrl           = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
+      delphiCollection    = "pharos"
+      delphiTokenAudience = "delphi"
     }
   })]
 }

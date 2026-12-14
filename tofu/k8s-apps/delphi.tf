@@ -37,6 +37,7 @@ locals {
 
   delphi_litellm_base_url = "http://litellm.litellm.svc.cluster.local:4000"
   delphi_oidc_issuer      = "https://auth.shdr.ch/realms/aether"
+  delphi_k8s_oidc_issuer  = "https://oidc.k8s.home.shdr.ch"
 
   delphi_cnpg          = "delphi-cnpg"
   delphi_database      = "delphi"
@@ -328,7 +329,7 @@ resource "helm_release" "delphi" {
       DELPHI_RERANK_MODEL     = "aether/qwen3-reranker-4b"
       DELPHI_VISION_MODEL     = "aether/qwen3.8-flash-next"
       DELPHI_DECISION_MODEL   = "gemini/gemini-decision-1"
-      DELPHI_OIDC_ISSUERS     = "${local.delphi_oidc_issuer}|delphi"
+      DELPHI_OIDC_ISSUERS     = "${local.delphi_oidc_issuer}|delphi,${local.delphi_k8s_oidc_issuer}|delphi"
       DELPHI_ADMIN_PRINCIPALS = "${local.delphi_oidc_issuer}|${local.operator_oidc_subject},${local.delphi_oidc_issuer}|${local.id_cfg.delphi_admin_sa_sub}"
       DELPHI_CORS_ORIGINS     = "https://delphi.home.shdr.ch,https://orion.home.shdr.ch,https://mnemo.home.shdr.ch"
       DELPHI_NATS_URL         = local.events_nats_url

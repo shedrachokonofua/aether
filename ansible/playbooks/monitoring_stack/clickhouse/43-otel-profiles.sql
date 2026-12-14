@@ -444,3 +444,96 @@ WHERE SampleType = 'samples' AND SampleUnit = 'count'
     AND ResourceAttributes['k8s.namespace.name'] = ''
     AND ResourceAttributes['k8s.node.name'] != ''
 GROUP BY bucket, node, call_path;
+
+-- Fleet-wide symbolicated CPU call-path view for Org 1 (grafana_readonly)
+-- Grafana flamegraph panels across all profiled Talos nodes, VMs, and K8s
+-- workloads. Tenant roles hold explicit grants only on raw otelTables and
+-- cannot read views in otel.*. Projects bounded caller-first symbol paths
+-- (max depth 48) with mapping basename fallback for stripped binaries; omits
+-- FileNames, Addresses, LineNumbers, and Profile/SampleAttributes.
+CREATE OR REPLACE VIEW otel.profile_fleet_stacks
+DEFINER = aether
+SQL SECURITY DEFINER
+AS
+WITH
+    ResourceAttributes['process.executable.name'] AS exe,
+    arrayCompact(arraySlice(
+        arrayMap(
+            (f, m) -> if(
+                f != '',
+                f,
+                if(m != '', concat('[', replaceRegexpOne(m, '^.*/', ''), ']'), '[unresolved]')
+            ),
+            arrayReverse(FunctionNames),
+            arrayReverse(MappingFileNames)
+        ),
+        1,
+        48
+    )) AS frames
+SELECT
+    toStartOfMinute(Timestamp) AS bucket,
+    coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), nullIf(ResourceAttributes['host.name'], ''), 'unknown') AS node,
+    if(
+        exe IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
+        '',
+        ResourceAttributes['k8s.namespace.name']
+    ) AS k8s_namespace,
+    multiIf(
+        exe IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
+            concat('kata-hypervisor/', exe),
+        ResourceAttributes['k8s.pod.uid'] != '' OR ResourceAttributes['k8s.namespace.name'] != '',
+            coalesce(
+                nullIf(ResourceAttributes['k8s.deployment.name'], ''),
+                nullIf(ResourceAttributes['k8s.statefulset.name'], ''),
+                nullIf(ResourceAttributes['k8s.daemonset.name'], ''),
+                nullIf(ResourceAttributes['k8s.cronjob.name'], ''),
+                nullIf(ResourceAttributes['k8s.job.name'], ''),
+                nullIf(ResourceAttributes['k8s.replicaset.name'], ''),
+                nullIf(ServiceName, ''),
+                nullIf(exe, ''),
+                'unknown'
+            ),
+        coalesce(nullIf(ServiceName, ''), nullIf(exe, ''), 'kernel/host')
+    ) AS workload,
+    ServiceName AS service_name,
+    exe AS executable,
+    TraceId AS trace_id,
+    if(empty(frames), ['[unresolved]'], frames) AS call_path,
+    toUInt64(sum(multiIf(
+        SampleType = 'samples' AND SampleUnit = 'count' AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
+            AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0, toUInt64(length(TimestampsUnixNano)),
+        SampleType = 'cpu' AND SampleUnit = 'nanoseconds' AND notEmpty(Values), toUInt64(length(Values)),
+        toUInt64(0)
+    ))) AS samples,
+    toUInt64(sum(multiIf(
+        SampleType = 'samples' AND SampleUnit = 'count' AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
+            AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0,
+            toUInt64(length(TimestampsUnixNano)) * toUInt64(Period),
+        SampleType = 'cpu' AND SampleUnit = 'nanoseconds' AND notEmpty(Values),
+            toUInt64(arraySum(v -> if(v > 0, v, toInt64(0)), Values)),
+        toUInt64(0)
+    ))) AS cpu_ns
+FROM otel_private.otel_profiles
+WHERE
+    (
+        (
+            SampleType = 'samples' AND SampleUnit = 'count'
+            AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
+            AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0
+        )
+        OR
+        (
+            SampleType = 'cpu' AND SampleUnit = 'nanoseconds'
+            AND notEmpty(Values)
+        )
+    )
+    AND notEmpty(FunctionNames)
+GROUP BY
+    bucket,
+    node,
+    k8s_namespace,
+    workload,
+    service_name,
+    executable,
+    trace_id,
+    call_path;

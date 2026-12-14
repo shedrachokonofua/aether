@@ -1,0 +1,713 @@
+{
+  "uid": "fleet-flamegraphs",
+  "title": "Fleet CPU Flamegraph Explorer",
+  "tags": [
+    "aether",
+    "otel",
+    "profiles",
+    "flamegraph",
+    "ebpf"
+  ],
+  "timezone": "",
+  "schemaVersion": 39,
+  "version": 0,
+  "refresh": "1m",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "node",
+        "label": "Host / Node",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT node FROM otel.profile_cpu_by_workload WHERE bucket > now() - INTERVAL 6 HOUR AND node != '' ORDER BY node",
+        "query": "SELECT DISTINCT node FROM otel.profile_cpu_by_workload WHERE bucket > now() - INTERVAL 6 HOUR AND node != '' ORDER BY node",
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": true,
+        "allValue": "__ALL__",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "namespace",
+        "label": "K8s Namespace",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT k8s_namespace FROM otel.profile_cpu_by_workload WHERE bucket > now() - INTERVAL 6 HOUR AND k8s_namespace != '' ORDER BY k8s_namespace",
+        "query": "SELECT DISTINCT k8s_namespace FROM otel.profile_cpu_by_workload WHERE bucket > now() - INTERVAL 6 HOUR AND k8s_namespace != '' ORDER BY k8s_namespace",
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": true,
+        "allValue": "__ALL__",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "workload",
+        "label": "Workload / Service",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT workload FROM otel.profile_cpu_by_workload WHERE bucket > now() - INTERVAL 6 HOUR AND workload != '' GROUP BY workload ORDER BY sum(estimated_cpu_ns) DESC LIMIT 200",
+        "query": "SELECT workload FROM otel.profile_cpu_by_workload WHERE bucket > now() - INTERVAL 6 HOUR AND workload != '' GROUP BY workload ORDER BY sum(estimated_cpu_ns) DESC LIMIT 200",
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": true,
+        "allValue": "__ALL__",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "trace_id",
+        "label": "TraceId (optional)",
+        "type": "textbox",
+        "current": {
+          "selected": false,
+          "text": "",
+          "value": ""
+        }
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "graphTooltip": 1,
+  "links": [
+    {
+      "title": "Home",
+      "type": "link",
+      "url": "/d/home/home",
+      "icon": "home",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Edge \u2192 Service E2E",
+      "type": "link",
+      "url": "/d/edge-e2e-tracing/edge-to-service-e2e-tracing",
+      "icon": "cloud",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Services & APIs (RED)",
+      "type": "link",
+      "url": "/d/services-apm/services-and-api-performance",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Service Deep Dive",
+      "type": "link",
+      "url": "/d/service-detail/service-deep-dive",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Pod Health",
+      "type": "link",
+      "url": "/d/pod-health/pod-and-workload-health",
+      "icon": "cube",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "CPU Flamegraphs",
+      "type": "link",
+      "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer",
+      "icon": "fire",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Incident Landing",
+      "type": "link",
+      "url": "/d/incident-landing/incident-landing",
+      "icon": "bell",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "HyperDX Explore",
+      "type": "link",
+      "url": "https://hyperdx.home.shdr.ch/search",
+      "icon": "external link",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Fleet Continuous Profiling Summary (eBPF across 21 Hosts + K8s)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Active Profiled Hosts",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT uniq(node) AS value FROM otel.profile_cpu_by_workload WHERE $__timeFilter(bucket) AND (${node:sqlstring} = '__ALL__' OR node = ${node:sqlstring}) AND (${namespace:sqlstring} = '__ALL__' OR k8s_namespace = ${namespace:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Sampled CPU Seconds",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT round(sum(estimated_cpu_seconds), 1) AS value FROM otel.profile_cpu_by_workload WHERE $__timeFilter(bucket) AND (${node:sqlstring} = '__ALL__' OR node = ${node:sqlstring}) AND (${namespace:sqlstring} = '__ALL__' OR k8s_namespace = ${namespace:sqlstring}) AND (${workload:sqlstring} = '__ALL__' OR workload = ${workload:sqlstring} OR service_name = ${workload:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Active Workloads",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT uniq(workload) AS value FROM otel.profile_cpu_by_workload WHERE $__timeFilter(bucket) AND (${node:sqlstring} = '__ALL__' OR node = ${node:sqlstring}) AND (${namespace:sqlstring} = '__ALL__' OR k8s_namespace = ${namespace:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "purple",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Trace-Linked Profile Rows",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT sum(trace_linked_rows) AS value FROM otel.profile_cpu_by_workload WHERE $__timeFilter(bucket) AND (${node:sqlstring} = '__ALL__' OR node = ${node:sqlstring}) AND (${namespace:sqlstring} = '__ALL__' OR k8s_namespace = ${namespace:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Interactive Fleet CPU Flamegraph (Click Any Bar to Zoom \u00b7 Search Highlight \u00b7 Top Table)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      }
+    },
+    {
+      "id": 11,
+      "type": "flamegraph",
+      "title": "CPU Flamegraph \u00b7 Node=$node \u00b7 NS=$namespace \u00b7 Workload=$workload",
+      "description": "Rendered directly from ClickHouse otel.profile_fleet_stacks (top 350 stacks in window).",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 18,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "WITH leaves AS (\n                SELECT\n                    arrayConcat(\n                        ['Fleet CPU'],\n                        if(${workload:sqlstring} = '__ALL__', [concat(workload, ' (', node, ')')], [workload]),\n                        call_path\n                    ) AS path,\n                    sum(cpu_ns) AS ns\n                FROM otel.profile_fleet_stacks\n                WHERE $__timeFilter(bucket) AND (${node:sqlstring} = '__ALL__' OR node = ${node:sqlstring}) AND (${namespace:sqlstring} = '__ALL__' OR k8s_namespace = ${namespace:sqlstring}) AND (${workload:sqlstring} = '__ALL__' OR workload = ${workload:sqlstring} OR service_name = ${workload:sqlstring} OR executable = ${workload:sqlstring}) AND (${trace_id:sqlstring} = '' OR trace_id = ${trace_id:sqlstring})\n                GROUP BY path\n                ORDER BY ns DESC\n                LIMIT 350\n            ), tree AS (\n                SELECT\n                    arraySlice(path, 1, depth) AS branch,\n                    sum(ns) AS inclusive,\n                    sumIf(ns, depth = length(path)) AS exclusive\n                FROM leaves ARRAY JOIN arrayEnumerate(path) AS depth\n                GROUP BY branch\n            )\n            SELECT\n                length(branch) - 1 AS level,\n                inclusive AS value,\n                exclusive AS self,\n                arrayElement(branch, -1) AS label\n            FROM tree\n            ORDER BY branch",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ns"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 20,
+      "type": "row",
+      "title": "Top CPU Consumers & Hottest Leaf Functions (Click any row to filter flamegraph)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      }
+    },
+    {
+      "id": 21,
+      "type": "table",
+      "title": "Top CPU Workloads (click Workload or Node to focus flamegraph)",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 25
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT\n                workload AS Workload,\n                node AS Node,\n                k8s_namespace AS Namespace,\n                round(sum(estimated_cpu_seconds), 2) AS CPU_sec,\n                round(1000.0 * sum(estimated_cpu_seconds) / greatest(dateDiff('second', $__fromTime, $__toTime), 1), 1) AS Avg_mcores,\n                sum(sample_count) AS Samples\n            FROM otel.profile_cpu_by_workload\n            WHERE $__timeFilter(bucket) AND (${node:sqlstring} = '__ALL__' OR node = ${node:sqlstring}) AND (${namespace:sqlstring} = '__ALL__' OR k8s_namespace = ${namespace:sqlstring})\n            GROUP BY Workload, Node, Namespace\n            ORDER BY CPU_sec DESC\n            LIMIT 50",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true,
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Workload"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Focus Flamegraph on ${__data.fields.Workload}",
+                    "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer?${__url_time_range}&var-workload=${__data.fields.Workload:percentencode}&var-node=${__data.fields.Node:percentencode}",
+                    "targetBlank": false
+                  },
+                  {
+                    "title": "Service Deep Dive: ${__data.fields.Workload}",
+                    "url": "/d/service-detail/service-deep-dive?${__url_time_range}&var-service=${__data.fields.Workload:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Node"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Focus Flamegraph on host ${__data.fields.Node}",
+                    "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer?${__url_time_range}&var-node=${__data.fields.Node:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "table",
+      "title": "Hottest Leaf Functions (Self CPU)",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 25
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT\n                arrayElement(call_path, -1) AS Function,\n                workload AS Workload,\n                node AS Node,\n                round(sum(cpu_ns) / 1e9, 2) AS Self_CPU_sec,\n                sum(samples) AS Samples\n            FROM otel.profile_fleet_stacks\n            WHERE $__timeFilter(bucket) AND (${node:sqlstring} = '__ALL__' OR node = ${node:sqlstring}) AND (${namespace:sqlstring} = '__ALL__' OR k8s_namespace = ${namespace:sqlstring}) AND (${workload:sqlstring} = '__ALL__' OR workload = ${workload:sqlstring} OR service_name = ${workload:sqlstring} OR executable = ${workload:sqlstring}) AND (${trace_id:sqlstring} = '' OR trace_id = ${trace_id:sqlstring})\n            GROUP BY Function, Workload, Node\n            ORDER BY Self_CPU_sec DESC\n            LIMIT 50",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true,
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Workload"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Focus Flamegraph on ${__data.fields.Workload}",
+                    "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer?${__url_time_range}&var-workload=${__data.fields.Workload:percentencode}&var-node=${__data.fields.Node:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 30,
+      "type": "row",
+      "title": "Sampled CPU Over Time by Top Workloads",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 35
+      }
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "CPU mcores Over Time (Top 10 Workloads)",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "WITH top_w AS (\n                    SELECT workload FROM otel.profile_cpu_by_workload\n                    WHERE $__timeFilter(bucket) AND (${node:sqlstring} = '__ALL__' OR node = ${node:sqlstring}) AND (${namespace:sqlstring} = '__ALL__' OR k8s_namespace = ${namespace:sqlstring})\n                    GROUP BY workload ORDER BY sum(estimated_cpu_ns) DESC LIMIT 10\n                )\n                SELECT\n                    bucket AS time,\n                    workload AS series,\n                    round(sum(estimated_cpu_seconds) * 1000 / 60, 1) AS mcores\n                FROM otel.profile_cpu_by_workload\n                WHERE $__timeFilter(bucket) AND (${node:sqlstring} = '__ALL__' OR node = ${node:sqlstring}) AND (${namespace:sqlstring} = '__ALL__' OR k8s_namespace = ${namespace:sqlstring})\n                  AND workload IN top_w\n                  AND bucket < toStartOfMinute(now())\n                GROUP BY time, series\n                ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 2,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    }
+  ]
+}

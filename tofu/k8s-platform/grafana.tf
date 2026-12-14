@@ -23,8 +23,8 @@ locals {
     # Readers are constrained to max_execution_time <= 60s; the plugin's default
     # timeout exceeds that and every query fails with SETTING_CONSTRAINT_VIOLATION.
     queryTimeout = "30"
-    logs         = { defaultDatabase = "otel", defaultTable = "otel_logs", otelEnabled = true }
-    traces       = { defaultDatabase = "otel", defaultTable = "otel_traces", otelEnabled = true }
+    logs         = { defaultDatabase = "otel", defaultTable = "otel_logs", otelEnabled = true, otelVersion = "latest" }
+    traces       = { defaultDatabase = "otel", defaultTable = "otel_traces", otelEnabled = true, otelVersion = "latest", durationUnit = "nanoseconds" }
   }
   grafana_plugins = {
     grafana-clickhouse-datasource   = "4.21.3"

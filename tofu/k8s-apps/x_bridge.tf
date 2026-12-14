@@ -137,19 +137,8 @@ resource "kubernetes_secret_v1" "x_bridge_s3" {
   }
 }
 
-resource "kubernetes_secret_v1" "x_bridge_delphi" {
-  metadata {
-    name      = "x-bridge-delphi"
-    namespace = local.x_bridge_ns
-    labels    = local.x_bridge_labels
-  }
-
-  type = "Opaque"
-  data = {
-    "client-id"     = "x-bridge-delphi"
-    "client-secret" = local.id_sec.delphi_service_client_secrets["x-bridge"]
-  }
-}
+# x-bridge authenticates to Delphi with a keyless kubelet-rotated projected
+# ServiceAccount JWT (audience: delphi) mounted at /var/run/secrets/delphi/token.
 
 resource "terraform_data" "x_bridge_media_bucket" {
   triggers_replace = [local.x_bridge_s3_bucket]
@@ -365,22 +354,8 @@ resource "kubernetes_deployment_v1" "x_bridge" {
             value = local.x_bridge_delphi_collection
           }
           env {
-            name = "XB_DELPHI_CLIENT_ID"
-            value_from {
-              secret_key_ref {
-                name = kubernetes_secret_v1.x_bridge_delphi.metadata[0].name
-                key  = "client-id"
-              }
-            }
-          }
-          env {
-            name = "XB_DELPHI_CLIENT_SECRET"
-            value_from {
-              secret_key_ref {
-                name = kubernetes_secret_v1.x_bridge_delphi.metadata[0].name
-                key  = "client-secret"
-              }
-            }
+            name  = "XB_DELPHI_TOKEN_FILE"
+            value = "/var/run/secrets/delphi/token"
           }
           env {
             name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
@@ -407,6 +382,11 @@ resource "kubernetes_deployment_v1" "x_bridge" {
           volume_mount {
             name       = "tmp"
             mount_path = "/tmp"
+          }
+          volume_mount {
+            name       = "delphi-token"
+            mount_path = "/var/run/secrets/delphi"
+            read_only  = true
           }
 
           resources {
@@ -445,6 +425,18 @@ resource "kubernetes_deployment_v1" "x_bridge" {
           # twice over while ffmpeg repackages a livestream replay.
           empty_dir {
             size_limit = "14Gi"
+          }
+        }
+        volume {
+          name = "delphi-token"
+          projected {
+            sources {
+              service_account_token {
+                audience           = "delphi"
+                expiration_seconds = 3600
+                path               = "token"
+              }
+            }
           }
         }
       }

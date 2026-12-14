@@ -23,27 +23,81 @@
   "graphTooltip": 1,
   "links": [
     {
-      "title": "Incident landing",
+      "title": "Edge \u2192 Service E2E",
       "type": "link",
-      "url": "/d/incident-landing/incident-landing",
+      "url": "/d/edge-e2e-tracing/edge-to-service-e2e-tracing",
+      "icon": "cloud",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Services & APIs (RED)",
+      "type": "link",
+      "url": "/d/services-apm/services-and-api-performance",
       "icon": "bolt",
       "keepTime": true,
       "includeVars": false,
       "targetBlank": false
     },
     {
-      "title": "Talos kubelet CPU profiles",
+      "title": "Service Deep Dive",
       "type": "link",
-      "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles",
+      "url": "/d/service-detail/service-deep-dive",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Pod Health",
+      "type": "link",
+      "url": "/d/pod-health/pod-and-workload-health",
+      "icon": "cube",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "CPU Flamegraphs",
+      "type": "link",
+      "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer",
+      "icon": "fire",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Incident Landing",
+      "type": "link",
+      "url": "/d/incident-landing/incident-landing",
+      "icon": "bell",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "HyperDX Explore",
+      "type": "link",
+      "url": "https://hyperdx.home.shdr.ch/search",
+      "icon": "external link",
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": true
+    },
+    {
+      "title": "OTel Health",
+      "type": "link",
+      "url": "/d/otel-correlation-health/otel-correlation-coverage-and-health",
       "icon": "external link",
       "keepTime": true,
       "includeVars": false,
       "targetBlank": false
     },
     {
-      "title": "OTel correlation coverage & health",
+      "title": "Talos Kubelet CPU",
       "type": "link",
-      "url": "/d/otel-correlation-health/otel-correlation-coverage-and-health",
+      "url": "/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles",
       "icon": "external link",
       "keepTime": true,
       "includeVars": false,
@@ -67,7 +121,7 @@
       "type": "stat",
       "title": "Targets Up %",
       "id": 2,
-      "description": "Central Prometheus's own scrape targets reporting up (node, PVE, Ceph, PBS, blackbox, OTel endpoint, self). Excludes k8s metrics re-exported through the OTel collector (exported_job=*) whose count churns with pod lifecycle — see the Kubernetes dashboard for those. Not the Fleet/osquery server.",
+      "description": "Central Prometheus's own scrape targets reporting up (node, PVE, Ceph, PBS, blackbox, OTel endpoint, self). Excludes k8s metrics re-exported through the OTel collector (exported_job=*) whose count churns with pod lifecycle \u2014 see the Kubernetes dashboard for those. Not the Fleet/osquery server.",
       "gridPos": {
         "h": 4,
         "w": 6,
@@ -132,7 +186,7 @@
       "type": "stat",
       "title": "App Avail 24h",
       "id": 3,
-      "description": "Rolling 24h blackbox success — SLO proxy.",
+      "description": "Rolling 24h blackbox success \u2014 SLO proxy.",
       "gridPos": {
         "h": 4,
         "w": 6,
@@ -174,7 +228,14 @@
                 "value": 99.9
               }
             ]
-          }
+          },
+          "links": [
+            {
+              "title": "Open Edge \u2192 Service E2E Tracing",
+              "url": "/d/edge-e2e-tracing/edge-to-service-e2e-tracing?${__url_time_range}",
+              "targetBlank": false
+            }
+          ]
         },
         "overrides": []
       },
@@ -300,7 +361,14 @@
                 "value": 10
               }
             ]
-          }
+          },
+          "links": [
+            {
+              "title": "Open Pod & Workload Health",
+              "url": "/d/pod-health/pod-and-workload-health?${__url_time_range}",
+              "targetBlank": false
+            }
+          ]
         },
         "overrides": []
       },
@@ -445,7 +513,7 @@
       "type": "stat",
       "title": "Security Alerts 24h",
       "id": 8,
-      "description": "Suricata sev-1/2 (24h). Detail → Security Triage.",
+      "description": "Suricata sev-1/2 (24h). Detail \u2192 Security Triage.",
       "gridPos": {
         "h": 4,
         "w": 6,
@@ -571,19 +639,19 @@
     },
     {
       "type": "row",
-      "title": "What's on fire — alert triage",
+      "title": "What's on fire \u2014 alert triage",
       "id": 10,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 18
       }
     },
     {
       "type": "alertlist",
-      "title": "🔴 Critical — pages",
+      "title": "\ud83d\udd34 Critical \u2014 pages",
       "id": 11,
       "datasource": {
         "type": "datasource",
@@ -593,7 +661,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 14
+        "y": 19
       },
       "options": {
         "viewMode": "list",
@@ -614,7 +682,7 @@
     },
     {
       "type": "alertlist",
-      "title": "🟠 Warning — review / digest",
+      "title": "\ud83d\udfe0 Warning \u2014 review / digest",
       "id": 12,
       "datasource": {
         "type": "datasource",
@@ -624,7 +692,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 14
+        "y": 19
       },
       "options": {
         "viewMode": "list",
@@ -645,14 +713,14 @@
     },
     {
       "type": "row",
-      "title": "Needs a human — degraded, owner-attributed",
+      "title": "Needs a human \u2014 degraded, owner-attributed",
       "id": 13,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 28
       }
     },
     {
@@ -664,7 +732,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 24
+        "y": 29
       },
       "targets": [
         {
@@ -735,14 +803,14 @@
     },
     {
       "type": "table",
-      "title": "Disks needing attention (SMART spare ≤ threshold)",
+      "title": "Disks needing attention (SMART spare \u2264 threshold)",
       "id": 15,
       "description": "Empty = all NVMe/SSD wear-spare healthy.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 24
+        "y": 29
       },
       "targets": [
         {
@@ -820,14 +888,14 @@
     {
       "interval": "1m",
       "type": "timeseries",
-      "title": "App availability — instant vs rolling 24h",
+      "title": "App availability \u2014 instant vs rolling 24h",
       "id": 33,
       "description": "Minute-by-minute fleet probe success shows active outages; rolling 24h matches the App Avail 24h stat and shows historical drag.",
       "gridPos": {
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 32
+        "y": 37
       },
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -969,14 +1037,14 @@
     },
     {
       "type": "row",
-      "title": "What's degrading — capacity headroom & network",
+      "title": "What's degrading \u2014 capacity headroom & network",
       "id": 16,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 40
+        "y": 45
       }
     },
     {
@@ -988,7 +1056,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 41
+        "y": 46
       },
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1031,7 +1099,14 @@
                 "value": 90
               }
             ]
-          }
+          },
+          "links": [
+            {
+              "title": "Open Fleet CPU Flamegraph Explorer",
+              "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer?${__url_time_range}",
+              "targetBlank": false
+            }
+          ]
         },
         "overrides": []
       },
@@ -1057,7 +1132,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 41
+        "y": 46
       },
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1127,7 +1202,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 41
+        "y": 46
       },
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1175,26 +1250,26 @@
     },
     {
       "type": "row",
-      "title": "Data protection — backup freshness",
+      "title": "Data protection \u2014 backup freshness",
       "id": 20,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 49
+        "y": 54
       }
     },
     {
       "type": "table",
-      "title": "CNPG Postgres — hours since last backup",
+      "title": "CNPG Postgres \u2014 hours since last backup",
       "id": 21,
       "description": "Plugin backup age per cluster (worst first).",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 50
+        "y": 55
       },
       "targets": [
         {
@@ -1270,14 +1345,14 @@
     },
     {
       "type": "table",
-      "title": "Restic / Talos snapshots — hours since last success",
+      "title": "Restic / Talos snapshots \u2014 hours since last success",
       "id": 22,
       "description": "",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 50
+        "y": 55
       },
       "targets": [
         {
@@ -1361,20 +1436,20 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 58
+        "y": 63
       }
     },
     {
       "interval": "1m",
       "type": "timeseries",
-      "title": "Power draw (W) — measured",
+      "title": "Power draw (W) \u2014 measured",
       "id": 24,
       "description": "Red line = whole-rack wall draw (UPS). Stacked areas = measured CPU package power (RAPL) per Proxmox host + GPU power (DCGM). Excludes ARM SBCs, drives, and PSU losses, so stacked total < UPS.",
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 59
+        "y": 64
       },
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1476,12 +1551,12 @@
       "type": "bargauge",
       "title": "Filesystem used % (top 12)",
       "id": 25,
-      "description": "Fullest mounts — capacity runway.",
+      "description": "Fullest mounts \u2014 capacity runway.",
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 59
+        "y": 64
       },
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1550,7 +1625,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 59
+        "y": 64
       },
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1615,7 +1690,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 67
+        "y": 72
       }
     },
     {
@@ -1626,11 +1701,11 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 68
+        "y": 73
       },
       "options": {
         "mode": "markdown",
-        "content": "### Drill-down\n\n**Security:** [Security Triage](/d/security-triage) · [IDS Monitoring](/d/ids-monitoring) · [Fleet](https://fleet.home.shdr.ch)\n\n**Platform:** [Kubernetes](/d/kubernetes-main) · [Ceph](/d/ceph-monitoring-main) · [Proxmox](/d/Dp7Cd57Zza) · [Hosts](/d/rYdddlPWk) · [Disk Health](/d/ce8j0dmrrej9cc) · [PBS](/d/f0814b49-4e9a-4efa-89c0-061221f25af5) · [Certificates](/d/certificates/certificates)\n\n**Edge/apps:** [Reverse Proxy](/d/fed94ifiv8h6oc) · [DNS](/d/network) · [HAProxy](/d/rEqu1u5ue) · [UPS](/d/j4a-DMWRk)\n\n**Alerting:** [all rules](/alerting/list) · `channel`/`domain`/`criticality` → Apprise (ntfy+Matrix); `DeadMansSwitch` firing = BY DESIGN (Kuma heartbeat). Ceph OSD-down = dead NVMe on neo (hardware)."
+        "content": "### Drill-down\n\n**Security:** [Security Triage](/d/security-triage) \u00b7 [IDS Monitoring](/d/ids-monitoring) \u00b7 [Fleet](https://fleet.home.shdr.ch)\n\n**Platform:** [Kubernetes](/d/kubernetes-main) \u00b7 [Ceph](/d/ceph-monitoring-main) \u00b7 [Proxmox](/d/Dp7Cd57Zza) \u00b7 [Hosts](/d/rYdddlPWk) \u00b7 [Disk Health](/d/ce8j0dmrrej9cc) \u00b7 [PBS](/d/f0814b49-4e9a-4efa-89c0-061221f25af5) \u00b7 [Certificates](/d/certificates/certificates)\n\n**Edge/apps:** [Reverse Proxy](/d/fed94ifiv8h6oc) \u00b7 [DNS](/d/network) \u00b7 [HAProxy](/d/rEqu1u5ue) \u00b7 [UPS](/d/j4a-DMWRk)\n\n**Alerting:** [all rules](/alerting/list) \u00b7 `channel`/`domain`/`criticality` \u2192 Apprise (ntfy+Matrix); `DeadMansSwitch` firing = BY DESIGN (Kuma heartbeat). Ceph OSD-down = dead NVMe on neo (hardware)."
       }
     },
     {
@@ -1863,6 +1938,324 @@
               }
             ]
           }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 100,
+      "type": "row",
+      "title": "API, Tracing & Profiling \u2014 click any stat to drill down",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      }
+    },
+    {
+      "id": 101,
+      "type": "stat",
+      "title": "Edge API Success % (Caddy)",
+      "description": "Last 15m Caddy public+home non-5xx rate. Click for Edge \u2192 Service E2E Tracing.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 14
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT round(100.0 * countIf(toInt32OrZero(SpanAttributes['http.response.status_code']) < 500 AND StatusCode NOT IN ('STATUS_CODE_ERROR','Error')) / greatest(count(),1), 2) AS value FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 15 MINUTE AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway') AND SpanKind IN ('SPAN_KIND_SERVER','Server')",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 98
+              },
+              {
+                "color": "green",
+                "value": 99.5
+              }
+            ]
+          },
+          "decimals": 2,
+          "links": [
+            {
+              "title": "Drill down: Edge \u2192 Service E2E Tracing",
+              "url": "/d/edge-e2e-tracing/edge-to-service-e2e-tracing?${__url_time_range}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 102,
+      "type": "stat",
+      "title": "Edge p95 Latency (Caddy)",
+      "description": "Last 15m Caddy edge p95 latency. Click for Edge \u2192 Service E2E Tracing.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 14
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT round(quantile(0.95)(Duration)/1e6, 1) AS value FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 15 MINUTE AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway') AND SpanKind IN ('SPAN_KIND_SERVER','Server')",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 500
+              },
+              {
+                "color": "red",
+                "value": 1500
+              }
+            ]
+          },
+          "links": [
+            {
+              "title": "Drill down: Edge \u2192 Service E2E Tracing",
+              "url": "/d/edge-e2e-tracing/edge-to-service-e2e-tracing?${__url_time_range}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 103,
+      "type": "stat",
+      "title": "Fleet Services Success %",
+      "description": "Last 15m fleet-wide traced SERVER spans success rate. Click for Services & APIs (RED).",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 14
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT round(100.0 * countIf(StatusCode NOT IN ('STATUS_CODE_ERROR','Error') AND toInt32OrZero(SpanAttributes['http.response.status_code']) < 500) / greatest(count(),1), 2) AS value FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 15 MINUTE AND SpanKind IN ('SPAN_KIND_SERVER','Server')",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 98
+              },
+              {
+                "color": "green",
+                "value": 99.5
+              }
+            ]
+          },
+          "decimals": 2,
+          "links": [
+            {
+              "title": "Drill down: Services & API Performance (RED)",
+              "url": "/d/services-apm/services-and-api-performance?${__url_time_range}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 104,
+      "type": "stat",
+      "title": "Profiled Hosts (eBPF 5m)",
+      "description": "Active hosts streaming eBPF CPU profiles in last 5m. Click for Fleet CPU Flamegraphs.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 14
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT uniq(node) AS value FROM otel.profile_cpu_by_workload WHERE bucket > now() - INTERVAL 5 MINUTE",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 18
+              },
+              {
+                "color": "green",
+                "value": 20
+              }
+            ]
+          },
+          "links": [
+            {
+              "title": "Drill down: Fleet CPU Flamegraph Explorer",
+              "url": "/d/fleet-flamegraphs/fleet-cpu-flamegraph-explorer?${__url_time_range}",
+              "targetBlank": false
+            }
+          ]
         },
         "overrides": []
       },
