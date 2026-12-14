@@ -27,6 +27,8 @@ locals {
   orion_database         = "orion"
   orion_database_user    = "orion"
   orion_database_service = "${local.orion_cnpg}-rw.${local.orion_ns}.svc.cluster.local"
+  orion_s3_endpoint      = "https://s3.seaweed.home.shdr.ch"
+  orion_s3_bucket        = "orion-vault"
 }
 
 # Pull secret for the private GitLab registry (same creds as open-design).
@@ -121,6 +123,45 @@ resource "tls_private_key" "orion_vapid" {
   ecdsa_curve = "P256"
 }
 
+# Scoped SeaweedFS S3 credentials for Notes binary assets (`assets/*`) and
+# nightly table exports (`_tables/*.jsonl`). The identity is rendered into
+# db_backups.tf's seaweedfs-s3.json and pushed with `task seaweedfs:s3-identities:deploy`.
+resource "random_password" "orion_s3_access_key" {
+  length  = 20
+  special = false
+}
+
+resource "random_password" "orion_s3_secret_key" {
+  length  = 40
+  special = false
+}
+
+resource "terraform_data" "orion_buckets" {
+  triggers_replace = [local.orion_s3_bucket]
+
+  provisioner "local-exec" {
+    # Uses curl --aws-sigv4 (no awscli dependency on management-stack).
+    command = <<-EOT
+      set -eu
+      url="$S3_ENDPOINT/$S3_BUCKET"
+      if ! curl -fsSI --aws-sigv4 "aws:amz:us-east-1:s3" \
+        --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+        "$url" >/dev/null 2>&1; then
+        curl -fsS -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" \
+          --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+          -H "x-amz-content-sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" \
+          "$url" >/dev/null
+      fi
+    EOT
+    environment = {
+      AWS_ACCESS_KEY_ID     = local.secrets["seaweedfs.s3_admin_access_key"]
+      AWS_SECRET_ACCESS_KEY = local.secrets["seaweedfs.s3_admin_secret_key"]
+      S3_ENDPOINT           = local.orion_s3_endpoint
+      S3_BUCKET             = local.orion_s3_bucket
+    }
+  }
+}
+
 # Env vars sourced from tofu state + the OIDC client secret var. The OIDC
 # client secret is passed down from the parent module (see talos_cluster.tf).
 locals {
@@ -144,10 +185,16 @@ locals {
     TOKEN_ENCRYPTION_KEY = random_bytes.orion_token_encryption_key.base64
     # POST /auth/token: a `task login` token buys a 2 h session (automated QA).
     ORION_TOKEN_LOGIN = "1"
-    # Notes vault: a git working tree on the orion-vault volume; Orion is the
-    # only writer (Recreate deploys, one replica). Agents reach the notes and
-    # home MCPs with Daimyo task tokens (audiences orion-notes, orion-home).
-    VAULT_DIR = "/vault/notes"
+    # Notes vault: stored in Postgres (vault_file/vault_commit) with binary
+    # assets and nightly table exports in SeaweedFS S3 so Orion pods hold no
+    # local PVC state and roll with zero downtime (RollingUpdate). Agents reach
+    # the notes and home MCPs with Daimyo task tokens (orion-notes, orion-home).
+    S3_ENDPOINT          = local.orion_s3_endpoint
+    S3_BUCKET            = local.orion_s3_bucket
+    S3_REGION            = "us-east-1"
+    S3_PREFIX            = "vault"
+    S3_ACCESS_KEY_ID     = random_password.orion_s3_access_key.result
+    S3_SECRET_ACCESS_KEY = random_password.orion_s3_secret_key.result
     # Who may bulk-import into the vault (POST /api/notes/import).
     NOTES_IMPORT_ADMINS = "shedrachokonofua@gmail.com"
     # Feed: the single feed owner (OIDC subject) whose registry feed topics
@@ -222,8 +269,9 @@ resource "kubernetes_persistent_volume_claim_v1" "orion_data" {
   }
 }
 
-# The notes vault's git working tree (VAULT_DIR). RWO: Orion is its single
-# writer, so the deployment recreates instead of rolling.
+# The legacy notes vault git working tree (former VAULT_DIR). Unmounted after
+# migrating notes, git history, and assets into Postgres + SeaweedFS S3 so
+# Orion can run RollingUpdate; kept intact as a cold backup.
 resource "kubernetes_persistent_volume_claim_v1" "orion_vault" {
 
   metadata {
@@ -414,7 +462,7 @@ resource "helm_release" "orion" {
     kubectl_manifest.orion_cnpg_cluster,
     kubernetes_secret_v1.orion_gitlab_registry,
     kubernetes_secret_v1.orion_env,
-    kubernetes_persistent_volume_claim_v1.orion_vault,
+    terraform_data.orion_buckets,
   ]
 }
 
@@ -522,8 +570,8 @@ resource "kubernetes_manifest" "orion_answer_egress" {
           }]
         },
         {
-          # ClickHouse (→ 10.0.2.3:8123) and Grafana HTTPS via the home Caddy
-          # front (10.0.2.2).
+          # ClickHouse (→ 10.0.2.3:8123), Grafana, and SeaweedFS S3 HTTPS via
+          # the home Caddy front (10.0.2.2).
           toCIDR = ["10.0.2.2/32"]
           toPorts = [{
             ports = [{ port = "443", protocol = "TCP" }]

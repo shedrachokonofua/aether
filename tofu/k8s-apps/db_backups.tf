@@ -346,6 +346,25 @@ locals {
       ],
       [
         {
+          name = "orion"
+          credentials = [{
+            accessKey = random_password.orion_s3_access_key.result
+            secretKey = random_password.orion_s3_secret_key.result
+          }]
+          actions = [
+            "Read:${local.orion_s3_bucket}",
+            "Write:${local.orion_s3_bucket}",
+            "List:${local.orion_s3_bucket}",
+            "Tagging:${local.orion_s3_bucket}",
+            "Read:${local.orion_s3_bucket}/*",
+            "Write:${local.orion_s3_bucket}/*",
+            "List:${local.orion_s3_bucket}/*",
+            "Tagging:${local.orion_s3_bucket}/*",
+          ]
+        }
+      ],
+      [
+        {
           name = "x-bridge"
           credentials = [{
             accessKey = random_password.x_bridge_s3_access_key.result
