@@ -182,10 +182,11 @@ locals {
     # Home alerts card + feed `alerts` tool: Grafana-managed alert rules.
     GRAFANA_URL   = "https://${local.grafana_host}"
     GRAFANA_TOKEN = local.platform_sec.grafana_orion_sa_token
-    # Notes hybrid search, wikilink graph & related notes → Delphi (keyless projected K8s SA JWT).
-    DELPHI_URL        = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
-    DELPHI_COLLECTION = "orion-notes"
-    DELPHI_TOKEN_FILE = "/var/run/secrets/delphi/token"
+    # Notes & chat threads hybrid search, wikilink graph & related notes → Delphi (keyless projected K8s SA JWT).
+    DELPHI_URL                = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
+    DELPHI_COLLECTION         = "orion-notes"
+    DELPHI_THREADS_COLLECTION = "orion-threads"
+    DELPHI_TOKEN_FILE         = "/var/run/secrets/delphi/token"
   }
 }
 
