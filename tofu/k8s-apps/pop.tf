@@ -280,7 +280,7 @@ resource "helm_release" "pop" {
     awsStsEndpoint = "https://s3.home.shdr.ch"
     webhookCIDRs   = local.pop_webhook_cidrs
     config = {
-      webhookInternalAllow = "ntfy.home.shdr.ch"
+      webhookInternalAllow = "ntfy.home.shdr.ch,cicada.home.shdr.ch,cicada.cicada.svc.cluster.local"
       # `pop telemetry` / MCP telemetry_link: ClickHouse traces of the project's
       # origin spans; pop-api substitutes {project} and {deploy} (empty when
       # no deploy is given, which the `LIKE "{deploy}%"` match tolerates).
@@ -590,6 +590,11 @@ resource "kubernetes_manifest" "pop_egress" {
         {
           toEndpoints = [{ matchLabels = { "k8s:io.kubernetes.pod.namespace" = "observability", "k8s:app.kubernetes.io/name" = "opentelemetry-collector" } }]
           toPorts     = [{ ports = [{ port = "4318", protocol = "TCP" }] }]
+        },
+        # Cicada v2 Pop webhook intake (`POST /v1/sources/{source}/deliveries`).
+        {
+          toEndpoints = [{ matchLabels = { "k8s:io.kubernetes.pod.namespace" = local.cicada_ns, "k8s:app.kubernetes.io/name" = "cicada" } }]
+          toPorts     = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
         },
       ]
     }

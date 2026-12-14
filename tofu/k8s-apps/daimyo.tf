@@ -907,10 +907,12 @@ locals {
   # live resources pulls their dependency chains into every targeted plan.
   daimyo_litellm_upstream = "http://litellm.litellm.svc.cluster.local:4000"
   daimyo_svc_name         = "daimyo-api"
-  # Inquest v2 webhook ingress on org `personal`: enabled after deploying
-  # the Daimyo workflow-primitives release (0c3b1bda) + seeding OpenBao
-  # `kv/orgs/personal/webhooks/signal-{grafana,turmeric,metatron}` (key `token`).
-  inquest_v2_daimyo_webhooks = true
+  # Inquest v2/v3 webhook ingress on org `personal` retired at Cicada v2
+  # cutover (§16.4): removes `signal-grafana`, `signal-turmeric`, and
+  # `signal-metatron` webhook endpoints from `Org/personal` so no alert can
+  # trigger `Workflow/inquest-triage`. Historical runs and `inquest-kb` remain
+  # intact in `daimyo-pg`.
+  inquest_v2_daimyo_webhooks = false
 }
 
 # --- Chart release SHA precondition ------------------------------------------------
@@ -2490,15 +2492,6 @@ resource "kubernetes_manifest" "daimyo_molecule_network_policy" {
             matchLabels = {
               "app.kubernetes.io/name"      = "meridian"
               "io.kubernetes.pod.namespace" = local.meridian_namespace
-            }
-          }]
-          toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
-        },
-        {
-          toEndpoints = [{
-            matchLabels = {
-              "app.kubernetes.io/name"      = "cicada"
-              "io.kubernetes.pod.namespace" = "cicada"
             }
           }]
           toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]

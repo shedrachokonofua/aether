@@ -129,6 +129,8 @@ locals {
   # Identity interface values
   openbao_kv_mount_path = local.id_cfg.kv_mount_path
   operator_oidc_subject = local.id_cfg.keycloak_shdrch_user_id
+  foundry_cicada_sa_sub = local.id_cfg.foundry_cicada_sa_sub
+  metatron_sa_sub       = local.id_cfg.metatron_sa_sub
 
   # Sensitive inputs from identity + core + SOPS
   secrets                             = data.sops_file.secrets.data
@@ -193,6 +195,9 @@ locals {
   events_nats_turmeric_ingest_uri   = local.platform_cfg.events_nats_turmeric_ingest_uri
   events_nats_turmeric_worker_uri   = local.platform_cfg.events_nats_turmeric_worker_uri
   events_nats_delphi_server_uri     = local.platform_cfg.events_nats_delphi_server_uri
+  events_nats_cicada_events_uri     = local.platform_cfg.events_nats_cicada_events_uri
+  events_nats_cicada_org_uris       = local.platform_cfg.events_nats_cicada_org_uris
+  cicada_grafana_webhook_secret     = local.platform_sec.cicada_grafana_webhook_secret
   gpu_node_selector                 = local.platform_cfg.gpu_node_selector
   gpu_neo_node_selector             = local.platform_cfg.gpu_neo_node_selector
   grafana_host                      = local.platform_cfg.grafana_host

@@ -16,6 +16,11 @@
 # =============================================================================
 
 locals {
+  # Cicada v2 cutover: Inquest dispatch is retired by removing its webhook
+  # triggers (daimyo.tf inquest_v2_daimyo_webhooks = false); Grafana alerts go
+  # to Cicada. The chart and its Cedar policies stay installed and inert
+  # because removing them is a delete, which yuba patch mode blocks; drop them
+  # in an owner-run reconcile.
   inquest_v2_chart_enabled = true
   # so/inquest main (OCI chart published by chart-publish CI):
   # 583fb382 (pipeline 21213): Release B trial — drop clickstack_describe_source on inquest-lead

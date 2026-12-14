@@ -1,5 +1,5 @@
 # =============================================================================
-# Application CloudNativePG Barman Backups (17 app clusters + mnemo recovery)
+# Application CloudNativePG Barman Backups (18 app clusters + mnemo recovery)
 # =============================================================================
 # Platform CNPG backups (grafana, kestra, temporal, nix-cache) live in
 # `tofu/k8s-platform/cnpg_backups.tf`.
@@ -114,6 +114,12 @@ locals {
       cluster   = local.delphi_cnpg
       retention = "7d"
       schedule  = "0 22 3 * * *"
+    }
+    cicada = {
+      namespace = local.cicada_ns
+      cluster   = local.cicada_cnpg
+      retention = "7d"
+      schedule  = "0 27 3 * * *"
     }
   }
 
@@ -233,6 +239,7 @@ resource "kubectl_manifest" "cnpg_scheduled_backup" {
     kubectl_manifest.acta_cnpg_cluster,
     kubectl_manifest.x_bridge_cnpg_cluster,
     kubectl_manifest.delphi_cnpg_cluster,
+    kubectl_manifest.cicada_cnpg_cluster,
   ]
 
   yaml_body = yamlencode({
