@@ -210,7 +210,7 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
         limits   = { cpu = "2000m", memory = "4Gi" }
       }
       storage = {
-        size         = "20Gi"
+        size         = "50Gi"
         storageClass = local.cnpg_storage_class
       }
       postgresql = {
