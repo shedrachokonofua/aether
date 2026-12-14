@@ -33,7 +33,7 @@ locals {
 
   # Chart version pins the Deployment/Service shape; container images track
   # `:latest` and roll via aether-k8s-roller on main pushes.
-  delphi_chart_version = "0.1.0-g2eb4f03edc11d6cc707599c869c768945c85cd69"
+  delphi_chart_version = "0.1.0-geca39f8a717b177101db257d97db5fe535a8e1ea"
 
   delphi_litellm_base_url = "http://litellm.litellm.svc.cluster.local:4000"
   delphi_oidc_issuer      = "https://auth.shdr.ch/realms/aether"
