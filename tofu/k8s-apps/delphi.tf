@@ -33,7 +33,7 @@ locals {
 
   # Chart version pins the Deployment/Service shape; container images track
   # `:latest` and roll via aether-k8s-roller on main pushes.
-  delphi_chart_version = "0.1.0-geca39f8a717b177101db257d97db5fe535a8e1ea"
+  delphi_chart_version = "0.1.0-g1495e97c1918740ea5eaadf3de7c1336d64d45ef"
 
   delphi_litellm_base_url = "http://litellm.litellm.svc.cluster.local:4000"
   delphi_oidc_issuer      = "https://auth.shdr.ch/realms/aether"
@@ -205,7 +205,7 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
       imagePullSecrets     = [{ name = kubernetes_secret_v1.delphi_registry.metadata[0].name }]
       affinity             = local.off_arm_pool
       resources = {
-        requests = { cpu = "250m", memory = "1Gi" }
+        requests = { cpu = "250m", memory = "1536Mi" }
         limits   = { cpu = "2000m", memory = "2Gi" }
       }
       storage = {
@@ -215,7 +215,7 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
       postgresql = {
         shared_preload_libraries = ["pg_textsearch"]
         parameters = {
-          shared_buffers               = "256MB"
+          shared_buffers               = "512MB"
           work_mem                     = "16MB"
           effective_cache_size         = "1536MB"
           "pg_textsearch.memory_limit" = "64MB"
