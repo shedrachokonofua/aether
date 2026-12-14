@@ -511,17 +511,9 @@ SELECT
     service_name,
     executable,
     call_path,
-    toUInt64(sum(samples)) AS samples,
-    toUInt64(sum(cpu_ns)) AS cpu_ns
-FROM otel_private.otel_profile_fleet_stacks_5m
-GROUP BY
-    bucket,
-    node,
-    k8s_namespace,
-    workload,
-    service_name,
-    executable,
-    call_path;
+    samples,
+    cpu_ns
+FROM otel_private.otel_profile_fleet_stacks_5m;
 
 -- Exact TraceId flamegraph view hitting idx_trace_id bloom filter on raw profiles.
 CREATE OR REPLACE VIEW otel.profile_trace_stacks
