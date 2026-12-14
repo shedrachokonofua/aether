@@ -10,7 +10,7 @@
 # pull identity, OCI Helm release, and private Gateway HTTPRoute.
 #
 # Footprint envelope: delphi Go pod (128Mi req / 256Mi lim) + single CNPG PG 18
-# instance (1Gi req / 2Gi lim) = 1.125 GiB req / 2.25 GiB lim.
+# instance (2Gi req / 4Gi lim) = 2.125 GiB req / 4.25 GiB lim.
 #
 # Model access flows strictly through in-cluster LiteLLM using one scoped
 # virtual key (`litellm.virtual_keys.delphi`, registered by
@@ -179,7 +179,8 @@ resource "kubectl_manifest" "delphi_nats_cert" {
 
 # --- Postgres 18 (CNPG with pgvector + pg_textsearch 1.6.1) ------------------
 # Physically split passage_bits (68 MB) + passage_vectors (675 MB) + BM25
-# partitions fit comfortably in shared_buffers = 256MB inside 1Gi/2Gi RAM.
+# partitions fit in shared_buffers = 512MB inside 2Gi/4Gi RAM with headroom for
+# pg_textsearch background segment compaction across 388k+ Mnemo emails.
 # WAL archiving & daily base backups go to SeaweedFS via cnpg_backups.tf.
 
 resource "kubectl_manifest" "delphi_cnpg_cluster" {
@@ -205,8 +206,8 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
       imagePullSecrets     = [{ name = kubernetes_secret_v1.delphi_registry.metadata[0].name }]
       affinity             = local.off_arm_pool
       resources = {
-        requests = { cpu = "250m", memory = "1Gi" }
-        limits   = { cpu = "2000m", memory = "2Gi" }
+        requests = { cpu = "250m", memory = "2Gi" }
+        limits   = { cpu = "2000m", memory = "4Gi" }
       }
       storage = {
         size         = "20Gi"
@@ -215,10 +216,10 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
       postgresql = {
         shared_preload_libraries = ["pg_textsearch"]
         parameters = {
-          shared_buffers               = "256MB"
+          shared_buffers               = "512MB"
           work_mem                     = "16MB"
-          effective_cache_size         = "1536MB"
-          "pg_textsearch.memory_limit" = "32MB"
+          effective_cache_size         = "3GB"
+          "pg_textsearch.memory_limit" = "64MB"
         }
       }
       plugins = local.cnpg_plugin_specs["delphi"]

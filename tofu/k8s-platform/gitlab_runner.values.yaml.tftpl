@@ -170,6 +170,21 @@ runners:
                   operator = "In"
                   values = ["talos-trinity", "talos-neo", "talos-niobe", "talos-smith"]
 
+        # Spread concurrent job pods across all four x86 CI nodes so heavy
+        # builds (e.g. daimyo rust-test at ~14.5 GiB in the repo emptyDir) do
+        # not stack onto talos-smith (125.8 GiB Ceph-backed EPHEMERAL) while
+        # trinity/niobe sit idle. ScheduleAnyway preserves all 8 slots if a
+        # node is unavailable or full.
+        [runners.kubernetes.pod_labels]
+          "aether.sh/ci-job" = "true"
+
+        [[runners.kubernetes.topology_spread_constraints]]
+          max_skew = 1
+          topology_key = "kubernetes.io/hostname"
+          when_unsatisfiable = "ScheduleAnyway"
+          [runners.kubernetes.topology_spread_constraints.label_selector]
+            match_labels = { "aether.sh/ci-job" = "true" }
+
         [[runners.kubernetes.volumes.host_path]]
           name = "ci"
           mount_path = "/ci"

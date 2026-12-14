@@ -132,3 +132,91 @@ resource "kubectl_manifest" "gitlab_runner_kvm_device" {
     }
   })
 }
+
+# Reap orphaned terminal GitLab Runner job pods (Failed/Succeeded). When a
+# gitlab-runner manager rolls or restarts while a job is in flight, its job pod
+# eventually terminates (e.g. DeadlineExceeded) and is never deleted by any
+# controller; kubelet retains the pod's repo emptyDir (up to ~14.5 GiB per
+# daimyo build) and pins its container images until the Pod object is deleted.
+# Scoped strictly to gitlab-runner namespace pods carrying job.runner.gitlab.com/pod.
+resource "kubernetes_role_v1" "kyverno_gitlab_runner_pod_cleanup" {
+  depends_on = [module.namespace["gitlab-runner"]]
+
+  metadata {
+    name      = "kyverno-gitlab-runner-pod-cleanup"
+    namespace = module.namespace["gitlab-runner"].name
+  }
+
+  rule {
+    api_groups = [""]
+    resources  = ["pods"]
+    verbs      = ["get", "list", "watch", "delete"]
+  }
+}
+
+resource "kubernetes_role_binding_v1" "kyverno_gitlab_runner_pod_cleanup" {
+  depends_on = [helm_release.kyverno, kubernetes_role_v1.kyverno_gitlab_runner_pod_cleanup]
+
+  metadata {
+    name      = "kyverno-gitlab-runner-pod-cleanup"
+    namespace = module.namespace["gitlab-runner"].name
+  }
+
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "Role"
+    name      = kubernetes_role_v1.kyverno_gitlab_runner_pod_cleanup.metadata[0].name
+  }
+
+  subject {
+    kind      = "ServiceAccount"
+    name      = "kyverno-cleanup-controller"
+    namespace = helm_release.kyverno.namespace
+  }
+}
+
+resource "kubectl_manifest" "gitlab_runner_orphan_pod_cleanup" {
+  depends_on = [
+    helm_release.kyverno,
+    kubernetes_role_binding_v1.kyverno_gitlab_runner_pod_cleanup,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "policies.kyverno.io/v1"
+    kind       = "NamespacedDeletingPolicy"
+    metadata = {
+      name      = "gitlab-runner-orphan-pod-cleanup"
+      namespace = module.namespace["gitlab-runner"].name
+      annotations = {
+        "policies.kyverno.io/title"       = "GitLab Runner Orphan Pod Cleanup"
+        "policies.kyverno.io/category"    = "CI"
+        "policies.kyverno.io/subject"     = "Pod"
+        "policies.kyverno.io/description" = "Delete terminated (Failed/Succeeded) GitLab Runner job pods older than 15m so orphaned pods release emptyDir ephemeral storage and unpin container images."
+      }
+    }
+    spec = {
+      schedule = "*/15 * * * *"
+      matchConstraints = {
+        resourceRules = [{
+          apiGroups   = [""]
+          apiVersions = ["v1"]
+          resources   = ["pods"]
+        }]
+      }
+      conditions = [
+        {
+          name       = "is-gitlab-runner-job-pod"
+          expression = "has(object.metadata.labels) && \"job.runner.gitlab.com/pod\" in object.metadata.labels"
+        },
+        {
+          name       = "is-terminal-phase"
+          expression = "has(object.status.phase) && object.status.phase in [\"Failed\", \"Succeeded\"]"
+        },
+        {
+          name       = "older-than-15m"
+          expression = "time.now() - timestamp(object.metadata.creationTimestamp) > duration(\"15m\") && (!has(object.status.conditions) || object.status.conditions.all(c, c.type != \"Ready\" || (c.status == \"False\" && has(c.lastTransitionTime) && time.now() - timestamp(c.lastTransitionTime) > duration(\"15m\"))))"
+        },
+      ]
+    }
+  })
+}
