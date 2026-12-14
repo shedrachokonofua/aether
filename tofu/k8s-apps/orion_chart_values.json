@@ -85,6 +85,11 @@
                 "mountPath": "/var/run/secrets/delphi",
                 "name": "delphi-token",
                 "readOnly": true
+              },
+              {
+                "mountPath": "/var/run/secrets/meridian",
+                "name": "meridian-token",
+                "readOnly": true
               }
             ]
           }
@@ -116,6 +121,20 @@
                 {
                   "serviceAccountToken": {
                     "audience": "delphi",
+                    "expirationSeconds": 3600,
+                    "path": "token"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "meridian-token",
+            "projected": {
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "audience": "meridian",
                     "expirationSeconds": 3600,
                     "path": "token"
                   }

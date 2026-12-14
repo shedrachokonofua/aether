@@ -378,10 +378,20 @@ locals {
         # meridian-exchange (keycloak.tf).
         exchange = { client = "meridian-exchange", secret = "$MERIDIAN_EXCHANGE_SECRET" }
       }
+      # In-cluster workloads using projected Kubernetes ServiceAccount JWTs
+      # (same issuer as Delphi; `sub` is `system:serviceaccount:<ns>:<sa>`).
+      k8s = {
+        url      = "https://oidc.k8s.home.shdr.ch"
+        audience = "meridian"
+        caller   = "sub"
+      }
     }
     sources = local.meridian_sources
     access = {
       "daimyo/orion" = local.meridian_orion_sources
+      # Orion server (/api/mcp/home) calls espn & finviz for feed workloads
+      # with a keyless projected K8s ServiceAccount JWT.
+      "k8s/system:serviceaccount:orion:default" = ["espn", "finviz"]
       # Orion's other main agent, the same assistant on the molecule runner.
       "daimyo/orion-molecule" = local.meridian_orion_sources
       # orion.tf: dev reads the homelab's telemetry, rogue runs on an external

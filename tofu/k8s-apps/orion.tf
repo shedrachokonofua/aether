@@ -187,6 +187,9 @@ locals {
     DELPHI_COLLECTION         = "orion-notes"
     DELPHI_THREADS_COLLECTION = "orion-threads"
     DELPHI_TOKEN_FILE         = "/var/run/secrets/delphi/token"
+    # Home feed MCP tools (espn, finviz) → Meridian (keyless projected K8s SA JWT).
+    MERIDIAN_URL        = local.meridian_url
+    MERIDIAN_TOKEN_FILE = "/var/run/secrets/meridian/token"
   }
 }
 
@@ -501,6 +504,17 @@ resource "kubernetes_manifest" "orion_answer_egress" {
             matchLabels = {
               "io.kubernetes.pod.namespace" = local.delphi_namespace
               "app.kubernetes.io/name"      = "delphi"
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = "8080", protocol = "TCP" }]
+          }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.meridian_namespace
+              "app.kubernetes.io/name"      = "meridian"
             }
           }]
           toPorts = [{
