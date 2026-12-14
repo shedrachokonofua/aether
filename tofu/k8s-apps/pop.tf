@@ -34,11 +34,13 @@ locals {
   # pop-api and pop-origin: so/pop main 818b8cc (OrgConfig.ci_roles, longest-prefix
   # ci_project_paths matching, pop deploy --create / --preserve-prefix, pop-cli OCI).
   # pop-api: so/pop main 891cb6c (pipeline #22160): keyed deploy begin, stable project id,
-  # guarded finalize, BIGINT cursor fix (MR !11). pop-origin image unchanged (same digest).
+  # guarded finalize, BIGINT cursor fix (MR !11).
+  # pop-origin: so/pop main 3f4cdd02 (pipeline #23422): includes a48616a7 accepting
+  # OrgConfig.ci_roles in the shared pop-orgs document (plus rust-otel-kit adoption).
   # The precondition on helm_release.pop keeps refusing to apply if either tag
   # is ever reset to null.
   pop_api_image_tag    = "sha256:2b0f9005ac5e863b98a30d243dbefd082678fa818c0bab9584d38a4ba396a8f4"
-  pop_origin_image_tag = "sha256:55afc1c2082c901c4cedbd4c2f38ee2d5477f35e58c874d4bedd1a479c3501a6"
+  pop_origin_image_tag = "sha256:e7fba5313885a8376154d49cf2d3b75f1ba0ab084e7268f5c04f23007f86b775"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.

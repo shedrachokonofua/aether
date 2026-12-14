@@ -26,7 +26,7 @@ locals {
   # oci://registry.gitlab.home.shdr.ch/so/daimyo/charts/daimyo:0.1.0-g<sha>.
   # chart 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
   # revocation reconciler, migrations 0092-0096, CRD schema updates.
-  daimyo_chart_release = "3614c746f83a8620a308e2dfd606908a61c8e586"
+  daimyo_chart_release = "779bf46dd7440c61876a5a097cb1c1d7899dd317"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -501,7 +501,7 @@ locals {
   # project and organization limits to new session turns. No database migration.
   # 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
   # revocation reconciler, migrations 0092-0096, CRD schema updates.
-  daimyo_server_tag = "sha256:0d4522bf95d16a02300b392044f9f73a4927e0b05f4841ded9374a63d51437f4"
+  daimyo_server_tag = "sha256:5c7d5bc0707dd143bedb83cc6650609eb08df68f6d5de53a3ffd61116a13516e"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -563,7 +563,7 @@ locals {
   # when `GrantsFile.sandboxes` is non-empty (WS-9 #2; bounded SSE collection + per-op timeouts).
   # sidecar 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
   # revocation reconciler, migrations 0092-0096, CRD schema updates.
-  daimyo_sidecar_tag = "sha256:9229aade31e9d5d55a8410062fec3a34ac0953380a04ae67338ce4ff883cdd9f"
+  daimyo_sidecar_tag = "sha256:6b6f4ee995f4bd0c9340fd1f2852599dd33d6b0e25e2a8045530ba1d6dca3aa6"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1332,7 +1332,7 @@ locals {
   # 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
   # revocation reconciler, migrations 0092-0096, CRD schema updates. Component pin unchanged at `37ed1304`
   # (verified in pipeline 22518 build:daimyo-molecule precompile log).
-  daimyo_molecule_tag             = "sha256:726b7ef3b91a978299c8d5522f11032a153fb2d09c186b04787b7637a4170900"
+  daimyo_molecule_tag             = "sha256:6e93f0ffcdd3305cd151cdb4628334fb85b991a410c6f400f8cfa458e1fd4070"
   daimyo_molecule_agent_component = "molecule-agent@sha256:37ed13041042c437d82e5846a410eb5202b1969690d46d51c64bdd0f023b5ab8"
 }
 
@@ -1521,7 +1521,7 @@ resource "helm_release" "daimyo" {
   namespace  = local.daimyo_ns
   wait       = true
   atomic     = true
-  timeout    = 900
+  timeout    = 2400
 
   values = [yamlencode({
     fullnameOverride = "daimyo"
@@ -1811,7 +1811,10 @@ resource "helm_release" "daimyo" {
     # (d58a660): `serve --roles none --migrate` with only the DB secrets, no
     # NATS/OpenBao/SA token, waiting up to 5 min for the database. A failed
     # migration fails the upgrade (atomic) and leaves the old pods running.
-    migrate = { enabled = true }
+    # Audit-chain linking (so/daimyo 90e5a83c, migrations 0097-0101; file sets 0102) backfills
+    # seq over ~10.2M audit rows at ~39 us/row (~400 s); the chart default 600 s
+    # deadline is too close, so allow 30 min, inside the release timeout (2400 s).
+    migrate = { enabled = true, activeDeadlineSeconds = 1800 }
     serviceAccount = {
       create = true
       name   = "daimyo-server"
