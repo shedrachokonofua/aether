@@ -80,6 +80,11 @@
                 "mountPath": "/vault",
                 "mountPropagation": "None",
                 "name": "vault"
+              },
+              {
+                "mountPath": "/var/run/secrets/delphi",
+                "name": "delphi-token",
+                "readOnly": true
               }
             ]
           }
@@ -102,6 +107,20 @@
             "name": "vault",
             "persistentVolumeClaim": {
               "claimName": "orion-vault"
+            }
+          },
+          {
+            "name": "delphi-token",
+            "projected": {
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "audience": "delphi",
+                    "expirationSeconds": 3600,
+                    "path": "token"
+                  }
+                }
+              ]
             }
           }
         ]
