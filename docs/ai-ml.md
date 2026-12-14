@@ -994,6 +994,15 @@ logs each routed or refused request for 7 days (chosen model, fallbacks, pin,
 ranked candidates, exclusions), keyed by LiteLLM's call id, which spend logs
 carry as `metadata->>'litellm_call_id'`.
 
+### Delphi
+
+Unified Aether search, agent RAG, associative graph, and recommendation service declared in [`tofu/k8s-apps/delphi.tf`](../tofu/k8s-apps/delphi.tf) (Keycloak client in [`tofu/identity/keycloak_delphi.tf`](../tofu/identity/keycloak_delphi.tf)); Go server, custom PG 18 (`pgvector` + `pg_textsearch` 1.6.1) image, embedded Playground/Eval UI, Helm chart, and 5-language OpenAPI clients live in `so/delphi`.
+
+- **Runtime & footprint:** Single Go server pod (`delphi`, `128Mi` req / `256Mi` lim; observed `~17 MiB` live) backed by CNPG PG 18 (`delphi-cnpg`, `1Gi` req / `2Gi` lim; observed `~559 MiB` live across `148k+` records / `250k` passages) with Barman S3 PITR backups (`cnpg_backups.tf`) and mTLS NATS event publishing (`step-ca`).
+- **Auth (multi-issuer OIDC + keyless in-cluster SA JWTs):** Verifies both Keycloak (`https://auth.shdr.ch/realms/aether|delphi`, for humans/external tools) and the Talos Kubernetes OIDC issuer (`https://oidc.k8s.home.shdr.ch|delphi`). In-cluster workloads (`x-bridge`, `orion`, `pharos`, `mnemo`) authenticate keylessly with kubelet-rotated projected ServiceAccount tokens (`audience: delphi`, 1h TTL) mounted at `/var/run/secrets/delphi/token`, authorized per-collection via least-privilege `collection_grants` (`system:serviceaccount:<ns>:<sa>`).
+- **Models:** All model calls pass through in-cluster LiteLLM (`litellm.virtual_keys.delphi`): `aether/qwen3-embedding:0.6b`, `aether/qwen3-reranker-4b`, `aether/qwen3.8-flash-next`, and opt-in `gemini/gemini-decision-1` (gated behind admin `egress_allowed = true` per collection; disabled on personal collections).
+- **Migrated collections:** `x-bridge` (tweets + articles + quote/reply graph), `orion-notes` (vault notes + 2-hop wikilink graph + `similar_to`), `pharos` (passages + ideas + `cites` graph), and `mnemo` (inbox hybrid search + reranked RAG passages; `skip_embedding: true` for bulk mail).
+
 ### Pharos
 
 Personal EPUB library declared in [`tofu/home/kubernetes/pharos.tf`](../tofu/home/kubernetes/pharos.tf)
@@ -1013,7 +1022,7 @@ worker by design; its model calls are serialized so book processing shares the G
 Original EPUBs live on the `pharos-data` RBD volume (daily snapshots); everything derived from them (source
 blocks, passages and ideas with full-text and pgvector indexes, readings, checkpoints) lives in the `pharos-cnpg`
 CNPG cluster (PostgreSQL 16 + pgvector), with WAL archiving and daily base backups to SeaweedFS
-(`cnpg_backups.tf`). Book covers are stored there too: taken from the EPUB, and when a file has none,
+(`cnpg_backups.tf`). Passage and idea hybrid search (`pharos_search_library`, `pharos_search_ideas`, `pharos_ask`) is served through [Delphi](#delphi) (collection `pharos`, keyless projected ServiceAccount JWT at `/var/run/secrets/delphi/token`), falling back to `pharos-cnpg` if Delphi is unreachable. Book covers are stored there too: taken from the EPUB, and when a file has none,
 looked up at Open Library (`openlibrary.org`, `covers.openlibrary.org`, and the `archive.org` hosts those
 redirect to), sending only an ISBN, or the title and the author's surname. That lookup is the app's
 only internet traffic; `config.coverLookup = "off"` in the release values disables it. The namespace is

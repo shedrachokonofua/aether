@@ -377,7 +377,10 @@ OIDC-protected API at `https://x-bridge.home.shdr.ch`.
   operator subject (`XB_OPERATOR_SUBJECTS`) is accepted.
 - **Auth out:** a Deskplane static API token for `svc:x-bridge`, limited to
   `/api/sessions`, generated in `deskplane.tf` and copied to the
-  `x-bridge-deskplane-token` Secret.
+  `x-bridge-deskplane-token` Secret. Search and indexing call
+  [Delphi](ai-ml.md#delphi) (collection `x-bridge`) keylessly using a projected
+  Kubernetes ServiceAccount JWT (`audience: delphi`) mounted at
+  `/var/run/secrets/delphi/token` (`XB_DELPHI_TOKEN_FILE`), with Postgres FTS fallback.
 - **MCP:** `/mcp` behind the static bearer `random_password.x_bridge_mcp_token`
   (Secret `x-bridge-mcp-token`). The LiteLLM gateway registers it as `x_bridge`,
   scoped to the `daimyo-orion` key only. It serves its own agent skill (`skill`
@@ -385,8 +388,8 @@ OIDC-protected API at `https://x-bridge.home.shdr.ch`.
   `list_jobs`; resuming a paused queue is not exposed.
 - **Network:** a CiliumNetworkPolicy on the app pod admits the gateway and the
   LiteLLM pods on 8080, and allows egress to kube-dns, deskplane-serve (8080),
-  `auth.shdr.ch:443`, the CNPG cluster (5432) and the OTel daemonset collector
-  (4318).
+  delphi (8080), `auth.shdr.ch:443`, the CNPG cluster (5432) and the OTel daemonset
+  collector (4318).
 
 ## Nextcloud
 
