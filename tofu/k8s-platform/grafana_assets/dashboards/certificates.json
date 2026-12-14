@@ -50,7 +50,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT min((v-toUnixTimestamp(now()))/86400) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='probe_ssl_earliest_cert_expiry' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT min((v-toUnixTimestamp(now()))/86400) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName IN ('blackbox-http-apps','blackbox-tls') AND MetricName='probe_ssl_earliest_cert_expiry' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],
@@ -121,7 +121,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT countIf(v=1) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='x509_cert_expired' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT countIf(v=1) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'x509-certificate-exporter' AND MetricName='x509_cert_expired' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],
@@ -257,7 +257,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT countIf(v=1) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='systemd_unit_state' AND Attributes['state']='failed' AND match(Attributes['name'], '(backrest-cert-renew|openbao-cert-renew|step-ca-cert-renew)\\\\.(service|timer)') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT countIf(v=1) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'systemd-exporter' AND MetricName='systemd_unit_state' AND Attributes['state']='failed' AND match(Attributes['name'], '(backrest-cert-renew|openbao-cert-renew|step-ca-cert-renew)\\\\.(service|timer)') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],
@@ -322,7 +322,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT countIf(v=1) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='certmanager_certificate_ready_status' AND Attributes['condition']='True' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT countIf(v=1) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'cert-manager' AND MetricName='certmanager_certificate_ready_status' AND Attributes['condition']='True' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],
@@ -400,7 +400,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT Attributes['host_name'] AS host_name, Attributes['subject_CN'] AS subject_CN, Attributes['issuer_CN'] AS issuer_CN, Attributes['filepath'] AS filepath, min((v-toUnixTimestamp(now()))/86400) AS value FROM (SELECT Attributes, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='x509_cert_not_after' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id']) GROUP BY host_name, subject_CN, issuer_CN, filepath ORDER BY value",
+          "rawSql": "SELECT Attributes['host_name'] AS host_name, Attributes['subject_CN'] AS subject_CN, Attributes['issuer_CN'] AS issuer_CN, Attributes['filepath'] AS filepath, min((v-toUnixTimestamp(now()))/86400) AS value FROM (SELECT Attributes, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'x509-certificate-exporter' AND MetricName='x509_cert_not_after' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id']) GROUP BY host_name, subject_CN, issuer_CN, filepath ORDER BY value",
           "refId": "A"
         }
       ],
@@ -481,7 +481,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT Attributes['namespace'] AS namespace, Attributes['name'] AS name, Attributes['issuer_name'] AS issuer_name, min((v-toUnixTimestamp(now()))/86400) AS value FROM (SELECT Attributes, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='certmanager_certificate_expiration_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id']) GROUP BY namespace, name, issuer_name ORDER BY value",
+          "rawSql": "SELECT Attributes['namespace'] AS namespace, Attributes['name'] AS name, Attributes['issuer_name'] AS issuer_name, min((v-toUnixTimestamp(now()))/86400) AS value FROM (SELECT Attributes, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'cert-manager' AND MetricName='certmanager_certificate_expiration_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id']) GROUP BY namespace, name, issuer_name ORDER BY value",
           "refId": "A"
         }
       ],
@@ -575,7 +575,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, concat(Attributes['host_name'], ' ', Attributes['filepath']) AS series, min((Value-toUnixTimestamp(time))/86400) AS value FROM otel.otel_metrics_gauge WHERE MetricName='x509_cert_not_after' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, Attributes['host_name'], Attributes['filepath'] ORDER BY time",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, concat(Attributes['host_name'], ' ', Attributes['filepath']) AS series, min((Value-toUnixTimestamp(time))/86400) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'x509-certificate-exporter' AND MetricName='x509_cert_not_after' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, Attributes['host_name'], Attributes['filepath'] ORDER BY time",
           "refId": "A"
         }
       ],
@@ -638,7 +638,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, concat(Attributes['namespace'], '/', Attributes['name']) AS series, min((Value-toUnixTimestamp(time))/86400) AS value FROM otel.otel_metrics_gauge WHERE MetricName='certmanager_certificate_expiration_timestamp_seconds' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, Attributes['namespace'], Attributes['name'] ORDER BY time",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, concat(Attributes['namespace'], '/', Attributes['name']) AS series, min((Value-toUnixTimestamp(time))/86400) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'cert-manager' AND MetricName='certmanager_certificate_expiration_timestamp_seconds' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, Attributes['namespace'], Attributes['name'] ORDER BY time",
           "refId": "A"
         }
       ],
@@ -700,7 +700,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT Attributes['host_name'] AS host_name, Attributes['name'] AS name, max(v) AS value FROM (SELECT Attributes, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='systemd_unit_state' AND Attributes['state']='active' AND match(Attributes['name'], '(backrest-cert-renew|openbao-cert-renew|step-ca-cert-renew)\\\\.(service|timer)') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id']) GROUP BY host_name, name ORDER BY host_name, name",
+          "rawSql": "SELECT Attributes['host_name'] AS host_name, Attributes['name'] AS name, max(v) AS value FROM (SELECT Attributes, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'systemd-exporter' AND MetricName='systemd_unit_state' AND Attributes['state']='active' AND match(Attributes['name'], '(backrest-cert-renew|openbao-cert-renew|step-ca-cert-renew)\\\\.(service|timer)') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id']) GROUP BY host_name, name ORDER BY host_name, name",
           "refId": "A"
         }
       ],

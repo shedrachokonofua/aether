@@ -509,8 +509,8 @@
     {
       "id": 7,
       "type": "stat",
-      "title": "Stitched Downstream Services",
-      "description": "Downstream services sharing a W3C TraceId with Caddy edge spans.",
+      "title": "Stitched Downstream Services (30m)",
+      "description": "Downstream services sharing a W3C TraceId with Caddy edge spans (trailing 30m of window).",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
@@ -530,7 +530,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "WITH caddy_t AS (SELECT DISTINCT TraceId FROM otel.otel_traces WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway') AND SpanKind IN ('SPAN_KIND_SERVER','Server') AND (${gateway:sqlstring} = '__ALL__' OR ServiceName = ${gateway:sqlstring}) AND (${hostname:sqlstring} = '__ALL__' OR SpanAttributes['server.address'] = ${hostname:sqlstring}))\n            SELECT uniq(ServiceName) AS value FROM otel.otel_traces\n            WHERE Timestamp BETWEEN $__fromTime AND $__toTime\n              AND ServiceName NOT IN ('caddy-home-gateway','caddy-public-gateway')\n              AND TraceId IN caddy_t",
+          "rawSql": "WITH caddy_t AS (\n                SELECT DISTINCT TraceId FROM otel.otel_traces\n                WHERE Timestamp >= greatest($__fromTime, $__toTime - INTERVAL 30 MINUTE) AND Timestamp <= $__toTime\n                  AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway')\n                  AND SpanKind IN ('SPAN_KIND_SERVER','Server')\n                  AND (${gateway:sqlstring} = '__ALL__' OR ServiceName = ${gateway:sqlstring}) AND (${hostname:sqlstring} = '__ALL__' OR SpanAttributes['server.address'] = ${hostname:sqlstring})\n            )\n            SELECT uniq(ServiceName) AS value FROM otel.otel_traces\n            WHERE Timestamp >= greatest($__fromTime, $__toTime - INTERVAL 30 MINUTE) AND Timestamp <= $__toTime\n              AND ServiceName NOT IN ('caddy-home-gateway','caddy-public-gateway')\n              AND TraceId IN caddy_t",
           "refId": "A"
         }
       ],
@@ -871,7 +871,7 @@
     {
       "id": 22,
       "type": "table",
-      "title": "E2E Stitched Downstream Services (Caddy \u2192 Backend via TraceId)",
+      "title": "E2E Stitched Downstream Services (Caddy \u2192 Backend, trailing 30m)",
       "description": "Click any downstream service to jump to its Service Deep Dive & CPU Flamegraph.",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -892,7 +892,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "WITH caddy_t AS (\n                SELECT TraceId, max(Duration) AS edge_ns\n                FROM otel.otel_traces\n                WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway') AND SpanKind IN ('SPAN_KIND_SERVER','Server') AND (${gateway:sqlstring} = '__ALL__' OR ServiceName = ${gateway:sqlstring}) AND (${hostname:sqlstring} = '__ALL__' OR SpanAttributes['server.address'] = ${hostname:sqlstring})\n                GROUP BY TraceId\n            )\n            SELECT\n                t.ServiceName AS Service,\n                uniq(t.TraceId) AS E2ETraces,\n                count() AS Spans,\n                countIf(t.StatusCode IN ('STATUS_CODE_ERROR','Error') OR toInt32OrZero(t.SpanAttributes['http.response.status_code']) >= 500) AS Errors,\n                round(100.0 * countIf(t.StatusCode NOT IN ('STATUS_CODE_ERROR','Error') AND toInt32OrZero(t.SpanAttributes['http.response.status_code']) < 500) / greatest(count(),1), 2) AS SuccessPct,\n                round(quantile(0.95)(t.Duration)/1e6, 1) AS Backend_p95_ms,\n                round(quantile(0.95)(c.edge_ns)/1e6, 1) AS Edge_p95_ms\n            FROM otel.otel_traces t\n            INNER JOIN caddy_t c ON t.TraceId = c.TraceId\n            WHERE t.Timestamp BETWEEN $__fromTime AND $__toTime\n              AND t.ServiceName NOT IN ('caddy-home-gateway','caddy-public-gateway')\n            GROUP BY Service\n            ORDER BY E2ETraces DESC\n            LIMIT 50",
+          "rawSql": "WITH caddy_t AS (\n                SELECT TraceId, max(Duration) AS edge_ns\n                FROM otel.otel_traces\n                WHERE Timestamp >= greatest($__fromTime, $__toTime - INTERVAL 30 MINUTE) AND Timestamp <= $__toTime\n                  AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway')\n                  AND SpanKind IN ('SPAN_KIND_SERVER','Server')\n                  AND (${gateway:sqlstring} = '__ALL__' OR ServiceName = ${gateway:sqlstring}) AND (${hostname:sqlstring} = '__ALL__' OR SpanAttributes['server.address'] = ${hostname:sqlstring})\n                GROUP BY TraceId\n            )\n            SELECT\n                t.ServiceName AS Service,\n                uniq(t.TraceId) AS E2ETraces,\n                count() AS Spans,\n                countIf(t.StatusCode IN ('STATUS_CODE_ERROR','Error') OR toInt32OrZero(t.SpanAttributes['http.response.status_code']) >= 500) AS Errors,\n                round(100.0 * countIf(t.StatusCode NOT IN ('STATUS_CODE_ERROR','Error') AND toInt32OrZero(t.SpanAttributes['http.response.status_code']) < 500) / greatest(count(),1), 2) AS SuccessPct,\n                round(quantile(0.95)(t.Duration)/1e6, 1) AS Backend_p95_ms,\n                round(quantile(0.95)(c.edge_ns)/1e6, 1) AS Edge_p95_ms\n            FROM otel.otel_traces t\n            INNER JOIN caddy_t c ON t.TraceId = c.TraceId\n            WHERE t.Timestamp >= greatest($__fromTime, $__toTime - INTERVAL 30 MINUTE) AND t.Timestamp <= $__toTime\n              AND t.ServiceName NOT IN ('caddy-home-gateway','caddy-public-gateway')\n            GROUP BY Service\n            ORDER BY E2ETraces DESC\n            LIMIT 50",
           "refId": "A"
         }
       ],
@@ -995,7 +995,7 @@
     {
       "id": 31,
       "type": "table",
-      "title": "E2E Edge Traces (Errors First, Then Slowest)",
+      "title": "E2E Edge Traces (Errors First, Then Slowest \u2014 trailing 30m)",
       "description": "",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1016,7 +1016,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "WITH edge AS (\n                SELECT\n                    TraceId,\n                    min(Timestamp) AS ts,\n                    any(ServiceName) AS gw,\n                    any(coalesce(nullIf(SpanAttributes['server.address'], ''), SpanName)) AS host,\n                    any(SpanAttributes['http.request.method']) AS method,\n                    any(coalesce(nullIf(SpanAttributes['url.path'], ''), SpanName)) AS path,\n                    max(toInt32OrZero(SpanAttributes['http.response.status_code'])) AS status,\n                    max(if(StatusCode IN ('STATUS_CODE_ERROR','Error') OR toInt32OrZero(SpanAttributes['http.response.status_code']) >= 500, 1, 0)) AS is_err,\n                    round(max(Duration)/1e6, 1) AS edge_ms\n                FROM otel.otel_traces\n                WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway') AND SpanKind IN ('SPAN_KIND_SERVER','Server') AND (${gateway:sqlstring} = '__ALL__' OR ServiceName = ${gateway:sqlstring}) AND (${hostname:sqlstring} = '__ALL__' OR SpanAttributes['server.address'] = ${hostname:sqlstring})\n                GROUP BY TraceId\n                ORDER BY is_err DESC, edge_ms DESC\n                LIMIT 100\n            ),\n            hops AS (\n                SELECT\n                    TraceId,\n                    count() AS span_count,\n                    arrayStringConcat(arrayDistinct(groupArray(ServiceName)), ' \u2192 ') AS services\n                FROM otel.otel_traces\n                WHERE Timestamp BETWEEN $__fromTime AND $__toTime\n                  AND TraceId IN (SELECT TraceId FROM edge)\n                GROUP BY TraceId\n            )\n            SELECT\n                e.ts AS Time,\n                e.TraceId AS TraceId,\n                e.gw AS Gateway,\n                e.host AS Hostname,\n                e.method AS Method,\n                e.path AS Path,\n                e.status AS Status,\n                e.edge_ms AS Edge_ms,\n                coalesce(h.span_count, 1) AS Spans,\n                coalesce(h.services, e.gw) AS CallPath\n            FROM edge e\n            LEFT JOIN hops h ON e.TraceId = h.TraceId\n            ORDER BY e.is_err DESC, e.edge_ms DESC",
+          "rawSql": "WITH edge AS (\n                SELECT\n                    TraceId,\n                    min(Timestamp) AS ts,\n                    any(ServiceName) AS gw,\n                    any(coalesce(nullIf(SpanAttributes['server.address'], ''), SpanName)) AS host,\n                    any(SpanAttributes['http.request.method']) AS method,\n                    any(coalesce(nullIf(SpanAttributes['url.path'], ''), SpanName)) AS path,\n                    max(toInt32OrZero(SpanAttributes['http.response.status_code'])) AS status,\n                    max(if(StatusCode IN ('STATUS_CODE_ERROR','Error') OR toInt32OrZero(SpanAttributes['http.response.status_code']) >= 500, 1, 0)) AS is_err,\n                    round(max(Duration)/1e6, 1) AS edge_ms\n                FROM otel.otel_traces\n                WHERE Timestamp >= greatest($__fromTime, $__toTime - INTERVAL 30 MINUTE) AND Timestamp <= $__toTime\n                  AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway')\n                  AND SpanKind IN ('SPAN_KIND_SERVER','Server')\n                  AND (${gateway:sqlstring} = '__ALL__' OR ServiceName = ${gateway:sqlstring}) AND (${hostname:sqlstring} = '__ALL__' OR SpanAttributes['server.address'] = ${hostname:sqlstring})\n                GROUP BY TraceId\n                ORDER BY is_err DESC, edge_ms DESC\n                LIMIT 60\n            ),\n            hops AS (\n                SELECT\n                    TraceId,\n                    count() AS span_count,\n                    arrayStringConcat(arrayDistinct(groupArray(ServiceName)), ' \u2192 ') AS services\n                FROM otel.otel_traces\n                WHERE Timestamp >= greatest($__fromTime, $__toTime - INTERVAL 30 MINUTE) AND Timestamp <= $__toTime\n                  AND TraceId IN (SELECT TraceId FROM edge)\n                GROUP BY TraceId\n            )\n            SELECT\n                e.ts AS Time,\n                e.TraceId AS TraceId,\n                e.gw AS Gateway,\n                e.host AS Hostname,\n                e.method AS Method,\n                e.path AS Path,\n                e.status AS Status,\n                e.edge_ms AS Edge_ms,\n                coalesce(h.span_count, 1) AS Spans,\n                coalesce(h.services, e.gw) AS CallPath\n            FROM edge e\n            LEFT JOIN hops h ON e.TraceId = h.TraceId\n            ORDER BY e.is_err DESC, e.edge_ms DESC",
           "refId": "A"
         }
       ],

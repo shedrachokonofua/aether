@@ -175,6 +175,7 @@ let
     CREATE ROLE IF NOT EXISTS profiles_admin_reader_role;
     GRANT SELECT, SHOW TABLES, SHOW COLUMNS ON otel_private.otel_profiles TO profiles_admin_reader_role;
     GRANT SELECT, SHOW TABLES, SHOW COLUMNS ON otel_private.otel_profile_cpu_by_workload_1m TO profiles_admin_reader_role;
+    GRANT SELECT, SHOW TABLES, SHOW COLUMNS ON otel_private.otel_profile_fleet_stacks_5m TO profiles_admin_reader_role;
     GRANT SHOW DATABASES ON otel_private.* TO profiles_admin_reader_role;
     CREATE SETTINGS PROFILE OR REPLACE profiles_admin_reader_profile SETTINGS
         readonly = 1 READONLY,
@@ -193,6 +194,10 @@ let
     AS RESTRICTIVE FOR SELECT USING 0 TO ALL EXCEPT profiles_admin_reader_role, aether;
     CREATE ROW POLICY OR REPLACE otel_private_profiles_1m_allow_admin ON otel_private.otel_profile_cpu_by_workload_1m
     FOR SELECT USING 1 TO profiles_admin_reader_role, aether;
+    CREATE ROW POLICY OR REPLACE otel_private_stacks_5m_restrict ON otel_private.otel_profile_fleet_stacks_5m
+    AS RESTRICTIVE FOR SELECT USING 0 TO ALL EXCEPT profiles_admin_reader_role, aether;
+    CREATE ROW POLICY OR REPLACE otel_private_stacks_5m_allow_admin ON otel_private.otel_profile_fleet_stacks_5m
+    FOR SELECT USING 1 TO profiles_admin_reader_role, aether;
 
     -- Explicit least-privilege writer for OTel profiles collectors (loopback
     -- kubelet pprof and private mTLS continuous ingress). INSERT + SHOW COLUMNS
@@ -206,6 +211,7 @@ let
       max_concurrent_queries_for_user = 8;
     GRANT INSERT ON otel_private.otel_profiles TO otel_profiles_writer_role;
     GRANT INSERT ON otel_private.otel_profile_cpu_by_workload_1m TO otel_profiles_writer_role;
+    GRANT INSERT ON otel_private.otel_profile_fleet_stacks_5m TO otel_profiles_writer_role;
     GRANT SHOW COLUMNS ON otel_private.otel_profiles TO otel_profiles_writer_role;
     CREATE USER IF NOT EXISTS otel_profiles_writer
       IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_profiles_writer_password"}'

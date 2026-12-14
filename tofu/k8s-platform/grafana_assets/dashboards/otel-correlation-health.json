@@ -67,7 +67,7 @@
         "options": [],
         "multi": true,
         "includeAll": true,
-        "allValue": "__ALL__",
+        "allValue": "'__ALL__'",
         "current": {
           "selected": true,
           "text": [
@@ -98,7 +98,7 @@
         "options": [],
         "multi": true,
         "includeAll": true,
-        "allValue": "__ALL__",
+        "allValue": "'__ALL__'",
         "current": {
           "selected": true,
           "text": [
@@ -129,7 +129,7 @@
         "options": [],
         "multi": true,
         "includeAll": true,
-        "allValue": "__ALL__",
+        "allValue": "'__ALL__'",
         "current": {
           "selected": true,
           "text": [

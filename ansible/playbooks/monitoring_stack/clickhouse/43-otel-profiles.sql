@@ -52,108 +52,10 @@ SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1, storage_policy = 'te
 
 ALTER TABLE otel_private.otel_profiles MODIFY TTL toDateTime(Timestamp) + INTERVAL 7 DAY;
 
--- Sanitized per-minute CPU aggregate for Grafana and dashboards.
--- Exposes only bounded workload/node identity and estimated CPU metrics; omits
--- raw stack frames, symbols, addresses, file paths, attributes, and IDs.
--- Supports both eBPF sampled profiles (TimestampsUnixNano * Period) and
--- pprof CPU nanosecond profiles (sum of positive Values) while excluding
--- pprof's parallel samples/count profile to avoid double counting.
--- Explicitly separates Kata hypervisor host processes (cloud-hypervisor,
--- containerd-shim-kata-v2, virtiofsd), matched pods, unmatched containers,
--- and ordinary host processes while preserving every existing column.
-CREATE OR REPLACE VIEW otel.profile_cpu_by_workload
-DEFINER = aether
-SQL SECURITY DEFINER
-AS
-SELECT
-    toStartOfMinute(Timestamp) AS bucket,
-    coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), nullIf(ResourceAttributes['host.name'], ''), 'unknown') AS node,
-    ResourceAttributes['k8s.cluster.name'] AS cluster,
-    if(
-        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
-        '',
-        ResourceAttributes['k8s.namespace.name']
-    ) AS k8s_namespace,
-    multiIf(
-        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
-            concat('kata-hypervisor/', ResourceAttributes['process.executable.name']),
-        ResourceAttributes['k8s.pod.uid'] != '' OR ResourceAttributes['k8s.namespace.name'] != '',
-            coalesce(
-                nullIf(ResourceAttributes['k8s.deployment.name'], ''),
-                nullIf(ResourceAttributes['k8s.statefulset.name'], ''),
-                nullIf(ResourceAttributes['k8s.daemonset.name'], ''),
-                nullIf(ResourceAttributes['k8s.cronjob.name'], ''),
-                nullIf(ResourceAttributes['k8s.job.name'], ''),
-                nullIf(ResourceAttributes['k8s.replicaset.name'], ''),
-                nullIf(ServiceName, ''),
-                'unknown'
-            ),
-        ResourceAttributes['container.id'] != '' OR ResourceAttributes['aether.profile.scope'] = 'unmatched_container',
-            'unmatched_container',
-        coalesce(nullIf(ServiceName, ''), 'host')
-    ) AS workload,
-    if(
-        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
-        '',
-        coalesce(nullIf(ResourceAttributes['k8s.container.name'], ''), nullIf(ResourceAttributes['container.name'], ''), '')
-    ) AS container,
-    ServiceName AS service_name,
-    ResourceAttributes['service.namespace'] AS service_namespace,
-    ResourceAttributes['deployment.environment.name'] AS deployment_environment,
-    multiIf(
-        SampleType = 'samples' AND SampleUnit = 'count' AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
-            AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0, 'ebpf',
-        SampleType = 'cpu' AND SampleUnit = 'nanoseconds' AND notEmpty(Values), 'pprof',
-        'other'
-    ) AS sample_source,
-    toUInt64(sum(multiIf(
-        SampleType = 'samples' AND SampleUnit = 'count' AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
-            AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0, toUInt64(length(TimestampsUnixNano)),
-        SampleType = 'cpu' AND SampleUnit = 'nanoseconds' AND notEmpty(Values), toUInt64(length(Values)),
-        toUInt64(0)
-    ))) AS sample_count,
-    count() AS profile_rows,
-    countIf(TraceId != '' AND TraceId != '00000000000000000000000000000000') AS trace_linked_rows,
-    countIf(SpanId != '' AND SpanId != '0000000000000000') AS span_linked_rows,
-    toUInt64(sum(multiIf(
-        SampleType = 'samples' AND SampleUnit = 'count' AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
-            AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0,
-            toUInt64(length(TimestampsUnixNano)) * toUInt64(Period),
-        SampleType = 'cpu' AND SampleUnit = 'nanoseconds' AND notEmpty(Values),
-            toUInt64(arraySum(v -> if(v > 0, v, toInt64(0)), Values)),
-        toUInt64(0)
-    ))) AS estimated_cpu_ns,
-    estimated_cpu_ns / 1e9 AS estimated_cpu_seconds,
-    multiIf(
-        ResourceAttributes['process.executable.name'] IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'), 'kata_hypervisor',
-        ResourceAttributes['k8s.pod.uid'] != '' OR ResourceAttributes['k8s.namespace.name'] != '', 'pod',
-        ResourceAttributes['container.id'] != '' OR ResourceAttributes['aether.profile.scope'] = 'unmatched_container', 'unmatched_container',
-        'host'
-    ) AS profile_scope
-FROM otel_private.otel_profiles
-WHERE
-    (
-        SampleType = 'samples' AND SampleUnit = 'count'
-        AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
-        AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0
-    )
-    OR
-    (
-        SampleType = 'cpu' AND SampleUnit = 'nanoseconds'
-        AND notEmpty(Values)
-    )
-GROUP BY
-    bucket,
-    node,
-    cluster,
-    k8s_namespace,
-    workload,
-    container,
-    service_name,
-    service_namespace,
-    deployment_environment,
-    sample_source,
-    profile_scope;
+-- Sanitized per-minute CPU aggregate view `otel.profile_cpu_by_workload` is
+-- defined below, after `otel_private.otel_profile_cpu_by_workload_1m` so both
+-- fresh rehearsals and existing installs read the 1m SummingMergeTree rollup
+-- instead of full-scanning raw `otel_private.otel_profiles`.
 
 -- Least-privilege per-minute coverage census view for Grafana/operator checks.
 -- Exposes only bounded identity keys, profile_scope, sample counts, and link
@@ -371,6 +273,46 @@ GROUP BY
     sample_source,
     profile_scope;
 
+-- Sanitized per-minute CPU aggregate for Grafana dashboards and alert rules.
+-- Backed by the 1-minute SummingMergeTree rollup (~55x fewer rows and ~100x
+-- fewer bytes than raw otel_private.otel_profiles) while preserving every
+-- existing column and semantic identically.
+CREATE OR REPLACE VIEW otel.profile_cpu_by_workload
+DEFINER = aether
+SQL SECURITY DEFINER
+AS
+SELECT
+    bucket,
+    node,
+    cluster,
+    k8s_namespace,
+    workload,
+    container,
+    service_name,
+    service_namespace,
+    deployment_environment,
+    sample_source,
+    toUInt64(sum(sample_count)) AS sample_count,
+    toUInt64(sum(profile_rows)) AS profile_rows,
+    toUInt64(sum(trace_linked_rows)) AS trace_linked_rows,
+    toUInt64(sum(span_linked_rows)) AS span_linked_rows,
+    toUInt64(sum(estimated_cpu_ns)) AS estimated_cpu_ns,
+    sum(estimated_cpu_ns) / 1e9 AS estimated_cpu_seconds,
+    profile_scope
+FROM otel_private.otel_profile_cpu_by_workload_1m
+GROUP BY
+    bucket,
+    node,
+    cluster,
+    k8s_namespace,
+    workload,
+    container,
+    service_name,
+    service_namespace,
+    deployment_environment,
+    sample_source,
+    profile_scope;
+
 -- A fixed classification of host kubelet samples. Each sample contributes
 -- to exactly one category. Never project frame, thread or process strings.
 CREATE OR REPLACE VIEW otel.profile_kubelet_cpu
@@ -445,13 +387,32 @@ WHERE SampleType = 'samples' AND SampleUnit = 'count'
     AND ResourceAttributes['k8s.node.name'] != ''
 GROUP BY bucket, node, call_path;
 
--- Fleet-wide symbolicated CPU call-path view for Org 1 (grafana_readonly)
--- Grafana flamegraph panels across all profiled Talos nodes, VMs, and K8s
--- workloads. Tenant roles hold explicit grants only on raw otelTables and
--- cannot read views in otel.*. Projects bounded caller-first symbol paths
--- (max depth 48) with mapping basename fallback for stripped binaries; omits
--- FileNames, Addresses, LineNumbers, and Profile/SampleAttributes.
-CREATE OR REPLACE VIEW otel.profile_fleet_stacks
+-- 5-minute SummingMergeTree rollup of symbolicated CPU call paths across all
+-- profiled Talos nodes, VMs, and K8s workloads. Collapses repeated stacks at
+-- insert time and drops FileNames/Addresses/LineNumbers/Attributes so wide
+-- 6h-24h fleet flamegraphs load in <0.5s instead of scanning 15M+ raw rows.
+CREATE TABLE IF NOT EXISTS otel_private.otel_profile_fleet_stacks_5m (
+    bucket DateTime CODEC(Delta, ZSTD(3)),
+    node LowCardinality(String) CODEC(ZSTD(3)),
+    k8s_namespace LowCardinality(String) CODEC(ZSTD(3)),
+    workload LowCardinality(String) CODEC(ZSTD(3)),
+    service_name LowCardinality(String) CODEC(ZSTD(3)),
+    executable LowCardinality(String) CODEC(ZSTD(3)),
+    call_path Array(LowCardinality(String)) CODEC(ZSTD(3)),
+    samples UInt64 CODEC(ZSTD(3)),
+    cpu_ns UInt64 CODEC(ZSTD(3))
+) ENGINE = SummingMergeTree((samples, cpu_ns))
+PARTITION BY toDate(bucket)
+ORDER BY (bucket, node, workload, k8s_namespace, service_name, executable, call_path)
+TTL bucket + INTERVAL 7 DAY
+SETTINGS index_granularity = 4096, ttl_only_drop_parts = 1, storage_policy = 'telemetry';
+
+ALTER TABLE otel_private.otel_profile_fleet_stacks_5m MODIFY TTL bucket + INTERVAL 7 DAY;
+
+DROP VIEW IF EXISTS otel_private.otel_profile_fleet_stacks_5m_mv;
+
+CREATE MATERIALIZED VIEW otel_private.otel_profile_fleet_stacks_5m_mv
+TO otel_private.otel_profile_fleet_stacks_5m
 DEFINER = aether
 SQL SECURITY DEFINER
 AS
@@ -471,7 +432,7 @@ WITH
         48
     )) AS frames
 SELECT
-    toStartOfMinute(Timestamp) AS bucket,
+    toStartOfFiveMinutes(Timestamp) AS bucket,
     coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), nullIf(ResourceAttributes['host.name'], ''), 'unknown') AS node,
     if(
         exe IN ('cloud-hypervisor', 'containerd-shim-kata-v2', 'virtiofsd'),
@@ -497,7 +458,6 @@ SELECT
     ) AS workload,
     ServiceName AS service_name,
     exe AS executable,
-    TraceId AS trace_id,
     if(empty(frames), ['[unresolved]'], frames) AS call_path,
     toUInt64(sum(multiIf(
         SampleType = 'samples' AND SampleUnit = 'count' AND PeriodType = 'cpu' AND PeriodUnit = 'nanoseconds'
@@ -528,6 +488,93 @@ WHERE
         )
     )
     AND notEmpty(FunctionNames)
+GROUP BY
+    bucket,
+    node,
+    k8s_namespace,
+    workload,
+    service_name,
+    executable,
+    call_path;
+
+-- Fast fleet-wide flamegraph view backed by the 5m SummingMergeTree rollup.
+-- Org 1 (grafana_readonly) only; tenant roles cannot read views in otel.*.
+CREATE OR REPLACE VIEW otel.profile_fleet_stacks
+DEFINER = aether
+SQL SECURITY DEFINER
+AS
+SELECT
+    bucket,
+    node,
+    k8s_namespace,
+    workload,
+    service_name,
+    executable,
+    call_path,
+    toUInt64(sum(samples)) AS samples,
+    toUInt64(sum(cpu_ns)) AS cpu_ns
+FROM otel_private.otel_profile_fleet_stacks_5m
+GROUP BY
+    bucket,
+    node,
+    k8s_namespace,
+    workload,
+    service_name,
+    executable,
+    call_path;
+
+-- Exact TraceId flamegraph view hitting idx_trace_id bloom filter on raw profiles.
+CREATE OR REPLACE VIEW otel.profile_trace_stacks
+DEFINER = aether
+SQL SECURITY DEFINER
+AS
+WITH
+    ResourceAttributes['process.executable.name'] AS exe,
+    arrayCompact(arraySlice(
+        arrayMap(
+            (f, m) -> if(
+                f != '',
+                f,
+                if(m != '', concat('[', replaceRegexpOne(m, '^.*/', ''), ']'), '[unresolved]')
+            ),
+            arrayReverse(FunctionNames),
+            arrayReverse(MappingFileNames)
+        ),
+        1,
+        48
+    )) AS frames
+SELECT
+    toStartOfMinute(Timestamp) AS bucket,
+    coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), nullIf(ResourceAttributes['host.name'], ''), 'unknown') AS node,
+    ResourceAttributes['k8s.namespace.name'] AS k8s_namespace,
+    coalesce(
+        nullIf(ResourceAttributes['k8s.deployment.name'], ''),
+        nullIf(ResourceAttributes['k8s.daemonset.name'], ''),
+        nullIf(ResourceAttributes['k8s.statefulset.name'], ''),
+        nullIf(ServiceName, ''),
+        nullIf(exe, ''),
+        'kernel/host'
+    ) AS workload,
+    ServiceName AS service_name,
+    exe AS executable,
+    TraceId AS trace_id,
+    if(empty(frames), ['[unresolved]'], frames) AS call_path,
+    toUInt64(sum(multiIf(
+        SampleType = 'samples' AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0, toUInt64(length(TimestampsUnixNano)),
+        SampleType = 'cpu' AND notEmpty(Values), toUInt64(length(Values)),
+        toUInt64(0)
+    ))) AS samples,
+    toUInt64(sum(multiIf(
+        SampleType = 'samples' AND empty(Values) AND notEmpty(TimestampsUnixNano) AND Period > 0,
+            toUInt64(length(TimestampsUnixNano)) * toUInt64(Period),
+        SampleType = 'cpu' AND notEmpty(Values),
+            toUInt64(arraySum(v -> if(v > 0, v, toInt64(0)), Values)),
+        toUInt64(0)
+    ))) AS cpu_ns
+FROM otel_private.otel_profiles
+WHERE TraceId != ''
+  AND TraceId != '00000000000000000000000000000000'
+  AND notEmpty(FunctionNames)
 GROUP BY
     bucket,
     node,

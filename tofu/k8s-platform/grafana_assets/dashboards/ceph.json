@@ -96,7 +96,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT count() AS value FROM (SELECT Attributes['ceph_daemon'] AS ceph_daemon FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_numpg' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY ceph_daemon)",
+          "rawSql": "SELECT count() AS value FROM (SELECT Attributes['ceph_daemon'] AS ceph_daemon FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_numpg' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY ceph_daemon)",
           "refId": "A"
         }
       ],
@@ -158,7 +158,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT sum(delta)/300 AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op' AND TimeUnix BETWEEN now() - INTERVAL 900 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 300 SECOND",
+          "rawSql": "SELECT sum(delta)/300 AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_op' AND TimeUnix BETWEEN now() - INTERVAL 900 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 300 SECOND",
           "refId": "A"
         }
       ],
@@ -289,7 +289,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT coalesce(sum(v),0) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_op_wip' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT coalesce(sum(v),0) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_op_wip' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],
@@ -359,7 +359,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT sum(delta)/300 AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_recovery_ops' AND TimeUnix BETWEEN now() - INTERVAL 900 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 300 SECOND",
+          "rawSql": "SELECT sum(delta)/300 AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_recovery_ops' AND TimeUnix BETWEEN now() - INTERVAL 900 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 300 SECOND",
           "refId": "A"
         }
       ],
@@ -420,7 +420,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT coalesce(sum(v),0) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='ceph_mon_num_sessions' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT coalesce(sum(v),0) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_mon_num_sessions' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes, ResourceAttributes['service.instance.id'])",
           "refId": "A"
         }
       ],
@@ -490,7 +490,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT coalesce(sum(delta),0) AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_mon_election_call' AND TimeUnix BETWEEN now() - INTERVAL 4200 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 3600 SECOND",
+          "rawSql": "SELECT coalesce(sum(delta),0) AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_mon_election_call' AND TimeUnix BETWEEN now() - INTERVAL 4200 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 3600 SECOND",
           "refId": "A"
         }
       ],
@@ -552,7 +552,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT sum(delta)/300 AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_rgw_req' AND TimeUnix BETWEEN now() - INTERVAL 900 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 300 SECOND",
+          "rawSql": "SELECT sum(delta)/300 AS value FROM (SELECT TimeUnix, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_rgw_req' AND TimeUnix BETWEEN now() - INTERVAL 900 SECOND AND now() WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE TimeUnix > now() - INTERVAL 300 SECOND",
           "refId": "A"
         }
       ],
@@ -569,7 +569,7 @@
       },
       "id": 101,
       "panels": [],
-      "title": "Client I/O Latency — the money chart for slow-OSD diagnosis",
+      "title": "Client I/O Latency \u2014 the money chart for slow-OSD diagnosis",
       "type": "row"
     },
     {
@@ -669,7 +669,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_op_w_latency_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op_w_latency_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
+          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_op_w_latency_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_op_w_latency_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
           "refId": "A"
         }
       ],
@@ -766,7 +766,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_op_r_latency_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op_r_latency_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
+          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_op_r_latency_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_op_r_latency_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
           "refId": "A"
         }
       ],
@@ -784,7 +784,7 @@
       },
       "id": 102,
       "panels": [],
-      "title": "BlueStore / BlueFS — where client latency actually comes from",
+      "title": "BlueStore / BlueFS \u2014 where client latency actually comes from",
       "type": "row"
     },
     {
@@ -866,7 +866,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE MetricName='ceph_bluestore_kv_commit_lat_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_bluestore_kv_commit_lat_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
+          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_bluestore_kv_commit_lat_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_bluestore_kv_commit_lat_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
           "refId": "A"
         }
       ],
@@ -953,7 +953,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE MetricName='ceph_bluestore_state_aio_wait_lat_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_bluestore_state_aio_wait_lat_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
+          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_bluestore_state_aio_wait_lat_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_bluestore_state_aio_wait_lat_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
           "refId": "A"
         }
       ],
@@ -1040,7 +1040,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE MetricName='ceph_bluefs_fsync_lat_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_bluefs_fsync_lat_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
+          "rawSql": "SELECT n.time AS time, n.ceph_daemon AS ceph_daemon, n.delta/greatest(d.delta,n.step) AS value FROM (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_bluefs_fsync_lat_sum' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) n INNER JOIN (SELECT time, ceph_daemon, sum(delta) AS delta, any(step) AS step FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_bluefs_fsync_lat_count' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon) d ON n.time=d.time AND n.ceph_daemon=d.ceph_daemon ORDER BY time",
           "refId": "A"
         }
       ],
@@ -1140,7 +1140,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op_r' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
+          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_op_r' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
           "refId": "A"
         }
       ],
@@ -1227,7 +1227,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op_w' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
+          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_op_w' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
           "refId": "A"
         }
       ],
@@ -1313,7 +1313,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, concat(Attributes['ceph_daemon'],' read') AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op_r_out_bytes' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
+          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, concat(Attributes['ceph_daemon'],' read') AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_op_r_out_bytes' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
           "refId": "A"
         },
         {
@@ -1324,7 +1324,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT time, concat(ceph_daemon, ' write') AS ceph_daemon, -sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_op_w_in_bytes' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
+          "rawSql": "SELECT time, concat(ceph_daemon, ' write') AS ceph_daemon, -sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_op_w_in_bytes' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
           "refId": "B"
         }
       ],
@@ -1425,7 +1425,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, Attributes['ceph_daemon'] AS ceph_daemon, avg(Value) AS value FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_op_wip' AND TimeUnix BETWEEN $__fromTime AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) GROUP BY time, ceph_daemon ORDER BY time",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, Attributes['ceph_daemon'] AS ceph_daemon, avg(Value) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_op_wip' AND TimeUnix BETWEEN $__fromTime AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) GROUP BY time, ceph_daemon ORDER BY time",
           "refId": "A"
         }
       ],
@@ -1507,7 +1507,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT Attributes['ceph_daemon'] AS ceph_daemon, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName='ceph_osd_numpg' AND TimeUnix > now() - INTERVAL 5 MINUTE AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) GROUP BY ceph_daemon",
+          "rawSql": "SELECT Attributes['ceph_daemon'] AS ceph_daemon, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_numpg' AND TimeUnix > now() - INTERVAL 5 MINUTE AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) GROUP BY ceph_daemon",
           "refId": "A"
         }
       ],
@@ -1593,7 +1593,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE MetricName='ceph_osd_recovery_ops' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
+          "rawSql": "SELECT time, ceph_daemon, sum(delta)/any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, Attributes['ceph_daemon'] AS ceph_daemon, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'ceph' AND MetricName='ceph_osd_recovery_ops' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) WINDOW w AS (PARTITION BY MetricName, ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix)) WHERE time >= $__fromTime GROUP BY time, ceph_daemon ORDER BY time",
           "refId": "A"
         }
       ],
@@ -1693,7 +1693,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "sql",
-          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, Attributes['ceph_daemon'] AS ceph_daemon, avg(Value) AS value FROM otel.otel_metrics_gauge WHERE MetricName='ceph_mon_num_sessions' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, ceph_daemon ORDER BY time",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, Attributes['ceph_daemon'] AS ceph_daemon, avg(Value) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_mon_num_sessions' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, ceph_daemon ORDER BY time",
           "refId": "A"
         }
       ],
@@ -1864,7 +1864,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT u.ceph_daemon AS ceph_daemon, u.v/nullIf(t.v,0) AS value FROM (SELECT Attributes['ceph_daemon'] AS ceph_daemon, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='ceph_bluefs_db_used_bytes' AND TimeUnix > now() - INTERVAL 5 MINUTE AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) GROUP BY ceph_daemon) u INNER JOIN (SELECT Attributes['ceph_daemon'] AS ceph_daemon, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='ceph_bluefs_db_total_bytes' AND TimeUnix > now() - INTERVAL 5 MINUTE AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) GROUP BY ceph_daemon) t ON u.ceph_daemon=t.ceph_daemon",
+          "rawSql": "SELECT u.ceph_daemon AS ceph_daemon, u.v/nullIf(t.v,0) AS value FROM (SELECT Attributes['ceph_daemon'] AS ceph_daemon, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_bluefs_db_used_bytes' AND TimeUnix > now() - INTERVAL 5 MINUTE AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) GROUP BY ceph_daemon) u INNER JOIN (SELECT Attributes['ceph_daemon'] AS ceph_daemon, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'ceph' AND MetricName='ceph_bluefs_db_total_bytes' AND TimeUnix > now() - INTERVAL 5 MINUTE AND $__conditionalAll(Attributes['ceph_daemon'] IN (${osd:singlequote}), $osd) GROUP BY ceph_daemon) t ON u.ceph_daemon=t.ceph_daemon",
           "refId": "A"
         }
       ],

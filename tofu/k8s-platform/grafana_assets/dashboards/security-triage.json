@@ -24,7 +24,7 @@
   "panels": [
     {
       "type": "alertlist",
-      "title": "Security alerts — triage queue (domain=security)",
+      "title": "Security alerts \u2014 triage queue (domain=security)",
       "id": 1,
       "description": "Firing/pending security-domain rules. This IS the actionable queue; each routes to ntfy /security (warning) or pages (critical after soak).",
       "gridPos": {
@@ -56,7 +56,7 @@
     },
     {
       "type": "row",
-      "title": "Network IDS — Suricata / Zeek / Hubble",
+      "title": "Network IDS \u2014 Suricata / Zeek / Hubble",
       "id": 2,
       "collapsed": false,
       "gridPos": {
@@ -342,7 +342,7 @@
     },
     {
       "type": "row",
-      "title": "Runtime · Image · HIDS · Identity — Tetragon / Trivy / Wazuh / Keycloak",
+      "title": "Runtime \u00b7 Image \u00b7 HIDS \u00b7 Identity \u2014 Tetragon / Trivy / Wazuh / Keycloak",
       "id": 8,
       "collapsed": false,
       "gridPos": {
@@ -430,7 +430,7 @@
             "uid": "clickhouse"
           },
           "format": 1,
-          "rawSql": "SELECT count() AS value FROM otel.otel_logs WHERE Timestamp >= now() - INTERVAL 24 HOUR AND ResourceAttributes['k8s.namespace.name']='tetragon' AND ResourceAttributes['k8s.container.name']='export-stdout' AND match(Body,'tetragon-(sensitive-file-access|privilege-escalation|mount-namespace-ops)') AND isValidJSON(Body)",
+          "rawSql": "SELECT count() AS value FROM otel.otel_logs WHERE Timestamp >= now() - INTERVAL 24 HOUR AND ServiceName='tetragon' AND ResourceAttributes['k8s.namespace.name']='tetragon' AND ResourceAttributes['k8s.container.name']='export-stdout' AND position(Body,'tetragon-') > 0 AND match(Body,'tetragon-(sensitive-file-access|privilege-escalation|mount-namespace-ops)')",
           "refId": "A",
           "queryType": "sql",
           "editorType": "sql"
@@ -474,7 +474,7 @@
     },
     {
       "type": "stat",
-      "title": "Wazuh rule ≥ 12 (15m)",
+      "title": "Wazuh rule \u2265 12 (15m)",
       "id": 11,
       "description": "",
       "gridPos": {
@@ -594,7 +594,7 @@
     },
     {
       "type": "table",
-      "title": "Trivy critical vulns — backup=critical / public namespaces",
+      "title": "Trivy critical vulns \u2014 backup=critical / public namespaces",
       "id": 13,
       "description": "Critical CVEs on images in backup-critical or public-exposure namespaces.",
       "gridPos": {
@@ -698,12 +698,12 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "### Where these findings go & how to dig in\n\n- **Routing:** every rule here carries `domain=security` → Alertmanager route 5 → **ntfy `/security`** (digest) or **pages** when `severity=critical` (after 14-day soak).\n- **IDS drill-down:** [IDS Monitoring dashboard](/d/ids-monitoring) — Suricata signatures, Zeek conn/dns/http/ssl/ssh/files/notices.\n- **Host posture:** [Fleet](https://fleet.home.shdr.ch) — osquery policy pass/fail across 9 enrolled hosts.\n- **Alert rules & state:** [Grafana Alerting](/alerting/list?search=label:domain%3Dsecurity).\n- **Raw forensics (no alert):** Explore → ClickHouse (`zeek.*`, `suricata.*`, `otel.otel_logs` for tetragon/wazuh/keycloak/vigil).\n- **Soak → promote:** warning rules flip to `critical` after 14 clean days; suppress noisy Suricata SIDs in `rules.yml` (`alert_signature_id NOT IN (...)`)."
+        "content": "### Where these findings go & how to dig in\n\n- **Routing:** every rule here carries `domain=security` \u2192 Alertmanager route 5 \u2192 **ntfy `/security`** (digest) or **pages** when `severity=critical` (after 14-day soak).\n- **IDS drill-down:** [IDS Monitoring dashboard](/d/ids-monitoring) \u2014 Suricata signatures, Zeek conn/dns/http/ssl/ssh/files/notices.\n- **Host posture:** [Fleet](https://fleet.home.shdr.ch) \u2014 osquery policy pass/fail across 9 enrolled hosts.\n- **Alert rules & state:** [Grafana Alerting](/alerting/list?search=label:domain%3Dsecurity).\n- **Raw forensics (no alert):** Explore \u2192 ClickHouse (`zeek.*`, `suricata.*`, `otel.otel_logs` for tetragon/wazuh/keycloak/vigil).\n- **Soak \u2192 promote:** warning rules flip to `critical` after 14 clean days; suppress noisy Suricata SIDs in `rules.yml` (`alert_signature_id NOT IN (...)`)."
       }
     },
     {
       "type": "row",
-      "title": "Argos — incremental beacon detector (dashboard-only during A10/A11)",
+      "title": "Argos \u2014 incremental beacon detector (dashboard-only during A10/A11)",
       "id": 17,
       "collapsed": false,
       "gridPos": {
@@ -1062,7 +1062,7 @@
     },
     {
       "type": "row",
-      "title": "vigil — Cloud Audit (AWS / GCP / OCI / Tailscale / Cloudflare)",
+      "title": "vigil \u2014 Cloud Audit (AWS / GCP / OCI / Tailscale / Cloudflare)",
       "id": 24,
       "gridPos": {
         "h": 1,
@@ -1227,7 +1227,7 @@
             "uid": "clickhouse"
           },
           "format": 1,
-          "rawSql": "SELECT argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName='kube_deployment_status_replicas_available' AND Attributes['namespace']='cloud-audit' AND Attributes['deployment']='vigil' AND TimeUnix > now() - INTERVAL 5 MINUTE",
+          "rawSql": "SELECT argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'kube-state-metrics' AND MetricName='kube_deployment_status_replicas_available' AND Attributes['namespace']='cloud-audit' AND Attributes['deployment']='vigil' AND TimeUnix > now() - INTERVAL 5 MINUTE",
           "refId": "A",
           "queryType": "sql",
           "editorType": "sql"
