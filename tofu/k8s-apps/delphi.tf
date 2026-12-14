@@ -216,7 +216,7 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
       postgresql = {
         shared_preload_libraries = ["pg_textsearch"]
         parameters = {
-          shared_buffers                   = "512MB"
+          shared_buffers                   = "1GB"
           work_mem                         = "16MB"
           effective_cache_size             = "3GB"
           "pg_textsearch.memory_limit"     = "64MB"
