@@ -8,9 +8,7 @@
 # Isolated strictly from `otel_collector.tf` and `otel_profiling.tf`:
 #   - Dedicated ServiceAccount, read-only ClusterRole (pods/services/replicasets/
 #     namespaces/nodes), ConfigMap (Config v2 schema), CiliumNetworkPolicy, and
-#     DaemonSet across the four x86 Talos nodes (excluded from the 4 GiB
-#     Raspberry Pi ARM pool where OBI's 230-380 MiB RSS pushes nodes to 94-98%
-#     memory).
+#     DaemonSet across all 8 Talos nodes (amd64 + Raspberry Pi arm64).
 #   - Non-privileged (`privileged = false`, no `CAP_SYS_ADMIN`, no `CAP_NET_ADMIN`,
 #     `readOnlyRootFilesystem = true`, `RuntimeDefault` seccomp) using the exact
 #     minimal Linux capability set checked by OBI v1.0.1 `pkg/obi/os.go`.
@@ -764,7 +762,7 @@ resource "kubectl_manifest" "otel_obi_network_policy" {
 }
 
 # =============================================================================
-# Standalone OBI v1.0.1 DaemonSet (x86 Talos Nodes, Gated by otel_obi_ready)
+# Standalone OBI v1.0.1 DaemonSet (All 8 Talos Nodes, Gated by otel_obi_ready)
 # =============================================================================
 
 resource "kubernetes_daemon_set_v1" "otel_obi" {
@@ -799,7 +797,11 @@ resource "kubernetes_daemon_set_v1" "otel_obi" {
 
     template {
       metadata {
-        labels = local.otel_obi_common_labels
+        labels = merge(local.otel_obi_common_labels, {
+          # Explicit ARM eligibility so Kyverno's unlabeled-off-arm-pool and
+          # arm-pool-guardrails admit the DaemonSet onto all four Pi workers.
+          "aether.sh/arm-ok" = "true"
+        })
         annotations = {
           "aether.shdr.ch/config-sha" = sha256(local.otel_obi_config_yaml)
         }
@@ -813,23 +815,6 @@ resource "kubernetes_daemon_set_v1" "otel_obi" {
         host_network                     = false
         host_ipc                         = false
         termination_grace_period_seconds = 30
-
-        # Keep OBI off the 4 GiB Raspberry Pi ARM pool: steady-state RSS on ARM
-        # was 229-382 MiB per node (with 1Gi limit / 768MiB GOMEMLIMIT), pushing
-        # the Pis to 91-98% memory and triggering cluster-wide probe timeouts.
-        affinity {
-          node_affinity {
-            required_during_scheduling_ignored_during_execution {
-              node_selector_term {
-                match_expressions {
-                  key      = "aether.sh/node-pool"
-                  operator = "NotIn"
-                  values   = ["arm"]
-                }
-              }
-            }
-          }
-        }
 
         toleration {
           key      = "node-role.kubernetes.io/control-plane"
@@ -901,6 +886,8 @@ resource "kubernetes_daemon_set_v1" "otel_obi" {
             }
           }
 
+          # Requests satisfy Kyverno arm-pool-guardrails (explicit CPU+memory
+          # requests, requests.memory <= 512Mi) on 4 GiB Pi ARM workers, while
           # 1000m/1Gi limits prevent OOMKills and CPU pinning on dense x86 nodes.
           resources {
             requests = {
