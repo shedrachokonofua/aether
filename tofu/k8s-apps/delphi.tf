@@ -205,7 +205,7 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
       imagePullSecrets     = [{ name = kubernetes_secret_v1.delphi_registry.metadata[0].name }]
       affinity             = local.off_arm_pool
       resources = {
-        requests = { cpu = "250m", memory = "1536Mi" }
+        requests = { cpu = "250m", memory = "1Gi" }
         limits   = { cpu = "2000m", memory = "2Gi" }
       }
       storage = {
@@ -215,10 +215,10 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
       postgresql = {
         shared_preload_libraries = ["pg_textsearch"]
         parameters = {
-          shared_buffers               = "512MB"
+          shared_buffers               = "256MB"
           work_mem                     = "16MB"
           effective_cache_size         = "1536MB"
-          "pg_textsearch.memory_limit" = "64MB"
+          "pg_textsearch.memory_limit" = "32MB"
         }
       }
       plugins = local.cnpg_plugin_specs["delphi"]
