@@ -50,6 +50,12 @@ output "keycloak_metatron_client_secret" {
   sensitive   = true
 }
 
+output "keycloak_beacon_cicada_client_secret" {
+  description = "Keycloak client secret for the beacon-cicada service account (client credentials, realm aether)"
+  value       = keycloak_openid_client.beacon_cicada.client_secret
+  sensitive   = true
+}
+
 output "keycloak_ceph_rgw_client_id" {
   value = keycloak_openid_client.ceph_rgw.client_id
 }
@@ -77,6 +83,9 @@ output "identity_config" {
     keycloak_realm_url      = "https://auth.shdr.ch/realms/aether"
     keycloak_ceph_rgw_cid   = keycloak_openid_client.ceph_rgw.client_id
     delphi_admin_sa_sub     = keycloak_openid_client.delphi.service_account_user_id
+    foundry_cicada_sa_sub   = keycloak_openid_client.foundry_cicada.service_account_user_id
+    beacon_cicada_sa_sub    = keycloak_openid_client.beacon_cicada.service_account_user_id
+    metatron_sa_sub         = keycloak_openid_client.metatron.service_account_user_id
   }
 }
 

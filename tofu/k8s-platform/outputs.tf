@@ -100,6 +100,8 @@ output "platform_config" {
     events_nats_turmeric_ingest_uri   = local.events_nats_turmeric_ingest_uri
     events_nats_turmeric_worker_uri   = local.events_nats_turmeric_worker_uri
     events_nats_delphi_server_uri     = local.events_nats_delphi_server_uri
+    events_nats_cicada_events_uri     = local.events_nats_cicada_events_uri
+    events_nats_cicada_org_uris       = local.events_nats_cicada_org_uris
 
     # Scheduling / GPU / Observability / Registries / vCluster
     aether_priority_classes = local.aether_priority_classes
@@ -116,11 +118,12 @@ output "platform_secrets" {
   description = "Sensitive Kubernetes platform secrets consumed by k8s-apps"
   sensitive   = true
   value = {
-    grafana_orion_sa_token     = grafana_service_account_token.orion.key
-    temporal_postgres_password = random_password.temporal_postgres_password.result
-    nix_cache_s3_access_key    = random_password.nix_cache_s3_access_key.result
-    nix_cache_s3_secret_key    = random_password.nix_cache_s3_secret_key.result
-    db_backup_s3_access_keys   = { for k, p in random_password.db_backup_s3_access_key : k => p.result }
-    db_backup_s3_secret_keys   = { for k, p in random_password.db_backup_s3_secret_key : k => p.result }
+    grafana_orion_sa_token        = grafana_service_account_token.orion.key
+    temporal_postgres_password    = random_password.temporal_postgres_password.result
+    nix_cache_s3_access_key       = random_password.nix_cache_s3_access_key.result
+    nix_cache_s3_secret_key       = random_password.nix_cache_s3_secret_key.result
+    db_backup_s3_access_keys      = { for k, p in random_password.db_backup_s3_access_key : k => p.result }
+    db_backup_s3_secret_keys      = { for k, p in random_password.db_backup_s3_secret_key : k => p.result }
+    cicada_grafana_webhook_secret = random_password.cicada_grafana_webhook_secret.result
   }
 }

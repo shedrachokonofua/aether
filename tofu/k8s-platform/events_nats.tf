@@ -58,6 +58,10 @@ locals {
   events_nats_turmeric_api_uri          = "spiffe://aether.shdr.ch/nats/turmeric/api"
   events_nats_delphi_server_uri         = "spiffe://aether.shdr.ch/nats/delphi/server"
   events_nats_daimyo_dev_client_uri     = "spiffe://aether.shdr.ch/nats/daimyo-dev/client"
+  events_nats_cicada_events_uri         = "spiffe://aether.shdr.ch/nats/events/cicada"
+  events_nats_cicada_org_uris = {
+    for org in ["personal", "seven30"] : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}/cicada"
+  }
   events_nats_daimyo_org_uris = {
     for org in local.daimyo_orgs : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}"
   }
@@ -455,6 +459,28 @@ resource "helm_release" "aether_nats" {
                     }
                   }
                 },
+                # Dedicated Cicada v2 durable pull consumer on `GITLAB` (§7.2, §8.8).
+                # Scoped strictly to `cicada-*` consumers on stream `GITLAB`; cannot
+                # publish forge events or read unrelated streams.
+                {
+                  user = local.events_nats_cicada_events_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.INFO.GITLAB",
+                        "$JS.API.CONSUMER.INFO.GITLAB.cicada-*",
+                        "$JS.API.CONSUMER.CREATE.GITLAB.cicada-*",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.GITLAB.cicada-*",
+                        "$JS.API.CONSUMER.MSG.NEXT.GITLAB.cicada-*",
+                        "$JS.ACK.GITLAB.cicada-*",
+                      ]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX.>"]
+                    }
+                  }
+                },
               ]
             }
             DAIMYO = {
@@ -527,9 +553,29 @@ resource "helm_release" "aether_nats" {
                 max_mem  = 0
                 max_file = lookup(local.events_nats_daimyo_org_max_file, org, 512 * local.events_nats_mib)
               }
-              users = [
-                { user = uri },
-              ]
+              users = concat(
+                [{ user = uri }],
+                contains(keys(local.events_nats_cicada_org_uris), org) ? [{
+                  # Least-privilege Cicada v2 durable pull consumer on `TASKS-<org>` (§3.2).
+                  user = local.events_nats_cicada_org_uris[org]
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.INFO.TASKS-${org}",
+                        "$JS.API.CONSUMER.INFO.TASKS-${org}.cicada-*",
+                        "$JS.API.CONSUMER.CREATE.TASKS-${org}.cicada-*",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.cicada-*",
+                        "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.cicada-*",
+                        "$JS.ACK.TASKS-${org}.cicada-*",
+                      ]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX.>"]
+                    }
+                  }
+                }] : [],
+              )
             }
           }
         )
@@ -744,6 +790,20 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
             matchLabels = {
               "io.kubernetes.pod.namespace" = module.namespace["delphi"].name
               "app.kubernetes.io/instance"  = "delphi"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Cicada v2 controller (durable pull consumers on `GITLAB` and `TASKS-<org>`; never CNPG).
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = module.namespace["cicada"].name
+              "app.kubernetes.io/name"      = "cicada"
             }
           }]
           toPorts = [{

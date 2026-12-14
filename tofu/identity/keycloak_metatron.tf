@@ -31,12 +31,14 @@ resource "keycloak_openid_audience_protocol_mapper" "metatron_daimyo_audience" {
   add_to_access_token      = true
 }
 
+# Metatron calls Cicada v2 via `[[service_auth]]` (`aud=cicada-services`,
+# disjoint from OperatorAuth `aud=cicada` per §5.4).
 resource "keycloak_openid_audience_protocol_mapper" "metatron_cicada_audience" {
   realm_id  = keycloak_realm.aether.id
   client_id = keycloak_openid_client.metatron.id
-  name      = "cicada-audience"
+  name      = "cicada-services-audience"
 
-  included_client_audience = keycloak_openid_client.cicada.client_id
+  included_client_audience = keycloak_openid_client.cicada_services.client_id
   add_to_access_token      = true
 }
 

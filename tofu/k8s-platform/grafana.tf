@@ -6,17 +6,14 @@ locals {
   grafana_tenants      = { for tenant in yamldecode(file("${path.module}/../../config/tenants.yml")).tenants : tenant.name => tenant }
   grafana_dashboards   = fileset("${path.module}/grafana_assets/dashboards", "*.json")
   grafana_alert_rules  = fileset("${path.module}/grafana_assets/alerting/rules", "*.yml")
-  # Inquest v2 cutover toggle: enabled after deploying Daimyo workflow
-  # primitives (0c3b1bda), seeding SOPS `inquest.grafana_hmac_secret` and
-  # OpenBao `kv/orgs/personal/webhooks/signal-grafana` (key `token`), enabling
-  # `inquest_v2_daimyo_webhooks`, deploying Inquest v2, and upgrading Orion.
-  # Switches all `inquest-*` contact points from Kestra URL-path keys to
-  # Daimyo's in-cluster webhook endpoint with Grafana 13.2 native `hmacConfig`
-  # and opens the additive CiliumNetworkPolicy egress rule to `daimyo-api`.
-  inquest_v2_webhook_enabled = true
-  # Note: the Daimyo Helm chart names the in-cluster HTTP Service `daimyo-api`
-  # (`local.daimyo_svc_name`, port 80 -> targetPort 8080), not `daimyo-server`.
-  inquest_v2_webhook_url = "http://${local.daimyo_svc_name}.${local.daimyo_ns}.svc.cluster.local/v1/orgs/personal/webhooks/signal-grafana"
+  # Inquest v2/v3 webhook cutover retired (§16.4): Grafana alerts no longer
+  # trigger Daimyo `Workflow/inquest-triage`. Human paging (`apprise-*`,
+  # `kuma-deadman`) stays independent and unchanged (§16.3), while incident
+  # intake routes to Cicada v2 (`POST /v1/sources/grafana/deliveries`).
+  inquest_v2_webhook_enabled     = false
+  inquest_v2_webhook_url         = "http://${local.daimyo_svc_name}.${local.daimyo_ns}.svc.cluster.local/v1/orgs/personal/webhooks/signal-grafana"
+  cicada_grafana_webhook_enabled = true
+  cicada_grafana_webhook_url     = "http://cicada.${module.namespace["cicada"].name}.svc.cluster.local:8080/v1/sources/grafana/deliveries"
   grafana_clickhouse_json = {
     host            = "clickhouse.home.shdr.ch", port = 443, protocol = "http", secure = true
     defaultDatabase = "otel"
@@ -41,6 +38,14 @@ locals {
 
 resource "random_password" "grafana_database" {
   length  = 32
+  special = false
+}
+
+# Shared Bearer token between Grafana webhook contact points and Cicada v2
+# `[[grafana_sources]]` (`POST /v1/sources/grafana/deliveries`, exported via
+# `platform_secrets.cicada_grafana_webhook_secret` into `k8s-apps`).
+resource "random_password" "cicada_grafana_webhook_secret" {
+  length  = 40
   special = false
 }
 
@@ -100,8 +105,11 @@ resource "kubernetes_secret_v1" "grafana_provisioning" {
   }
   data = {
     "contact-points.yml" = templatefile("${path.module}/grafana_assets/alerting/contact-points.yml.tftpl", {
-      inquest_v2_webhook_enabled = local.inquest_v2_webhook_enabled
-      inquest_v2_webhook_url     = local.inquest_v2_webhook_url
+      cicada_grafana_webhook_enabled = local.cicada_grafana_webhook_enabled
+      cicada_grafana_webhook_url     = local.cicada_grafana_webhook_url
+      cicada_grafana_webhook_secret  = replace(random_password.cicada_grafana_webhook_secret.result, "$", "$$")
+      inquest_v2_webhook_enabled     = local.inquest_v2_webhook_enabled
+      inquest_v2_webhook_url         = local.inquest_v2_webhook_url
       # Only read `inquest.grafana_hmac_secret` once cutover is enabled so
       # plans stay green before the SOPS key exists. Escape `$` as `$$`
       # because Grafana's provisioning file reader expands `$VAR` in YAML.
@@ -300,6 +308,46 @@ resource "kubernetes_manifest" "grafana_daimyo_egress" {
         toPorts = [{
           ports = [
             { port = "80", protocol = "TCP" },
+            { port = "8080", protocol = "TCP" },
+          ]
+        }]
+      }]
+    }
+  }
+}
+
+# Additive egress allowing Grafana to POST alert webhooks to Cicada v2
+# (`POST /v1/sources/grafana/deliveries` on `:8080`, §16.4).
+resource "kubernetes_manifest" "grafana_cicada_egress" {
+  count      = local.cicada_grafana_webhook_enabled ? 1 : 0
+  depends_on = [kubernetes_manifest.grafana_network]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "grafana-cicada-webhook-egress"
+      namespace = local.grafana_namespace
+    }
+    spec = {
+      endpointSelector = { matchLabels = { "app.kubernetes.io/name" = "grafana" } }
+      enableDefaultDeny = {
+        ingress = false
+        egress  = false
+      }
+      egress = [{
+        toEndpoints = [{
+          matchLabels = {
+            "app.kubernetes.io/name"      = "cicada"
+            "io.kubernetes.pod.namespace" = module.namespace["cicada"].name
+          }
+        }]
+        toPorts = [{
+          ports = [
             { port = "8080", protocol = "TCP" },
           ]
         }]

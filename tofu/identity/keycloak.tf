@@ -2230,10 +2230,27 @@ resource "keycloak_openid_audience_protocol_mapper" "cicada_automation_daimyo_au
   add_to_access_token      = true
 }
 
-# Least-privilege Cicada API client for Seven30 Foundry (`foundry-web`):
-# client credentials in realm aether (required by Cicada OperatorAuth) with
-# aud=cicada and aud=daimyo. Admitted ONLY to Daimyo org `seven30` (daimyo.tf),
-# never `personal`, so Foundry can open goals strictly for seven30/* repos.
+# Dedicated audience target for Cicada v2 `[[service_auth]]` (§5.4): kept
+# strictly disjoint from the operator audience (`cicada`) so `ServiceAuth` and
+# `OperatorAuth` never overlap on the same `(issuer, audience)` pair.
+resource "keycloak_openid_client" "cicada_services" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = "cicada-services"
+  name      = "Cicada v2 (service callers audience)"
+  enabled   = true
+
+  access_type                  = "CONFIDENTIAL"
+  service_accounts_enabled     = false
+  standard_flow_enabled        = false
+  implicit_flow_enabled        = false
+  direct_access_grants_enabled = false
+  full_scope_allowed           = false
+}
+
+# Least-privilege Cicada v2 service caller for Seven30 Foundry (`foundry-web`):
+# client credentials in realm aether with aud=cicada-services (disjoint from
+# OperatorAuth aud=cicada). Resolved via Cicada v2 registry.toml
+# `[principal_aliases]."service:foundry"` strictly to seven30/* projects.
 resource "keycloak_openid_client" "foundry_cicada" {
   realm_id  = keycloak_realm.aether.id
   client_id = "foundry-cicada"
@@ -2251,9 +2268,9 @@ resource "keycloak_openid_client" "foundry_cicada" {
 resource "keycloak_openid_audience_protocol_mapper" "foundry_cicada_audience" {
   realm_id  = keycloak_realm.aether.id
   client_id = keycloak_openid_client.foundry_cicada.id
-  name      = "cicada-audience"
+  name      = "cicada-services-audience"
 
-  included_client_audience = keycloak_openid_client.cicada.client_id
+  included_client_audience = keycloak_openid_client.cicada_services.client_id
   add_to_access_token      = true
 }
 
@@ -2272,6 +2289,42 @@ resource "vault_kv_secret_v2" "seven30_foundry_cicada" {
   data_json = jsonencode({
     client_id     = keycloak_openid_client.foundry_cicada.client_id
     client_secret = keycloak_openid_client.foundry_cicada.client_secret
+  })
+}
+
+# Least-privilege Cicada v2 service caller for Seven30 Beacon feedback routing:
+# client credentials in realm aether with aud=cicada-services ONLY (never
+# OperatorAuth aud=cicada). Resolved via Cicada v2 registry.toml
+# `[principal_aliases]."service:beacon"`.
+resource "keycloak_openid_client" "beacon_cicada" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = "beacon-cicada"
+  name      = "Seven30 Beacon (Cicada feedback intake)"
+  enabled   = true
+
+  access_type                  = "CONFIDENTIAL"
+  service_accounts_enabled     = true
+  standard_flow_enabled        = false
+  implicit_flow_enabled        = false
+  direct_access_grants_enabled = false
+  full_scope_allowed           = false
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "beacon_cicada_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.beacon_cicada.id
+  name      = "cicada-services-audience"
+
+  included_client_audience = keycloak_openid_client.cicada_services.client_id
+  add_to_access_token      = true
+}
+
+resource "vault_kv_secret_v2" "seven30_beacon_cicada" {
+  mount = vault_mount.kv.path
+  name  = "seven30/beacon-cicada"
+  data_json = jsonencode({
+    client_id     = keycloak_openid_client.beacon_cicada.client_id
+    client_secret = keycloak_openid_client.beacon_cicada.client_secret
   })
 }
 

@@ -285,11 +285,11 @@ locals {
     "cicada" = {
       tier                    = "app",
       owner                   = "cicada",
-      backup                  = "none",
+      backup                  = "critical",
       exposure                = "internal",
       create_s3_backup_secret = false,
-      description             = "Cicada software factory (ledger on daimyo-pg)",
-      source_file             = "tofu/home/kubernetes/cicada.tf",
+      description             = "Cicada v2 software factory (dedicated cicada-cnpg ledger)",
+      source_file             = "tofu/k8s-apps/cicada.tf",
       registry_access         = "gitlab",
       hostnames = [
         "cicada.home.shdr.ch",
