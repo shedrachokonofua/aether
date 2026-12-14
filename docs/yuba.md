@@ -61,3 +61,22 @@ task configure:management-stack
 ## AI Agent Integration (Read-Only MCP)
 
 `yuba mcp` exposes a strictly read-only MCP server over stdio (`yuba_status`, `yuba_provenance`, `yuba_check_branch`, `yuba_runs`). Setting `YUBA_ACTOR_KIND=agent` also hard-blocks mutating CLI commands (`apply`, `reconcile`).
+
+## Investigating Yuba runs
+
+Run these from the Aether checkout. The first command summarizes the last week. Replace the example ID in the second command with a nonempty `latest_trace` from the summary.
+
+```bash
+nix develop --command bb scripts/yuba-history.bb 168
+nix develop --command bb scripts/yuba-history.bb 0123456789abcdef0123456789abcdef
+```
+
+The summary reads ClickHouse through the read-only Grafana helper. It defaults to 24 hours, accepts 1–720 hours and returns at most 500 groups. A trace lookup returns up to 500 log records over 119 days. Compare like events across the same stack and runner. Use `yuba.stack` for no-op rates, failures and deferrals, `yuba.selection` for repeated selection reasons, and individual phase events for latency. Invocation times include stacks and stack times include phases. Adding those rows double-counts time. A remote phase measures client wait time, including transport.
+
+Each invocation of plan, apply or reconcile that reaches the orchestrator gets a trace. Stack and phase records carry the Yuba run ID once assigned. Join with `yuba runs list <stack>` for ledger evidence and `ci.job` for GitLab logs. WIP drop/renew, ledger repair and remote approval/cancellation emit separate audit events after configuration loads. The CI wrapper records the final phase and original exit code even when bootstrap fails before Yuba starts. Only exit 2 from the apply step is treated as a deferral. A deferred job can include successfully applied stacks.
+
+The Nix shell and management-stack package use `nix/yuba-telemetry.patch` against the pinned Yuba revision. The Babashka CI wrapper (`scripts/ci-yuba-apply.bb`) sources the existing Bash credential helper in a child process and can emit job summaries independently. Full CI instrumentation requires deploying the updated management-stack package. Remove the downstream patch once the pinned release includes it.
+
+* OTLP/HTTP JSON goes to `https://otel.home.shdr.ch` with service name `yuba`. Logs and spans share IDs. Sum `yuba.events` deltas for counts and use quantiles of `yuba.duration` gauge samples for latency in seconds. IDs, actors and commits stay out of metric labels. Raw diagnostics, plan values, credential material and command lines are excluded.
+* Completed events append to monthly JSONL files under `~/.aether-toolbox/yuba/` locally and `~/.local/state/yuba/` for the CI runner. The file name uses the month when the shell or CI job started. The files contain operational metadata including user and host names. Keep them private. They have no automatic expiry and are editable by the owner.
+* Set `YUBA_OTLP_ENDPOINT` or `YUBA_AUDIT_FILE` to an empty string to disable that sink for the CLI. The three exports run concurrently at invocation completion with a three-second timeout and no replay. A crash can leave partial history. The S3 ledger remains authoritative for mutations. Recheck GitLab jobs and runner logs for missing telemetry.

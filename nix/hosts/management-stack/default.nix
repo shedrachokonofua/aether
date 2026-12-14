@@ -250,6 +250,7 @@ in
     };
     extraPackages = with pkgs; [
       ansible
+      babashka
       aws-signing-helper
       bash
       coreutils

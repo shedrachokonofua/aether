@@ -31,6 +31,10 @@
   outputs = { self, nixpkgs, nixos, nixpkgsUnstable, flake-utils, nixos-generators, disko, quadlet-nix, sops-nix, yuba }:
     let
       system = "x86_64-linux";
+      # Local telemetry patch until the pinned upstream includes the recorder.
+      instrumentedYuba = sys: yuba.packages.${sys}.default.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./nix/yuba-telemetry.patch ];
+      });
       pkgs = nixpkgs.legacyPackages.${system};
       
       # Shared facts for all NixOS hosts (vm config, tf outputs, etc.)
@@ -268,7 +272,7 @@
         management-stack = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs // {
-            yubaPkg = yuba.packages.${system}.default;
+            yubaPkg = instrumentedYuba system;
             opentofuUnstable = nixpkgsUnstable.legacyPackages.${system}.opentofu;
           };
           modules = [
@@ -338,7 +342,7 @@
             
             # Task runner & IaC wrapper
             go-task
-            yuba.packages.${sys}.default
+            (instrumentedYuba sys)
             
             # OpenBao CLI (Vault fork)
             openbao
@@ -380,6 +384,9 @@
             # non-interactively still get the real CLI - no recursion.
             __aether_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
             alias oci="$__aether_root/scripts/aether-oci"
+            export YUBA_OTLP_ENDPOINT="''${YUBA_OTLP_ENDPOINT-https://otel.home.shdr.ch}"
+            mkdir -p -m 700 "$HOME/.aether-toolbox/yuba" || echo "warning: Yuba audit directory unavailable" >&2
+            export YUBA_AUDIT_FILE="''${YUBA_AUDIT_FILE-$HOME/.aether-toolbox/yuba/aether-$(date -u +%Y-%m).jsonl}"
 
             # Export yuba ledger/runner coordinates from local config so bare
             # `yuba status|plan|apply` works directly without a wrapper task.

@@ -19,10 +19,11 @@ yuba-validate:
   script:
     - |
       set -eu
-      sh scripts/ci-nix-run.sh bash yq-go -- bash -c '
+      sh scripts/ci-nix-run.sh bash yq-go babashka -- bash -c '
         set -euo pipefail
         bash -n scripts/yuba-cred
         bash -n scripts/ci-yuba-env.sh
+        bb scripts/check-yuba-ci.bb
         yq -e ".version == 1 and .repo_id == \"aether\" and (.stacks | length == 5)" yuba.yml >/dev/null
         for d in tofu tofu/identity tofu/k8s-platform tofu/k8s-apps tofu/home/kestra-flows; do
           test -s "$d/.terraform.lock.hcl"
@@ -96,10 +97,11 @@ yuba-apply:
     AETHER_OPENBAO_JWT_ROLE: "aether-yuba-apply"
   script:
     - |
-      set -euo pipefail
-      source scripts/ci-yuba-env.sh
-      yuba status --why
-      yuba apply --local --changed --skip-local --defer-wip --wait-lease 10m --yes
+      if command -v bb >/dev/null; then
+        bb scripts/ci-yuba-apply.bb
+      else
+        sh scripts/ci-nix-run.sh babashka -- bb scripts/ci-yuba-apply.bb
+      fi
 
 # This GitLab project is the private, canonical copy of the repo. Every push to
 # main does two things, independently of each other:

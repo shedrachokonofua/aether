@@ -21,6 +21,7 @@ export AWS_REGION="${AWS_REGION:-us-east-1}"
 # Always talk to https://bao.home.shdr.ch using the system CA bundle (unset
 # VAULT_CACERT if the runner set it to step-ca-only for 10.0.2.9:8200, since
 # Tofu's vault provider targets https://bao.home.shdr.ch with a Let's Encrypt cert).
+if declare -F mark_phase >/dev/null; then mark_phase openbao; fi
 if [ -n "${BAO_TOKEN:-}" ]; then
   unset VAULT_CACERT
   export VAULT_ADDR="https://bao.home.shdr.ch"
@@ -33,11 +34,12 @@ elif [ -z "${VAULT_TOKEN:-}" ]; then
   return 1 2>/dev/null || exit 1
 fi
 
+if declare -F mark_phase >/dev/null; then mark_phase aws; fi
 # 2. AWS short-lived STS via step-ca + IAM Roles Anywhere (if configured)
 if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
   if [ -n "${STEP_TOKEN:-}" ] && [ -n "${YUBA_CI_TRUST_ANCHOR_ARN:-}" ] && [ -n "${YUBA_CI_PROFILE_ARN:-}" ] && [ -n "${YUBA_CI_ROLE_ARN:-}" ]; then
     _work="$(mktemp -d)"
-    trap 'rm -rf "$_work"' EXIT
+    trap 'rm -rf -- "$_work"' EXIT
     export STEPPATH="$_work/step"
     _subject="project_path:${CI_PROJECT_PATH}:ref_type:branch:ref:${CI_COMMIT_REF_NAME}"
     step ca root "$_work/root.pem" --ca-url "${STEP_CA_URL:-https://ca.shdr.ch}" \
