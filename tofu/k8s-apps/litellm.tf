@@ -60,8 +60,8 @@ resource "kubernetes_secret_v1" "litellm_env" {
     CODEBUDDY_API_KEY     = local.secrets["litellm.codebuddy_api_key"]
     ANTIGRAVITY_API_KEY   = random_password.antigravity_api_key.result
     MUSE_BRIDGE_API_KEY   = random_password.muse_bridge_api_key.result
-    GROK_BRIDGE_API_KEY     = random_password.grok_bridge_api_key.result
-    CLAUDE_BRIDGE_API_KEY   = random_password.claude_bridge_api_key.result
+    GROK_BRIDGE_API_KEY   = random_password.grok_bridge_api_key.result
+    CLAUDE_BRIDGE_API_KEY = random_password.claude_bridge_api_key.result
     # Decision model only (Delphi): reserved strictly for gemini/gemini-decision-1.
     GEMINI_DECISION_API_KEY = local.litellm_gemini_decision_api_key
     LITELLM_CONFIG_SHA      = sha256(local.litellm_config_yaml)
@@ -829,12 +829,44 @@ resource "kubernetes_manifest" "litellm_route" {
         namespace = "default"
       }]
       hostnames = [local.litellm_host]
-      rules = [{
-        backendRefs = [{
-          name = kubernetes_service_v1.litellm.metadata[0].name
-          port = local.litellm_port
-        }]
-      }]
+      rules = [
+        # Defense-in-depth alongside litellm_hooks.py (_install_disable_mcp_dcr_register):
+        # rewrite unauthenticated RFC 7591 dynamic client registration (/register) to a
+        # guaranteed-404 path at Cilium Gateway before it reaches LiteLLM's DCR handler.
+        {
+          matches = [{
+            path = {
+              type  = "PathPrefix"
+              value = "/register"
+            }
+          }]
+          filters = [{
+            type = "URLRewrite"
+            urlRewrite = {
+              path = {
+                type            = "ReplaceFullPath"
+                replaceFullPath = "/.well-known/aether-blocked"
+              }
+            }
+          }]
+          backendRefs = [{
+            name = kubernetes_service_v1.litellm.metadata[0].name
+            port = local.litellm_port
+          }]
+        },
+        {
+          matches = [{
+            path = {
+              type  = "PathPrefix"
+              value = "/"
+            }
+          }]
+          backendRefs = [{
+            name = kubernetes_service_v1.litellm.metadata[0].name
+            port = local.litellm_port
+          }]
+        },
+      ]
     }
   }
 }

@@ -2349,6 +2349,236 @@ resource "kubernetes_service_v1" "nextcloud_context_chat_backend" {
 }
 
 # =============================================================================
+# CiliumNetworkPolicy — Egress isolation for public-facing Nextcloud namespace
+# =============================================================================
+# Derived from 90 days of Hubble flows (aether.k8s_flows) + Tofu/PHP configs
+# (nextcloud.tf, nextcloud_config.php.tftpl, onlyoffice.tf, db-backup-nextcloud).
+#
+# Ingress stays open (enableDefaultDeny.ingress = false) so gateway, CNPG
+# operator, OTel scrape, Orion internal HTTP grant, and nextcloud-mcp traffic
+# are untouched. Egress flips to default-deny, split into entity/endpoint and
+# CIDR/SNI policies per Cilium 1.19+ rules (mirroring vcluster_network_policy.tf):
+#   - Allows DNS, intra-namespace (CNPG, Redis, Server, OnlyOffice, Context Chat),
+#     in-cluster LiteLLM (:4000), OTel DaemonSet (:4317/4318), CNPG kube-apiserver,
+#     allowlisted Caddy SNIs on 10.0.2.2:443 (explicitly blocking bao.home.shdr.ch),
+#     Postfix SMTP relay (10.0.2.6:25), and public internet HTTP/HTTPS.
+#   - Blocks direct access to OpenBao (10.0.2.9:8200), all other INFRA/MGMT/Talos
+#     RFC1918 networks, non-dependency cluster namespaces, and kube-apiserver from
+#     all non-CNPG pods.
+
+resource "kubernetes_manifest" "nextcloud_egress_internal" {
+  depends_on = [kubernetes_deployment_v1.nextcloud_server]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "nextcloud-egress-internal"
+      namespace = local.nextcloud_namespace
+    }
+    spec = {
+      endpointSelector = {}
+      enableDefaultDeny = {
+        ingress = false
+        egress  = true
+      }
+      egress = [
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = "kube-system"
+              "k8s-app"                     = "kube-dns"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "UDP" },
+              { port = "53", protocol = "TCP" },
+            ]
+          }]
+        },
+        # Intra-namespace: nextcloud-server, cron, task-worker, context-chat,
+        # onlyoffice, nextcloud-cnpg, nextcloud-redis, bootstrap/backup jobs.
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.nextcloud_namespace
+            }
+          }]
+        },
+        # Nextcloud Assistant AI calls in-cluster LiteLLM (:4000).
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.litellm_ns
+              "app"                         = "litellm"
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = tostring(local.litellm_port), protocol = "TCP" }]
+          }]
+        },
+        # Node OTel collector OTLP ingest.
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = "observability"
+              "app.kubernetes.io/instance"  = "otel-daemonset"
+              "app.kubernetes.io/name"      = "opentelemetry-collector"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4317", protocol = "TCP" },
+              { port = "4318", protocol = "TCP" },
+            ]
+          }]
+        },
+      ]
+    }
+  }
+}
+
+resource "kubernetes_manifest" "nextcloud_egress_external" {
+  depends_on = [kubernetes_deployment_v1.nextcloud_server]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "nextcloud-egress-external"
+      namespace = local.nextcloud_namespace
+    }
+    spec = {
+      endpointSelector = {}
+      enableDefaultDeny = {
+        ingress = false
+        egress  = true
+      }
+      egress = [
+        # Allowlisted Caddy home-gateway hostnames only (L7 SNI filter on 10.0.2.2:443).
+        # Explicitly excludes bao.home.shdr.ch and all unrelated internal vhosts.
+        {
+          toCIDR = ["10.0.2.2/32"]
+          toPorts = [{
+            serverNames = [
+              "auth.shdr.ch",
+              "s3.home.shdr.ch",
+              "s3.seaweed.home.shdr.ch",
+              "nextcloud.shdr.ch",
+              "nextcloud.home.shdr.ch",
+              "onlyoffice.home.shdr.ch",
+              "litellm.home.shdr.ch",
+            ]
+            ports = [{ port = "443", protocol = "TCP" }]
+          }]
+        },
+        # Notifications-stack Postfix SMTP relay (smtp.home.shdr.ch -> 10.0.2.6:25).
+        {
+          toCIDR = ["10.0.2.6/32"]
+          toPorts = [{
+            ports = [{ port = "25", protocol = "TCP" }]
+          }]
+        },
+        # Public internet HTTP/HTTPS (App Store, OnlyOffice, OIDC/federation);
+        # blocks all RFC1918/private/link-local ranges incl. OpenBao 10.0.2.9:8200.
+        {
+          toCIDRSet = [{
+            cidr   = "0.0.0.0/0"
+            except = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]
+          }]
+          toPorts = [{
+            ports = [
+              { port = "443", protocol = "TCP" },
+              { port = "80", protocol = "TCP" },
+            ]
+          }]
+        },
+      ]
+    }
+  }
+}
+
+# CNPG instance pods need kube-apiserver (:6443); all other Nextcloud pods
+# (server, cron, task-worker, onlyoffice, redis, context-chat, jobs) never do.
+# Explicitly deny kube-apiserver on non-CNPG pods to override aether-cluster-baseline.
+resource "kubernetes_manifest" "nextcloud_non_cnpg_deny_apiserver" {
+  depends_on = [kubernetes_deployment_v1.nextcloud_server]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "nextcloud-non-cnpg-deny-apiserver"
+      namespace = local.nextcloud_namespace
+    }
+    spec = {
+      endpointSelector = {
+        matchExpressions = [{
+          key      = "cnpg.io/cluster"
+          operator = "DoesNotExist"
+        }]
+      }
+      enableDefaultDeny = {
+        ingress = false
+        egress  = false
+      }
+      egressDeny = [{
+        toEntities = ["kube-apiserver"]
+      }]
+    }
+  }
+}
+
+# Allow nextcloud-cnpg instance manager to reach local/remote control-plane
+# kube-apiserver (:6443) including when scheduled on a control-plane node (`host`).
+resource "kubernetes_manifest" "nextcloud_cnpg_apiserver_egress" {
+  depends_on = [kubectl_manifest.nextcloud_cnpg_cluster]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "nextcloud-cnpg-apiserver-egress"
+      namespace = local.nextcloud_namespace
+    }
+    spec = {
+      endpointSelector = {
+        matchLabels = {
+          "cnpg.io/cluster" = local.nextcloud_cnpg_cluster
+        }
+      }
+      enableDefaultDeny = {
+        ingress = false
+        egress  = false
+      }
+      egress = [{
+        toEntities = ["kube-apiserver", "host"]
+        toPorts = [{
+          ports = [{ port = "6443", protocol = "TCP" }]
+        }]
+      }]
+    }
+  }
+}
+
+# =============================================================================
 # Outputs
 # =============================================================================
 # Surface the bootstrap admin password so the operator can grab it once with

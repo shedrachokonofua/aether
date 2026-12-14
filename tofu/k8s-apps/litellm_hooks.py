@@ -1440,3 +1440,69 @@ def _install_done_only_tool_arguments() -> None:
 
 
 _install_done_only_tool_arguments()
+
+
+_DISABLED_DCR_PATHS = frozenset({"/register", "/{mcp_server_name}/register"})
+
+
+def _install_disable_mcp_dcr_register() -> None:
+    """Disable unauthenticated RFC 7591 MCP dynamic client registration (/register).
+
+    LiteLLM v1.112.1 unconditionally mounts POST /register and
+    POST /{mcp_server_name}/register via litellm.proxy.mcp_server.discoverable_endpoints
+    (lazy-loaded by LazyFeatureMiddleware under `mcp_discoverable`), allowing any
+    anonymous caller to mint signed `llm_dcrc_*` OAuth client IDs for arbitrary
+    redirect URIs with HTTP 201. Aether does not use LiteLLM MCP DCR (OpenWebUI
+    uses system_oauth Keycloak tokens and Meridian owns interactive OAuth logins).
+
+    Replaces the /register and /{mcp_server_name}/register APIRoutes on both the
+    lazy discoverable_endpoints router and proxy_server.app (if already mounted)
+    with a 403 handler, leaving /v1/*, /ui/*, /mcp/*, /guardrails/register, and
+    authenticated /v1/mcp/server/* routes untouched. Re-check this patch point
+    when bumping the LiteLLM image.
+    """
+    from fastapi import Request
+    from fastapi.responses import JSONResponse
+    from fastapi.routing import APIRoute
+    from litellm.proxy import proxy_server
+    from litellm.proxy.mcp_server import discoverable_endpoints, gateway_dcr_flow
+
+    if getattr(discoverable_endpoints, "_aether_dcr_register_disabled", False):
+        return
+
+    def _dcr_disabled_response() -> JSONResponse:
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": "access_denied",
+                "error_description": "Dynamic client registration is disabled",
+            },
+        )
+
+    async def _disabled_dcr_route(request: Request) -> JSONResponse:
+        return _dcr_disabled_response()
+
+    async def _disabled_dcr_call(*args: Any, **kwargs: Any) -> JSONResponse:
+        return _dcr_disabled_response()
+
+    def _replace_register_routes(routes: list[Any]) -> None:
+        for idx, route in enumerate(routes):
+            if isinstance(route, APIRoute) and route.path in _DISABLED_DCR_PATHS:
+                routes[idx] = APIRoute(
+                    path=route.path,
+                    endpoint=_disabled_dcr_route,
+                    methods=route.methods,
+                    name=route.name,
+                    include_in_schema=False,
+                )
+
+    _replace_register_routes(discoverable_endpoints.router.routes)
+    if getattr(proxy_server, "app", None) is not None:
+        _replace_register_routes(proxy_server.app.routes)
+
+    discoverable_endpoints.register_client = _disabled_dcr_call  # type: ignore[assignment]
+    gateway_dcr_flow.register_aggregate_client = _disabled_dcr_call  # type: ignore[assignment]
+    discoverable_endpoints._aether_dcr_register_disabled = True  # type: ignore[attr-defined]
+
+
+_install_disable_mcp_dcr_register()

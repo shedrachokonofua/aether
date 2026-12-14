@@ -226,7 +226,9 @@ resource "kubernetes_config_map_v1" "ncps_config" {
         enabled  = true
         grpc-url = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4317"
       }
-      prometheus = { enabled = true }
+      # Metrics are exported natively via OTLP gRPC above (not Prometheus-scraped);
+      # disable the unauthenticated /metrics endpoint on the shared HTTP listener.
+      prometheus = { enabled = false }
       server     = { addr = ":${local.ncps_port}" }
       cache = {
         hostname     = local.ncps_host
@@ -476,18 +478,57 @@ resource "kubernetes_manifest" "ncps_route" {
         sectionName = "http"
       }]
       hostnames = [local.ncps_host]
-      rules = [{
-        filters = [{
-          type = "RequestHeaderModifier"
-          requestHeaderModifier = {
-            set = [{ name = "X-Forwarded-Proto", value = "https" }]
-          }
-        }]
-        backendRefs = [{
-          name = kubernetes_service_v1.ncps.metadata[0].name
-          port = local.ncps_port
-        }]
-      }]
+      rules = [
+        # Defense-in-depth alongside prometheus.enabled=false in ncps-config:
+        # gate /metrics from external/LAN gateway routes.
+        {
+          matches = [{
+            path = {
+              type  = "PathPrefix"
+              value = "/metrics"
+            }
+          }]
+          filters = [
+            {
+              type = "RequestHeaderModifier"
+              requestHeaderModifier = {
+                set = [{ name = "X-Forwarded-Proto", value = "https" }]
+              }
+            },
+            {
+              type = "URLRewrite"
+              urlRewrite = {
+                path = {
+                  type            = "ReplaceFullPath"
+                  replaceFullPath = "/.well-known/aether-blocked"
+                }
+              }
+            },
+          ]
+          backendRefs = [{
+            name = kubernetes_service_v1.ncps.metadata[0].name
+            port = local.ncps_port
+          }]
+        },
+        {
+          matches = [{
+            path = {
+              type  = "PathPrefix"
+              value = "/"
+            }
+          }]
+          filters = [{
+            type = "RequestHeaderModifier"
+            requestHeaderModifier = {
+              set = [{ name = "X-Forwarded-Proto", value = "https" }]
+            }
+          }]
+          backendRefs = [{
+            name = kubernetes_service_v1.ncps.metadata[0].name
+            port = local.ncps_port
+          }]
+        },
+      ]
     }
   }
 }

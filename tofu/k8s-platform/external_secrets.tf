@@ -13,7 +13,13 @@ locals {
 }
 
 resource "helm_release" "external_secrets" {
-  depends_on = [module.namespace["external-secrets"]]
+  depends_on = [
+    module.namespace["external-secrets"],
+    # Ensure per-namespace resourceNames-scoped TokenRequest RoleBindings exist
+    # before Helm removes cluster-wide serviceaccounts/token create from the
+    # controller ClusterRole.
+    kubernetes_role_binding_v1.external_secrets_token_creator,
+  ]
 
   name       = "external-secrets"
   repository = "https://charts.external-secrets.io"
@@ -27,6 +33,28 @@ resource "helm_release" "external_secrets" {
 
   values = [yamlencode({
     installCRDs = true
+
+    # Aether uses per-namespace SecretStores + ExternalSecrets only (zero
+    # ClusterSecretStore / ClusterExternalSecret / PushSecret / ClusterGenerator
+    # CRs). Disabling these unused controllers drops cluster-wide
+    # `namespaces: [update, patch]` and cluster-wide `externalsecrets` /
+    # `pushsecrets` write verbs from `external-secrets-controller` while keeping
+    # all CRDs installed (no destructive CRD removal).
+    processClusterExternalSecret = false
+    processClusterStore          = false
+    processPushSecret            = false
+    processClusterPushSecret     = false
+    processClusterGenerator      = false
+
+    # Remove cluster-wide `serviceaccounts/token` create (prevents arbitrary SA
+    # impersonation across namespaces). Scoped per-namespace Role/RoleBindings
+    # below grant `create` strictly on resourceName `external-secrets-reader`.
+    # Note: cluster-wide `secrets` verbs remain required by ESO 2.11.0 because
+    # `scopedRBAC` supports only a single `scopedNamespace`, whereas Aether
+    # reconciles SecretStores across all 109 contract namespaces.
+    rbac = {
+      serviceAccountTokenCreate = false
+    }
 
     serviceMonitor = {
       enabled = false
@@ -130,6 +158,58 @@ resource "kubernetes_service_account_v1" "external_secrets_reader" {
     # Kyverno attaches DockerHub pull secrets by namespace label. Own the
     # service account identity here, but leave registry credentials to Kyverno.
     ignore_changes = [image_pull_secret]
+  }
+}
+
+# Per-namespace TokenRequest RBAC replacing cluster-wide `serviceaccounts/token`
+# create on `external-secrets-controller`. Restricts ESO to minting projected
+# OpenBao auth tokens ONLY for `external-secrets-reader` in each namespace.
+resource "kubernetes_role_v1" "external_secrets_token_creator" {
+  for_each = local.namespace_contract_specs
+
+  depends_on = [kubernetes_service_account_v1.external_secrets_reader]
+
+  metadata {
+    name      = "external-secrets-token-creator"
+    namespace = module.namespace[each.key].name
+    labels = {
+      "app.kubernetes.io/name"       = "external-secrets"
+      "app.kubernetes.io/managed-by" = "OpenTofu"
+    }
+  }
+
+  rule {
+    api_groups     = [""]
+    resources      = ["serviceaccounts/token"]
+    resource_names = [local.external_secrets_reader_service_account_name]
+    verbs          = ["create"]
+  }
+}
+
+resource "kubernetes_role_binding_v1" "external_secrets_token_creator" {
+  for_each = local.namespace_contract_specs
+
+  depends_on = [kubernetes_role_v1.external_secrets_token_creator]
+
+  metadata {
+    name      = "external-secrets-token-creator"
+    namespace = module.namespace[each.key].name
+    labels = {
+      "app.kubernetes.io/name"       = "external-secrets"
+      "app.kubernetes.io/managed-by" = "OpenTofu"
+    }
+  }
+
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "Role"
+    name      = kubernetes_role_v1.external_secrets_token_creator[each.key].metadata[0].name
+  }
+
+  subject {
+    kind      = "ServiceAccount"
+    name      = "external-secrets"
+    namespace = local.external_secrets_namespace
   }
 }
 

@@ -564,19 +564,45 @@ resource "kubernetes_manifest" "meridian_route" {
         namespace = "default"
       }]
       hostnames = [local.meridian_host]
-      rules = [{
-        matches = [{
-          path = {
-            type  = "PathPrefix"
-            value = "/"
-          }
-        }]
-        backendRefs = [{
-          kind = "Service"
-          name = "meridian"
-          port = 8080
-        }]
-      }]
+      rules = [
+        # Gate Prometheus /metrics from external/LAN gateway routes (in-cluster
+        # scraping on meridian.meridian.svc.cluster.local:8080/metrics is unaffected).
+        {
+          matches = [{
+            path = {
+              type  = "PathPrefix"
+              value = "/metrics"
+            }
+          }]
+          filters = [{
+            type = "URLRewrite"
+            urlRewrite = {
+              path = {
+                type            = "ReplaceFullPath"
+                replaceFullPath = "/.well-known/aether-blocked"
+              }
+            }
+          }]
+          backendRefs = [{
+            kind = "Service"
+            name = "meridian"
+            port = 8080
+          }]
+        },
+        {
+          matches = [{
+            path = {
+              type  = "PathPrefix"
+              value = "/"
+            }
+          }]
+          backendRefs = [{
+            kind = "Service"
+            name = "meridian"
+            port = 8080
+          }]
+        },
+      ]
     }
   }
 }

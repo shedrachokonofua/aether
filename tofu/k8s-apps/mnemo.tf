@@ -758,6 +758,66 @@ resource "kubernetes_annotations" "mnemo_keel" {
   force         = true
 }
 
+# Gate PromEx /metrics from the external/LAN HTTPRoute (`mnemo.home.shdr.ch`).
+# The Helm chart owns the main `mnemo` HTTPRoute (PathPrefix: "/"); per Gateway
+# API & Cilium SortableRoute precedence, this longer PathPrefix ("/metrics")
+# takes priority and rewrites to a guaranteed-404 path without disturbing
+# in-cluster pod-IP scraping by `otel-cluster` (otel_collector.tf job `mnemo`).
+resource "kubernetes_manifest" "mnemo_block_metrics_route" {
+  depends_on = [helm_release.mnemo]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "gateway.networking.k8s.io/v1"
+    kind       = "HTTPRoute"
+    metadata = {
+      name      = "mnemo-block-metrics"
+      namespace = local.mnemo_namespace
+      labels    = local.mnemo_labels
+    }
+    spec = {
+      parentRefs = [{
+        name      = "main-gateway"
+        namespace = "default"
+      }]
+      hostnames = [local.mnemo_host]
+      rules = [{
+        matches = [{
+          path = {
+            type  = "PathPrefix"
+            value = "/metrics"
+          }
+        }]
+        filters = [
+          {
+            type = "RequestHeaderModifier"
+            requestHeaderModifier = {
+              set = [{ name = "X-Forwarded-Proto", value = "https" }]
+            }
+          },
+          {
+            type = "URLRewrite"
+            urlRewrite = {
+              path = {
+                type            = "ReplaceFullPath"
+                replaceFullPath = "/.well-known/aether-blocked"
+              }
+            }
+          },
+        ]
+        backendRefs = [{
+          kind = "Service"
+          name = "mnemo"
+          port = local.mnemo_port
+        }]
+      }]
+    }
+  }
+}
+
 # --- DB Backup Target --------------------------------------------------------
 
 resource "kubectl_manifest" "mnemo_cnpg_backup" {

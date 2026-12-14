@@ -1125,7 +1125,27 @@ def scenario_filter_dialects():
     asyncio.run(run_raw())
 
 
+def scenario_dcr_register_disabled():
+    print("== scenario: unauthenticated RFC 7591 /register disabled ==")
+    payload = json.dumps({"redirect_uris": ["https://attacker.example/cb"]}).encode()
+    for path in ("/register", "/pop/register"):
+        req = urllib.request.Request(
+            f"{PROXY}{path}",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                status, body = resp.status, resp.read().decode()
+        except urllib.error.HTTPError as err:
+            status, body = err.code, err.read().decode()
+        check(status == 403, f"POST {path}: expected 403, got {status} ({body!r})")
+        check("llm_dcrc_" not in body, f"POST {path}: must not mint llm_dcrc_ client, got {body!r}")
+
+
 def main():
+    scenario_dcr_register_disabled()
     scenario_cache_key_wire()
     scenario_prompt_cache_key()
     scenario_cache_key_header_and_clamp_wire()

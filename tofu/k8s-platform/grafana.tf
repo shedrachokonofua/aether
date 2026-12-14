@@ -193,6 +193,7 @@ resource "helm_release" "grafana" {
     }
     "grafana.ini" = {
       server     = { root_url = "https://${local.grafana_host}" }
+      metrics    = { enabled = false }
       security   = { allow_embedding = true }
       users      = { default_theme = "light", auto_assign_org = false }
       dashboards = { default_home_dashboard_path = "/etc/grafana/provisioning/dashboards/home.json" }
@@ -249,7 +250,24 @@ resource "kubectl_manifest" "grafana_route" {
     spec = {
       parentRefs = [{ name = "main-gateway", namespace = "default", sectionName = "http" }]
       hostnames  = [local.grafana_host]
-      rules      = [{ backendRefs = [{ name = "grafana", port = 80 }] }]
+      rules = [
+        # Gate /metrics from external/LAN gateway routes alongside metrics.enabled=false
+        # in grafana.ini (Grafana's /metrics is not scraped by OTel).
+        {
+          matches = [{ path = { type = "PathPrefix", value = "/metrics" } }]
+          filters = [{
+            type = "URLRewrite"
+            urlRewrite = {
+              path = { type = "ReplaceFullPath", replaceFullPath = "/api/aether-blocked" }
+            }
+          }]
+          backendRefs = [{ name = "grafana", port = 80 }]
+        },
+        {
+          matches     = [{ path = { type = "PathPrefix", value = "/" } }]
+          backendRefs = [{ name = "grafana", port = 80 }]
+        },
+      ]
     }
   })
 }
@@ -277,7 +295,9 @@ resource "kubernetes_manifest" "grafana_network" {
 # v2 webhook delivery is enabled. Kept separate from `grafana_network` so
 # `inquest_v2_webhook_enabled = false` produces zero diff.
 resource "kubernetes_manifest" "grafana_daimyo_egress" {
-  count      = local.inquest_v2_webhook_enabled ? 1 : 0
+  # Kept after the Cicada v2 cutover (Inquest webhook off): removing it is a
+  # delete, which yuba patch mode blocks. Drop it in an owner-run reconcile.
+  count      = 1
   depends_on = [kubernetes_manifest.grafana_network]
 
   field_manager {

@@ -728,18 +728,57 @@ resource "kubernetes_manifest" "cicada_route" {
         sectionName = "http"
       }]
       hostnames = [local.cicada_host]
-      rules = [{
-        filters = [{
-          type = "RequestHeaderModifier"
-          requestHeaderModifier = {
-            set = [{ name = "X-Forwarded-Proto", value = "https" }]
-          }
-        }]
-        backendRefs = [{
-          name = kubernetes_service_v1.cicada.metadata[0].name
-          port = local.cicada_port
-        }]
-      }]
+      rules = [
+        # Gate Prometheus /metrics from external/LAN gateway routes without touching
+        # authenticated /v1/metrics, /v1/metrics/series, /ui/*, or in-cluster scraping.
+        {
+          matches = [{
+            path = {
+              type  = "PathPrefix"
+              value = "/metrics"
+            }
+          }]
+          filters = [
+            {
+              type = "RequestHeaderModifier"
+              requestHeaderModifier = {
+                set = [{ name = "X-Forwarded-Proto", value = "https" }]
+              }
+            },
+            {
+              type = "URLRewrite"
+              urlRewrite = {
+                path = {
+                  type            = "ReplaceFullPath"
+                  replaceFullPath = "/.well-known/aether-blocked"
+                }
+              }
+            },
+          ]
+          backendRefs = [{
+            name = kubernetes_service_v1.cicada.metadata[0].name
+            port = local.cicada_port
+          }]
+        },
+        {
+          matches = [{
+            path = {
+              type  = "PathPrefix"
+              value = "/"
+            }
+          }]
+          filters = [{
+            type = "RequestHeaderModifier"
+            requestHeaderModifier = {
+              set = [{ name = "X-Forwarded-Proto", value = "https" }]
+            }
+          }]
+          backendRefs = [{
+            name = kubernetes_service_v1.cicada.metadata[0].name
+            port = local.cicada_port
+          }]
+        },
+      ]
     }
   }
 }
