@@ -77,9 +77,6 @@ output "identity_config" {
     keycloak_realm_url      = "https://auth.shdr.ch/realms/aether"
     keycloak_ceph_rgw_cid   = keycloak_openid_client.ceph_rgw.client_id
     delphi_admin_sa_sub     = keycloak_openid_client.delphi.service_account_user_id
-    delphi_service_subs = {
-      for k, c in keycloak_openid_client.delphi_service : k => c.service_account_user_id
-    }
   }
 }
 
@@ -111,21 +108,18 @@ output "identity_secrets" {
     sourcegull_oauth_client_secret     = keycloak_openid_client.sourcegull.client_secret
     pharos_oauth_client_secret         = keycloak_openid_client.pharos.client_secret
     delphi_oauth_client_secret         = keycloak_openid_client.delphi.client_secret
-    delphi_service_client_secrets = {
-      for k, c in keycloak_openid_client.delphi_service : k => c.client_secret
-    }
-    metatron_oauth_client_secret      = keycloak_openid_client.metatron.client_secret
-    metatron_proxy_auth_client_secret = keycloak_openid_client.metatron_proxy_auth.client_secret
-    metatron_pentest_user_a_password  = random_password.metatron_pentest_user_a.result
-    metatron_pentest_user_b_password  = random_password.metatron_pentest_user_b.result
-    ntfy_shdrch_password              = random_password.ntfy_shdrch_password.result
-    ntfy_shdrch_bcrypt                = random_password.ntfy_shdrch_password.bcrypt_hash
-    ntfy_shdrch_token                 = "tk_${random_string.ntfy_shdrch_token_suffix.result}"
-    ntfy_apprise_bcrypt               = random_password.ntfy_apprise_password.bcrypt_hash
-    ntfy_apprise_token                = "tk_${random_string.ntfy_apprise_token_suffix.result}"
-    ntfy_fleet_bcrypt                 = random_password.ntfy_fleet_password.bcrypt_hash
-    ntfy_fleet_token                  = "tk_${random_string.ntfy_fleet_token_suffix.result}"
-    ntfy_metatron_bcrypt              = random_password.ntfy_metatron_password.bcrypt_hash
-    ntfy_metatron_token               = "tk_${random_string.ntfy_metatron_token_suffix.result}"
+    metatron_oauth_client_secret       = keycloak_openid_client.metatron.client_secret
+    metatron_proxy_auth_client_secret  = keycloak_openid_client.metatron_proxy_auth.client_secret
+    metatron_pentest_user_a_password   = random_password.metatron_pentest_user_a.result
+    metatron_pentest_user_b_password   = random_password.metatron_pentest_user_b.result
+    ntfy_shdrch_password               = random_password.ntfy_shdrch_password.result
+    ntfy_shdrch_bcrypt                 = random_password.ntfy_shdrch_password.bcrypt_hash
+    ntfy_shdrch_token                  = "tk_${random_string.ntfy_shdrch_token_suffix.result}"
+    ntfy_apprise_bcrypt                = random_password.ntfy_apprise_password.bcrypt_hash
+    ntfy_apprise_token                 = "tk_${random_string.ntfy_apprise_token_suffix.result}"
+    ntfy_fleet_bcrypt                  = random_password.ntfy_fleet_password.bcrypt_hash
+    ntfy_fleet_token                   = "tk_${random_string.ntfy_fleet_token_suffix.result}"
+    ntfy_metatron_bcrypt               = random_password.ntfy_metatron_password.bcrypt_hash
+    ntfy_metatron_token                = "tk_${random_string.ntfy_metatron_token_suffix.result}"
   }
 }
