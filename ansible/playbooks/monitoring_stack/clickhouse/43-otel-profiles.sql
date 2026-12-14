@@ -297,7 +297,7 @@ SELECT
     toUInt64(sum(trace_linked_rows)) AS trace_linked_rows,
     toUInt64(sum(span_linked_rows)) AS span_linked_rows,
     toUInt64(sum(estimated_cpu_ns)) AS estimated_cpu_ns,
-    sum(estimated_cpu_ns) / 1e9 AS estimated_cpu_seconds,
+    estimated_cpu_ns / 1e9 AS estimated_cpu_seconds,
     profile_scope
 FROM otel_private.otel_profile_cpu_by_workload_1m
 GROUP BY
