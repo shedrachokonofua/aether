@@ -26,12 +26,19 @@
           "uid": "clickhouse"
         },
         "definition": "SELECT DISTINCT Attributes['namespace'] AS ns FROM otel.otel_metrics_gauge WHERE ServiceName='kube-state-metrics' AND MetricName='kube_pod_status_phase' AND TimeUnix > now() - INTERVAL 15 MINUTE AND Attributes['namespace'] != '' ORDER BY ns",
-        "query": "SELECT DISTINCT Attributes['namespace'] AS ns FROM otel.otel_metrics_gauge WHERE ServiceName='kube-state-metrics' AND MetricName='kube_pod_status_phase' AND TimeUnix > now() - INTERVAL 15 MINUTE AND Attributes['namespace'] != '' ORDER BY ns",
+        "query": {
+          "rawSql": "SELECT DISTINCT Attributes['namespace'] AS ns FROM otel.otel_metrics_gauge WHERE ServiceName='kube-state-metrics' AND MetricName='kube_pod_status_phase' AND TimeUnix > now() - INTERVAL 15 MINUTE AND Attributes['namespace'] != '' ORDER BY ns",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "options": [],
         "refresh": 2,
         "sort": 1,
         "multi": false,
         "includeAll": true,
-        "allValue": "__ALL__",
+        "allValue": "'__ALL__'",
         "current": {
           "selected": true,
           "text": "All",
@@ -47,12 +54,19 @@
           "uid": "clickhouse"
         },
         "definition": "SELECT DISTINCT Attributes['node'] AS n FROM otel.otel_metrics_gauge WHERE ServiceName='kube-state-metrics' AND MetricName='kube_node_status_condition' AND TimeUnix > now() - INTERVAL 15 MINUTE AND Attributes['node'] != '' ORDER BY n",
-        "query": "SELECT DISTINCT Attributes['node'] AS n FROM otel.otel_metrics_gauge WHERE ServiceName='kube-state-metrics' AND MetricName='kube_node_status_condition' AND TimeUnix > now() - INTERVAL 15 MINUTE AND Attributes['node'] != '' ORDER BY n",
+        "query": {
+          "rawSql": "SELECT DISTINCT Attributes['node'] AS n FROM otel.otel_metrics_gauge WHERE ServiceName='kube-state-metrics' AND MetricName='kube_node_status_condition' AND TimeUnix > now() - INTERVAL 15 MINUTE AND Attributes['node'] != '' ORDER BY n",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "options": [],
         "refresh": 2,
         "sort": 1,
         "multi": false,
         "includeAll": true,
-        "allValue": "__ALL__",
+        "allValue": "'__ALL__'",
         "current": {
           "selected": true,
           "text": "All",

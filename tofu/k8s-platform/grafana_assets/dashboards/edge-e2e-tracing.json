@@ -27,12 +27,19 @@
           "uid": "clickhouse"
         },
         "definition": "SELECT DISTINCT ServiceName FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway') ORDER BY ServiceName",
-        "query": "SELECT DISTINCT ServiceName FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway') ORDER BY ServiceName",
+        "query": {
+          "rawSql": "SELECT DISTINCT ServiceName FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway') ORDER BY ServiceName",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "options": [],
         "refresh": 2,
         "sort": 1,
         "multi": false,
         "includeAll": true,
-        "allValue": "__ALL__",
+        "allValue": "'__ALL__'",
         "current": {
           "selected": true,
           "text": "All",
@@ -48,12 +55,19 @@
           "uid": "clickhouse"
         },
         "definition": "SELECT DISTINCT SpanAttributes['server.address'] AS host FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway') AND SpanAttributes['server.address'] != '' ORDER BY host",
-        "query": "SELECT DISTINCT SpanAttributes['server.address'] AS host FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway') AND SpanAttributes['server.address'] != '' ORDER BY host",
+        "query": {
+          "rawSql": "SELECT DISTINCT SpanAttributes['server.address'] AS host FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName IN ('caddy-home-gateway','caddy-public-gateway') AND SpanAttributes['server.address'] != '' ORDER BY host",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "options": [],
         "refresh": 2,
         "sort": 1,
         "multi": false,
         "includeAll": true,
-        "allValue": "__ALL__",
+        "allValue": "'__ALL__'",
         "current": {
           "selected": true,
           "text": "All",

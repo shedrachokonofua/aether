@@ -27,7 +27,14 @@
           "uid": "clickhouse"
         },
         "definition": "SELECT ServiceName FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR GROUP BY ServiceName ORDER BY count() DESC",
-        "query": "SELECT ServiceName FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR GROUP BY ServiceName ORDER BY count() DESC",
+        "query": {
+          "rawSql": "SELECT ServiceName FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR GROUP BY ServiceName ORDER BY count() DESC",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "options": [],
         "refresh": 2,
         "sort": 1,
         "multi": false,
@@ -47,12 +54,19 @@
           "uid": "clickhouse"
         },
         "definition": "SELECT DISTINCT SpanName FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName = ${service:sqlstring} ORDER BY SpanName",
-        "query": "SELECT DISTINCT SpanName FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName = ${service:sqlstring} ORDER BY SpanName",
+        "query": {
+          "rawSql": "SELECT DISTINCT SpanName FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR AND ServiceName = ${service:sqlstring} ORDER BY SpanName",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "options": [],
         "refresh": 2,
         "sort": 1,
         "multi": false,
         "includeAll": true,
-        "allValue": "__ALL__",
+        "allValue": "'__ALL__'",
         "current": {
           "selected": true,
           "text": "All",
@@ -1146,7 +1160,7 @@
     {
       "id": 41,
       "type": "flamegraph",
-      "title": "CPU Call Paths \u00b7 $service (click to zoom, or open full Fleet Flamegraph Explorer)",
+      "title": "CPU Call Paths \u00b7 $service (trailing 30m of window)",
       "description": "Symbolicated eBPF CPU flamegraph matched by workload, service_name, or executable.",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -1167,7 +1181,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "WITH leaves AS (\n                SELECT arrayPushFront(call_path, ${service:sqlstring}) AS path, sum(cpu_ns) AS ns\n                FROM otel.profile_fleet_stacks\n                WHERE $__timeFilter(bucket)\n                  AND (workload = ${service:sqlstring} OR service_name = ${service:sqlstring} OR executable = ${service:sqlstring})\n                GROUP BY path\n                ORDER BY ns DESC\n                LIMIT 350\n            ), tree AS (\n                SELECT arraySlice(path, 1, depth) AS branch,\n                       sum(ns) AS inclusive,\n                       sumIf(ns, depth = length(path)) AS exclusive\n                FROM leaves ARRAY JOIN arrayEnumerate(path) AS depth\n                GROUP BY branch\n            )\n            SELECT length(branch) - 1 AS level, inclusive AS value, exclusive AS self, arrayElement(branch, -1) AS label\n            FROM tree ORDER BY branch",
+          "rawSql": "WITH leaves AS (\n                SELECT arrayPushFront(call_path, ${service:sqlstring}) AS path, sum(cpu_ns) AS ns\n                FROM otel.profile_fleet_stacks\n                WHERE bucket >= greatest($__fromTime, $__toTime - INTERVAL 30 MINUTE) AND bucket <= $__toTime\n                  AND (workload = ${service:sqlstring} OR service_name = ${service:sqlstring} OR executable = ${service:sqlstring})\n                GROUP BY path\n                ORDER BY ns DESC\n                LIMIT 350\n            ), tree AS (\n                SELECT arraySlice(path, 1, depth) AS branch,\n                       sum(ns) AS inclusive,\n                       sumIf(ns, depth = length(path)) AS exclusive\n                FROM leaves ARRAY JOIN arrayEnumerate(path) AS depth\n                GROUP BY branch\n            )\n            SELECT length(branch) - 1 AS level, inclusive AS value, exclusive AS self, arrayElement(branch, -1) AS label\n            FROM tree ORDER BY branch",
           "refId": "A"
         }
       ],

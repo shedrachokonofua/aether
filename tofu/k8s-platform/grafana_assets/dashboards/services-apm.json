@@ -27,12 +27,19 @@
           "uid": "clickhouse"
         },
         "definition": "SELECT DISTINCT coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') AS ns FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR ORDER BY ns",
-        "query": "SELECT DISTINCT coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') AS ns FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR ORDER BY ns",
+        "query": {
+          "rawSql": "SELECT DISTINCT coalesce(nullIf(ResourceAttributes['k8s.namespace.name'],''), nullIf(ResourceAttributes['service.namespace'],''), 'host') AS ns FROM otel.otel_traces WHERE Timestamp > now() - INTERVAL 6 HOUR ORDER BY ns",
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "refId": "ClickHouseVariableQueryEditor-VariableQuery"
+        },
+        "options": [],
         "refresh": 2,
         "sort": 1,
         "multi": false,
         "includeAll": true,
-        "allValue": "__ALL__",
+        "allValue": "'__ALL__'",
         "current": {
           "selected": true,
           "text": "All",
