@@ -154,7 +154,6 @@
       pharos:
         - aether/qwen3.8-flash-next
         - aether/qwen3.8-flash-next:think
-        - aether/qwen3-embedding:0.6b
       # Delphi (tofu/k8s-apps/delphi.tf): local embeddings/reranker/vision plus
       # opt-in decision model (gemini-decision-1, gated per-collection by admin egress_allowed).
       delphi:

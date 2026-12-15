@@ -768,15 +768,6 @@ model_list:
       encoding_format: "float"
       additional_drop_params: ["dimensions"]
     model_info: {mode: embedding}
-  # mnemo's embedding model name; qwen ignores `dimensions`, so drop it before
-  # LiteLLM validation.
-  - model_name: "text-embedding-3-large"
-    litellm_params:
-      model: "openai/qwen3-embedding-0.6b"
-      litellm_credential_name: llama_swap_credential
-      encoding_format: "float"
-      additional_drop_params: ["dimensions"]
-    model_info: {mode: embedding}
 
 
   # Gemini 4 models through the single-tenant Antigravity bridge. Clients own the

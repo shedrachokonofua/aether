@@ -317,6 +317,11 @@ let
     GRANT SHOW TABLES ON ${db}.* TO metatron_service_role;
     GRANT SHOW COLUMNS ON ${db}.* TO metatron_service_role;
     '') [ "zeek" "suricata" "network" "otel" "aether" "argos" "estate_scan" "estate_updates" "metatron" ]}
+    -- Explicit least-privilege IAST telemetry grants (covered by otel.* too;
+    -- NEVER grant otel_private.* directly — otel.profile_trace_stacks is a
+    -- sanitized SQL SECURITY DEFINER view over otel_private.otel_profiles).
+    GRANT SELECT ON otel.otel_traces TO metatron_service_role;
+    GRANT SELECT ON otel.profile_trace_stacks TO metatron_service_role;
     GRANT dictGet ON network.identity TO metatron_service_role;
     GRANT dictGet ON metatron.* TO metatron_service_role;
     GRANT INSERT ON metatron.* TO metatron_service_role;

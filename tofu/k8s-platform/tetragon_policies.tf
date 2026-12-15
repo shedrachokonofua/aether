@@ -14,7 +14,7 @@
 # runc tier — Override additionally requires CONFIG_BPF_KPROBE_OVERRIDE, which
 # must be verified on the Talos kernel first.
 #
-# Schema verified against Tetragon v1.7 via `kubectl apply --dry-run=server`.
+# Schema verified against Tetragon v1.7/v1.8 via `kubectl apply --dry-run=server`.
 
 locals {
   # Untrusted, runc-based (Tetragon-visible) namespaces for tighter scoping.
@@ -24,6 +24,22 @@ locals {
     "vc-seven30",
     "colony-sandboxes",
     "colony-sandboxes-dev",
+  ]
+
+  # Metatron vNext Layer-2 eBPF IAST pentest oracles (observe-only).
+  # Scoped to runc app workload namespaces (non-host pidns, excluding container
+  # runtime /usr/bin/runc and system/observability/CI namespaces) so blind RCE,
+  # LFI, and SSRF probes emit kernel-verified events to otel.otel_logs without
+  # killing pods or flooding ClickHouse/Loki.
+  tetragon_enable_pentest_iast = true
+
+  tetragon_pentest_iast_excluded_namespaces = [
+    "kube-system",
+    "cilium-secrets",
+    "tetragon",
+    "observability",
+    "kubescape",
+    "gitlab-runner",
   ]
 
   # The container runtime itself joins namespaces and changes credentials while
@@ -283,6 +299,195 @@ resource "kubectl_manifest" "tetragon_mount_namespace_ops" {
           }]
         },
       ]
+    }
+  })
+}
+
+# =============================================================================
+# Metatron vNext — Layer-2 eBPF IAST Pentest Proof Oracles (OBSERVE-ONLY)
+# =============================================================================
+# All three policies use matchActions: Post only with per-process rate limiting
+# and exclude /usr/bin/runc, host pidns, and system/observability/CI namespaces.
+# Note: Tetragon observes runc pods on the host kernel (Kata guest kernels are
+# isolated VMs). Events flow through tetragon export-stdout -> otel.otel_logs.
+
+# G. Blind RCE / CMDi oracle — unexpected shell, recon, or network binaries
+# spawned inside app workload pods.
+resource "kubectl_manifest" "tetragon_pentest_execve_oracle" {
+  count      = local.tetragon_enable_pentest_iast ? 1 : 0
+  depends_on = [helm_release.tetragon]
+
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v1alpha1"
+    kind       = "TracingPolicy"
+    metadata   = { name = "tetragon-pentest-execve-oracle" }
+    spec = {
+      podSelector = {
+        matchExpressions = [{
+          key      = "k8s:io.kubernetes.pod.namespace"
+          operator = "NotIn"
+          values   = local.tetragon_pentest_iast_excluded_namespaces
+        }]
+      }
+      kprobes = [{
+        call      = "security_bprm_check"
+        syscall   = false
+        return    = true
+        message   = "Unexpected shell, recon, or network binary executed in app workload pod"
+        tags      = ["metatron.iast", "metatron.iast.execve"]
+        args      = [{ index = 0, type = "linux_binprm" }]
+        returnArg = { index = 0, type = "int" }
+        selectors = [{
+          matchBinaries   = [{ operator = "NotIn", values = local.tetragon_container_runtime_binaries }]
+          matchNamespaces = [{ namespace = "Pid", operator = "NotIn", values = ["host_ns"] }]
+          matchArgs = [{
+            index    = 0
+            operator = "Equal"
+            values = [
+              "/bin/sh",
+              "/bin/bash",
+              "/usr/bin/sh",
+              "/usr/bin/bash",
+              "/usr/bin/curl",
+              "/usr/bin/wget",
+              "/usr/bin/nc",
+              "/bin/nc",
+              "/usr/bin/id",
+              "/usr/bin/python3",
+            ]
+          }]
+          matchActions = [{ action = "Post", rateLimit = "30s", rateLimitScope = "process" }]
+        }]
+      }]
+    }
+  })
+}
+
+# H. Blind LFI / path-traversal oracle — sensitive or canary file reads in app
+# workload pods (MAY_READ = 0x04). Includes Prefix on the serviceaccount dir to
+# cover Kubernetes projected-volume symlink resolution (token -> ..data/token ->
+# ..<timestamp>/token) and Postfix on /environ for /proc/self/environ -> /proc/<pid>/environ.
+resource "kubectl_manifest" "tetragon_pentest_file_oracle" {
+  count      = local.tetragon_enable_pentest_iast ? 1 : 0
+  depends_on = [helm_release.tetragon]
+
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v1alpha1"
+    kind       = "TracingPolicy"
+    metadata   = { name = "tetragon-pentest-file-oracle" }
+    spec = {
+      podSelector = {
+        matchExpressions = [{
+          key      = "k8s:io.kubernetes.pod.namespace"
+          operator = "NotIn"
+          values   = local.tetragon_pentest_iast_excluded_namespaces
+        }]
+      }
+      kprobes = [{
+        call      = "security_file_permission"
+        syscall   = false
+        return    = true
+        message   = "Sensitive or canary file read in app workload pod"
+        tags      = ["metatron.iast", "metatron.iast.file"]
+        args      = [{ index = 0, type = "file" }, { index = 1, type = "int" }]
+        returnArg = { index = 0, type = "int" }
+        selectors = [
+          {
+            matchBinaries   = [{ operator = "NotIn", values = local.tetragon_container_runtime_binaries }]
+            matchNamespaces = [{ namespace = "Pid", operator = "NotIn", values = ["host_ns"] }]
+            matchArgs = [
+              {
+                index    = 0
+                operator = "Prefix"
+                values = [
+                  "/etc/passwd",
+                  "/proc/self/environ",
+                  "/var/run/secrets/kubernetes.io/serviceaccount/",
+                  "/run/secrets/kubernetes.io/serviceaccount/",
+                  "/tmp/.metatron-canary",
+                ]
+              },
+              {
+                index    = 1
+                operator = "Equal"
+                values   = ["4"]
+              },
+            ]
+            matchActions = [{ action = "Post", rateLimit = "30s", rateLimitScope = "process" }]
+          },
+          {
+            matchBinaries   = [{ operator = "NotIn", values = local.tetragon_container_runtime_binaries }]
+            matchNamespaces = [{ namespace = "Pid", operator = "NotIn", values = ["host_ns"] }]
+            matchArgs = [
+              {
+                index    = 0
+                operator = "Postfix"
+                values   = ["/environ"]
+              },
+              {
+                index    = 1
+                operator = "Equal"
+                values   = ["4"]
+              },
+            ]
+            matchActions = [{ action = "Post", rateLimit = "30s", rateLimitScope = "process" }]
+          },
+        ]
+      }]
+    }
+  })
+}
+
+# I. Kernel SSRF & DNS-rebinding TOCTOU oracle — TCP connections from app pods
+# to link-local metadata (169.254.169.254) or sensitive cluster control ports
+# (8200 OpenBao, 6443 K8s API, 8123/9000 ClickHouse). Hooks tcp_connect(sk),
+# where sk_daddr/sk_dport are already populated for both IPv4 and IPv6.
+resource "kubectl_manifest" "tetragon_pentest_ssrf_connect_oracle" {
+  count      = local.tetragon_enable_pentest_iast ? 1 : 0
+  depends_on = [helm_release.tetragon]
+
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v1alpha1"
+    kind       = "TracingPolicy"
+    metadata   = { name = "tetragon-pentest-ssrf-connect-oracle" }
+    spec = {
+      podSelector = {
+        matchExpressions = [{
+          key      = "k8s:io.kubernetes.pod.namespace"
+          operator = "NotIn"
+          values   = local.tetragon_pentest_iast_excluded_namespaces
+        }]
+      }
+      kprobes = [{
+        call    = "tcp_connect"
+        syscall = false
+        return  = false
+        message = "Kernel TCP connect to metadata service or sensitive cluster control port"
+        tags    = ["metatron.iast", "metatron.iast.ssrf"]
+        args    = [{ index = 0, type = "sock" }]
+        selectors = [
+          {
+            matchBinaries   = [{ operator = "NotIn", values = local.tetragon_container_runtime_binaries }]
+            matchNamespaces = [{ namespace = "Pid", operator = "NotIn", values = ["host_ns"] }]
+            matchArgs = [{
+              index    = 0
+              operator = "DAddr"
+              values   = ["169.254.169.254"]
+            }]
+            matchActions = [{ action = "Post", rateLimit = "30s", rateLimitScope = "process" }]
+          },
+          {
+            matchBinaries   = [{ operator = "NotIn", values = local.tetragon_container_runtime_binaries }]
+            matchNamespaces = [{ namespace = "Pid", operator = "NotIn", values = ["host_ns"] }]
+            matchArgs = [{
+              index    = 0
+              operator = "DPort"
+              values   = ["8200", "6443", "8123", "9000"]
+            }]
+            matchActions = [{ action = "Post", rateLimit = "30s", rateLimitScope = "process" }]
+          },
+        ]
+      }]
     }
   })
 }

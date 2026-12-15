@@ -110,6 +110,10 @@ locals {
     "mac-mini" = "Mac mini"
     "macbook"  = "MacBook Pro"
   }
+  # Origin allowed to receive Deskplane vault logins for Metatron's synthetic
+  # Keycloak test accounts (https://auth.shdr.ch). Pinning strictly to the IdP
+  # origin prevents any target app page from requesting Keycloak credentials.
+  deskplane_vault_auth_origin = regex("^https?://[^/]+", local.oidc_issuer_url)
 }
 
 
@@ -274,6 +278,46 @@ resource "kubernetes_secret_v1" "deskplane_web" {
   type = "Opaque"
 }
 
+# AES-256-GCM key for the Deskplane browser credential vault
+# (DESKPLANE_MCP_VAULT_KEY via mcp.browser.vaultKeySecretRef). Unlike Fernet's
+# URL-safe profile-key above, deskplane_mcp/driver/vault.py decodes this key
+# with standard base64.b64decode(..., validate=True) and requires 32 raw bytes.
+resource "random_bytes" "deskplane_vault_key" {
+  length = 32
+}
+
+resource "kubernetes_secret_v1" "deskplane_vault" {
+  metadata {
+    name      = "deskplane-vault"
+    namespace = local.deskplane_namespace
+  }
+  data = {
+    "vault-key" = random_bytes.deskplane_vault_key.base64
+  }
+  type = "Opaque"
+}
+
+# Path-scoped API token restricted strictly to /api/web/vault so OpenTofu can
+# seed synthetic pentest credentials outside LLM context. Never mounted into
+# any agent or sandbox workload; GET /api/web/vault returns metadata only.
+resource "random_password" "deskplane_vault_seeder_token" {
+  length  = 48
+  special = false
+}
+
+resource "kubernetes_secret_v1" "deskplane_vault_seeder_token" {
+  metadata {
+    name      = "deskplane-vault-seeder-token"
+    namespace = local.deskplane_namespace
+  }
+  # Key name doubles as the file name in serve's shared api-tokens projected
+  # volume, so it must be unique across the token Secrets.
+  data = {
+    vault-seeder-token = random_password.deskplane_vault_seeder_token.result
+  }
+  type = "Opaque"
+}
+
 resource "helm_release" "deskplane" {
   depends_on = [
     kubernetes_secret_v1.deskplane_gitlab_registry,
@@ -282,6 +326,8 @@ resource "helm_release" "deskplane" {
     kubernetes_secret_v1.deskplane_mcp_auth,
     kubernetes_secret_v1.deskplane_mcp_llm_key,
     kubernetes_secret_v1.deskplane_web,
+    kubernetes_secret_v1.deskplane_vault,
+    kubernetes_secret_v1.deskplane_vault_seeder_token,
   ]
 
   name          = "deskplane"
@@ -576,6 +622,13 @@ resource "helm_release" "deskplane" {
         subject             = "svc:x-bridge"
         username            = "x-bridge"
         allowedPathPrefixes = ["/api/sessions"]
+      },
+      {
+        name                = kubernetes_secret_v1.deskplane_vault_seeder_token.metadata[0].name
+        key                 = "vault-seeder-token"
+        subject             = "svc:deskplane-vault-seeder"
+        username            = "shdrch"
+        allowedPathPrefixes = ["/api/web/vault"]
       }
     ]
 
@@ -605,10 +658,11 @@ resource "helm_release" "deskplane" {
         repository = "${local.deskplane_registry_image}/mcp"
         tag        = "latest"
       }
-      # The web secret reaches the MCP as env vars, which only load at pod
-      # start; this label rolls the pod when the proxy list changes.
+      # The web/vault secrets reach the MCP as env vars, which only load at pod
+      # start; these labels roll the pod when proxies or the vault key rotate.
       podLabels = {
         "aether.shdr.ch/web-proxies" = substr(sha256(jsonencode(local.deskplane_web_proxies)), 0, 16)
+        "aether.shdr.ch/vault-key"   = substr(nonsensitive(sha256(random_bytes.deskplane_vault_key.base64)), 0, 16)
       }
       nodeSelector = {
         "kubernetes.io/arch" = "amd64"
@@ -672,6 +726,16 @@ resource "helm_release" "deskplane" {
       # chrome-cdp), 5038 = adb (android); the chart's policies admit the MCP
       # to exactly these.
       controlPorts = [8000, 9222, 5038]
+
+      # Browser driver guardrails + AES-256-GCM secretless credential vault
+      # (renders DESKPLANE_MCP_VAULT_KEY from deskplane-vault/vault-key).
+      browser = {
+        contentBoundaries = true
+        vaultKeySecretRef = {
+          name = kubernetes_secret_v1.deskplane_vault.metadata[0].name
+          key  = "vault-key"
+        }
+      }
 
       # Web data engine: scrape/crawl/map/search/extract/interact/monitors.
       # Jobs, monitors and profiles persist in the trace bucket (prefix
@@ -754,6 +818,80 @@ resource "helm_release" "deskplane" {
       ]
     }
   })]
+}
+
+# Seed Metatron's synthetic zero-role Keycloak accounts into Deskplane's
+# secretless credential vault over the authenticated HTTP route (/api/web/vault)
+# so browser_login("metatron-pentest-a"|"metatron-pentest-b") authenticates
+# delegated pentest browser sessions without passwords ever entering LLM context,
+# Terraform outputs, process argv, or logs.
+resource "terraform_data" "deskplane_vault_seed_metatron_pentest" {
+  depends_on = [helm_release.deskplane]
+
+  triggers_replace = [
+    sha256(random_bytes.deskplane_vault_key.base64),
+    sha256(local.metatron_pentest_user_a_password),
+    sha256(local.metatron_pentest_user_b_password),
+    local.deskplane_vault_auth_origin,
+    "metatron-pentest-vault-v1",
+  ]
+
+  provisioner "local-exec" {
+    # Pure POSIX sh + curl (no python3/jq dependency on management-stack).
+    command = <<-EOT
+      set -eu
+      url="$${DESKPLANE_URL%/}/api/web/vault"
+      cfg="$(mktemp "$${TMPDIR:-/tmp}/dp-vault.XXXXXX")"
+      trap 'rm -f "$cfg"' EXIT INT TERM
+      chmod 600 "$cfg"
+      printf 'header = "Authorization: Bearer %s"\n' "$VAULT_TOKEN" > "$cfg"
+
+      seed_entry() {
+        name="$1"
+        payload="$2"
+        last_status="unknown"
+        attempt=1
+        while [ "$attempt" -le 5 ]; do
+          rc=0
+          http_code=""
+          http_code="$(printf '%s' "$payload" | curl -sS -o /dev/null -w '%%{http_code}' \
+            -X POST \
+            -K "$cfg" \
+            -H 'Content-Type: application/json' \
+            --data-binary @- \
+            "$url")" || rc=$?
+          if [ "$rc" -eq 0 ] && { [ "$http_code" = "200" ] || [ "$http_code" = "201" ]; }; then
+            printf 'seeded deskplane vault entry: %s (http %s)\n' "$name" "$http_code"
+            return 0
+          fi
+          last_status="curl rc=$rc http=$${http_code:-none}"
+          sleep $((attempt * 2))
+          attempt=$((attempt + 1))
+        done
+        printf 'failed to seed deskplane vault entry %s (%s)\n' "$name" "$last_status" >&2
+        return 1
+      }
+
+      seed_entry "metatron-pentest-a" "$VAULT_PAYLOAD_A"
+      seed_entry "metatron-pentest-b" "$VAULT_PAYLOAD_B"
+    EOT
+    environment = {
+      DESKPLANE_URL = local.deskplane_public_url
+      VAULT_TOKEN   = random_password.deskplane_vault_seeder_token.result
+      VAULT_PAYLOAD_A = jsonencode({
+        name        = "metatron-pentest-a"
+        url_pattern = local.deskplane_vault_auth_origin
+        username    = "metatron-pentest-a"
+        password    = local.metatron_pentest_user_a_password
+      })
+      VAULT_PAYLOAD_B = jsonencode({
+        name        = "metatron-pentest-b"
+        url_pattern = local.deskplane_vault_auth_origin
+        username    = "metatron-pentest-b"
+        password    = local.metatron_pentest_user_b_password
+      })
+    }
+  }
 }
 
 # The chart's session-isolation policy admits deskplane-serve to session pods

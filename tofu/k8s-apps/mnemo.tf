@@ -11,7 +11,7 @@ locals {
   mnemo_image           = "registry.gitlab.home.shdr.ch/so/mnemo:latest"
   mnemo_port            = 4000
   mnemo_appservice_port = 4001
-  mnemo_chart_version   = "0.1.0-g31d09d237f71572c1f3ab1a685dab35cee77ac0b"
+  mnemo_chart_version   = "0.1.0-g0adce7e297814a9cd10db96ce005c38084f7141a"
   mnemo_image_tag       = "latest"
   mnemo_cnpg            = "mnemo-cnpg"
   mnemo_db              = "mnemo"
@@ -55,20 +55,6 @@ resource "kubernetes_secret_v1" "mnemo_env" {
     SEAWEED_S3_ACCESS_KEY = local.secrets["seaweedfs.s3_admin_access_key"]
     SEAWEED_S3_SECRET_KEY = local.secrets["seaweedfs.s3_admin_secret_key"]
 
-    # LiteLLM embeddings
-    LITELLM_EMBEDDING_BASE_URL = "http://litellm.litellm.svc.cluster.local:4000"
-    LITELLM_EMBEDDING_API_KEY  = local.secrets["litellm.master_key"]
-    LITELLM_EMBEDDING_MODEL    = "text-embedding-3-large"
-
-    # Reranker (llama-swap, cross-encoder /rerank). Explicit pin: the client's
-    # compiled-in default still says llama-swap.infra.svc — dead since the
-    # ai-serving namespace split. Broken reranker = RAG fails (by design).
-    RERANKER_BASE_URL = "http://llama-swap.ai-serving.svc.cluster.local:8080"
-    # Qwen3-Reranker-4B (2026-07-09): bge-v2-m3 scored literal matches
-    # (a word of the question) above inferential ones (a passage that answers
-    # it in other words); qwen3 orders them correctly — verified A/B.
-    RERANKER_MODEL = "qwen3-reranker-4b"
-
     # OpenWebUI source (read-only API access). USER_IDS: OpenWebUI is
     # multi-user — without the allowlist every household account's private
     # LLM chats get ingested (2026-07-09 incident: 5 other accounts found;
@@ -107,13 +93,11 @@ resource "kubernetes_secret_v1" "mnemo_env" {
     OTEL_RESOURCE_ATTRIBUTES    = "service.namespace=mnemo,deployment.environment.name=home"
 
     # Delphi unified search & RAG (keyless projected K8s ServiceAccount JWT, aud=delphi).
-    # Non-bulk archive backfilled & verified; both search and RAG reads routed to Delphi.
-    DELPHI_URL                 = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
-    DELPHI_COLLECTION          = "mnemo"
-    DELPHI_TOKEN_FILE          = "/var/run/secrets/delphi/token"
-    DELPHI_SYNC_ENABLED        = "true"
-    DELPHI_SEARCH_READ_ENABLED = "true"
-    DELPHI_RAG_READ_ENABLED    = "true"
+    # Delphi is the sole search & RAG backend; legacy local Postgres FTS/pgvector removed.
+    DELPHI_URL          = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
+    DELPHI_COLLECTION   = "mnemo"
+    DELPHI_TOKEN_FILE   = "/var/run/secrets/delphi/token"
+    DELPHI_SYNC_ENABLED = "true"
   }
 
   type = "Opaque"

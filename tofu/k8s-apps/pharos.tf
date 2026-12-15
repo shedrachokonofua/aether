@@ -10,10 +10,10 @@
 #
 # Single instance by design (one book-processing worker). Original EPUBs live
 # on one RBD volume; everything derived from them (source blocks, passages,
-# full-text and pgvector indexes, ideas, readings, checkpoints) lives in the
-# pharos-cnpg Postgres cluster. Model access is local-only through LiteLLM (no
-# cloud fallback): aether/qwen3.8-flash-next, aether/qwen3.8-flash-next:think
-# and aether/qwen3-embedding:0.6b, on a scoped virtual key.
+# ideas, readings, checkpoints) lives in the pharos-cnpg Postgres cluster, while
+# search and embeddings live in Delphi (`collection: pharos`). Model access is
+# local-only through LiteLLM (no cloud fallback): aether/qwen3.8-flash-next and
+# aether/qwen3.8-flash-next:think, on a scoped virtual key.
 #
 # DEPLOYMENT PIN: CI (so/pharos .gitlab-ci.yml) publishes the image as
 # `:<8-char sha>` + `:latest` and chart `pharos` at `0.1.0-g<8-char sha>` to
@@ -41,7 +41,7 @@ locals {
   # Chart version pins the Deployment template/shape only; the container image
   # below tracks :latest (retained by GitLab registry cleanup) and is watched by
   # Keel. Bump only when chart templates change.
-  pharos_chart_version = "0.1.0-g473214d533e014f09bdfac25de86c819309fa869"
+  pharos_chart_version = "0.1.0-g6bd3f579e1cd81e8f7b5ba2fb3ec552df785bf90"
 
   # In-cluster LiteLLM service (same endpoint deskplane and nextcloud use);
   # keeps model traffic off the gateway hairpin.
@@ -290,7 +290,6 @@ resource "helm_release" "pharos" {
       litellmApiBase      = local.pharos_litellm_api_base
       model               = "aether/qwen3.8-flash-next"
       reasoningModel      = "aether/qwen3.8-flash-next:think"
-      embeddingModel      = "aether/qwen3-embedding:0.6b"
       maxSectionChars     = 16000
       modelTimeout        = 600
       delphiUrl           = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"

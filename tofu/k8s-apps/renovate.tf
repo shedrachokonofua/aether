@@ -270,6 +270,13 @@ resource "kubernetes_config_map_v1" "renovate_config" {
             minimumReleaseAge: null,
           },
           {
+            description: 'Do not digest-pin mutable internal registry tags in Helm values.yaml (avoids self-triggering CI loops on chart default :latest/:main)',
+            matchManagers: ['helm-values'],
+            matchDatasources: ['docker'],
+            matchPackageNames: ['/^registry\\.gitlab\\.home\\.shdr\\.ch\\//'],
+            pinDigests: false,
+          },
+          {
             description: 'Keep major updates manual across all so/* repos at lower priority than automerged groups',
             matchUpdateTypes: ['major'],
             automerge: false,
