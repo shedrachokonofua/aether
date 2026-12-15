@@ -11,7 +11,7 @@
 locals {
   metatron_release                 = "152c529312f4425af65f32f59e69d2ca8a97e55c"
   metatron_image_repo              = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest            = "sha256:ce4a0ed63693576795a0513bc19822550403270836bd862262f7b5e0848720d9"
+  metatron_image_digest            = "sha256:0bae81e919e0164ee0a3be5edf3773b183f7985a412caab62e694b2b0813cae2"
   metatron_interactsh_image_digest = "sha256:b635930764c12f106a03cdbf395d32c9425903fa1b4c035dfad7d251edfdcdd6"
   metatron_kali_image_digest       = "sha256:1875632c83040ba8ec9b81b6976f22eee57eb04951a7a7081af1fd6fbffafe0c"
   metatron_ns                      = local.namespaces["metatron"]

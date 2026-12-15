@@ -297,10 +297,21 @@ resource "kubernetes_secret_v1" "deskplane_vault" {
   type = "Opaque"
 }
 
-# Path-scoped API token restricted strictly to /api/web/vault so OpenTofu can
-# seed synthetic pentest credentials outside LLM context. Never mounted into
-# any agent or sandbox workload; GET /api/web/vault returns metadata only.
+# Path-scoped API tokens restricted strictly to /api/web/vault so OpenTofu can
+# seed synthetic pentest credentials outside LLM context into both the operator
+# vault and Metatron's agent-scoped vaults. Never mounted into any agent or
+# sandbox workload; GET /api/web/vault returns metadata only.
 resource "random_password" "deskplane_vault_seeder_token" {
+  length  = 48
+  special = false
+}
+
+resource "random_password" "deskplane_vault_seeder_metatron_appsec_token" {
+  length  = 48
+  special = false
+}
+
+resource "random_password" "deskplane_vault_seeder_metatron_verifier_token" {
   length  = 48
   special = false
 }
@@ -313,7 +324,9 @@ resource "kubernetes_secret_v1" "deskplane_vault_seeder_token" {
   # Key name doubles as the file name in serve's shared api-tokens projected
   # volume, so it must be unique across the token Secrets.
   data = {
-    vault-seeder-token = random_password.deskplane_vault_seeder_token.result
+    vault-seeder-token             = random_password.deskplane_vault_seeder_token.result
+    vault-seeder-metatron-appsec   = random_password.deskplane_vault_seeder_metatron_appsec_token.result
+    vault-seeder-metatron-verifier = random_password.deskplane_vault_seeder_metatron_verifier_token.result
   }
   type = "Opaque"
 }
@@ -629,6 +642,20 @@ resource "helm_release" "deskplane" {
         subject             = "svc:deskplane-vault-seeder"
         username            = "shdrch"
         allowedPathPrefixes = ["/api/web/vault"]
+      },
+      {
+        name                = kubernetes_secret_v1.deskplane_vault_seeder_token.metadata[0].name
+        key                 = "vault-seeder-metatron-appsec"
+        subject             = "agent:personal/metatron/metatron-appsec"
+        username            = ""
+        allowedPathPrefixes = ["/api/web/vault"]
+      },
+      {
+        name                = kubernetes_secret_v1.deskplane_vault_seeder_token.metadata[0].name
+        key                 = "vault-seeder-metatron-verifier"
+        subject             = "agent:personal/metatron/metatron-verifier"
+        username            = ""
+        allowedPathPrefixes = ["/api/web/vault"]
       }
     ]
 
@@ -833,7 +860,7 @@ resource "terraform_data" "deskplane_vault_seed_metatron_pentest" {
     sha256(local.metatron_pentest_user_a_password),
     sha256(local.metatron_pentest_user_b_password),
     local.deskplane_vault_auth_origin,
-    "metatron-pentest-vault-v1",
+    "metatron-pentest-vault-v2",
   ]
 
   provisioner "local-exec" {
@@ -844,11 +871,11 @@ resource "terraform_data" "deskplane_vault_seed_metatron_pentest" {
       cfg="$(mktemp "$${TMPDIR:-/tmp}/dp-vault.XXXXXX")"
       trap 'rm -f "$cfg"' EXIT INT TERM
       chmod 600 "$cfg"
-      printf 'header = "Authorization: Bearer %s"\n' "$VAULT_TOKEN" > "$cfg"
 
       seed_entry() {
-        name="$1"
-        payload="$2"
+        owner_label="$1"
+        name="$2"
+        payload="$3"
         last_status="unknown"
         attempt=1
         while [ "$attempt" -le 5 ]; do
@@ -861,23 +888,34 @@ resource "terraform_data" "deskplane_vault_seed_metatron_pentest" {
             --data-binary @- \
             "$url")" || rc=$?
           if [ "$rc" -eq 0 ] && { [ "$http_code" = "200" ] || [ "$http_code" = "201" ]; }; then
-            printf 'seeded deskplane vault entry: %s (http %s)\n' "$name" "$http_code"
+            printf 'seeded deskplane vault entry [%s]: %s (http %s)\n' "$owner_label" "$name" "$http_code"
             return 0
           fi
           last_status="curl rc=$rc http=$${http_code:-none}"
           sleep $((attempt * 2))
           attempt=$((attempt + 1))
         done
-        printf 'failed to seed deskplane vault entry %s (%s)\n' "$name" "$last_status" >&2
+        printf 'failed to seed deskplane vault entry [%s] %s (%s)\n' "$owner_label" "$name" "$last_status" >&2
         return 1
       }
 
-      seed_entry "metatron-pentest-a" "$VAULT_PAYLOAD_A"
-      seed_entry "metatron-pentest-b" "$VAULT_PAYLOAD_B"
+      seed_owner() {
+        owner_label="$1"
+        token="$2"
+        printf 'header = "Authorization: Bearer %s"\n' "$token" > "$cfg"
+        seed_entry "$owner_label" "metatron-pentest-a" "$VAULT_PAYLOAD_A"
+        seed_entry "$owner_label" "metatron-pentest-b" "$VAULT_PAYLOAD_B"
+      }
+
+      seed_owner "user:shdrch" "$VAULT_TOKEN"
+      seed_owner "agent:personal/metatron/metatron-appsec" "$VAULT_TOKEN_APPSEC"
+      seed_owner "agent:personal/metatron/metatron-verifier" "$VAULT_TOKEN_VERIFIER"
     EOT
     environment = {
-      DESKPLANE_URL = local.deskplane_public_url
-      VAULT_TOKEN   = random_password.deskplane_vault_seeder_token.result
+      DESKPLANE_URL        = local.deskplane_public_url
+      VAULT_TOKEN          = random_password.deskplane_vault_seeder_token.result
+      VAULT_TOKEN_APPSEC   = random_password.deskplane_vault_seeder_metatron_appsec_token.result
+      VAULT_TOKEN_VERIFIER = random_password.deskplane_vault_seeder_metatron_verifier_token.result
       VAULT_PAYLOAD_A = jsonencode({
         name        = "metatron-pentest-a"
         url_pattern = local.deskplane_vault_auth_origin
