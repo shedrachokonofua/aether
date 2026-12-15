@@ -336,7 +336,7 @@ resource "helm_release" "metatron" {
           username         = "metatron-pentest-a"
           passwordFile     = "/var/run/secrets/metatron-auth/user_a_password"
           scope            = "openid profile email"
-          allowedHosts     = ["*.home.shdr.ch", "auth.shdr.ch", "nextcloud.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
+          allowedHosts     = ["home.shdr.ch", "*.home.shdr.ch", "auth.shdr.ch", "nextcloud.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
           allowedMethods   = ["GET", "HEAD", "OPTIONS", "POST"]
         }
         "user-b" = {
@@ -346,7 +346,7 @@ resource "helm_release" "metatron" {
           username         = "metatron-pentest-b"
           passwordFile     = "/var/run/secrets/metatron-auth/user_b_password"
           scope            = "openid profile email"
-          allowedHosts     = ["*.home.shdr.ch", "auth.shdr.ch", "nextcloud.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
+          allowedHosts     = ["home.shdr.ch", "*.home.shdr.ch", "auth.shdr.ch", "nextcloud.shdr.ch", "*.seven30.xyz", "*.k8s.seven30.xyz", "*.mars.seven30.xyz"]
           allowedMethods   = ["GET", "HEAD", "OPTIONS", "POST"]
         }
       }

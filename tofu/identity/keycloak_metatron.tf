@@ -182,7 +182,10 @@ resource "keycloak_openid_client_default_scopes" "metatron_proxy_auth_default_sc
   realm_id  = keycloak_realm.aether.id
   client_id = keycloak_openid_client.metatron_proxy_auth.id
 
+  # `basic` puts `sub` in the access token (Keycloak 25+ moved it out of the
+  # implicit claims), matching orion_default_scopes.
   default_scopes = [
+    "basic",
     "profile",
     "email",
   ]
@@ -203,6 +206,20 @@ resource "keycloak_openid_audience_protocol_mapper" "metatron_proxy_auth_daimyo_
   name      = "daimyo-audience"
 
   included_client_audience = keycloak_openid_client.daimyo.client_id
+  add_to_access_token      = true
+}
+
+# Adds `orion` audience so synthetic zero-privilege test users (user-a / user-b)
+# carry the audience Orion's token-login expects (note: so/orion's POST /auth/token
+# also currently checks `azp === 'toolbox'` and uses `orion_session` cookies rather
+# than Bearer JWTs on /api/*; zero admin/operator roles are granted here).
+resource "keycloak_openid_audience_protocol_mapper" "metatron_proxy_auth_orion_aud" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.metatron_proxy_auth.id
+  name      = "orion-audience"
+
+  included_client_audience = keycloak_openid_client.orion.client_id
+  add_to_id_token          = false
   add_to_access_token      = true
 }
 

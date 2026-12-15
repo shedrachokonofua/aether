@@ -97,9 +97,10 @@ locals {
       url  = "socks5://${local.rotating_proxy_addr}"
     },
     {
-      name               = "metatron"
-      url                = "http://metatron-recording-proxy.${local.metatron_probes_ns}.svc.cluster.local:8081"
-      ignore_cert_errors = true
+      name                = "metatron"
+      url                 = "http://metatron-recording-proxy.${local.metatron_probes_ns}.svc.cluster.local:8081"
+      ignore_cert_errors  = true
+      allow_private_hosts = ["home.shdr.ch", "*.home.shdr.ch", "auth.shdr.ch", "nextcloud.shdr.ch"]
     },
   ]
   # Shedrach's own machines, each running deskplane-device (Deskplane
@@ -676,12 +677,14 @@ resource "helm_release" "deskplane" {
       # Jobs, monitors and profiles persist in the trace bucket (prefix
       # tasks-web) through the same STS identity as the flight recorder.
       web = {
-        enabled           = true
-        searxngURL        = "http://${kubernetes_service_v1.searxng.metadata[0].name}.${local.searxng_ns}.svc.cluster.local:${local.searxng_port}"
-        headfulImageRef   = "chrome-cdp"
-        headfulPoolSize   = 1
-        defaultTimezone   = "America/Toronto"
-        allowPrivateHosts = "*.home.shdr.ch,auth.shdr.ch,nextcloud.shdr.ch"
+        enabled         = true
+        searxngURL      = "http://${kubernetes_service_v1.searxng.metadata[0].name}.${local.searxng_ns}.svc.cluster.local:${local.searxng_port}"
+        headfulImageRef = "chrome-cdp"
+        headfulPoolSize = 1
+        defaultTimezone = "America/Toronto"
+        # Internal LAN targets are allowlisted strictly per-proxy on `metatron`
+        # in local.deskplane_web_proxies so unproxied/general browsing keeps the
+        # default SSRF fence.
         proxiesSecretRef = {
           name = kubernetes_secret_v1.deskplane_web.metadata[0].name
           key  = "proxies"
@@ -940,6 +943,64 @@ resource "kubectl_manifest" "deskplane_android_prepull" {
           containers:
             - name: android
               image: ${local.deskplane_registry_image}/android-emulator-kasm:${local.deskplane_android_tag}
+              imagePullPolicy: IfNotPresent
+              command: ["/bin/sleep", "infinity"]
+              resources:
+                requests:
+                  cpu: 1m
+                  memory: 4Mi
+                limits:
+                  cpu: 50m
+                  memory: 16Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+  YAML
+}
+
+# Pre-pull the headless-chromium image (~410 MB) on all amd64 nodes so
+# on-demand browser sandboxes (open_browser_sandbox) and pool replacements
+# cold-boot in ~4 s instead of hitting Deskplane MCP's 180 s READY_TIMEOUT
+# during image-pull contention (2026-12-15: hdkivtdm took 5m32s pulling on
+# talos-smith behind midnight CronJobs). Not a warm browser pool: each pod
+# only sleeps with 4 MiB RAM to pin the image layers against kubelet GC.
+resource "kubectl_manifest" "deskplane_headless_chromium_prepull" {
+  yaml_body = <<-YAML
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: deskplane-headless-chromium-prepull
+      namespace: ${local.deskplane_namespace}
+      labels:
+        app.kubernetes.io/name: deskplane-headless-chromium-prepull
+        app.kubernetes.io/managed-by: OpenTofu
+    spec:
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: deskplane-headless-chromium-prepull
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: deskplane-headless-chromium-prepull
+        spec:
+          priorityClassName: ${local.aether_priority_classes.batch}
+          automountServiceAccountToken: false
+          terminationGracePeriodSeconds: 1
+          imagePullSecrets:
+            - name: ${kubernetes_secret_v1.deskplane_gitlab_registry.metadata[0].name}
+          nodeSelector:
+            kubernetes.io/arch: amd64
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: headless-chromium
+              image: ${local.deskplane_registry_image}/headless-chromium:${local.deskplane_headless_chromium_tag}
               imagePullPolicy: IfNotPresent
               command: ["/bin/sleep", "infinity"]
               resources:
