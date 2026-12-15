@@ -108,6 +108,7 @@ output "identity_secrets" {
     orion_feed_ingest_token            = random_password.orion_feed_ingest_token.result
     karakeep_oauth_client_secret       = keycloak_openid_client.karakeep.client_secret
     memos_oauth_client_secret          = keycloak_openid_client.memos.client_secret
+    turmeric_runtime_client_secret     = keycloak_openid_client.turmeric_runtime.client_secret
     turmeric_oauth_client_secret       = keycloak_openid_client.turmeric.client_secret
     snapotter_oauth_client_secret      = keycloak_openid_client.snapotter.client_secret
     nextexplorer_oauth_client_secret   = keycloak_openid_client.nextexplorer.client_secret

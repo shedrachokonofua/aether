@@ -43,6 +43,8 @@ locals {
   # SPIFFE-style client certificate URIs mapped by NATS `verify_and_map: true`.
   events_nats_sys_admin_uri             = "spiffe://aether.shdr.ch/nats/sys/admin"
   events_nats_events_admin_uri          = "spiffe://aether.shdr.ch/nats/events/admin"
+  events_nats_augur_uri                 = "spiffe://aether.shdr.ch/nats/events/augur"
+  events_nats_augur_trainer_uri         = "spiffe://aether.shdr.ch/nats/events/augur-trainer"
   events_nats_gitlab_stream_uri         = "spiffe://aether.shdr.ch/nats/events/gitlab-stream"
   events_nats_wasmcloud_ops_ro_uri      = "spiffe://aether.shdr.ch/nats/events/wasmcloud-ops-ro"
   events_nats_wasmcloud_ops_rw_uri      = "spiffe://aether.shdr.ch/nats/events/wasmcloud-ops-rw"
@@ -343,8 +345,10 @@ resource "helm_release" "aether_nats" {
             }
             EVENTS = {
               jetstream = {
-                max_mem  = 0
-                max_file = 6 * local.events_nats_gib
+                max_mem = 0
+                # Admission counts the 4 GiB GITLAB limit across its three replicas.
+                # AUGUR uses 256 MiB and AUGUR_TRAINING uses 16 MiB, leaving 752 MiB.
+                max_file = 13 * local.events_nats_gib
               }
               exports = [
                 {
@@ -361,6 +365,40 @@ resource "helm_release" "aether_nats" {
                 { user = "shdrch@shdr.ch" },
                 # Cluster-local admin cert for verification and stream operations.
                 { user = local.events_nats_events_admin_uri },
+                # Only the API publishes episode transitions and training requests.
+                {
+                  user = local.events_nats_augur_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "augur.episodes.v1",
+                        "$JS.API.STREAM.INFO.AUGUR",
+                        "$JS.API.STREAM.CREATE.AUGUR",
+                        "augur.training.v1",
+                        "$JS.API.STREAM.INFO.AUGUR_TRAINING",
+                        "$JS.API.STREAM.CREATE.AUGUR_TRAINING",
+                      ]
+                    }
+                    subscribe = { allow = ["_INBOX.>"] }
+                  }
+                },
+                # The trainer pulls only its durable work queue and acknowledges jobs.
+                {
+                  user = local.events_nats_augur_trainer_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "$JS.API.STREAM.INFO.AUGUR_TRAINING",
+                        "$JS.API.STREAM.CREATE.AUGUR_TRAINING",
+                        "$JS.API.CONSUMER.INFO.AUGUR_TRAINING.AUGUR_TRAINER",
+                        "$JS.API.CONSUMER.CREATE.AUGUR_TRAINING.AUGUR_TRAINER.augur.training.v1",
+                        "$JS.API.CONSUMER.MSG.NEXT.AUGUR_TRAINING.AUGUR_TRAINER",
+                        "$JS.ACK.AUGUR_TRAINING.AUGUR_TRAINER.>",
+                      ]
+                    }
+                    subscribe = { allow = ["_INBOX.>"] }
+                  }
+                },
                 # Least-privilege GitLab CDC + Registry publisher (`so/gitlab-stream`).
                 {
                   user = local.events_nats_gitlab_stream_uri
@@ -783,6 +821,16 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
               { port = "4222", protocol = "TCP" },
             ]
           }]
+        },
+        {
+          # The scoring worker uses direct RPC and has no NATS identity.
+          fromEndpoints = [for app in ["augur", "augur-trainer"] : {
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = module.namespace["augur"].name
+              "app.kubernetes.io/name"      = app
+            }
+          }]
+          toPorts = [{ ports = [{ port = "4222", protocol = "TCP" }] }]
         },
         {
           # Delphi search/RAG server (publishes delphi.record.indexed.<collection>; never CNPG).

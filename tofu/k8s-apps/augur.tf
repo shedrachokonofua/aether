@@ -1,0 +1,278 @@
+# Augur owns the chart, analytics schema and live event publisher. Aether
+# owns credentials, event permissions, storage, placement and routing.
+locals {
+  augur_release         = "c0af3ee8439048d4820a25744bcfa4602e258c45"
+  augur_image_digest    = "sha256:37d98016f24948cb738a91fc5449332300fa64bcb436d81af77fb4fecf8364c5"
+  augur_ml_image_digest = "sha256:0256e8344084ed5cd4d103537c96605877ba5a7177e39b4822bf4babc7fb0f0e"
+  augur_namespace       = lookup(local.namespaces, "augur", "augur")
+  augur_labels = {
+    "app.kubernetes.io/part-of"    = "augur"
+    "app.kubernetes.io/managed-by" = "opentofu"
+  }
+  augur_clickhouse_url = "https://clickhouse.home.shdr.ch"
+  # These five raw tables require both SELECT and a matching row policy.
+  augur_policy_sources = [
+    "otel.otel_metrics_gauge", "otel.otel_metrics_sum", "otel.otel_metrics_histogram",
+    "otel.otel_logs", "otel.otel_traces",
+  ]
+  augur_sources = concat(local.augur_policy_sources, [
+    "otel.k8s_entity_events",
+    "otel.profile_cpu_by_workload", "otel.profile_fleet_stacks",
+    "aether.k8s_flows", "network.address_declared", "system.databases",
+  ])
+}
+
+resource "random_password" "augur_clickhouse" {
+  length  = 40
+  special = false
+}
+
+# The privileged connection exists only during provisioning. Augur can
+# create its own tables and views, and only reads upstream telemetry.
+resource "terraform_data" "augur_clickhouse" {
+  triggers_replace = [
+    local.augur_clickhouse_url,
+    local.augur_sources,
+    sha256(random_password.augur_clickhouse.result),
+  ]
+
+  provisioner "local-exec" {
+    interpreter = ["bash", "-c"]
+    command     = <<-EOT
+      set -euo pipefail
+      ch() {
+        curl --fail --silent --show-error --user "aether:$ADMIN_CH_PASS" \
+          --data-binary "$1" "${local.augur_clickhouse_url}/" >/dev/null
+      }
+      ch "CREATE DATABASE IF NOT EXISTS augur"
+      ch "CREATE USER IF NOT EXISTS augur IDENTIFIED WITH sha256_hash BY '$PW_HASH'"
+      ch "ALTER USER augur IDENTIFIED WITH sha256_hash BY '$PW_HASH'"
+      ch "GRANT SELECT, INSERT, CREATE TABLE, CREATE VIEW ON augur.* TO augur"
+      for table in ${join(" ", local.augur_sources)}; do
+        ch "GRANT SELECT ON $table TO augur"
+      done
+    EOT
+    environment = {
+      ADMIN_CH_PASS = local.secrets["clickhouse.password"]
+      PW_HASH       = sha256(random_password.augur_clickhouse.result)
+    }
+  }
+}
+
+# Aether denies raw telemetry rows to principals without a matching policy.
+# Restrict this to the existing inputs. The staff roles also grant other databases
+# and their read-only profiles would block analytical writes to augur.*.
+resource "terraform_data" "augur_otel_rows" {
+  triggers_replace = [terraform_data.augur_clickhouse.id, local.augur_policy_sources]
+
+  provisioner "local-exec" {
+    interpreter = ["bash", "-c"]
+    command     = <<-EOT
+      set -euo pipefail
+      for table in ${join(" ", local.augur_policy_sources)}; do
+        curl --fail --silent --show-error --user "aether:$ADMIN_CH_PASS" \
+          --data-binary "CREATE ROW POLICY OR REPLACE augur_rows ON $table FOR SELECT USING 1 TO augur" \
+          "${local.augur_clickhouse_url}/" >/dev/null
+      done
+    EOT
+    environment = {
+      ADMIN_CH_PASS = local.secrets["clickhouse.password"]
+    }
+  }
+}
+
+resource "kubernetes_secret_v1" "augur_clickhouse" {
+  metadata {
+    name      = "augur-clickhouse"
+    namespace = local.augur_namespace
+    labels    = local.augur_labels
+  }
+  data = {
+    user     = "augur"
+    password = random_password.augur_clickhouse.result
+  }
+}
+
+resource "kubernetes_secret_v1" "augur_registry" {
+  metadata {
+    name      = "augur-registry"
+    namespace = local.augur_namespace
+    labels    = local.augur_labels
+  }
+  type = "kubernetes.io/dockerconfigjson"
+  data = {
+    ".dockerconfigjson" = jsonencode({
+      auths = {
+        (local.gitlab_registry_host) = {
+          username = local.secrets["gitlab.registry_pull_user"]
+          password = local.secrets["gitlab.registry_pull_token"]
+          auth     = base64encode("${local.secrets["gitlab.registry_pull_user"]}:${local.secrets["gitlab.registry_pull_token"]}")
+        }
+      }
+    })
+  }
+}
+
+resource "kubernetes_secret_v1" "augur_step_ca_provisioner" {
+  metadata {
+    name      = "step-ca-provisioner"
+    namespace = local.augur_namespace
+    labels    = local.augur_labels
+  }
+  data = { password = local.secrets["step_ca.provisioner_password"] }
+}
+
+resource "kubectl_manifest" "augur_step_issuer" {
+  yaml_body = yamlencode({
+    apiVersion = "certmanager.step.sm/v1beta1"
+    kind       = "StepIssuer"
+    metadata   = { name = "step-ca", namespace = local.augur_namespace, labels = local.augur_labels }
+    spec = {
+      url      = local.step_ca_url
+      caBundle = base64encode(local.step_ca_root_pem)
+      provisioner = {
+        name = "machine-bootstrap"
+        kid  = local.machine_bootstrap_kid
+        passwordRef = {
+          name      = kubernetes_secret_v1.augur_step_ca_provisioner.metadata[0].name
+          key       = "password"
+          namespace = local.augur_namespace
+        }
+      }
+    }
+  })
+}
+
+moved {
+  from = kubectl_manifest.augur_nats_cert
+  to   = kubectl_manifest.augur_nats_cert["augur"]
+}
+
+resource "kubectl_manifest" "augur_nats_cert" {
+  for_each = {
+    augur         = try(local.platform_cfg.events_nats_augur_uri, "spiffe://aether.shdr.ch/nats/events/augur")
+    augur-trainer = try(local.platform_cfg.events_nats_augur_trainer_uri, "spiffe://aether.shdr.ch/nats/events/augur-trainer")
+  }
+  depends_on = [kubectl_manifest.augur_step_issuer]
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata   = { name = "${each.key}-nats-client", namespace = local.augur_namespace, labels = local.augur_labels }
+    spec = {
+      secretName  = "${each.key}-nats-client"
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey  = { algorithm = "ECDSA", size = 256 }
+      usages      = ["client auth"]
+      commonName  = "${each.key}-nats"
+      uris        = [each.value]
+      issuerRef   = { name = "step-ca", kind = "StepIssuer", group = "certmanager.step.sm" }
+    }
+  })
+}
+
+# The API receives its authenticated identity through the home gateway.
+resource "kubectl_manifest" "augur_api_ingress" {
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata   = { name = "augur-api", namespace = local.augur_namespace, labels = local.augur_labels }
+    spec = {
+      endpointSelector = { matchLabels = { "app.kubernetes.io/name" = "augur" } }
+      ingress = [{
+        fromEntities = ["ingress"]
+        toPorts      = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
+      }]
+    }
+  })
+}
+
+resource "kubernetes_persistent_volume_claim_v1" "augur_models" {
+  metadata {
+    name      = "augur-models"
+    namespace = local.augur_namespace
+    labels    = local.augur_labels
+  }
+  spec {
+    access_modes       = ["ReadWriteMany"]
+    storage_class_name = local.platform_cfg.storage_class_cephfs
+    resources {
+      requests = { storage = "32Gi" }
+    }
+  }
+  wait_until_bound = false
+}
+
+resource "helm_release" "augur" {
+  depends_on = [
+    terraform_data.augur_otel_rows,
+    kubectl_manifest.augur_nats_cert,
+    kubectl_manifest.augur_api_ingress,
+  ]
+
+  name             = "augur"
+  namespace        = local.augur_namespace
+  repository       = "oci://${local.gitlab_registry_host}/so/augur/charts"
+  chart            = "augur"
+  version          = "0.1.0-g${local.augur_release}"
+  create_namespace = false
+  atomic           = true
+  wait             = true
+  timeout          = 1200
+
+  values = [yamlencode({
+    hostname         = "augur.home.shdr.ch"
+    imagePullSecrets = [{ name = kubernetes_secret_v1.augur_registry.metadata[0].name }]
+    gateway          = { enabled = true, name = "main-gateway", namespace = "default" }
+    pop              = { namespace = local.pop_namespace, createReferenceGrant = true }
+    augur = {
+      image = {
+        repository = "${local.gitlab_registry_host}/so/augur/augur"
+        digest     = local.augur_image_digest
+      }
+      auth = { mode = "proxy", proxyHeader = "X-Forwarded-User" }
+      clickhouse = {
+        url = local.augur_clickhouse_url
+        authSecretRef = {
+          name    = kubernetes_secret_v1.augur_clickhouse.metadata[0].name
+          userKey = "user"
+        }
+      }
+      # Full OTel windows can exceed 2,000 frames. Keep the scoring deadline
+      # below the ten-second tick and allow concurrent replay and checkpoint I/O.
+      mlDeadlineMs = 6500
+      resources = {
+        requests = { cpu = "1", memory = "2Gi" }
+        limits   = { cpu = "4", memory = "8Gi" }
+      }
+      # 10,000 replay ticks at 2.67 MB each plus checkpoint, indexes and outbox.
+      persistence = { storageClassName = local.platform_cfg.storage_class_ceph_rbd, size = "48Gi" }
+    }
+    nats = {
+      enabled       = true
+      url           = local.events_nats_url
+      tlsSecretName = "augur-nats-client"
+      stream        = "AUGUR"
+      subject       = "augur.episodes.v1"
+    }
+    ml = {
+      enabled       = true
+      coldStart     = true
+      artifactClaim = kubernetes_persistent_volume_claim_v1.augur_models.metadata[0].name
+      image = {
+        repository = "${local.gitlab_registry_host}/so/augur/augur-ml"
+        digest     = local.augur_ml_image_digest
+      }
+      checkpoint = { storageClassName = local.platform_cfg.storage_class_ceph_rbd }
+      gpu        = { enabled = true, preferredHost = "talos-smith" }
+      resources  = { requests = { cpu = "1", memory = "8Gi" } }
+    }
+    # The persistent trainer serves automatic experiments. Leave the manual Job off.
+    trainer = {
+      enabled = true
+      host    = "talos-neo"
+      gpu     = { enabled = true, count = 1 }
+    }
+    training = { enabled = false }
+  })]
+}

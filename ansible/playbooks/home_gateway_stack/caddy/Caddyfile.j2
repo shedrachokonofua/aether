@@ -1077,6 +1077,7 @@ api.siren.home.shdr.ch {
 # callers (OpenWebUI, LiteLLM, ComfyUI MCP, Temporal workers) talk directly to
 # *.svc.cluster.local; external browser access sits behind Keycloak (admin).
 {% for host in [
+  'augur.home.shdr.ch',
   'jupyter.home.shdr.ch',
   'comfyui.home.shdr.ch',
   'llama-swap.home.shdr.ch',
@@ -1097,6 +1098,10 @@ api.siren.home.shdr.ch {
       import lan_forward_auth
 {% call traced_proxy('home_edge_' ~ (host.split('.')[0] | replace('-', '_')), define_matcher=false) %}
       reverse_proxy 10.0.3.19 {
+{% if host == 'augur.home.shdr.ch' %}
+        # Only the authenticated admin identity should reach Augur.
+        header_up X-Forwarded-User {http.request.header.X-Auth-Request-User}
+{% endif %}
         header_up Host {http.request.host}
         header_up X-Real-IP {http.request.remote.host}
         header_up X-Forwarded-For {http.request.remote.host}

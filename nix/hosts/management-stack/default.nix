@@ -250,8 +250,9 @@ in
     };
     extraPackages = with pkgs; [
       ansible
-      babashka
       aws-signing-helper
+      awscli2
+      babashka
       bash
       coreutils
       curl
@@ -264,6 +265,7 @@ in
       openbao
       openssh
       opentofuUnstable
+      python3
       sops
       step-cli
       yq-go
@@ -320,9 +322,11 @@ in
     memoryMax = "3G";
     extraPackages = with pkgs; [
       ansible
+      awscli2
       curl
       jq
       openbao
+      python3
       sops
       step-cli
       yq-go
@@ -415,6 +419,7 @@ in
 
   environment.systemPackages = with pkgs; [
     aws-signing-helper
+    awscli2
     curl
     gawk
     git
@@ -423,6 +428,7 @@ in
     jq
     openbao
     opentofuUnstable
+    python3
     sops
     step-cli
     yq-go

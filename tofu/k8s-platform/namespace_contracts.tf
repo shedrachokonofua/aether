@@ -1555,6 +1555,21 @@ locals {
         "goldilocks.fairwinds.com/enabled" = "true"
       }
     }
+    "augur" = {
+      tier                    = "app"
+      owner                   = "aether"
+      backup                  = "none" # SQLite on Ceph RBD. No namespace SQL dump job.
+      exposure                = "internal"
+      create_s3_backup_secret = false
+      description             = "Augur early warning API and learning workers"
+      source_file             = "tofu/k8s-apps/augur.tf"
+      registry_access         = "gitlab"
+      hostnames               = ["augur.home.shdr.ch"]
+      extra_labels = {
+        "app.kubernetes.io/part-of" = "augur"
+        "aether.shdr.ch/arch"       = "amd64"
+      }
+    }
     "metatron" = {
       tier                    = "app"
       owner                   = "aether"

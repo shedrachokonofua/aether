@@ -99,6 +99,8 @@ output "platform_config" {
     events_nats_turmeric_api_uri      = local.events_nats_turmeric_api_uri
     events_nats_turmeric_ingest_uri   = local.events_nats_turmeric_ingest_uri
     events_nats_turmeric_worker_uri   = local.events_nats_turmeric_worker_uri
+    events_nats_augur_uri             = local.events_nats_augur_uri
+    events_nats_augur_trainer_uri     = local.events_nats_augur_trainer_uri
     events_nats_delphi_server_uri     = local.events_nats_delphi_server_uri
     events_nats_cicada_events_uri     = local.events_nats_cicada_events_uri
     events_nats_cicada_org_uris       = local.events_nats_cicada_org_uris

@@ -543,6 +543,10 @@ interactive `$investigate-aether` work. The older
 [`agentic-incident-response.md`](exploration/agentic-incident-response.md)
 document is a superseded AIAgent/Fleet exploration.
 
+## Augur
+
+[Augur](augur.md) reads ClickHouse telemetry and publishes episode transitions to NATS and a private Pop UI. Grafana continues to own alarm evaluation and delivery.
+
 ## Alerting
 
 Alerts route through Apprise to ntfy for push notifications. Every

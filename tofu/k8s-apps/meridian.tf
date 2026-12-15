@@ -407,7 +407,7 @@ locals {
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
       "daimyo/metatron-recon"    = ["sourcegull"]
       "daimyo/metatron-appsec"   = ["sourcegull", "deskplane"]
-      "daimyo/metatron-verifier" = ["sourcegull"]
+      "daimyo/metatron-verifier" = ["sourcegull", "deskplane"]
       "keycloak/shdrch"          = ["*"]
     }
     # Whoever may sign in to OpenWebUI (OAUTH_ALLOWED_ROLES, openwebui.tf)
