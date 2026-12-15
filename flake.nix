@@ -31,10 +31,6 @@
   outputs = { self, nixpkgs, nixos, nixpkgsUnstable, flake-utils, nixos-generators, disko, quadlet-nix, sops-nix, yuba }:
     let
       system = "x86_64-linux";
-      # Local telemetry patch until the pinned upstream includes the recorder.
-      instrumentedYuba = sys: yuba.packages.${sys}.default.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ ./nix/yuba-telemetry.patch ];
-      });
       pkgs = nixpkgs.legacyPackages.${system};
       
       # Shared facts for all NixOS hosts (vm config, tf outputs, etc.)
@@ -272,7 +268,7 @@
         management-stack = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs // {
-            yubaPkg = instrumentedYuba system;
+            yubaPkg = yuba.packages.${system}.default;
             opentofuUnstable = nixpkgsUnstable.legacyPackages.${system}.opentofu;
           };
           modules = [
@@ -342,7 +338,7 @@
             
             # Task runner & IaC wrapper
             go-task
-            (instrumentedYuba sys)
+            yuba.packages.${sys}.default
             
             # OpenBao CLI (Vault fork)
             openbao

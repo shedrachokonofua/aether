@@ -1,13 +1,9 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:recommended",
-    ":dependencyDashboard",
-    ":semanticCommits"
-  ],
   "timezone": "America/Toronto",
-  "prConcurrentLimit": 100,
-  "prHourlyLimit": 100,
+  "prConcurrentLimit": 6,
+  "branchConcurrentLimit": 8,
+  "prHourlyLimit": 10,
   "labels": [
     "dependencies",
     "renovate"
@@ -17,6 +13,7 @@
   },
   "lockFileMaintenance": {
     "enabled": true,
+    "automerge": false,
     "schedule": [
       "before 6am on monday"
     ],
@@ -31,12 +28,12 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Pinned third-party container images inside OpenTofu Kubernetes stacks (including *_image locals and Docker Hub shorthand; ignores registry.gitlab.home.shdr.ch and mutable :latest/:main tags rolled by aether-k8s-roller)",
+      "description": "Pinned container images inside OpenTofu Kubernetes stacks (including *_image locals and Docker Hub shorthand; mutable :latest/:main tags rolled by aether-k8s-roller do not match semver)",
       "managerFilePatterns": [
         "/^tofu/(k8s-platform|k8s-apps)/.*\\.tf$/"
       ],
       "matchStrings": [
-        "(?:^|[^a-zA-Z0-9_-])(?:[a-z0-9_]*_)?image\\s*=\\s*\"(?<depName>(?!registry\\.gitlab\\.home\\.shdr\\.ch/|https?://)(?:(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)+/)?(?:[a-z0-9._-]+/)?[a-z0-9._-]+)):(?<currentValue>v?[0-9]+\\.[0-9]+[^\"@\\s$]*)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""
+        "(?:^|[^a-zA-Z0-9_-])(?:[a-z0-9_]*_)?image\\s*=\\s*\"(?<depName>(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)+/)?(?:[a-z0-9._-]+/)?[a-z0-9._-]+):(?<currentValue>v?[0-9]+\\.[0-9]+[^\"@\\s$]*)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""
       ],
       "datasourceTemplate": "docker"
     },
@@ -47,12 +44,19 @@
         "/^tofu/(k8s-platform|k8s-apps)/.*\\.tf$/"
       ],
       "matchStrings": [
-        "repository\\s*=\\s*\"(?<depName>(?!registry\\.gitlab\\.home\\.shdr\\.ch/|https?://)(?:(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)+/)?(?:[a-z0-9._-]+/)?[a-z0-9._-]+))\"\\s*,\\s*tag\\s*=\\s*\"(?<currentValue>v?[0-9]+\\.[0-9]+[^\"@\\s$]*)\""
+        "repository\\s*=\\s*\"(?<depName>(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)+/)?(?:[a-z0-9._-]+/)?[a-z0-9._-]+)\"\\s*,\\s*tag\\s*=\\s*\"(?<currentValue>v?[0-9]+\\.[0-9]+[^\"@\\s$]*)\""
       ],
       "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [
+    {
+      "description": "Keep OpenTofu HCL container image tags unpinned by digest (avoids injecting @sha256 into Helm { repository, tag } blocks)",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "pinDigests": false
+    },
     {
       "description": "Group OpenTofu provider bumps and regenerate dual-arch .terraform.lock.hcl automatically in the MR",
       "matchManagers": [
@@ -69,6 +73,7 @@
         "tofu/home/kestra-flows/main.tf"
       ],
       "groupName": "opentofu-providers",
+      "groupSlug": "opentofu-providers",
       "postUpgradeTasks": {
         "commands": [
           "tofu -chdir={{{packageFileDir}}} providers lock -platform=darwin_arm64 -platform=linux_amd64"
@@ -87,8 +92,35 @@
       "matchDatasources": [
         "helm"
       ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "groupName": "helm-charts",
+      "groupSlug": "helm-charts",
       "semanticCommitType": "chore",
       "semanticCommitScope": "helm"
+    },
+    {
+      "description": "Group non-major third-party container image updates in OpenTofu stacks cleanly",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "groupName": "k8s-images",
+      "groupSlug": "k8s-images",
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "k8s-images"
     },
     {
       "description": "Label container image updates cleanly",
@@ -99,7 +131,7 @@
       "semanticCommitScope": "k8s-images"
     },
     {
-      "description": "Keep yuba flake input updates separate from weekly nixpkgs bumps",
+      "description": "Keep yuba flake input updates immediate and separate from weekly nixpkgs bumps",
       "matchManagers": [
         "nix"
       ],
@@ -109,6 +141,9 @@
       "schedule": [
         "at any time"
       ],
+      "minimumReleaseAge": null,
+      "groupName": "yuba",
+      "groupSlug": "yuba",
       "semanticCommitScope": "yuba"
     },
     {

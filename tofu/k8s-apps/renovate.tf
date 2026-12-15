@@ -7,8 +7,9 @@
 # major bumps stay manual, and `so/aether` pins `automerge = false` in its own
 # `renovate.json` so live infrastructure changes always get human review.
 #
-# Secret prerequisite in OpenBao:
-#   kv/aether/kubernetes/renovate/gitlab  ->  { token = "<glpat-...>" }
+# Secret prerequisites:
+#   kv/aether/kubernetes/renovate/gitlab  ->  { token = "<glpat-...>" } (manual in OpenBao)
+#   kv/aether/kubernetes/renovate/github  ->  managed below from SOPS secrets.yml (renovate.github_token)
 
 locals {
   renovate_ns         = local.namespaces["renovate"]
@@ -52,6 +53,66 @@ resource "kubectl_manifest" "renovate_gitlab_secret" {
   })
 }
 
+resource "vault_kv_secret_v2" "renovate_github" {
+  mount = local.openbao_kv_mount_path
+  name  = "${local.eso_secret_path_prefix}/${local.renovate_ns}/github"
+  data_json = jsonencode({
+    token = local.secrets["renovate.github_token"]
+  })
+}
+
+resource "kubectl_manifest" "renovate_github_secret" {
+  depends_on = [vault_kv_secret_v2.renovate_github]
+
+  yaml_body = yamlencode({
+    apiVersion = "external-secrets.io/v1"
+    kind       = "ExternalSecret"
+    metadata = {
+      name      = "renovate-github"
+      namespace = local.renovate_ns
+      labels    = local.renovate_labels
+    }
+    spec = {
+      refreshInterval = "15m"
+      secretStoreRef = {
+        kind = "SecretStore"
+        name = "openbao"
+      }
+      target = {
+        name           = "renovate-github"
+        creationPolicy = "Owner"
+      }
+      data = [
+        {
+          secretKey = "GITHUB_COM_TOKEN"
+          remoteRef = {
+            key      = "${local.eso_secret_path_prefix}/${local.renovate_ns}/github"
+            property = "token"
+          }
+        },
+      ]
+    }
+  })
+}
+
+resource "kubernetes_persistent_volume_claim_v1" "renovate_cache" {
+  metadata {
+    name      = "renovate-cache"
+    namespace = local.renovate_ns
+    labels    = local.renovate_labels
+  }
+
+  spec {
+    access_modes       = ["ReadWriteOnce"]
+    storage_class_name = local.platform_cfg.storage_class_ceph_rbd
+    resources {
+      requests = {
+        storage = "20Gi"
+      }
+    }
+  }
+}
+
 resource "kubernetes_secret_v1" "renovate_registry" {
   metadata {
     name      = "renovate-registry"
@@ -91,39 +152,128 @@ resource "kubernetes_config_map_v1" "renovate_config" {
         endpoint: 'https://gitlab.home.shdr.ch/api/v4',
         autodiscover: true,
         autodiscoverFilter: ['so/*'],
+        includeForks: false,
         onboarding: false,
         requireConfig: 'optional',
-        extends: ['config:recommended', ':dependencyDashboard', ':semanticCommits'],
-        labels: ['dependencies', 'renovate'],
-        nix: { enabled: true },
-        prConcurrentLimit: 10,
-        prHourlyLimit: 20,
+
+        // Performance & persistent PVC caching
+        persistRepoData: true,
+        repositoryCache: 'enabled',
+        optimizeForDisabled: true,
+        executionTimeout: 10,
         binarySource: 'global',
+
+        // Baseline & UX
+        extends: [
+          'config:recommended',
+          ':dependencyDashboard',
+          ':semanticCommits',
+          ':configMigration',
+          'abandonments:recommended',
+          'helpers:pinGitHubActionDigests',
+          'docker:pinDigests',
+        ],
+        timezone: 'America/Toronto',
+        labels: ['dependencies', 'renovate'],
+        dependencyDashboardAutoclose: true,
+        dependencyDashboardOSVVulnerabilitySummary: 'all',
+        gitAuthor: 'Renovate Bot <renovate@home.shdr.ch>',
+
+        // Supply-chain cooldown + immediate OSV security fast-lane
+        osvVulnerabilityAlerts: true,
+        minimumReleaseAge: '3 days',
+        minimumReleaseAgeBehaviour: 'timestamp-optional',
+        vulnerabilityAlerts: {
+          enabled: true,
+          minimumReleaseAge: null,
+          labels: ['security'],
+          prPriority: 10,
+        },
+
+        // Noise, concurrency & rebase controls
+        prConcurrentLimit: 6,
+        branchConcurrentLimit: 8,
+        prHourlyLimit: 5,
+        rebaseWhen: 'conflicted',
+        stopUpdatingLabel: 'stop-updating',
+
+        // Ecosystems
+        nix: { enabled: true },
+        lockFileMaintenance: {
+          enabled: true,
+          schedule: ['before 6am on monday'],
+          automerge: true,
+          automergeType: 'pr',
+          platformAutomerge: true,
+        },
+        gitlabci: {
+          registryAliases: {
+            '$CI_SERVER_FQDN': 'gitlab.home.shdr.ch',
+            'https://$CI_SERVER_FQDN': 'https://gitlab.home.shdr.ch',
+          },
+        },
+        'gitlabci-include': {
+          registryAliases: {
+            '$CI_SERVER_FQDN': 'gitlab.home.shdr.ch',
+            'https://$CI_SERVER_FQDN': 'https://gitlab.home.shdr.ch',
+          },
+        },
+
         allowPostUpgradeCommandTemplating: true,
         allowedPostUpgradeCommands: [
           '^tofu -chdir=(?:tofu|tofu/identity|tofu/k8s-platform|tofu/k8s-apps|tofu/home/kestra-flows) providers lock -platform=darwin_arm64 -platform=linux_amd64$',
         ],
-        gitAuthor: 'Renovate Bot <renovate@home.shdr.ch>',
-        persistRepoData: false,
+
         hostRules: [
           {
             matchHost: 'registry.gitlab.home.shdr.ch',
             username: process.env.GITLAB_REGISTRY_USER,
             password: process.env.GITLAB_REGISTRY_TOKEN,
           },
+          {
+            matchHost: 'gitlab.home.shdr.ch',
+            hostType: 'gitlab-tags',
+            token: process.env.RENOVATE_TOKEN,
+          },
+          {
+            matchHost: 'api.github.com',
+            maxRequestsPerSecond: 3,
+          },
         ],
+
         packageRules: [
           {
-            description: 'Automerge minor, patch, pin, and digest updates across so/* once CI passes (so/aether overrides to manual in renovate.json)',
-            matchUpdateTypes: ['minor', 'patch', 'pin', 'digest'],
+            description: 'Enforce strict publish timestamps on public package registries',
+            matchDatasources: ['npm', 'crate', 'pypi', 'go'],
+            minimumReleaseAgeBehaviour: 'timestamp-required',
+          },
+          {
+            description: 'Group & automerge non-major updates per manager once CI passes (so/aether overrides automerge to false)',
+            matchUpdateTypes: ['minor', 'patch', 'pin', 'digest', 'pinDigest'],
+            groupName: 'all non-major ({{manager}}) updates',
+            groupSlug: 'all-minor-patch-{{manager}}',
             automerge: true,
             automergeType: 'pr',
             platformAutomerge: true,
+            prPriority: 5,
           },
           {
-            description: 'Keep major updates manual across all so/* repos',
+            description: 'Batch weekly Nix flake input updates (yuba overrides to at any time in so/aether)',
+            matchManagers: ['nix'],
+            schedule: ['before 6am on monday'],
+            groupName: 'nix flake inputs',
+            groupSlug: 'nix-flake-inputs',
+          },
+          {
+            description: 'Bypass 3-day cooldown for first-party internal artifacts and yuba',
+            matchPackageNames: ['/^registry\\.gitlab\\.home\\.shdr\\.ch\\//', 'shedrachokonofua/yuba'],
+            minimumReleaseAge: null,
+          },
+          {
+            description: 'Keep major updates manual across all so/* repos at lower priority than automerged groups',
             matchUpdateTypes: ['major'],
             automerge: false,
+            prPriority: -5,
           },
         ],
       };
@@ -137,7 +287,9 @@ resource "kubernetes_config_map_v1" "renovate_config" {
 resource "kubernetes_cron_job_v1" "renovate" {
   depends_on = [
     kubectl_manifest.renovate_gitlab_secret,
+    kubectl_manifest.renovate_github_secret,
     kubernetes_secret_v1.renovate_registry,
+    kubernetes_persistent_volume_claim_v1.renovate_cache,
     kubernetes_config_map_v1.renovate_config,
     kubernetes_config_map_v1.renovate_step_ca_root,
   ]
@@ -224,8 +376,8 @@ resource "kubernetes_cron_job_v1" "renovate" {
               command = ["/bin/sh", "-eu", "-c"]
               args = [
                 <<-SH
-                  mkdir -p /tmp/home/.config/nix /tmp/renovate /tmp/ca
-                  cp /etc/renovate/nix.conf /tmp/home/.config/nix/nix.conf
+                  mkdir -p /cache/home/.config/nix /cache/base /cache/renovate /tmp/ca
+                  cp /etc/renovate/nix.conf /cache/home/.config/nix/nix.conf
                   cat /etc/ssl/certs/ca-certificates.crt /etc/renovate-ca/ca.crt > /tmp/ca/ca-certificates.crt
                   export PATH="/tools:$PATH"
                   export SSL_CERT_FILE=/tmp/ca/ca-certificates.crt
@@ -238,11 +390,15 @@ resource "kubernetes_cron_job_v1" "renovate" {
 
               env {
                 name  = "HOME"
-                value = "/tmp/home"
+                value = "/cache/home"
               }
               env {
                 name  = "RENOVATE_BASE_DIR"
-                value = "/tmp/renovate"
+                value = "/cache/base"
+              }
+              env {
+                name  = "RENOVATE_CACHE_DIR"
+                value = "/cache/renovate"
               }
               env {
                 name  = "RENOVATE_CONFIG_FILE"
@@ -276,6 +432,11 @@ resource "kubernetes_cron_job_v1" "renovate" {
               }
               env_from {
                 secret_ref {
+                  name = "renovate-github"
+                }
+              }
+              env_from {
+                secret_ref {
                   name = kubernetes_secret_v1.renovate_registry.metadata[0].name
                 }
               }
@@ -296,6 +457,10 @@ resource "kubernetes_cron_job_v1" "renovate" {
                 read_only  = true
               }
               volume_mount {
+                name       = "cache"
+                mount_path = "/cache"
+              }
+              volume_mount {
                 name       = "tmp"
                 mount_path = "/tmp"
               }
@@ -304,7 +469,7 @@ resource "kubernetes_cron_job_v1" "renovate" {
                 requests = {
                   cpu               = "250m"
                   memory            = "512Mi"
-                  ephemeral-storage = "8Gi"
+                  ephemeral-storage = "2Gi"
                 }
                 limits = {
                   cpu    = "2"
@@ -340,10 +505,15 @@ resource "kubernetes_cron_job_v1" "renovate" {
               }
             }
             volume {
+              name = "cache"
+              persistent_volume_claim {
+                claim_name = kubernetes_persistent_volume_claim_v1.renovate_cache.metadata[0].name
+              }
+            }
+            volume {
               name = "tmp"
-              # /tmp holds HOME and RENOVATE_BASE_DIR (repo clones + package/lockfile caches that persist across the whole run); 4Gi was exhausted at 50/60 repos (4.26 GB) on 2026-12-13, so/incidents#825.
               empty_dir {
-                size_limit = "16Gi"
+                size_limit = "4Gi"
               }
             }
           }
