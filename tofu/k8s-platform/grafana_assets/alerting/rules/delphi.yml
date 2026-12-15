@@ -1,0 +1,343 @@
+apiVersion: 1
+
+# Tier-1 alerts for Delphi (unified Search, Agent RAG, Graph & Analytical SQL).
+# CNPG WAL archiving, base-backup freshness, and cluster health alerts already
+# cover `delphi-cnpg` automatically via `namespace_contracts.tf` (`backup = "critical"`).
+groups:
+  - orgId: 1
+    name: Delphi
+    folder: Alerts
+    interval: 1m
+    rules:
+      - uid: delphi-unavailable
+        title: Delphi — zero available replicas
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT argMax(Value, TimeUnix) AS value
+                FROM otel.otel_metrics_gauge
+                WHERE MetricName = 'kube_deployment_status_replicas_available'
+                  AND Attributes['namespace'] = 'delphi'
+                  AND Attributes['deployment'] = 'delphi'
+                  AND TimeUnix > now() - INTERVAL 5 MINUTE
+                HAVING count() > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 3m
+        labels:
+          severity: critical
+          domain: ai
+        annotations:
+          summary: "Delphi has zero available replicas in namespace delphi"
+          description: "Search, RAG, and analytical SQL for acta, mnemo, pharos, orion, x-bridge, and daimyo are unavailable. Check `kubectl -n delphi get pods,events` and `delphi-cnpg` status."
+
+      - uid: delphi-ha-degraded
+        title: Delphi — HA redundancy degraded
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT argMax(Value, TimeUnix) AS value
+                FROM otel.otel_metrics_gauge
+                WHERE MetricName = 'kube_deployment_status_replicas_available'
+                  AND Attributes['namespace'] = 'delphi'
+                  AND Attributes['deployment'] = 'delphi'
+                  AND TimeUnix > now() - INTERVAL 5 MINUTE
+                HAVING count() > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [2]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          domain: ai
+        annotations:
+          summary: "Delphi has fewer than 2 available replicas ({{ $values.B.Value | printf \"%.0f\" }})"
+          description: "Delphi is running without HA redundancy for 10m+. Inspect `kubectl -n delphi get deploy,pods,pdb`."
+
+      - uid: delphi-http-5xx-rate
+        title: Delphi — elevated HTTP 5xx error ratio
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT sumIf(inc, status_class = '5xx') / nullIf(sum(inc), 0) AS value
+                FROM (
+                  SELECT Attributes['status_class'] AS status_class,
+                         arraySum(arrayMap((d, x) -> if(d < 0, x, d),
+                           arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),
+                           arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS inc
+                  FROM otel.otel_metrics_sum
+                  WHERE ServiceName = 'delphi'
+                    AND MetricName = 'delphi_http_requests_total'
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                  GROUP BY status_class, Attributes, ResourceAttributes, ServiceName, StartTimeUnix
+                )
+                HAVING sum(inc) >= 10
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0.05]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          domain: ai
+        annotations:
+          summary: "Delphi HTTP 5xx ratio is {{ $values.B.Value | humanizePercentage }} over the last 5m"
+          description: "More than 5% of Delphi HTTP requests returned 5xx. Check `kubectl -n delphi logs -l app.kubernetes.io/name=delphi` and LiteLLM / CNPG health."
+
+      - uid: delphi-sql-errors
+        title: Delphi — analytical SQL execution errors
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT sum(inc) AS value
+                FROM (
+                  SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d),
+                           arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),
+                           arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS inc
+                  FROM otel.otel_metrics_sum
+                  WHERE ServiceName = 'delphi'
+                    AND MetricName = 'delphi_sql_queries_total'
+                    AND Attributes['status'] = 'error'
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                  GROUP BY Attributes, ResourceAttributes, ServiceName, StartTimeUnix
+                )
+                HAVING count() > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [3]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          domain: ai
+        annotations:
+          summary: "Delphi recorded {{ $values.B.Value | printf \"%.0f\" }} analytical SQL execution errors in 5m"
+          description: "Non-validation SQL execution errors (excluding 422 rejected queries) occurred against `delphi-cnpg`. Check read-replica health, role grants, and statement timeouts."
+
+      - uid: delphi-embed-jobs-failed
+        title: Delphi — failed background jobs elevated
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT kind, max(v) AS value
+                FROM (
+                  SELECT Attributes['kind'] AS kind, argMax(Value, TimeUnix) AS v
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'delphi'
+                    AND MetricName = 'delphi_jobs_queue'
+                    AND Attributes['status'] = 'failed'
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                  GROUP BY kind, Attributes['pod']
+                )
+                GROUP BY kind
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [50]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          domain: ai
+        annotations:
+          summary: "Delphi has {{ $values.B.Value | printf \"%.0f\" }} failed {{ $labels.kind }} background jobs"
+          description: "Background embed/tag/eval jobs are accumulating in `failed` state. Check LiteLLM embedding/decision availability and `kubectl -n delphi logs`."
+
+      - uid: delphi-ro-replica-fallback
+        title: Delphi — analytical SQL falling back from read replica to primary
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT sum(inc) AS value
+                FROM (
+                  SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d),
+                           arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),
+                           arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS inc
+                  FROM otel.otel_metrics_sum
+                  WHERE ServiceName = 'delphi'
+                    AND MetricName = 'delphi_sql_ro_fallback_total'
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                  GROUP BY Attributes, ResourceAttributes, ServiceName, StartTimeUnix
+                )
+                HAVING count() > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          domain: ai
+        annotations:
+          summary: "Delphi analytical SQL fell back from delphi-cnpg-ro to primary ({{ $values.B.Value | printf \"%.0f\" }} times in 5m)"
+          description: "Analytical SQL stayed available via read-only primary fallback, which indicates `delphi-cnpg-ro` standby connectivity issues. Check `kubectl -n delphi get cluster,pods`."

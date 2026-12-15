@@ -24,9 +24,9 @@
 locals {
   # Pinned so/daimyo main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/daimyo/charts/daimyo:0.1.0-g<sha>.
-  # chart 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
-  # revocation reconciler, migrations 0092-0096, CRD schema updates.
-  daimyo_chart_release = "779bf46dd7440c61876a5a097cb1c1d7899dd317"
+  # chart 3e5b04b2 (main pipeline 24388): pluggable SearchBackend trait with Delphi adoption
+  # (`search.backend = "delphi"` + projected ServiceAccount token). Zero CRD or migration changes since 779bf46d.
+  daimyo_chart_release = "3e5b04b2b987d9dca904ef5ccc9898c25e4a251c"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -499,9 +499,10 @@ locals {
   # MCP tools (WS-9 #2; paired with sidecar + molecule below). Zero DB migrations; zero CRD changes.
   # 4ab4498b (main pipeline 21655, build:daimyo-server #78631): apply monthly
   # project and organization limits to new session turns. No database migration.
-  # 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
-  # revocation reconciler, migrations 0092-0096, CRD schema updates.
-  daimyo_server_tag = "sha256:5c7d5bc0707dd143bedb83cc6650609eb08df68f6d5de53a3ffd61116a13516e"
+  # 3e5b04b2 (main pipeline 24388, build:daimyo-server #92392): pluggable SearchBackend trait
+  # with DelphiSearchBackend (`daimyo.<org>.memory` & `daimyo.<org>.recall`), per-org egress
+  # control, and `RecallSqlPlan` `unnest()` CTE for `semantic_score()`. Zero migrations; sidecar/molecule unchanged.
+  daimyo_server_tag = "sha256:460d14109621f7b3c3ec268cd19ce985a8d5bf9b7f3df67eb1cec5bf93149867"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -1514,6 +1515,7 @@ resource "helm_release" "daimyo" {
     kubernetes_persistent_volume_claim_v1.daimyo_molecule_annas_downloads,
     kubernetes_config_map_v1.daimyo_step_ca_root,
     kubectl_manifest.daimyo_nats_client_certs,
+    terraform_data.delphi_daimyo_namespace_grant,
   ]
 
   name       = "daimyo"
@@ -1624,6 +1626,21 @@ resource "helm_release" "daimyo" {
         mount    = "kubernetes-aether"
         role     = "aether-k8s-daimyo-server" # vault_kubernetes_auth_backend_role.daimyo_server (tofu/home)
         audience = "https://bao.home.shdr.ch"
+      }
+    }
+    # Unified search & RAG via Delphi (`daimyo.<org>.memory` & `daimyo.<org>.recall`):
+    # authenticates keylessly with a projected K8s ServiceAccount JWT (`audience: delphi`),
+    # authorized under `daimyo.` via `terraform_data.delphi_daimyo_namespace_grant`.
+    # Only org `personal` permits Gemini Decision Judge egress; `seven30` and `qa` stay local-only.
+    search = {
+      backend = "delphi"
+      delphi = {
+        url              = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
+        egressAllowed    = false
+        egressOrgs       = ["personal"]
+        collectionPrefix = "daimyo."
+        timeoutMs        = 10000
+        tokenAudience    = "delphi"
       }
     }
     # Pre-pull only where agent pods can run: the kata RuntimeClass schedules

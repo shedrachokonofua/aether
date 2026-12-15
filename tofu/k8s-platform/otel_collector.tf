@@ -865,6 +865,37 @@ resource "helm_release" "otel_collector_deployment" {
                 ]
               },
               {
+                # Delphi unified Search, RAG, Graph & Analytical SQL server
+                # private :9090 /metrics. Per pod, not the Service: counters,
+                # histograms, and pgxpool stats are per replica.
+                job_name        = "delphi"
+                scrape_interval = "30s"
+                kubernetes_sd_configs = [{
+                  role       = "pod"
+                  namespaces = { names = [module.namespace["delphi"].name] }
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+                    action        = "keep"
+                    regex         = "delphi"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_container_port_name"]
+                    action        = "keep"
+                    regex         = "metrics"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_namespace"]
+                    target_label  = "namespace"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_name"]
+                    target_label  = "pod"
+                  },
+                ]
+              },
+              {
                 # Tetragon agent is a DaemonSet behind a Service. Scrape
                 # endpoints directly so every node agent is represented rather
                 # than one load-balanced service target.

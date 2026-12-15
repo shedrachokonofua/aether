@@ -155,12 +155,13 @@
         - aether/qwen3.8-flash-next
         - aether/qwen3.8-flash-next:think
       # Delphi (tofu/k8s-apps/delphi.tf): local embeddings/reranker/vision plus
-      # opt-in decision model (gemini-decision-1, gated per-collection by admin egress_allowed).
+      # opt-in decision models (gemini-decision-2 / gemini-decision-1, gated per-collection by admin egress_allowed).
       delphi:
         - aether/qwen3-embedding:0.6b
         - aether/qwen3-reranker-4b
         - aether/qwen3.8-flash-next
         - gemini/gemini-decision-1
+        - gemini/gemini-decision-2
       # Daimyo memory eval (tofu/home/kubernetes/daimyo_memory_eval.tf): the
       # answering model of its baseline arms and the judge.
       memory_eval:

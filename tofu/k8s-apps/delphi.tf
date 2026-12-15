@@ -9,8 +9,9 @@
 # PITR backups (cnpg_backups.tf), secrets, step-ca NATS mTLS cert, registry
 # pull identity, OCI Helm release, and private Gateway HTTPRoute.
 #
-# Footprint envelope: delphi Go pod (128Mi req / 256Mi lim) + single CNPG PG 18
-# instance (2Gi req / 4Gi lim) = 2.125 GiB req / 4.25 GiB lim.
+# Footprint envelope (Tier-1 HA): 2x delphi Go pods (128Mi req / 256Mi lim) +
+# 2x CNPG PG 18 instances (2Gi req / 4Gi lim; primary rw + hot-standby ro for
+# analytical SQL) = 4.25 GiB req / 8.5 GiB lim.
 #
 # Model access flows strictly through in-cluster LiteLLM using one scoped
 # virtual key (`litellm.virtual_keys.delphi`, registered by
@@ -18,7 +19,7 @@
 #   - local embeddings:  aether/qwen3-embedding:0.6b
 #   - local reranker:    aether/qwen3-reranker-4b
 #   - local vision:      aether/qwen3.8-flash-next
-#   - opt-in decision:   gemini/gemini-decision-1 (POST /v1/decisions; admin
+#   - opt-in decision:   gemini/gemini-decision-2 (POST /v1/decisions; admin
 #                        `egress_allowed = true` per collection required)
 
 locals {
@@ -31,9 +32,9 @@ locals {
     "app.kubernetes.io/part-of" = "delphi"
   }
 
-  # Chart version pins the Deployment/Service shape; container images track
+  # Chart version pins the Deployment/Service/PDB shape; container images track
   # `:latest` and roll via aether-k8s-roller on main pushes.
-  delphi_chart_version = "0.1.0-g1495e97c1918740ea5eaadf3de7c1336d64d45ef"
+  delphi_chart_version = "0.1.0-g1200fe820a367ccc28649e61ddfdab3bdd60ad96"
 
   delphi_litellm_base_url = "http://litellm.litellm.svc.cluster.local:4000"
   delphi_oidc_issuer      = "https://auth.shdr.ch/realms/aether"
@@ -42,6 +43,7 @@ locals {
   delphi_cnpg          = "delphi-cnpg"
   delphi_database      = "delphi"
   delphi_database_user = "delphi"
+  delphi_readonly_user = "delphi_readonly"
 }
 
 # --- Secrets -----------------------------------------------------------------
@@ -65,6 +67,25 @@ resource "kubernetes_secret_v1" "delphi_cnpg_app" {
   }
 }
 
+resource "random_password" "delphi_readonly_password" {
+  length  = 32
+  special = false
+}
+
+resource "kubernetes_secret_v1" "delphi_cnpg_readonly" {
+  metadata {
+    name      = "delphi-cnpg-readonly"
+    namespace = local.delphi_namespace
+    labels    = merge(local.delphi_labels, { "cnpg.io/reload" = "true" })
+  }
+
+  type = "kubernetes.io/basic-auth"
+  data = {
+    username = local.delphi_readonly_user
+    password = random_password.delphi_readonly_password.result
+  }
+}
+
 resource "kubernetes_secret_v1" "delphi_env" {
   metadata {
     name      = "delphi-env"
@@ -74,8 +95,9 @@ resource "kubernetes_secret_v1" "delphi_env" {
 
   type = "Opaque"
   data = {
-    DELPHI_DATABASE_URL    = "postgres://${local.delphi_database_user}:${random_password.delphi_database_password.result}@${local.delphi_cnpg}-rw.${local.delphi_namespace}.svc.cluster.local:5432/${local.delphi_database}?sslmode=require"
-    DELPHI_LITELLM_API_KEY = local.secrets["litellm.virtual_keys.delphi"]
+    DELPHI_DATABASE_URL          = "postgres://${local.delphi_database_user}:${random_password.delphi_database_password.result}@${local.delphi_cnpg}-rw.${local.delphi_namespace}.svc.cluster.local:5432/${local.delphi_database}?sslmode=require"
+    DELPHI_READONLY_DATABASE_URL = "postgres://${local.delphi_readonly_user}:${random_password.delphi_readonly_password.result}@${local.delphi_cnpg}-ro.${local.delphi_namespace}.svc.cluster.local:5432/${local.delphi_database}?sslmode=require"
+    DELPHI_LITELLM_API_KEY       = local.secrets["litellm.virtual_keys.delphi"]
   }
 }
 
@@ -187,6 +209,7 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
   depends_on = [
     kubectl_manifest.cnpg_barman_object_store["delphi"],
     kubernetes_secret_v1.delphi_cnpg_app,
+    kubernetes_secret_v1.delphi_cnpg_readonly,
     kubernetes_secret_v1.delphi_registry,
   ]
 
@@ -199,12 +222,17 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
       labels    = local.delphi_labels
     }
     spec = {
-      instances            = 1
-      smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
-      enablePDB            = !local.cnpg_node_maintenance
-      imageName            = "${local.gitlab_registry_host}/so/delphi/postgres:18.6-pgts1.6.1"
-      imagePullSecrets     = [{ name = kubernetes_secret_v1.delphi_registry.metadata[0].name }]
-      affinity             = local.off_arm_pool
+      instances             = 2
+      primaryUpdateMethod   = "switchover"
+      primaryUpdateStrategy = "unsupervised"
+      smartShutdownTimeout  = local.cnpg_smart_shutdown_timeout
+      enablePDB             = !local.cnpg_node_maintenance
+      imageName             = "${local.gitlab_registry_host}/so/delphi/postgres:18.6-pgts1.6.1"
+      imagePullSecrets      = [{ name = kubernetes_secret_v1.delphi_registry.metadata[0].name }]
+      affinity = merge(local.off_arm_pool, {
+        enablePodAntiAffinity = true
+        podAntiAffinityType   = "preferred"
+      })
       resources = {
         requests = { cpu = "250m", memory = "2Gi" }
         limits   = { cpu = "2000m", memory = "4Gi" }
@@ -219,6 +247,10 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
           shared_buffers                   = "1GB"
           work_mem                         = "16MB"
           effective_cache_size             = "3GB"
+          hot_standby_feedback             = "on"
+          tcp_keepalives_idle              = "60"
+          tcp_keepalives_interval          = "10"
+          tcp_keepalives_count             = "3"
           "pg_textsearch.memory_limit"     = "64MB"
           "pg_textsearch.max_segment_size" = "256MB"
         }
@@ -230,6 +262,15 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
           owner    = local.delphi_database_user
           secret   = { name = kubernetes_secret_v1.delphi_cnpg_app.metadata[0].name }
         }
+      }
+      managed = {
+        roles = [{
+          name            = local.delphi_readonly_user
+          ensure          = "present"
+          login           = true
+          connectionLimit = 16
+          passwordSecret  = { name = kubernetes_secret_v1.delphi_cnpg_readonly.metadata[0].name }
+        }]
       }
     }
   })
@@ -296,6 +337,7 @@ resource "helm_release" "delphi" {
   }
 
   values = [yamlencode({
+    replicaCount = 2
     image = {
       repository = "${local.gitlab_registry_host}/so/delphi/delphi"
       tag        = "latest"
@@ -311,6 +353,25 @@ resource "helm_release" "delphi" {
     podLabels = {
       "aether.sh/arm-ok" = "true"
     }
+    podDisruptionBudget = {
+      enabled      = true
+      minAvailable = 1
+    }
+    podAntiAffinity = {
+      enabled = true
+      type    = "preferred"
+    }
+    strategy = {
+      type = "RollingUpdate"
+      rollingUpdate = {
+        maxUnavailable = 0
+        maxSurge       = 1
+      }
+    }
+    metrics = {
+      enabled = true
+      port    = 9090
+    }
     resources = {
       requests = { cpu = "100m", memory = "128Mi" }
       limits   = { cpu = "1000m", memory = "256Mi" }
@@ -318,6 +379,7 @@ resource "helm_release" "delphi" {
     envFromSecrets = [
       kubernetes_secret_v1.delphi_env.metadata[0].name,
     ]
+    oidcIssuerPatterns = "https://daimyo.home.shdr.ch/orgs/{org}|delphi"
     natsTLS = {
       secretName = "delphi-nats-tls"
       mountPath  = "/var/run/delphi-nats"
@@ -330,7 +392,7 @@ resource "helm_release" "delphi" {
       DELPHI_EMBED_MODEL_ID   = "qwen3-0.6b-q8-1024d-v1"
       DELPHI_RERANK_MODEL     = "aether/qwen3-reranker-4b"
       DELPHI_VISION_MODEL     = "aether/qwen3.8-flash-next"
-      DELPHI_DECISION_MODEL   = "gemini/gemini-decision-1"
+      DELPHI_DECISION_MODEL   = "gemini/gemini-decision-2"
       DELPHI_OIDC_ISSUERS     = "${local.delphi_oidc_issuer}|delphi,${local.delphi_k8s_oidc_issuer}|delphi"
       DELPHI_ADMIN_PRINCIPALS = "${local.delphi_oidc_issuer}|${local.operator_oidc_subject},${local.delphi_oidc_issuer}|${local.id_cfg.delphi_admin_sa_sub}"
       DELPHI_CORS_ORIGINS     = "https://delphi.home.shdr.ch,https://orion.home.shdr.ch,https://mnemo.home.shdr.ch"
@@ -342,6 +404,62 @@ resource "helm_release" "delphi" {
       GOMEMLIMIT              = "190MiB"
     }
   })]
+}
+
+# Declarative delegated namespace prefix grant for Daimyo (`daimyo.*`):
+# allows daimyo-server's projected K8s ServiceAccount JWT to lazily create and
+# manage per-org `daimyo.<org>.memory` & `daimyo.<org>.recall` collections
+# without holding global Delphi admin privileges.
+resource "terraform_data" "delphi_daimyo_namespace_grant" {
+  depends_on = [
+    helm_release.delphi,
+    kubernetes_manifest.delphi_route,
+  ]
+
+  triggers_replace = [
+    local.delphi_base_url,
+    local.delphi_k8s_oidc_issuer,
+    "daimyo.|system:serviceaccount:daimyo-system:daimyo-server|admin|egress=true|v1",
+  ]
+
+  provisioner "local-exec" {
+    # Pure POSIX sh + curl (zero python3/jq dependency on management-stack).
+    command = <<-EOT
+      set -eu
+      cfg="$(mktemp "$${TMPDIR:-/tmp}/delphi-grant.XXXXXX")"
+      trap 'rm -f "$cfg"' EXIT INT TERM
+      chmod 600 "$cfg"
+
+      tok_resp="$(curl -fsS -X POST "$TOKEN_URL" \
+        -d "grant_type=client_credentials" \
+        -d "client_id=delphi" \
+        --data-urlencode "client_secret=$CLIENT_SECRET")"
+      access_token="$(printf '%s' "$tok_resp" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
+      if [ -z "$access_token" ]; then
+        echo "failed to mint Keycloak client_credentials token for delphi" >&2
+        exit 1
+      fi
+      printf 'header = "Authorization: Bearer %s"\n' "$access_token" > "$cfg"
+
+      payload='{"prefix":"daimyo.","issuer":"https://oidc.k8s.home.shdr.ch","principal_type":"subject","principal_value":"system:serviceaccount:daimyo-system:daimyo-server","permission":"admin","max_egress_allowed":true}'
+      attempt=1
+      while [ "$attempt" -le 5 ]; do
+        if curl -fsS -X PUT -K "$cfg" -H 'Content-Type: application/json' \
+          -d "$payload" "$DELPHI_URL/v1/namespace-grants" >/dev/null; then
+          exit 0
+        fi
+        sleep 3
+        attempt=$((attempt + 1))
+      done
+      echo "failed to upsert Delphi namespace grant for daimyo." >&2
+      exit 1
+    EOT
+    environment = {
+      TOKEN_URL     = "${local.delphi_oidc_issuer}/protocol/openid-connect/token"
+      CLIENT_SECRET = local.delphi_oauth_client_secret
+      DELPHI_URL    = local.delphi_base_url
+    }
+  }
 }
 
 # --- Private route -----------------------------------------------------------

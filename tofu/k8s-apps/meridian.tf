@@ -214,11 +214,11 @@ locals {
         only     = ["search", "schema", "sql", "recent", "stats"]
       }
       delphi = {
-        about    = "Unified Aether Search, Agent RAG, Associative Graph, and Personal Recommendation platform across indexed collections."
+        about    = "Unified Aether Search, Agent RAG, Associative Graph, Analytical SQL, and Personal Recommendation platform across indexed collections."
         mcp      = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080/mcp"
         exchange = "delphi"
         tools    = { "delphi_*" = { name = "*" } }
-        only     = ["list_collections", "search", "get_record", "get_context"]
+        only     = ["list_collections", "search", "get_record", "get_context", "sql_schema", "sql_query"]
       }
       seshi = {
         about = "Coding-agent session history (Claude Code, Codex, Cursor, Antigravity, omp, pi, OpenCode): list, search, and read past coding sessions' transcripts. Read only."

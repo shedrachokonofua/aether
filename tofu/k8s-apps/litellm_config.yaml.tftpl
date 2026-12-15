@@ -748,11 +748,15 @@ model_list:
       litellm_credential_name: llama_swap_credential
     model_info: {mode: rerank}
 
-  # Decision model only (Delphi): do NOT attach GEMINI_DECISION_API_KEY to any
-  # generative model — reserved strictly for /v1/decisions on gemini-decision-1.
+  # Decision models only (Delphi): do NOT attach GEMINI_DECISION_API_KEY to any
+  # generative model — reserved strictly for /v1/decisions on gemini-decision-*.
   - model_name: "gemini/gemini-decision-1"
     litellm_params:
       model: "gemini/gemini-decision-1"
+      api_key: "os.environ/GEMINI_DECISION_API_KEY"
+  - model_name: "gemini/gemini-decision-2"
+    litellm_params:
+      model: "gemini/gemini-decision-2"
       api_key: "os.environ/GEMINI_DECISION_API_KEY"
   - model_name: "aether/qwen3-embedding:4b"
     litellm_params:

@@ -420,7 +420,7 @@ resource "kubectl_manifest" "orion_cnpg_database" {
       databaseReclaimPolicy = "retain"
       extensions = [
         { name = "pg_textsearch", ensure = "present" },
-        { name = "vector", ensure = "present" },
+        { name = "vector", ensure = "absent" },
       ]
     }
   })
