@@ -354,9 +354,14 @@ resource "kubectl_manifest" "orion_cnpg_cluster" {
       labels = local.orion_labels
     }
     spec = {
-      instances            = 1
-      smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
-      enablePDB            = !local.cnpg_node_maintenance
+      # Two instances with unsupervised switchover so a single node reboot
+      # (e.g. talos-niobe 2026-12-15) promotes the standby instead of taking
+      # Orion offline until the node and Ceph RBD mount recover.
+      instances             = 2
+      primaryUpdateMethod   = "switchover"
+      primaryUpdateStrategy = "unsupervised"
+      smartShutdownTimeout  = local.cnpg_smart_shutdown_timeout
+      enablePDB             = !local.cnpg_node_maintenance
       # Postgres 18 with pg_textsearch (BM25) and pgvector, built from Orion's
       # ops/postgres/Dockerfile on the 18.6 standard trixie image. Reached from 16.14
       # (bullseye) via 16.15-standard-trixie, because CNPG's in-place pg_upgrade
@@ -366,6 +371,12 @@ resource "kubectl_manifest" "orion_cnpg_cluster" {
       postgresql = {
         # pg_textsearch must be preloaded (its README); vector needs nothing here.
         shared_preload_libraries = ["pg_textsearch"]
+        parameters = {
+          tcp_keepalives_idle                 = "60"
+          tcp_keepalives_interval             = "10"
+          tcp_keepalives_count                = "3"
+          idle_in_transaction_session_timeout = "60s"
+        }
       }
       resources = {
         requests = { cpu = "100m", memory = "256Mi" }

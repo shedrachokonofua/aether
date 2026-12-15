@@ -934,6 +934,10 @@ pop.home.shdr.ch, *.pop.home.shdr.ch {
   bind 10.0.2.2 {{ tf_outputs.home_gateway_tailscale_ip.value }}
 {% call traced_proxy('home_edge_pop') %}
   reverse_proxy 10.0.3.19 {
+    transport http {
+      dial_timeout 5s
+      response_header_timeout 60s
+    }
     header_up Host {http.request.host}
     header_up -X-Pop-Edge
     header_up -X-Pop-Public-Host

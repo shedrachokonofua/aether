@@ -456,18 +456,29 @@ resource "kubernetes_manifest" "pop_control_route" {
       hostnames  = ["pop.home.shdr.ch"]
       rules = [
         {
+          # Bound MCP control-plane requests so a blackholed pop-api replica
+          # fails in 30s instead of Envoy's 300s default stream timeout, while
+          # leaving headroom for inline deploy_files / deploy_finalize calls.
+          matches = [
+            { path = { type = "PathPrefix", value = "/mcp" } },
+            { path = { type = "PathPrefix", value = "/.well-known/oauth-protected-resource" } },
+          ]
+          timeouts    = { request = "30s", backendRequest = "30s" }
+          backendRefs = [{ name = "pop-api", port = 8080 }]
+        },
+        {
           matches = [
             { path = { type = "Exact", value = "/v1" } },
             { path = { type = "PathPrefix", value = "/v1/" } },
             { path = { type = "PathPrefix", value = "/auth" } },
             { path = { type = "Exact", value = "/healthz" } },
-            { path = { type = "PathPrefix", value = "/mcp" } },
-            { path = { type = "PathPrefix", value = "/.well-known/oauth-protected-resource" } },
           ]
+          timeouts    = { request = "60s", backendRequest = "60s" }
           backendRefs = [{ name = "pop-api", port = 8080 }]
         },
         {
           matches     = [{ path = { type = "PathPrefix", value = "/" } }]
+          timeouts    = { request = "30s", backendRequest = "30s" }
           backendRefs = [{ name = "pop-origin", port = 8080 }]
         }
       ]
