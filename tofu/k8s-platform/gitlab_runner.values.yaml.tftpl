@@ -78,13 +78,13 @@ runners:
       # CI disk to 96% and failed image builds with ENOSPC. Every job prunes
       # entries untouched for 24h; no job runs that long. Missing `find`
       # or a concurrent prune must not fail the job.
-      # /ci/cache pruning (mirrors buildkitd's 75% maxUsedSpace cap from a81af5ea):
+      # /ci/cache pruning leaves space for Cargo targets on the same disk.
       # Renovate/Cicada commit bursts create dozens of ~275 MiB per-SHA cache.zip
       # archives in <48h, so time-only (-atime +7) pruning still allowed talos-neo
       # to hit 100% (113 GiB in /ci/cache, 124 KiB free on 2026-12-14). Running in
       # pre_get_sources_script executes in the root helper container BEFORE git
-      # clone/restore_cache: drop caches untouched >2d, and whenever /ci >= 75%
-      # evict oldest cache.zip archives (by mtime) until /ci <= 60%.
+      # clone/restore_cache: drop caches untouched >2d, and whenever /ci >= 60%
+      # evict oldest cache.zip archives (by mtime) until /ci <= 50%.
       pre_get_sources_script = """
       mkdir -p /ci/tmp /ci/cache
       find /ci/tmp -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
@@ -93,14 +93,14 @@ runners:
         df -P /ci 2>/dev/null | awk 'NR == 2 && $5 ~ /^[0-9]+%$/ { print $5+0 }'
       }
 
-      # Active builds can keep usage above 60% even after the last eviction.
+      # Active builds can keep usage above 50% even after the last eviction.
       # Concurrent prunes and early exits must also be safe under pipefail.
-      if pct=$(ci_used_pct) && [ -n "$pct" ] && [ "$pct" -ge 75 ]; then
+      if pct=$(ci_used_pct) && [ -n "$pct" ] && [ "$pct" -ge 60 ]; then
         find /ci/cache -type f -name cache.zip -exec stat -c '%Y %n' {} + 2>/dev/null |
           sort -n |
           while read -r _ts f; do
             rm -f "$f" 2>/dev/null || continue
-            if ! pct=$(ci_used_pct) || [ -z "$pct" ] || [ "$pct" -le 60 ]; then
+            if ! pct=$(ci_used_pct) || [ -z "$pct" ] || [ "$pct" -le 50 ]; then
               break
             fi
           done || true
@@ -119,7 +119,10 @@ runners:
         ephemeral_storage_request = "8Gi"
         cpu_limit = "2"
         memory_limit = "4Gi"
-        ephemeral_storage_limit = "32Gi"
+        # 8 jobs plus 8 still terminating at 28 GiB + 1 GiB helper + two
+        # 1 GiB services each fit the 512 GiB quota (496 GiB vs 560 GiB).
+        # Keep scheduling requests unchanged. Larger jobs can opt in below.
+        ephemeral_storage_limit = "28Gi"
         helper_cpu_request = "100m"
         helper_memory_request = "128Mi"
         helper_ephemeral_storage_request = "512Mi"
@@ -162,6 +165,12 @@ runners:
         pod_termination_grace_period_seconds = 5
         cleanup_grace_period_seconds = 5
 
+        # A terminating pod can hold quota for several minutes. Keep the
+        # slot and retry admission with bounded backoff before failing a job.
+        retry_backoff_max = 4000
+        [runners.kubernetes.retry_limits]
+          "exceeded quota: namespace-quota" = 90
+
         # CI depends on the in-cluster GitLab endpoint for source, registry, and
         # artifacts. Pin its stable service address so CoreDNS forwarding
         # outages cannot strand runner jobs before their scripts execute.
@@ -178,20 +187,18 @@ runners:
                   operator = "In"
                   values = ["talos-trinity", "talos-neo", "talos-niobe", "talos-smith"]
 
-        # Spread concurrent job pods across all four x86 CI nodes so heavy
-        # builds (e.g. daimyo rust-test at ~14.5 GiB in the repo emptyDir) do
-        # not stack onto talos-smith (125.8 GiB Ceph-backed EPHEMERAL) while
-        # trinity/niobe sit idle. ScheduleAnyway preserves all 8 slots if a
-        # node is unavailable or full.
+        # The runner ignored topology_spread_constraints in the job TOML.
+        # Prefer hosts with fewer CI jobs while preserving all eight slots
+        # when CPU, memory or devices constrain the set of eligible hosts.
         [runners.kubernetes.pod_labels]
           "aether.sh/ci-job" = "true"
 
-        [[runners.kubernetes.topology_spread_constraints]]
-          max_skew = 1
-          topology_key = "kubernetes.io/hostname"
-          when_unsatisfiable = "ScheduleAnyway"
-          [runners.kubernetes.topology_spread_constraints.label_selector]
-            match_labels = { "aether.sh/ci-job" = "true" }
+        [[runners.kubernetes.affinity.pod_anti_affinity.preferred_during_scheduling_ignored_during_execution]]
+          weight = 100
+          [runners.kubernetes.affinity.pod_anti_affinity.preferred_during_scheduling_ignored_during_execution.pod_affinity_term]
+            topology_key = "kubernetes.io/hostname"
+            [runners.kubernetes.affinity.pod_anti_affinity.preferred_during_scheduling_ignored_during_execution.pod_affinity_term.label_selector]
+              match_labels = { "aether.sh/ci-job" = "true" }
 
         [[runners.kubernetes.volumes.host_path]]
           name = "ci"

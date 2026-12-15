@@ -1,7 +1,6 @@
 # GitLab Kubernetes Runner
 
-This repo now defines a dedicated GitLab Runner Helm release for Kubernetes-based
-image builds in `tofu/k8s-platform/gitlab_runner.tf`.
+The shared runner for builds and tests is declared in `tofu/k8s-platform/gitlab_runner.tf`.
 
 ## Target State
 
@@ -14,38 +13,53 @@ image builds in `tofu/k8s-platform/gitlab_runner.tf`.
 - Max concurrent jobs: `1` per manager, `8` total
 - Manager pod requests/limits: `100m`/`500m` CPU, `128Mi`/`512Mi` memory
 - Build container requests/limits: `1`/`2` CPU, `2Gi`/`4Gi` memory,
-  `8Gi`/`32Gi` ephemeral storage
+  `8Gi`/`28Gi` ephemeral storage
 - Helper container requests/limits: `100m`/`2` CPU, `128Mi`/`512Mi` memory,
   `512Mi`/`1Gi` ephemeral storage
 - Service container requests/limits: `100m`/`2` CPU, `128Mi`/`2Gi` memory,
   `512Mi`/`1Gi` ephemeral storage
-- Pod termination/cleanup grace: `5s` — job containers ignore SIGTERM after the
-  build finishes, and the `gitlab-runner` namespace ResourceQuota counts
-  Terminating pods, so the default 30s grace caused quota rejections
-  (`runner_system_failure`) during pipeline fan-out bursts
-- Namespace ResourceQuota (`namespace_resourcequota_gitlab_runner` in
-  `tofu/k8s-platform/kyverno.tf`, applied directly by tofu as
-  `kubernetes_resource_quota_v1.gitlab_runner_namespace_quota`; the Kyverno
-  generating policy no longer matches this namespace): `requests.cpu=32`,
-  `limits.cpu=96`, `requests.memory=48Gi`, `limits.memory=96Gi`,
-  `requests.ephemeral-storage=128Gi`, `limits.ephemeral-storage=400Gi`, and
-  `pods=28`
-- Default build storage driver: `STORAGE_DRIVER=overlay`
-- Runner cache defaults: `CACHE_COMPRESSION_FORMAT=tarzstd` and
-  `CACHE_COMPRESSION_LEVEL=fastest`
-- Runner manager and job pods are pinned to `talos-trinity`, `talos-neo`,
-  `talos-niobe`, and `talos-smith`
-- Runner builds, cache, and temporary files are rooted under `/ci`,
-  backed by a dedicated node-local disk mounted at `/var/mnt/ci`
-  (`ci_disk_gb` in `config/vm.yml`: 128 GiB on trinity/neo/niobe, 64 GiB on
-  smith's host-local thin LVM)
-- Before checkout, the runner helper creates `/ci/tmp` and `/ci/cache`. It
-  prunes temporary entries older than 24 hours and archives matching
-  `-atime +2`. At 75% disk usage it removes the oldest `cache.zip` files by
-  modification time until usage falls to 60% or it runs out of archives.
-  Active builds can keep the disk above target. Cleanup is best-effort.
-  Failure to create the required directories still stops the job.
-  Run `bash scripts/check-runner-cache.sh` in the Nix shell to exercise the hook.
+- The runner gives job pods a 5-second termination grace period. When the
+  namespace quota temporarily blocks admission, it retries the matching API
+  error up to 90 times with a backoff ceiling of 4 seconds. It does not rerun
+  a build script or retry an evicted job.
+- OpenTofu owns `gitlab-runner/namespace-quota` through
+  `kubernetes_resource_quota_v1.gitlab_runner_namespace_quota` in
+  `tofu/k8s-platform/kyverno.tf`. The quota allows 40 pods, CPU requests/limits
+  of 40/128 cores, memory of 64/128 GiB and ephemeral storage of 160/512 GiB.
+  The storage limit allows eight default jobs and eight terminating jobs to
+  overlap with a helper and two services each (496 GiB). Memory and CPU
+  quotas still apply. A job that needs more disk can explicitly set
+  `KUBERNETES_EPHEMERAL_STORAGE_LIMIT` up to `64Gi`.
+- The managers and jobs use trinity, neo, niobe and smith. Job pods prefer
+  hosts with fewer pods labelled `aether.sh/ci-job=true`. This is a preference.
+  The scheduler still checks resource requests, device availability and taints.
+- Image jobs use the rootless BuildKit service over mutual TLS. BuildKit has
+  a 55% cache ceiling and targets 40% free on the shared CI disk. See
+  `tofu/k8s-platform/buildkit_rootless.tf`.
+
+## Disk pressure
+
+The executor mounts the repository as a per-job `emptyDir` at `/ci/builds`.
+It shares node storage with images, container writes and logs. On nodes with
+`ci_disk_gb`, `tofu/home/talos_cluster.tf` configures kubelet to collect unused
+images at 70% usage and aim for 60%. The 15% free image eviction floor stays
+in place. Active images and live workspaces can prevent full reclamation.
+
+The parent `/ci` mount is a separate node-local disk at `/var/mnt/ci`. It
+holds `/ci/cache` and `/ci/tmp`. Trinity, neo and niobe have 128 GiB each and
+smith has 64 GiB. Clearing this cache cannot fix a full node root disk.
+The runner uses `tarzstd` with `fastest` compression.
+
+Before checkout, the runner helper creates `/ci/tmp` and `/ci/cache`. It
+prunes temporary entries older than 24 hours and archives matching
+`-atime +2`. At 60% disk usage it removes the oldest `cache.zip` files by
+modification time until usage falls to 50% or it runs out of archives.
+The shared Rust component needs at least 24 GiB free to admit the first
+cache slot on smith and 40 GiB on larger nodes. Earlier archive cleanup
+leaves room for compiled outputs to stay off the node root disk.
+Active builds can keep the disk above target. Cleanup is best-effort.
+Failure to create the required directories still stops the job.
+Run `bash scripts/check-runner-cache.sh` in the Nix shell to exercise the hook.
 
 ## Manual GitLab Step
 
@@ -70,95 +84,78 @@ task se
 #   runner_k8s_token: glrt-...
 ```
 
-## Replacing the runner token
+## Plan and verify
 
-Done on 2026-12-04 without losing a job. The runner image declares
-`STOPSIGNAL SIGQUIT`, which containerd honours, so a manager pod that is being
-replaced finishes its running job first (up to the 3600 s grace period).
-
-1. Create a new instance runner with the same settings through the API
-   (`POST /api/v4/user/runners` with `runner_type=instance_type`,
-   `description=k8s-runner`, `tag_list=["buildah"]`, `run_untagged=true`,
-   `access_level=not_protected`) and put the returned token in
-   `secrets/secrets.yml` as `gitlab.runner_k8s_token`.
-2. `task tofu:apply -- -target=module.home.module.kubernetes.kubernetes_secret_v1.gitlab_runner_auth`.
-   The chart does not restart the managers when that Secret changes, so follow
-   with `kubectl -n gitlab-runner rollout restart deploy/gitlab-runner-k8s`.
-3. When the new runner shows eight managers and the old one has no running
-   job and no pod left, delete the old runner (`DELETE /api/v4/runners/<id>`).
-   Deleting it is what ends the old token.
-
-## Deploy
-
-Apply the Kubernetes workloads module after the secret is in place:
+Use the repository Nix shell, check `yuba status` first and follow the approval
+rules in `AGENTS.md`. The runner and the node policy have different owners.
 
 ```bash
-task tofu:apply
+export YUBA_ACTOR_KIND=agent
+yuba plan --target helm_release.gitlab_runner k8s-platform
+yuba plan --fast core
 ```
 
-This creates:
-
-- namespace `gitlab-runner` with privileged Pod Security admission
-- secret `gitlab-runner-k8s-auth`
-- Helm release `gitlab-runner-k8s`
-
-For targeted rollout after changing only runner settings:
+After an approved rollout, verify the context is `admin@aether-k8s` before
+continuing. Inspect a newly started job, since running jobs keep their old spec.
 
 ```bash
-task tofu:apply:gitlab-runner
+kubectl config current-context
+kubectl -n gitlab-runner get deploy gitlab-runner-k8s
+kubectl -n gitlab-runner get quota namespace-quota
+kubectl -n gitlab-runner get pods -l aether.sh/ci-job=true -o json |
+  jq '.items[] | [.metadata.name,.spec.nodeName,.spec.affinity.podAntiAffinity,
+      [.spec.volumes[] | select(.name=="repo")]]'
+for node in talos-smith talos-neo talos-niobe talos-trinity; do
+  kubectl get --raw "/api/v1/nodes/$node/proxy/configz" |
+    jq --arg node "$node" '.kubeletconfig | {node:$node,imageGCHighThresholdPercent,
+      imageGCLowThresholdPercent,evictionHard}'
+done
 ```
 
-## First Repo Patch
+Compare queue time separately from job duration. Track unique job IDs with
+quota rejection, storage eviction and script failure in runner logs across
+comparable busy periods. Investigate persistent terminating pods in kubelet
+and containerd logs. Raising a quota cannot reclaim node disk space.
 
-Move only Buildah jobs first. Leave test and tofu jobs on the existing runner
-until the image-build path is stable.
+To roll back, revert the corresponding config change and review a new yuba
+plan. A runner rollout changes new jobs. Restoring the old image collection
+thresholds does not restore evicted images, which nodes pull again on demand.
 
-Minimal `.gitlab-ci.yml` example without a tag requirement:
+### Count runner outcomes
 
-```yaml
-image-build:
-  image: quay.io/buildah/stable
-  stage: build
-  script:
-    - buildah login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
-    - buildah bud -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" .
-    - buildah push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+Run this read-only query in Grafana Explore with the ClickHouse datasource.
+The counts use terminal job messages. A disk warning followed by a generic
+exit code may only appear in the system failure total. Compare complete
+UTC days with similar job volume and check log coverage before interpreting
+a drop. Quota and disk failures are subsets of system failures.
+
+```sql
+WITH
+  replaceRegexpAll(Body, concat(char(27), '[^m]*m'), '') AS line,
+  extract(line, ' job=([0-9]+)') AS job_id
+SELECT
+  toDate(Timestamp, 'UTC') AS day,
+  uniqExactIf(job_id, line LIKE '%Job succeeded%') AS successful,
+  uniqExactIf(job_id, line LIKE '%Job failed (system failure)%') AS system_failures,
+  uniqExactIf(job_id, line LIKE '%Job failed (system failure)%exceeded quota: namespace-quota%') AS quota_failures,
+  uniqExactIf(job_id, line LIKE '%Job failed (system failure)%low on resource: ephemeral-storage%') AS disk_failures,
+  uniqExactIf(job_id, line LIKE '%Job failed: %') AS script_failures
+FROM otel.otel_logs
+WHERE Timestamp > now() - INTERVAL 7 DAY
+  AND ServiceName = 'gitlab-runner-k8s'
+  AND job_id != ''
+GROUP BY day ORDER BY day LIMIT 8
 ```
 
-If you still want to pin a job to this runner explicitly, you can keep:
+## Runner maintenance
 
-```yaml
-tags:
-  - buildah
-```
+The managers have a one-hour termination grace period. Check running jobs
+before a release. Token changes alone do not roll out the manager pods.
+Plan a matching declarative rollout and verify that the replacement runner
+is online before retiring the old one. Credential rotation and any live
+patch require explicit approval under `AGENTS.md`.
 
-## Verification
-
-For the first rollout, verify all of the following in one low-risk repo:
-
-1. The runner shows `online` in the target GitLab group.
-2. Untagged Buildah jobs are picked up by the new runner.
-3. `buildah bud` succeeds with `STORAGE_DRIVER=overlay`.
-4. Pushes to `registry.gitlab.home.shdr.ch` succeed.
-5. Build time and cache behavior are acceptable.
-
-## Notes
-
-- This intentionally does not introduce Docker-in-Docker.
-- This intentionally does not move test or OpenTofu jobs yet.
-- Existing jobs that explicitly set `STORAGE_DRIVER=vfs` must remove that
-  override or change it to `overlay`; job-level variables can override the
-  runner default.
-- The runner was capped at four concurrent jobs while 6-7 hurt the cluster.
-  Raised to eight on 2026-11-22 after `talos-neo`'s clocksource fault was
-  fixed (it had doubled the CPU cost of every job there for 16 days) and
-  measurement showed queueing, not running, was the larger part of CI time.
-  If eight hurts again, look at node CPU pressure before lowering it.
-- Build jobs can request more resources with Kubernetes executor variables, but
-  the runner caps overrides at `8` CPU, `16Gi` memory, and `64Gi` ephemeral
-  storage (`16Gi` ephemeral request).
-- Runner scratch space is intended to use the dedicated `/ci` hostPath
-  mount. If jobs need Buildah-specific container storage tuning, configure the
-  job to use a per-job path below `/ci` rather than the Talos root disk.
-- If the runner manager cannot trust `gitlab.home.shdr.ch`, add a custom CA
-  secret and set `certsSecretName` in the Helm values template.
+The build container can override requests up to 8 CPU, 16 GiB memory and
+16 GiB ephemeral storage. Its limits can reach 8 CPU, 16 GiB memory and
+64 GiB ephemeral storage. Match requests to measured working sets and
+check the namespace quota before increasing them.

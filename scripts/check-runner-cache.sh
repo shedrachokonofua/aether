@@ -29,9 +29,9 @@ check() {
   if (( expected == 1 )); then [[ -f ci/cache/new/cache.zip ]]; fi
 }
 
-check 74 74 2
-check 75 60 1
-check 76 70 0
+check 59 59 2
+check 60 50 1
+check 61 51 0
 check unavailable unavailable 2
 check 80 unavailable 1
 

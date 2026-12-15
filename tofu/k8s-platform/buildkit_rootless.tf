@@ -13,7 +13,7 @@
 #     cert-manager CA + server/client certificates in the gitlab-runner namespace.
 #   - CiliumNetworkPolicy restricts TCP/1234 ingress strictly to gitlab-runner pods.
 #   - Per-node NVMe cache persisted at /var/mnt/ci/buildkit (percentage-based
-#     GC: 15% reserved floor, 75% max used, 25% min free space on /var/mnt/ci).
+#     GC: 15% reserved floor, 55% max used, 40% min free space on /var/mnt/ci).
 
 locals {
   buildkit_image            = "docker.io/moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585"
@@ -181,19 +181,19 @@ resource "kubernetes_config_map_v1" "buildkitd_config" {
         noProcessSandbox = true
         gc = true
         reservedSpace = "15%"
-        maxUsedSpace = "75%"
-        minFreeSpace = "25%"
+        maxUsedSpace = "55%"
+        minFreeSpace = "40%"
         [[worker.oci.gcpolicy]]
           reservedSpace = "15%"
-          maxUsedSpace = "70%"
-          minFreeSpace = "25%"
+          maxUsedSpace = "50%"
+          minFreeSpace = "40%"
           keepDuration = "168h"
           filters = ["type==source.local", "type==exec.cachemount", "type==source.git.checkout"]
         [[worker.oci.gcpolicy]]
           all = true
           reservedSpace = "15%"
-          maxUsedSpace = "75%"
-          minFreeSpace = "25%"
+          maxUsedSpace = "55%"
+          minFreeSpace = "40%"
 
       [registry."${local.gitlab_registry_host}"]
         ca = ["/etc/buildkit/step-ca-root.crt"]
