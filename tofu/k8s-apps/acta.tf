@@ -3,11 +3,16 @@
 # =============================================================================
 # Sibling repo ../acta (GitLab so/acta) owns the two Go binaries (`acta-server`
 # and `acta` CLI), Nix flake, and multi-arch container image pushed to
-# registry.gitlab.home.shdr.ch/so/acta:latest (rolled automatically by Keel).
+# registry.gitlab.home.shdr.ch/so/acta:latest (rolled automatically by
+# aether-k8s-roller).
 #
-# Storage: single-instance CNPG PostgreSQL 17.9 with pg_trgm + pgvector
-# (`halfvec(1024)` HNSW index), continuous Barman WAL archiving to SeaweedFS S3
-# (`cnpg_backups.tf`), and a CNPG-managed `acta_readonly` role for `acta_sql`.
+# Storage: single-instance CNPG PostgreSQL 17.9 as the relational source of
+# truth (events, deduplication, pages, watermarks, tags, continuous Barman WAL
+# archiving to SeaweedFS S3 via `cnpg_backups.tf`, and a CNPG-managed
+# `acta_readonly` role for `acta_sql`).
+#
+# Search & embeddings: offloaded to Delphi (`collection: acta`, `delphi.tf`)
+# using keyless projected Kubernetes ServiceAccount JWTs (`audience: delphi`).
 #
 # Auth:
 #   - Workstation CLI / sync (`POST /api/v1/*`): Keycloak OIDC device-flow JWT
@@ -40,10 +45,8 @@ locals {
   acta_oidc_audience         = "acta"
   acta_mcp_discovery_clients = "meridian-exchange"
 
-  acta_litellm_url     = "http://litellm.${local.litellm_ns}.svc.cluster.local:4000"
-  acta_embedding_model = "aether/qwen3-embedding:0.6b"
-  acta_reranker_url    = "http://llama-swap.ai-serving.svc.cluster.local:8080"
-  acta_reranker_model  = "qwen3-reranker-4b"
+  acta_delphi_url        = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"
+  acta_delphi_collection = "acta"
 
   acta_otlp_endpoint = "http://otel-daemonset-opentelemetry-collector.${local.namespaces["observability"]}.svc.cluster.local:4318"
 }
@@ -105,7 +108,6 @@ resource "kubernetes_secret_v1" "acta_runtime" {
   type = "Opaque"
   data = {
     readonly_database_url = "postgresql://${local.acta_readonly_user}:${random_password.acta_pg_readonly_password.result}@${local.acta_cnpg}-rw.${local.acta_ns}.svc.cluster.local:5432/${local.acta_database}?sslmode=disable"
-    litellm_api_key       = local.secrets["litellm.master_key"]
   }
 }
 
@@ -284,33 +286,20 @@ resource "kubernetes_deployment_v1" "acta" {
             value = local.acta_mcp_discovery_clients
           }
           env {
-            name  = "ACTA_EMBEDDING_BASE_URL"
-            value = local.acta_litellm_url
+            name  = "ACTA_DELPHI_URL"
+            value = local.acta_delphi_url
           }
           env {
-            name = "ACTA_EMBEDDING_API_KEY"
-            value_from {
-              secret_key_ref {
-                name = kubernetes_secret_v1.acta_runtime.metadata[0].name
-                key  = "litellm_api_key"
-              }
-            }
+            name  = "ACTA_DELPHI_COLLECTION"
+            value = local.acta_delphi_collection
           }
           env {
-            name  = "ACTA_EMBEDDING_MODEL"
-            value = local.acta_embedding_model
+            name  = "ACTA_DELPHI_TOKEN_FILE"
+            value = "/var/run/secrets/delphi/token"
           }
           env {
-            name  = "ACTA_RERANKER_BASE_URL"
-            value = local.acta_reranker_url
-          }
-          env {
-            name  = "ACTA_RERANKER_MODEL"
-            value = local.acta_reranker_model
-          }
-          env {
-            name  = "ACTA_EMBED_BATCH_SIZE"
-            value = "64"
+            name  = "ACTA_DELPHI_SYNC_BATCH_SIZE"
+            value = "200"
           }
           env {
             name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
@@ -337,6 +326,11 @@ resource "kubernetes_deployment_v1" "acta" {
           volume_mount {
             name       = "tmp"
             mount_path = "/tmp"
+          }
+          volume_mount {
+            name       = "delphi-token"
+            mount_path = "/var/run/secrets/delphi"
+            read_only  = true
           }
 
           resources {
@@ -372,6 +366,18 @@ resource "kubernetes_deployment_v1" "acta" {
         volume {
           name = "tmp"
           empty_dir {}
+        }
+        volume {
+          name = "delphi-token"
+          projected {
+            sources {
+              service_account_token {
+                audience           = "delphi"
+                expiration_seconds = 3600
+                path               = "token"
+              }
+            }
+          }
         }
       }
     }
@@ -505,22 +511,12 @@ resource "kubernetes_manifest" "acta_network" {
           }]
           toPorts = [{ ports = [{ port = "5432", protocol = "TCP" }] }]
         },
-        # LiteLLM for embeddings (aether/qwen3-embedding:0.6b).
+        # Delphi: hybrid search and background page/query indexing.
         {
           toEndpoints = [{
             matchLabels = {
-              "io.kubernetes.pod.namespace" = local.litellm_ns
-              app                           = "litellm"
-            }
-          }]
-          toPorts = [{ ports = [{ port = "4000", protocol = "TCP" }] }]
-        },
-        # llama-swap for cross-encoder reranking (qwen3-reranker-4b).
-        {
-          toEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = "ai-serving"
-              app                           = "llama-swap"
+              "io.kubernetes.pod.namespace" = local.delphi_namespace
+              "app.kubernetes.io/name"      = "delphi"
             }
           }]
           toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]

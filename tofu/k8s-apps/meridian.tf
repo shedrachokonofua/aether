@@ -194,7 +194,7 @@ locals {
   # so/skills commit whose universal software-engineering skills are served.
   meridian_so_skills_commit = "3f98aac68c0acf87c596c42934ce801803e229fb"
   # so/acta commit whose Agent Skill (skills/acta-history) is served.
-  meridian_acta_skills_commit = "40f40dac2cc0026634a4b849046cacbef9e63b80"
+  meridian_acta_skills_commit = "45cb5756e79beb55e00dc3c1dc511eedcfe2cb96"
 
   meridian_sources = merge(
     {
