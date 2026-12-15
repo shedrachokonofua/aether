@@ -1,9 +1,9 @@
 # Augur owns the chart, analytics schema and live event publisher. Aether
 # owns credentials, event permissions, storage, placement and routing.
 locals {
-  augur_release         = "c0af3ee8439048d4820a25744bcfa4602e258c45"
-  augur_image_digest    = "sha256:37d98016f24948cb738a91fc5449332300fa64bcb436d81af77fb4fecf8364c5"
-  augur_ml_image_digest = "sha256:0256e8344084ed5cd4d103537c96605877ba5a7177e39b4822bf4babc7fb0f0e"
+  augur_release         = "53fdc1b13d3a7319d66f932a798c354758233542"
+  augur_image_digest    = "sha256:b2bb9287752897dfab4f812fb3c4b2aff448af9fda4ea8493493b340c685dd9a"
+  augur_ml_image_digest = "sha256:a1eda4986af6f632e47c26ba583f53f9753afa2f6cf6f187d85d54f745c5809b"
   augur_namespace       = lookup(local.namespaces, "augur", "augur")
   augur_labels = {
     "app.kubernetes.io/part-of"    = "augur"
@@ -272,6 +272,10 @@ resource "helm_release" "augur" {
       enabled = true
       host    = "talos-neo"
       gpu     = { enabled = true, count = 1 }
+      queue = {
+        enabled       = true
+        tlsSecretName = "augur-trainer-nats-client"
+      }
     }
     training = { enabled = false }
   })]
