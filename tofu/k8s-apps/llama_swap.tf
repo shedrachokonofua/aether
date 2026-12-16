@@ -184,6 +184,7 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
         "flux-3-klein":
           cmd: >-
             sd-server --listen-ip 127.0.0.1 --listen-port $${PORT} --seed -1
+            --cors-origins "http://llama-swap.ai-serving.svc.cluster.local:8080,https://llama-swap.home.shdr.ch"
             --diffusion-model /comfy-models/diffusion_models/flux-3-image-klein-Q8_0.gguf
             --llm /comfy-models/text_encoders/Qwen3VL-4B-Instruct-Q8_0.gguf
             --vae /comfy-models/vae/flux2-vae.safetensors
@@ -196,6 +197,7 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
         "qwen-image-2.1":
           cmd: >-
             sd-server --listen-ip 127.0.0.1 --listen-port $${PORT} --seed -1
+            --cors-origins "http://llama-swap.ai-serving.svc.cluster.local:8080,https://llama-swap.home.shdr.ch"
             --diffusion-model /comfy-models/diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors
             --vae /comfy-models/vae/qwen_image_2.1_vae_bf16.safetensors
             --llm /comfy-models/text_encoders/qwen3vl_8b_heretic-Q8_0.gguf
@@ -204,17 +206,19 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
           ttl: 600
           checkEndpoint: /
 
-        # MiniMax-H3-Image pruned INT8 ConvRot + full 32B Qwen3-VL text encoder
-        # (vision tower + DeepStack mergers bundled in the safetensors file for
-        # both T2I and reference-image editing).
+        # MiniMax-H3-Image pruned INT8 ConvRot + P-H3 4B INT8 text encoder
+        # (5.1 GB; bundles Qwen3-VL-4B vision tower + text connector for both
+        # T2I and reference-image editing). Runs fully in VRAM (no --offload-to-cpu:
+        # 74 GiB VRAM free when Qwen4 evicts, avoiding host-RAM pressure on talos-neo).
         "minimax-h3-image":
           cmd: >-
             sd-server --listen-ip 127.0.0.1 --listen-port $${PORT} --seed -1
+            --cors-origins "http://llama-swap.ai-serving.svc.cluster.local:8080,https://llama-swap.home.shdr.ch"
             --diffusion-model /comfy-models/diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors
             --vae /comfy-models/vae/minimax_h3_image_vae_fp16.safetensors
-            --llm /comfy-models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+            --llm /comfy-models/text_encoders/p-h3-image_text_encoder_int8_convrot.safetensors
             --cfg-scale 1.0 --steps 6 --sampling-method euler --sigmas minimax-h3-image
-            --diffusion-fa --vae-tiling --offload-to-cpu
+            --diffusion-fa --vae-tiling --max-ram 16
           ttl: 600
           checkEndpoint: /
 
