@@ -139,7 +139,7 @@ resource "kubectl_manifest" "mnemo_cnpg_cluster" {
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      imageName            = "ghcr.io/cloudnative-pg/postgresql:16.14"
+      imageName            = "ghcr.io/cloudnative-pg/postgresql:16.14-standard-trixie@sha256:2c81856361c9155d325f3b709b03fbf46a2c34e5c8a2a379a4390ff96f81bb80"
       resources = {
         claims   = []
         requests = { cpu = "250m", memory = "1Gi" }
