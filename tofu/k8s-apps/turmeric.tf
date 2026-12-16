@@ -372,7 +372,7 @@ resource "kubectl_manifest" "turmeric_cnpg_cluster" {
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      imageName            = "ghcr.io/cloudnative-pg/postgresql:17.9"
+      imageName            = "ghcr.io/cloudnative-pg/postgresql:17.9-standard-trixie@sha256:009265c25f946c965dcc85a2f2a78f6c29925b143fa142350cc4d155259a4024"
       resources = {
         requests = { cpu = "100m", memory = "256Mi" }
         limits   = { cpu = "1000m", memory = "1Gi" }
