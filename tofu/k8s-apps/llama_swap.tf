@@ -133,7 +133,10 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
             -ngl 99
             --embeddings
             --pooling last
-            --ctx-size 8192"
+            --ctx-size 16384
+            --parallel 4
+            --batch-size 4096
+            --ubatch-size 2048"
           ttl: 0
 
         # Qwen3-VL-Reranker-8B: official convert_hf_to_gguf.py conversion
