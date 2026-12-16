@@ -9,9 +9,9 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release                 = "152c529312f4425af65f32f59e69d2ca8a97e55c"
+  metatron_release                 = "38d1b48deddc6b3bbcc2d4c1cb4dfabe1a44632e"
   metatron_image_repo              = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest            = "sha256:87504c7e410892f57af5fff19e8c2598d987713a7f167b7244f894367359454c"
+  metatron_image_digest            = "sha256:37ebdc77c046abca157953ae026af44559a0d6f6c6dfda52da68919c3dae77b2"
   metatron_interactsh_image_digest = "sha256:b635930764c12f106a03cdbf395d32c9425903fa1b4c035dfad7d251edfdcdd6"
   metatron_kali_image_digest       = "sha256:1875632c83040ba8ec9b81b6976f22eee57eb04951a7a7081af1fd6fbffafe0c"
   metatron_ns                      = local.namespaces["metatron"]
@@ -381,12 +381,23 @@ resource "helm_release" "metatron" {
         clientId                   = "metatron"
         clientSecretFile           = "/var/run/secrets/metatron/oidc_client_secret"
       }
+      nats = {
+        enabled         = true
+        url             = local.events_nats_url
+        caFile          = "/etc/metatron/nats/ca/ca.crt"
+        clientCertFile  = "/etc/metatron/nats/tls/tls.crt"
+        clientKeyFile   = "/etc/metatron/nats/tls/tls.key"
+        durable         = "metatron-swarms"
+        caConfigMapName = kubernetes_config_map_v1.metatron_step_ca_root.metadata[0].name
+        tlsSecretName   = "metatron-nats-tls"
+      }
     }
     resources = { requests = { cpu = "100m", memory = "256Mi" }, limits = { cpu = "2", memory = "2Gi" } }
     networkPolicy = {
       enabled                = true
       meridianNamespace      = local.meridian_namespace
       daimyoNamespace        = local.daimyo_ns
+      eventsNamespace        = local.events_ns
       cicadaNamespace        = local.cicada_ns
       cicadaPort             = local.cicada_port
       observabilityNamespace = "observability"
