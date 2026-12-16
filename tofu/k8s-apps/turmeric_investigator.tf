@@ -54,7 +54,7 @@ resource "kubectl_manifest" "turmeric_investigator" {
       description = "Turmeric UX evidence · ${each.value.mode}"
       harness = {
         kind         = "molecule"
-        model        = "aether/qwen3.8-flash-next:think"
+        model        = "moira/strong"
         maxTurns     = 16
         tools        = { bash = false, files = false, web = false }
         systemPrompt = <<-PROMPT
@@ -108,7 +108,7 @@ resource "kubectl_manifest" "turmeric_investigator" {
         }
       }]
       grants = [
-        { name = "models", model = { models = ["aether/qwen3.8-flash-next:think"], budgetUsd = 1 } },
+        { name = "models", model = { models = ["moira/strong"], budgetUsd = 1 } },
         { name = "meridian", mcp = { url = "${local.meridian_url}/mcp", auth = { taskToken = { audience = "meridian" } }, tools = each.value.tools } }
       ]
       endpoints = { stable = { revision = "latest" } }
