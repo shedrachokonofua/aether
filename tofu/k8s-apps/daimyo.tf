@@ -1335,8 +1335,12 @@ locals {
   # 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
   # revocation reconciler, migrations 0092-0096, CRD schema updates. Component pin unchanged at `37ed1304`
   # (verified in pipeline 22518 build:daimyo-molecule precompile log).
-  daimyo_molecule_tag             = "sha256:6e93f0ffcdd3305cd151cdb4628334fb85b991a410c6f400f8cfa458e1fd4070"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:37ed13041042c437d82e5846a410eb5202b1969690d46d51c64bdd0f023b5ab8"
+  # beccef83 (main pipeline 24830 build:daimyo-molecule #94491 green, molecule pin 0b8a6fc8):
+  # bound synchronous MCP tools/list cache misses with MCP_LIST_TIMEOUT (10s) and evict/cancel
+  # stuck clients on timeout so one dead MCP server (e.g. pop during a node reboot) cannot stall
+  # search_tools for 5 minutes. Component pin updated to `ffa8ff9b` (verified in job 94491 precompile log).
+  daimyo_molecule_tag             = "sha256:457cfe76b48eb904752603f499c2d77f024ff298eba3d0830bff71c3f460a5af"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:ffa8ff9bcd2491a65c4717929cfe68e41fc6dd24ebba40188b57254076d4405d"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
