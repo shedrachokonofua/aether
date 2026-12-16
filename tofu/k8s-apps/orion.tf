@@ -237,6 +237,13 @@ locals {
     # Home feed MCP tools (espn, finviz) → Meridian (keyless projected K8s SA JWT).
     MERIDIAN_URL        = local.meridian_url
     MERIDIAN_TOKEN_FILE = "/var/run/secrets/meridian/token"
+    # Daimyo event bus (shared aether-nats, mTLS SPIFFE identity mapped to `personal` account).
+    DAIMYO_NATS_URL       = local.events_nats_url
+    DAIMYO_NATS_CA_FILE   = "/var/run/secrets/nats-ca/ca.crt"
+    DAIMYO_NATS_CERT_FILE = "/var/run/secrets/nats-personal/tls.crt"
+    DAIMYO_NATS_KEY_FILE  = "/var/run/secrets/nats-personal/tls.key"
+    DAIMYO_NATS_ORG       = "personal"
+    DAIMYO_NATS_PROJECT   = "personal"
   }
 }
 
@@ -451,6 +458,96 @@ removed {
   lifecycle { destroy = false }
 }
 
+# --- Shared aether-nats mTLS identity (zero static NATS credentials) ---------
+# Orion connects to `aether-nats` (`events` namespace) with an auto-rotated 24h
+# `step-ca` client cert carrying `events_nats_orion_personal_uri`, mapped by
+# NATS `verify_and_map: true` to least-privilege JetStream pull consumers on
+# `TASKS-personal` and `WORKFLOWS-personal`.
+
+resource "kubernetes_config_map_v1" "orion_step_ca_root" {
+  metadata {
+    name      = "step-ca-root"
+    namespace = local.orion_ns
+    labels    = local.orion_labels
+  }
+
+  data = {
+    "ca.crt" = local.step_ca_root_pem
+  }
+}
+
+resource "kubernetes_secret_v1" "orion_step_ca_provisioner" {
+  metadata {
+    name      = "step-ca-provisioner"
+    namespace = local.orion_ns
+    labels    = local.orion_labels
+  }
+
+  data = {
+    password = local.secrets["step_ca.provisioner_password"]
+  }
+}
+
+resource "kubectl_manifest" "orion_step_issuer" {
+  depends_on = [
+    kubernetes_secret_v1.orion_step_ca_provisioner,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "certmanager.step.sm/v1beta1"
+    kind       = "StepIssuer"
+    metadata = {
+      name      = "step-ca"
+      namespace = local.orion_ns
+      labels    = local.orion_labels
+    }
+    spec = {
+      url      = local.step_ca_url
+      caBundle = base64encode(local.step_ca_root_pem)
+      provisioner = {
+        name = "machine-bootstrap"
+        kid  = local.machine_bootstrap_kid
+        passwordRef = {
+          name      = kubernetes_secret_v1.orion_step_ca_provisioner.metadata[0].name
+          key       = "password"
+          namespace = local.orion_ns
+        }
+      }
+    }
+  })
+}
+
+resource "kubectl_manifest" "orion_nats_personal_cert" {
+  depends_on = [kubectl_manifest.orion_step_issuer]
+
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata = {
+      name      = "orion-nats-personal-tls"
+      namespace = local.orion_ns
+      labels    = local.orion_labels
+    }
+    spec = {
+      secretName  = "orion-nats-personal-tls"
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey = {
+        algorithm = "ECDSA"
+        size      = 256
+      }
+      usages     = ["client auth"]
+      commonName = "orion-nats-personal"
+      uris       = [local.events_nats_orion_personal_uri]
+      issuerRef = {
+        name  = "step-ca"
+        kind  = "StepIssuer"
+        group = "certmanager.step.sm"
+      }
+    }
+  })
+}
+
 resource "helm_release" "orion" {
   name            = "orion"
   namespace       = local.orion_ns
@@ -473,6 +570,8 @@ resource "helm_release" "orion" {
     kubectl_manifest.orion_cnpg_cluster,
     kubernetes_secret_v1.orion_gitlab_registry,
     kubernetes_secret_v1.orion_env,
+    kubernetes_config_map_v1.orion_step_ca_root,
+    kubectl_manifest.orion_nats_personal_cert,
     terraform_data.orion_buckets,
   ]
 }
@@ -578,6 +677,17 @@ resource "kubernetes_manifest" "orion_answer_egress" {
           }]
           toPorts = [{
             ports = [{ port = "8080", protocol = "TCP" }]
+          }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.events_ns
+              "app.kubernetes.io/name"      = "nats"
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = "4222", protocol = "TCP" }]
           }]
         },
         {

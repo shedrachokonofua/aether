@@ -122,6 +122,16 @@
                 "mountPath": "/var/run/secrets/meridian",
                 "name": "meridian-token",
                 "readOnly": true
+              },
+              {
+                "mountPath": "/var/run/secrets/nats-ca",
+                "name": "nats-ca",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/var/run/secrets/nats-personal",
+                "name": "nats-personal-tls",
+                "readOnly": true
               }
             ]
           }
@@ -166,6 +176,18 @@
                   }
                 }
               ]
+            }
+          },
+          {
+            "name": "nats-ca",
+            "configMap": {
+              "name": "step-ca-root"
+            }
+          },
+          {
+            "name": "nats-personal-tls",
+            "secret": {
+              "secretName": "orion-nats-personal-tls"
             }
           }
         ]

@@ -65,6 +65,7 @@ locals {
     for org in ["personal", "seven30"] : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}/cicada"
   }
   events_nats_metatron_personal_uri = "spiffe://aether.shdr.ch/nats/daimyo/org/personal/metatron"
+  events_nats_orion_personal_uri    = "spiffe://aether.shdr.ch/nats/daimyo/org/personal/orion"
   events_nats_daimyo_org_uris = {
     for org in local.daimyo_orgs : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}"
   }
@@ -639,6 +640,38 @@ resource "helm_release" "aether_nats" {
                     }
                   }
                 }] : [],
+                org == "personal" ? [{
+                  # Least-privilege Orion durable pull consumers on `TASKS-personal`
+                  # (`orion-schedules` for `daimyo.personal.tasks.personal.*.*.state`)
+                  # and `WORKFLOWS-personal` (`orion-approvals` for `daimyo.personal.approvals.>`).
+                  user = local.events_nats_orion_personal_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.INFO.TASKS-${org}",
+                        "$JS.API.CONSUMER.INFO.TASKS-${org}.orion-schedules",
+                        "$JS.API.CONSUMER.CREATE.TASKS-${org}.orion-schedules",
+                        "$JS.API.CONSUMER.CREATE.TASKS-${org}.orion-schedules.>",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.orion-schedules",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.orion-schedules.>",
+                        "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.orion-schedules",
+                        "$JS.ACK.TASKS-${org}.orion-schedules.>",
+                        "$JS.API.STREAM.INFO.WORKFLOWS-${org}",
+                        "$JS.API.CONSUMER.INFO.WORKFLOWS-${org}.orion-approvals",
+                        "$JS.API.CONSUMER.CREATE.WORKFLOWS-${org}.orion-approvals",
+                        "$JS.API.CONSUMER.CREATE.WORKFLOWS-${org}.orion-approvals.>",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.WORKFLOWS-${org}.orion-approvals",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.WORKFLOWS-${org}.orion-approvals.>",
+                        "$JS.API.CONSUMER.MSG.NEXT.WORKFLOWS-${org}.orion-approvals",
+                        "$JS.ACK.WORKFLOWS-${org}.orion-approvals.>",
+                      ]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX.>"]
+                    }
+                  }
+                }] : [],
               )
             }
           }
@@ -892,6 +925,20 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
             matchLabels = {
               "io.kubernetes.pod.namespace" = module.namespace["metatron"].name
               "app.kubernetes.io/name"      = "metatron"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Orion app (durable pull consumers on `TASKS-personal` and `WORKFLOWS-personal`; never CNPG).
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = module.namespace["orion"].name
+              "app"                         = "orion"
             }
           }]
           toPorts = [{
