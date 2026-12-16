@@ -185,7 +185,7 @@ resource "kubernetes_config_map_v1" "pop_cnpg_init_sql" {
 }
 
 resource "kubectl_manifest" "pop_cnpg_cluster" {
-  depends_on = [kubernetes_secret_v1.pop_cnpg_app, kubernetes_secret_v1.pop_cnpg_origin, kubernetes_config_map_v1.pop_cnpg_init_sql, kubernetes_secret_v1.pop_apps_cnpg]
+  depends_on = [kubernetes_secret_v1.pop_cnpg_app, kubernetes_secret_v1.pop_cnpg_origin, kubernetes_config_map_v1.pop_cnpg_init_sql, kubernetes_secret_v1.pop_apps_cnpg, kubernetes_secret_v1.pop_gitlab_registry]
   yaml_body = yamlencode({
     apiVersion = "postgresql.cnpg.io/v1"
     kind       = "Cluster"
@@ -194,8 +194,27 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      imageName            = "ghcr.io/cloudnative-pg/postgresql:16.14"
-      storage              = { size = "10Gi", storageClass = local.cnpg_storage_class }
+      # Postgres 16.14 with gnomon and gnomon_c (so/gnomon docker/cnpg/Dockerfile),
+      # on CNPG's 16.14 standard trixie image. Was 16.14 system bullseye, now
+      # out of Debian support; the databases use the C locale (initdb above),
+      # so the glibc change needs no reindex. The image build starts a server
+      # with gnomon_c preloaded. amd64-only, hence the nodeSelector.
+      imageName        = "${local.gitlab_registry_host}/so/gnomon/cnpg:16.14-gnomon1.0.2@sha256:bb528c94383026c2735aa71ed9fd441ba141770d2b515adf2c3e2b72dfb13379"
+      imagePullSecrets = [{ name = kubernetes_secret_v1.pop_gitlab_registry.metadata[0].name }]
+      affinity         = { nodeSelector = { "kubernetes.io/arch" = "amd64" } }
+      # gnomon_c's OpenTelemetry export: spans for gnomon function calls in
+      # statements that carry a sampled traceparent, and the module's
+      # counters, to the node's collector (pop-egress allows it). Nothing is
+      # traced until a database runs `create extension gnomon`.
+      postgresql = {
+        shared_preload_libraries = ["gnomon_c"]
+        parameters = {
+          "gnomon.otel_endpoint"            = local.pop_otel_endpoint
+          "gnomon.otel_service_name"        = "pop-postgres"
+          "gnomon.otel_resource_attributes" = "k8s.namespace.name=${local.pop_namespace},db.cnpg.cluster=${local.pop_database_cluster}"
+        }
+      }
+      storage = { size = "10Gi", storageClass = local.cnpg_storage_class }
       bootstrap = { initdb = {
         database = local.pop_database
         owner    = local.pop_database_user
