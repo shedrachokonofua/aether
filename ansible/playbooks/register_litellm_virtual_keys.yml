@@ -542,6 +542,21 @@
         status_code: [200]
       no_log: true
 
+    - name: Synchronize Meridian virtual-key model allowlist
+      tags: [meridian-models]
+      ansible.builtin.uri:
+        url: "{{ litellm_url }}/key/update"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ secrets.litellm.master_key }}"
+          Content-Type: application/json
+        body_format: json
+        body:
+          key: "{{ secrets.litellm.virtual_keys.meridian }}"
+          models: "{{ litellm_key_models_by_alias.meridian }}"
+        status_code: [200]
+      no_log: true
+
     - name: Enable MCP tool search on the openwebui virtual key
       tags: [openwebui-mcp]
       ansible.builtin.uri:
