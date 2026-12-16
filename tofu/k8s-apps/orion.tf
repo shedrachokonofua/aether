@@ -218,7 +218,7 @@ locals {
     SEARXNG_URL       = "http://${kubernetes_service_v1.searxng.metadata[0].name}.${local.searxng_ns}.svc.cluster.local:${local.searxng_port}"
     # Answer engine (orion docs/plans/answer-engine.md): one resident chat
     # model for every pipeline call, and Deskplane for page extraction.
-    ANSWER_MODEL        = "aether/qwen3.8-flash-next"
+    ANSWER_MODEL        = "aether/qwen4-35b-a3b"
     DESKPLANE_URL       = "http://deskplane.deskplane.svc.cluster.local"
     DESKPLANE_API_TOKEN = random_password.deskplane_orion_token.result
     # Metrics + briefing drill-down → ClickHouse (ClickStack telemetry store;
@@ -727,10 +727,10 @@ resource "kubectl_manifest" "daimyo_local_agent" {
     }
     spec = {
       project     = "personal"
-      description = "Private assistant that runs entirely on the home GPU (Qwen 3.8 Flash Next): nothing leaves the house. Slower and less capable than the cloud agents."
+      description = "Private assistant that runs entirely on the home GPU (Qwen4 35B A3B): nothing leaves the house. Slower and less capable than the cloud agents."
       harness = {
         kind         = "molecule"
-        model        = "aether/qwen3.8-flash-next:think"
+        model        = "aether/qwen4-35b-a3b:think"
         systemPrompt = "You are Shedrach's private local assistant in Orion, running on his home GPU. Keep replies short. Say when a task needs a stronger agent. Use threads_search and thread_read when earlier conversation is relevant."
         tools        = { bash = true, files = true, web = false }
         maxTurns     = 100
@@ -743,7 +743,7 @@ resource "kubectl_manifest" "daimyo_local_agent" {
       }
       operations = [{ name = "chat", deadline = "1h" }]
       grants = [
-        { name = "models", model = { models = ["aether/qwen3.8-flash-next", "aether/qwen3.8-flash-next:think"], budgetUsd = 1 } },
+        { name = "models", model = { models = ["aether/qwen4-35b-a3b", "aether/qwen4-35b-a3b:think"], budgetUsd = 1 } },
         {
           name = "threads"
           mcp = {

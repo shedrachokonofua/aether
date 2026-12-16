@@ -350,8 +350,8 @@ locals {
     search = {
       models = "http://litellm.litellm.svc.cluster.local:4000/v1"
       key    = "$MERIDIAN_SEARCH_KEY"
-      embed  = "aether/qwen3-embedding:0.6b"
-      rerank = "aether/qwen3-reranker-4b"
+      embed  = "aether/wemm-embedding-omni-9b"
+      rerank = "aether/qwen3-vl-reranker-8b"
     }
     issuers = {
       daimyo = {

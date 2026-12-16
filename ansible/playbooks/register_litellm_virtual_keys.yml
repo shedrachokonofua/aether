@@ -51,19 +51,10 @@
         - xiaomi/mimo-v2.6-flash
         - commandcode/mimo-v2.6-flash
         - opencode-go/mimo-v2.6-flash
-        - aether/qwen3.5-9b
-        - aether/qwen3.5-9b:think
-        - aether/qwen3.8-flash-next
-        - aether/qwen3.8-flash-next:code
-        - aether/qwen3.8-flash-next:think
-        - aether/qwen3.8-flash-next:xhigh
-        - aether/qwen3.8-27b
-        - aether/qwen3.8-27b:code
-        - aether/qwen3.8-27b:think
-        - aether/muse-glimmer-30b
-        - aether/muse-glimmer-30b:think
-        - aether/inkling-2-mini
-        - aether/inkling-2-mini:think
+        - aether/qwen4-35b-a3b
+        - aether/qwen4-35b-a3b:code
+        - aether/qwen4-35b-a3b:think
+        - aether/qwen4-35b-a3b:xhigh
         - clinepass/qwen3.8-max
         - qwen-cloud/qwen3.8-max
         - qwen-cloud/qwen4-max
@@ -136,8 +127,7 @@
         - qwen-cloud/qwen4-max
         - qwen-cloud/qwen3.8-flash
         - clinepass/qwen3.8-max
-        - aether/qwen3.8-flash-next
-        - aether/qwen3.8-27b
+        - aether/qwen4-35b-a3b
         - moira/frontier
         - moira/strong
         - moira/balanced
@@ -149,17 +139,16 @@
         - claude/haiku-5-5
       frame_gallery:
         # Local default model for diverse art direction and concrete composition.
-        - aether/qwen3.8-flash-next
-        - aether/qwen3.8-27b
+        - aether/qwen4-35b-a3b
       pharos:
-        - aether/qwen3.8-flash-next
-        - aether/qwen3.8-flash-next:think
+        - aether/qwen4-35b-a3b
+        - aether/qwen4-35b-a3b:think
       # Delphi (tofu/k8s-apps/delphi.tf): local embeddings/reranker/vision plus
       # opt-in decision models (gemini-decision-2 / gemini-decision-1, gated per-collection by admin egress_allowed).
       delphi:
-        - aether/qwen3-embedding:0.6b
-        - aether/qwen3-reranker-4b
-        - aether/qwen3.8-flash-next
+        - aether/wemm-embedding-omni-9b
+        - aether/qwen3-vl-reranker-8b
+        - aether/qwen4-35b-a3b
         - gemini/gemini-decision-1
         - gemini/gemini-decision-2
       # Daimyo memory eval (tofu/home/kubernetes/daimyo_memory_eval.tf): the
@@ -171,17 +160,15 @@
       # Meridian (tofu/home/kubernetes/meridian.tf): tool search by meaning.
       # It embeds tool descriptions and questions, and reranks candidates.
       meridian:
-        - aether/qwen3-embedding:0.6b
-        - aether/qwen3-reranker-4b
+        - aether/wemm-embedding-omni-9b
+        - aether/qwen3-vl-reranker-8b
 
       deskplane_mcp:
-        # Moira group (tiers.yaml): terra -> gemini-4-hydrogen -> qwen3.8-flash-next.
+        # Moira group (tiers.yaml): terra -> gemini-4-hydrogen -> qwen4-35b-a3b.
         - moira/computer-use
         - chatgpt/gpt-6.1-terra
         - antigravity/gemini-4-hydrogen
-        - aether/qwen3.8-flash-next
-        - aether/qwen3.8-27b
-        - aether/gemma-4-31b
+        - aether/qwen4-35b-a3b
         - qwen-cloud/qwen3.8-max
     # OpenWebUI's native MCP client sees only mcp_tool_search + mcp_tool_call
     # instead of every gateway tool (328 tools, ~73.6k schema tokens per chat
@@ -253,7 +240,7 @@
       - ollama-cloud/glm-5.3
       - ollama-cloud/glm-5.3-flash
       # Foundry's retrieval embeddings.
-      - aether/qwen3-embedding:4b
+      - aether/wemm-embedding-omni-9b
     litellm_teams:
       seven30: *litellm_team_models
     # Long-lived keys that join a team (key alias -> team id).

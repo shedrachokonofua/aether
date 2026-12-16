@@ -171,7 +171,7 @@ groups:
   # Hydrogen (replaced the benchmarked Gemini 3.8 Flash on 2026-11-23 without its
   # own computer-use benchmark), then self-hosted Qwen with no cloud quota.
   # Suspended with Antigravity (see frontier): antigravity/gemini-4-hydrogen second.
-  moira/computer-use: [chatgpt/gpt-6.1-terra, aether/qwen3.8-flash-next]
+  moira/computer-use: [chatgpt/gpt-6.1-terra, aether/qwen4-35b-a3b]
 
 # Groups ranked by member order instead of quota urgency. Exhausted members are
 # still skipped; the next ones become the LiteLLM fallbacks.

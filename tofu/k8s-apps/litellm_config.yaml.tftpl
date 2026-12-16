@@ -21,146 +21,45 @@
 # that list names it, and a group reports the list of its LAST deployment.
 model_list:
   # llama-swap (K8s)
-  # Each local model is one llama-server (4 slots sharing a 262144-token KV
-  # cache) with no second deployment to fail over to, so like every
-  # single-deployment route it gets only the 5 s router cooldown (router_settings).
-  # qwen3.8-flash-next is the pinned default; qwen3.8-27b loads on demand and
-  # evicts it.
+  # Each local model is one llama-server with no second deployment to fail over
+  # to, so like every single-deployment route it gets only the 5 s router
+  # cooldown (router_settings).
+  # qwen4-35b-a3b (UD-Q6_K_XL + Q8_0 engram + built-in MTP) is the pinned
+  # local default alongside wemm-embedding-omni-9b, qwen3-vl-reranker-8b, and
+  # qwen3-asr-1.7b.
   #
-  # Limits are each llama-server's --ctx-size (llama_swap.tf); every chat
-  # model loads its repo's mmproj, so all read images. Output is bounded only
-  # by the context. llama-swap's setParamsByID overrides the client's
+  # Limits are llama-server's --ctx-size (llama_swap.tf); qwen4 loads its repo's
+  # mmproj, so it reads images. llama-swap's setParamsByID overrides the client's
   # chat_template_kwargs, so a variant's thinking mode is fixed by its ID:
-  # base IDs never think, :code and :think always do. Measured on qwen3.8-27b
-  # neither reasoning_effort (any level, including "none") nor a client
-  # enable_thinking changes that, so these legs do not forward reasoning_effort.
-  # Flash-Next pins reasoning_effort per ID in llama-swap (base: thinking off;
-  # :code/:think: medium; :xhigh: opt-in, 57-84k tokens on small tasks).
-  - model_name: "aether/qwen3.8-flash-next"
+  # base never thinks (off), :code and :think run at high, :xhigh at xhigh.
+  - model_name: "aether/qwen4-35b-a3b"
     litellm_params:
-      model: "openai/qwen3.8-flash-next"
+      model: "openai/qwen4-35b-a3b"
       litellm_credential_name: llama_swap_credential
       use_chat_completions_api: true
       additional_drop_params: ["reasoning_effort"]
     model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
-  - model_name: "aether/qwen3.8-flash-next:code"
+  - model_name: "aether/qwen4-35b-a3b:code"
     litellm_params:
-      model: "openai/qwen3.8-flash-next:code"
+      model: "openai/qwen4-35b-a3b:code"
       litellm_credential_name: llama_swap_credential
       use_chat_completions_api: true
       additional_drop_params: ["reasoning_effort"]
     model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
-  - model_name: "aether/qwen3.8-flash-next:think"
+  - model_name: "aether/qwen4-35b-a3b:think"
     litellm_params:
-      model: "openai/qwen3.8-flash-next:think"
+      model: "openai/qwen4-35b-a3b:think"
       litellm_credential_name: llama_swap_credential
       use_chat_completions_api: true
       additional_drop_params: ["reasoning_effort"]
     model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
-  - model_name: "aether/qwen3.8-flash-next:xhigh"
+  - model_name: "aether/qwen4-35b-a3b:xhigh"
     litellm_params:
-      model: "openai/qwen3.8-flash-next:xhigh"
+      model: "openai/qwen4-35b-a3b:xhigh"
       litellm_credential_name: llama_swap_credential
       use_chat_completions_api: true
       additional_drop_params: ["reasoning_effort"]
     model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
-  - model_name: "aether/qwen3.8-27b"
-    litellm_params:
-      model: "openai/qwen3.8-27b"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
-  - model_name: "aether/qwen3.8-27b:code"
-    litellm_params:
-      model: "openai/qwen3.8-27b:code"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
-  - model_name: "aether/qwen3.8-27b:think"
-    litellm_params:
-      model: "openai/qwen3.8-27b:think"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
-  - model_name: "aether/qwen3.5-9b"
-    litellm_params:
-      model: "openai/qwen3.5-9b"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 131072, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
-  - model_name: "aether/qwen3.5-9b:think"
-    litellm_params:
-      model: "openai/qwen3.5-9b:think"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
-  - model_name: "aether/gemma-4-31b"
-    litellm_params:
-      model: "openai/gemma-4-31b"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
-  - model_name: "aether/gemma-4-31b:think"
-    litellm_params:
-      model: "openai/gemma-4-31b:think"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
-  - model_name: "aether/gemma-4-26b-a4b"
-    litellm_params:
-      model: "openai/gemma-4-26b-a4b"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
-  - model_name: "aether/gemma-4-26b-a4b:think"
-    litellm_params:
-      model: "openai/gemma-4-26b-a4b:think"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
-  # Inkling 2 Mini (Thinking Machines, 2026-11-20): looped MoE, 26B total / 3B
-  # active, text + image. Effort is pinned per ID (base 0.0, :think 0.7), but
-  # the model always writes a reasoning block: effort 0.0 only shortens it
-  # (46 tokens for "reply ok", 2026-11-23), so both IDs report reasoning.
-  - model_name: "aether/inkling-2-mini"
-    litellm_params:
-      model: "openai/inkling-2-mini"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
-  - model_name: "aether/inkling-2-mini:think"
-    litellm_params:
-      model: "openai/inkling-2-mini:think"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
-  # Glimmer thinks via chat_template_kwargs.reasoning_effort, which only the
-  # :think ID sets; b10423 does not map the top-level field onto it.
-  - model_name: "aether/muse-glimmer-30b"
-    litellm_params:
-      model: "openai/muse-glimmer-30b"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 131072, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
-  - model_name: "aether/muse-glimmer-30b:think"
-    litellm_params:
-      model: "openai/muse-glimmer-30b:think"
-      litellm_credential_name: llama_swap_credential
-      use_chat_completions_api: true
-      additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
 
   # Clinepass models (https://api.cline.bot — OpenAI-compatible).
   # Cline legs are pins only (clinepass/*), not router members: Cline's
@@ -730,21 +629,21 @@ model_list:
   # Speech via llama-swap + audio.cpp (K8s)
   - model_name: "aether/qwen3-asr"
     litellm_params:
-      model: "openai/qwen3-asr-0.6b"
+      model: "openai/qwen3-asr-1.7b"
       litellm_credential_name: llama_swap_credential
     model_info: {mode: audio_transcription}
   - model_name: "aether/qwen3-tts"
     litellm_params:
-      model: "openai/qwen3-tts-0.6b"
+      model: "openai/qwen3-tts-1.7b"
       litellm_credential_name: llama_swap_credential
     model_info: {mode: audio_speech}
 
   # Reranker + Embeddings via llama-swap (K8s). LiteLLM has no rerank route for
   # the `openai/` provider ("Unsupported provider"); `hosted_vllm/` posts to
   # {api_base}/rerank, which llama-server implements.
-  - model_name: "aether/qwen3-reranker-4b"
+  - model_name: "aether/qwen3-vl-reranker-8b"
     litellm_params:
-      model: "hosted_vllm/qwen3-reranker-4b"
+      model: "hosted_vllm/qwen3-vl-reranker-8b"
       litellm_credential_name: llama_swap_credential
     model_info: {mode: rerank}
 
@@ -758,20 +657,41 @@ model_list:
     litellm_params:
       model: "gemini/gemini-decision-2"
       api_key: "os.environ/GEMINI_DECISION_API_KEY"
-  - model_name: "aether/qwen3-embedding:4b"
+
+  # Omni multimodal embeddings via llama-swap (WeMM-Embedding-Omni-9B, native
+  # 4096-d MRL). embedding_mrl_truncator slices + L2-renormalizes to 1024-d by
+  # default (or caller's requested MRL width) so 1024-d pgvector schemas match.
+  - model_name: "aether/wemm-embedding-omni-9b"
     litellm_params:
-      model: "openai/qwen3-embedding-4b"
+      model: "openai/wemm-embedding-omni-9b"
+      litellm_credential_name: llama_swap_credential
+      encoding_format: "float"
+      additional_drop_params: ["dimensions"]
+    model_info: {mode: embedding, mrl_dimensions: 1024, mrl_supported_dimensions: [64, 128, 256, 512, 1024, 2048, 4096]}
+  - model_name: "aether/wemm-embedding-omni-9b:4096"
+    litellm_params:
+      model: "openai/wemm-embedding-omni-9b"
       litellm_credential_name: llama_swap_credential
       encoding_format: "float"
       additional_drop_params: ["dimensions"]
     model_info: {mode: embedding}
-  - model_name: "aether/qwen3-embedding:0.6b"
+
+  # Image generation via llama-swap + sd-server (K8s)
+  - model_name: "aether/flux-3-klein"
     litellm_params:
-      model: "openai/qwen3-embedding-0.6b"
+      model: "openai/flux-3-klein"
       litellm_credential_name: llama_swap_credential
-      encoding_format: "float"
-      additional_drop_params: ["dimensions"]
-    model_info: {mode: embedding}
+    model_info: {mode: image_generation}
+  - model_name: "aether/qwen-image-2.1"
+    litellm_params:
+      model: "openai/qwen-image-2.1"
+      litellm_credential_name: llama_swap_credential
+    model_info: {mode: image_generation}
+  - model_name: "aether/minimax-h3-image"
+    litellm_params:
+      model: "openai/minimax-h3-image"
+      litellm_credential_name: llama_swap_credential
+    model_info: {mode: image_generation}
 
 
   # Gemini 4 models through the single-tenant Antigravity bridge. Clients own the
@@ -1170,6 +1090,8 @@ litellm_settings:
   # - importing the module also clears empty legacy `function_call` deltas
   #   from every stream (CodeBuddy sends one per tool call; LiteLLM's chunk
   #   builder then fails and /v1/responses clients get an error at the end).
+  # - embedding_mrl_truncator slices + L2-renormalizes Matryoshka embeddings
+  #   from llama-server (WeMM-Embedding-Omni-9B 4096-d -> 1024-d default).
   callbacks:
     - aether_hooks.chat_reasoning_effort
     - aether_hooks.prompt_cache_key
@@ -1180,6 +1102,7 @@ litellm_settings:
     - aether_hooks.tool_call_content_normalizer
     - aether_hooks.spend_log_response_id
     - aether_hooks.content_filter_failover
+    - aether_hooks.embedding_mrl_truncator
   turn_off_message_logging: false
   set_verbose: false
   json_logs: true

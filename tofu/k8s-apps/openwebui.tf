@@ -468,7 +468,7 @@ resource "kubernetes_deployment_v1" "openwebui" {
           }
           env {
             name  = "RAG_EMBEDDING_MODEL"
-            value = "aether/qwen3-embedding:0.6b"
+            value = "aether/wemm-embedding-omni-9b"
           }
           env {
             name  = "ENABLE_RAG_HYBRID_SEARCH"
@@ -480,7 +480,7 @@ resource "kubernetes_deployment_v1" "openwebui" {
           }
           env {
             name  = "RAG_RERANKING_MODEL"
-            value = "aether/qwen3-reranker-4b"
+            value = "aether/qwen3-vl-reranker-8b"
           }
           env {
             name  = "RAG_RERANKING_ENGINE"
@@ -711,7 +711,7 @@ resource "kubernetes_deployment_v1" "openwebui" {
           # pinned in llama-swap) so no extra model is loaded just for tasks.
           env {
             name  = "TASK_MODEL_EXTERNAL"
-            value = "aether/qwen3.8-flash-next"
+            value = "aether/qwen4-35b-a3b"
           }
 
           # Performance tuning for small multi-user deployments.
@@ -771,7 +771,7 @@ resource "kubernetes_deployment_v1" "openwebui" {
           }
           env {
             name  = "AUDIO_STT_MODEL"
-            value = "qwen3-asr-0.6b"
+            value = "qwen3-asr-1.7b"
           }
 
           # TTS — Qwen3-TTS via llama-swap + audio.cpp; voices are wav+transcript
@@ -786,7 +786,7 @@ resource "kubernetes_deployment_v1" "openwebui" {
           }
           env {
             name  = "AUDIO_TTS_MODEL"
-            value = "qwen3-tts-0.6b"
+            value = "qwen3-tts-1.7b"
           }
           env {
             name  = "AUDIO_TTS_VOICE"

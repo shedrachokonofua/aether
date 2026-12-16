@@ -6,6 +6,7 @@ Mounted beside config.yaml and registered in litellm_settings.callbacks.
 import hashlib
 import json
 import logging
+import math
 import os
 import time
 from collections import OrderedDict
@@ -1506,3 +1507,69 @@ def _install_disable_mcp_dcr_register() -> None:
 
 
 _install_disable_mcp_dcr_register()
+
+
+class EmbeddingMRLTruncator(CustomLogger):
+    """Matryoshka (MRL) prefix truncation + L2 re-normalization for embeddings.
+
+    llama-server returns full-width embeddings (e.g. 4096-d for
+    WeMM-Embedding-Omni-9B) and ignores OpenAI's `dimensions` parameter.
+    Deployments configured with `model_info.mrl_dimensions` (and optionally
+    `model_info.mrl_supported_dimensions`) slice each returned vector to the
+    target MRL width (honoring an explicit caller `dimensions` if supported,
+    else defaulting to `mrl_dimensions`) and L2-renormalize it before the proxy
+    sends the response to the caller.
+    """
+
+    @staticmethod
+    def _target_dim(model_name: str, requested_dim: Any) -> int | None:
+        from litellm.proxy.proxy_server import llm_router
+
+        if llm_router is None:
+            return None
+        for deployment in llm_router.model_list:
+            if deployment.get("model_name") != model_name:
+                continue
+            info = deployment.get("model_info") or {}
+            default_dim = info.get("mrl_dimensions")
+            if not isinstance(default_dim, int) or default_dim <= 0:
+                return None
+            if isinstance(requested_dim, int) and requested_dim > 0:
+                supported = info.get("mrl_supported_dimensions")
+                if not isinstance(supported, list) or requested_dim in supported:
+                    return requested_dim
+            return default_dim
+        return None
+
+    async def async_post_call_success_hook(
+        self, data: dict, user_api_key_dict: Any, response: Any
+    ) -> Any:
+        model_name = data.get("model")
+        if not isinstance(model_name, str):
+            return None
+        target_dim = self._target_dim(model_name, data.get("dimensions"))
+        if target_dim is None:
+            return None
+        items = response.get("data") if isinstance(response, dict) else getattr(response, "data", None)
+        if not isinstance(items, list) or not items:
+            return None
+
+        changed = False
+        for item in items:
+            is_dict = isinstance(item, dict)
+            vec = item.get("embedding") if is_dict else getattr(item, "embedding", None)
+            if not isinstance(vec, list) or len(vec) <= target_dim:
+                continue
+            sliced = vec[:target_dim]
+            norm = math.sqrt(sum(float(x) * float(x) for x in sliced))
+            if norm > 0.0 and math.isfinite(norm):
+                sliced = [float(x) / norm for x in sliced]
+            if is_dict:
+                item["embedding"] = sliced
+            else:
+                item.embedding = sliced
+            changed = True
+        return response if changed else None
+
+
+embedding_mrl_truncator = EmbeddingMRLTruncator()

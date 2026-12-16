@@ -264,11 +264,11 @@ resource "kubernetes_deployment_v1" "karakeep" {
           }
           env {
             name  = "INFERENCE_TEXT_MODEL"
-            value = "aether/qwen3.5-9b"
+            value = "aether/qwen4-35b-a3b"
           }
           env {
             name  = "INFERENCE_IMAGE_MODEL"
-            value = "aether/qwen3.5-9b"
+            value = "aether/qwen4-35b-a3b"
           }
           env {
             name  = "EMBEDDING_TEXT_MODEL"

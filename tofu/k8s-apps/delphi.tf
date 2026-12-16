@@ -16,9 +16,9 @@
 # Model access flows strictly through in-cluster LiteLLM using one scoped
 # virtual key (`litellm.virtual_keys.delphi`, registered by
 # `ansible/playbooks/register_litellm_virtual_keys.yml --tags delphi-models`):
-#   - local embeddings:  aether/qwen3-embedding:0.6b
-#   - local reranker:    aether/qwen3-reranker-4b
-#   - local vision:      aether/qwen3.8-flash-next
+#   - local embeddings:  aether/wemm-embedding-omni-9b
+#   - local reranker:    aether/qwen3-vl-reranker-8b
+#   - local vision:      aether/qwen4-35b-a3b
 #   - opt-in decision:   gemini/gemini-decision-2 (POST /v1/decisions; admin
 #                        `egress_allowed = true` per collection required)
 
@@ -388,10 +388,10 @@ resource "helm_release" "delphi" {
       DELPHI_LISTEN_ADDR      = ":8080"
       DELPHI_DB_MAX_CONNS     = "8"
       DELPHI_LITELLM_BASE_URL = local.delphi_litellm_base_url
-      DELPHI_EMBED_MODEL      = "aether/qwen3-embedding:0.6b"
-      DELPHI_EMBED_MODEL_ID   = "qwen3-0.6b-q8-1024d-v1"
-      DELPHI_RERANK_MODEL     = "aether/qwen3-reranker-4b"
-      DELPHI_VISION_MODEL     = "aether/qwen3.8-flash-next"
+      DELPHI_EMBED_MODEL      = "aether/wemm-embedding-omni-9b"
+      DELPHI_EMBED_MODEL_ID   = "wemm-omni-9b-q8-1024d-v1"
+      DELPHI_RERANK_MODEL     = "aether/qwen3-vl-reranker-8b"
+      DELPHI_VISION_MODEL     = "aether/qwen4-35b-a3b"
       DELPHI_DECISION_MODEL   = "gemini/gemini-decision-2"
       DELPHI_OIDC_ISSUERS     = "${local.delphi_oidc_issuer}|delphi,${local.delphi_k8s_oidc_issuer}|delphi"
       DELPHI_ADMIN_PRINCIPALS = "${local.delphi_oidc_issuer}|${local.operator_oidc_subject},${local.delphi_oidc_issuer}|${local.id_cfg.delphi_admin_sa_sub}"

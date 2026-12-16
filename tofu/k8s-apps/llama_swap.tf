@@ -10,19 +10,19 @@
 locals {
   # unified-cuda13 bundles llama-server, sd-server (sd.cpp image models below)
   # and audiocpp_server (/usr/local/share/audiocpp). Pinned by digest: the tag
-  # is a rolling date build. 2026-11-22 (built 07:57Z) carries llama.cpp's
-  # Inkling 2 support (#32217, #32694, #32704); the later ignore_merges
-  # tokenizer fix (#32799, merged 18:52Z) is not in it yet.
-  llama_swap_image   = "ghcr.io/mostlygeek/llama-swap:unified-cuda13-2026-11-22@sha256:217af78ad98fd6240e066987e9808d9ad7ffdeaf680b94405d2f0b4c95d9a869"
+  # is a rolling date build. 2026-12-15 carries llama.cpp's Qwen4 + WeMM +
+  # Qwen3-VL-Reranker support and stable-diffusion.cpp's FLUX 3 Klein,
+  # Qwen-Image-2.1, and MiniMax-H3-Image support.
+  llama_swap_image   = "ghcr.io/mostlygeek/llama-swap:unified-cuda13-2026-12-15@sha256:199d7e7019e6a092ba330eef6085fef99849080103cc76d3d1ecd5cf3fa0591a"
   llama_swap_host    = "llama-swap.home.shdr.ch"
   llama_swap_port    = 8080
   llama_swap_ns      = local.namespaces["ai-serving"]
   llama_swap_subpath = "llama-swap/models"
   # audio.cpp provides audiocpp_server for the speech models below; the
   # install-audiocpp init container copies its /app onto the PV. Digest of
-  # ghcr tag full-cuda12-20260814-04ba437.
-  audiocpp_image_tag = "full-cuda12-20260814-04ba437"
-  audiocpp_image     = "ghcr.io/0xshug0/audio.cpp@sha256:73355831b1a31bc417778c7ff922bd80dd12f5ae07b8e9cbbd800a66a3290ea8"
+  # ghcr tag full-cuda13-20261215-43a0bee.
+  audiocpp_image_tag = "full-cuda13-20261215-43a0bee"
+  audiocpp_image     = "ghcr.io/0xshug0/audio.cpp@sha256:5ea4f147a6a11c1c46cb5401112fd60dc27b29522db0be43ebff7c2e7ad53a3a"
   llama_swap_labels  = { app = "llama-swap" }
 }
 
@@ -44,123 +44,70 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
       globalTTL: 300
 
       # Warm the always-on models at boot; all are members of the llm matrix
-      # set (chat & emb & asr), so they co-reside instead of swapping each
-      # other out.
+      # set (q4 & emb & qrr & asr), so they co-reside (~60-62 GiB / 96 GiB)
+      # instead of swapping each other out.
       hooks:
         on_startup:
           preload:
-            - "qwen3.8-flash-next"
-            - "qwen3-embedding-0.6b"
-            - "qwen3-asr-0.6b"
+            - "qwen4-35b-a3b"
+            - "wemm-embedding-omni-9b"
+            - "qwen3-vl-reranker-8b"
+            - "qwen3-asr-1.7b"
 
       models:
-        "qwen3.8-27b":
-          # MTP (multi-token prediction) speculative decoding: ~1.4-2.2x faster
-          # generation, same accuracy. 3.8 ships MTP weights in the main GGUF
-          # (no separate -MTP-GGUF variant as with 3.6).
-          # https://unsloth.ai/docs/models/qwen3.8
+        "qwen4-35b-a3b":
+          # Always-on local default (2026-12-15): 35B total / 3B active MoE +
+          # 20.5B per-layer n-gram table (engram) + built-in MTP layer + vision.
+          # UD-Q6_K_XL bundles the Q8_0 engram table as split 2 of 2 (21.76 GB),
+          # kept off VRAM via `-ot per_layer_token_embd=CPU` and paged on demand
+          # via `--load-mode mmap --lazy-mode on`. Core weights + mmproj + 262k
+          # q8_0 KV + built-in MTP fit in ~38-40 GiB VRAM.
+          # Supported reasoning_effort levels: off / low / high / xhigh.
+          # Sampling per unsloth/Qwen4-35B-A3B-GGUF README.
           cmd: >
             llama-server
             --port $${PORT}
-            -hf unsloth/Qwen3.8-27B-GGUF:Q8_0
+            -hf unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL
             -ngl 99
-            --load-mode none
-            --cache-type-k q8_0
-            --cache-type-v q8_0
-            --ctx-size 262144
-            --spec-type draft-mtp
-            --spec-draft-n-max 2
-          # On demand since 2026-09-30: qwen3.8-flash-next replaced it as the
-          # pinned local default. Kept as a fallback for callers still on its
-          # IDs (both cannot stay resident: ~41 GB + ~61 GB VRAM).
-          ttl: 900
-          filters:
-            setParamsByID:
-              "qwen3.8-27b":
-                chat_template_kwargs:
-                  enable_thinking: false
-                temperature: 0.7
-                top_p: 0.8
-                top_k: 20
-                min_p: 0.0
-                presence_penalty: 1.5
-              "qwen3.8-27b:code":
-                chat_template_kwargs:
-                  enable_thinking: true
-                temperature: 0.6
-                top_p: 0.95
-                top_k: 20
-                min_p: 0.0
-                presence_penalty: 0.0
-              "qwen3.8-27b:think":
-                chat_template_kwargs:
-                  enable_thinking: true
-                temperature: 1.0
-                top_p: 0.95
-                top_k: 20
-                min_p: 0.0
-                presence_penalty: 1.5
-
-        "qwen3.8-flash-next":
-          # Local default since 2026-09-30. 125B MoE (6B active) + a 51B N-gram
-          # table (per_layer_token_embd, 28.8 GB) read on demand via mmap +
-          # --lazy-mode. A/B vs qwen3.8-27b on 2026-09-30: coding 4/4 vs 3/4,
-          # RCA complete in 5.7k vs 17k tokens, better table OCR.
-          # Effort is pinned per ID: the model defaults to reasoning_effort
-          # xhigh, which spent 57-84k tokens (13-21 min) per small coding task.
-          # Thinking sampling per unsloth.ai/docs/models/qwen3.8-next.
-          # Pinned to the cached snapshot by path, not `-hf`: `-hf` re-resolves
-          # the repo's latest commit on every start and writes refs/main, and
-          # unsloth's 2026-11-05 re-upload (new split blobs, ~90 GB) made that
-          # start a re-download that filled the 500Gi gpu-model-storage volume
-          # (28K free, inodes 100%) so refs/main could no longer be written
-          # and the model never loaded again ("failed to write file ...
-          # refs/main"; 2026-11-05..14). A path load only reads, so a full or
-          # read-only cache cannot take the default local model down.
-          # Moving to a newer revision is a deliberate step: free space, drop
-          # the `-m`/`--mmproj` pins for one `-hf` start, then re-pin the new
-          # snapshot.
-          cmd: >
-            llama-server
-            --port $${PORT}
-            -m /models/models--unsloth--Qwen3.8-Flash-Next-GGUF/snapshots/766911a6b7369840a91dbcd95f9f997acaab6cd6/UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00001-of-00003.gguf
-            --mmproj /models/models--unsloth--Qwen3.8-Flash-Next-GGUF/snapshots/766911a6b7369840a91dbcd95f9f997acaab6cd6/mmproj-BF16.gguf
-            -ngl 99
+            -ot per_layer_token_embd=CPU
             --load-mode mmap
             --lazy-mode on
             --cache-type-k q8_0
             --cache-type-v q8_0
             --ctx-size 262144
+            --spec-type draft-mtp
+            --spec-draft-n-max 2
           ttl: 0
           filters:
             setParamsByID:
-              "qwen3.8-flash-next":
+              "qwen4-35b-a3b":
                 chat_template_kwargs:
                   enable_thinking: false
+                  reasoning_effort: off
                 temperature: 0.7
                 top_p: 0.8
                 top_k: 20
                 min_p: 0.0
                 presence_penalty: 1.5
-              "qwen3.8-flash-next:code":
+              "qwen4-35b-a3b:code":
                 chat_template_kwargs:
                   enable_thinking: true
-                  reasoning_effort: medium
+                  reasoning_effort: high
                 temperature: 1.0
                 top_p: 0.95
                 top_k: 20
                 min_p: 0.0
                 presence_penalty: 0.0
-              "qwen3.8-flash-next:think":
+              "qwen4-35b-a3b:think":
                 chat_template_kwargs:
                   enable_thinking: true
-                  reasoning_effort: medium
+                  reasoning_effort: high
                 temperature: 1.0
                 top_p: 0.95
                 top_k: 20
                 min_p: 0.0
                 presence_penalty: 0.0
-              "qwen3.8-flash-next:xhigh":
+              "qwen4-35b-a3b:xhigh":
                 chat_template_kwargs:
                   enable_thinking: true
                   reasoning_effort: xhigh
@@ -170,294 +117,135 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
                 min_p: 0.0
                 presence_penalty: 0.0
 
-        "qwen3.5-9b":
-          cmd: >
-            llama-server
+        # WeMM-Embedding-Omni-9B (Xylolabs Q8_0: 8.45 GB + 0.92 GB mmproj-F16,
+        # mean cosine 0.99963 vs BF16 text and 0.99774 vs BF16 images). LAST
+        # pooling and the `<embedding>` token (ID 248077) are baked into the
+        # GGUF header so llama-server appends `<embedding>` automatically.
+        # Outputs 4096-d natively; LiteLLM's embedding_mrl_truncator slices +
+        # L2-renormalizes to 1024-d for `aether/wemm-embedding-omni-9b`.
+        # LLAMA_MEDIA_MARKER fixes the image placeholder for multimodal /embedding calls.
+        "wemm-embedding-omni-9b":
+          cmd: >-
+            sh -c "LLAMA_MEDIA_MARKER='<__media__>' exec llama-server
             --port $${PORT}
-            -hf unsloth/Qwen3.5-9B-GGUF:Q8_0
+            -hf Xylolabs/WeMM-Embedding-Omni-9B-GGUF:Q8_0
+            -hff WeMM-Embedding-Omni-9B-Q8_0.gguf
             -ngl 99
-            --load-mode none
-            --cache-type-k q8_0
-            --cache-type-v q8_0
-            --ctx-size 131072
-          ttl: 900
-          filters:
-            setParamsByID:
-              "qwen3.5-9b":
-                chat_template_kwargs:
-                  enable_thinking: false
-                temperature: 0.7
-                top_p: 0.8
-                top_k: 20
-                min_p: 0.0
-                presence_penalty: 1.5
-              "qwen3.5-9b:think":
-                chat_template_kwargs:
-                  enable_thinking: true
-                temperature: 1.0
-                top_p: 0.95
-                top_k: 20
-                min_p: 0.0
-                presence_penalty: 1.5
+            --embeddings
+            --pooling last
+            --ctx-size 8192"
+          ttl: 0
 
-        # Qwen3-Reranker: unlike bge-v2-m3 it handles inferential relevance
-        # (a passage that answers a question without sharing its words) instead of
-        # lexical overlap only — the ceiling mnemo RAG hit on 2026-07-09.
-        # Voodisss conversion is the verified one (official
-        # convert_hf_to_gguf.py: cls.output.weight + pooling_type=RANK;
-        # most community GGUFs are broken, near-zero scores). Q4_K_M is
-        # within 1% of F16 on MTEB rerank per the repo's benchmark.
-        "qwen3-reranker-4b":
+        # Qwen3-VL-Reranker-8B: official convert_hf_to_gguf.py conversion
+        # (cls.output.weight + RANK pooling + named rerank chat template +
+        # mmproj-Qwen3-VL-Reranker-8B-Q8_0.gguf auto-loaded by -hf). Handles
+        # both text-only and multimodal (text + image) /v1/rerank (~8.8 GiB VRAM).
+        "qwen3-vl-reranker-8b":
           cmd: >
             llama-server
             --port $${PORT}
-            -hf Voodisss/Qwen3-Reranker-4B-GGUF-llama_cpp
-            -hff Qwen3-Reranker-4B-Q4_K_M.gguf
+            -hf GTrush/Qwen3-VL-Reranker-8B-Q8_0-GGUF-llama_cpp:Q8_0
             -ngl 99
             --reranking
             --pooling rank
-            --embedding
-          ttl: 120
-
-        "gemma-4-31b":
-          # MTP speculative decoding: ~1.4x+ faster generation, same accuracy.
-          # MTP draft GGUFs live in the same HF repo; the gemma4-assistant
-          # draft arch needs llama.cpp post-2026-06-08 (b9571+).
-          # ~2 GB extra VRAM vs non-MTP.
-          # `-hff` pins the main GGUF: the repo's latest revision makes the
-          # :Q8_0 tag resolve to the MTP draft, which then fails to load as
-          # the main model (ctx_other error — ggml-org/llama.cpp#24443).
-          # `-fit off`: auto memory-fitting can't measure the gemma4-assistant
-          # draft context and aborts the load — ggml-org/llama.cpp#24343.
-          # https://unsloth.ai/docs/models/mtp#gemma-4-mtp
-          cmd: >
-            llama-server
-            --port $${PORT}
-            -hf unsloth/gemma-4-31B-it-GGUF:Q8_0
-            -hff gemma-4-31B-it-Q8_0.gguf
-            -ngl 99
-            --cache-type-k q8_0
-            --cache-type-v q8_0
-            --ctx-size 262144
-            --spec-type draft-mtp
-            --spec-draft-n-max 2
-            -fit off
-          ttl: 900
-          filters:
-            setParamsByID:
-              "gemma-4-31b":
-                chat_template_kwargs:
-                  enable_thinking: false
-                temperature: 1.0
-                top_p: 0.95
-                top_k: 64
-              "gemma-4-31b:think":
-                chat_template_kwargs:
-                  enable_thinking: true
-                temperature: 1.0
-                top_p: 0.95
-                top_k: 64
-
-        "gemma-4-26b-a4b":
-          # MTP speculative decoding (+ -hff, -fit off) — see gemma-4-31b above.
-          cmd: >
-            llama-server
-            --port $${PORT}
-            -hf unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0
-            -hff gemma-4-26B-A4B-it-Q8_0.gguf
-            -ngl 99
-            --cache-type-k q8_0
-            --cache-type-v q8_0
-            --ctx-size 262144
-            --spec-type draft-mtp
-            --spec-draft-n-max 2
-            -fit off
-          ttl: 900
-          filters:
-            setParamsByID:
-              "gemma-4-26b-a4b":
-                chat_template_kwargs:
-                  enable_thinking: false
-                temperature: 1.0
-                top_p: 0.95
-                top_k: 64
-              "gemma-4-26b-a4b:think":
-                chat_template_kwargs:
-                  enable_thinking: true
-                temperature: 1.0
-                top_p: 0.95
-                top_k: 64
-
-        "muse-glimmer-30b":
-          # Thinking via reasoning_effort (low/medium/high/xhigh), not
-          # enable_thinking. Params are Meta's defaults.
-          # https://unsloth.ai/docs/models/muse-glimmer
-          cmd: >
-            llama-server
-            --port $${PORT}
-            -hf unsloth/Muse-Glimmer-30B-GGUF:Q8_0
-            -ngl 99
-            --load-mode none
-            --cache-type-k q8_0
-            --cache-type-v q8_0
-            --ctx-size 131072
-          ttl: 900
-          filters:
-            setParamsByID:
-              "muse-glimmer-30b":
-                temperature: 1.0
-                top_p: 0.95
-                top_k: 64
-              "muse-glimmer-30b:think":
-                chat_template_kwargs:
-                  reasoning_effort: high
-                temperature: 1.0
-                top_p: 0.95
-                top_k: 64
-
-        "inkling-2-mini":
-          # Thinking Machines' looped MoE (2026-11-20): 26B total / 3B active,
-          # 1M context, text + image. ggml-org's Q8_0 (27.8 GB; KL 0.003 vs BF16)
-          # plus its mmproj, which -hf fetches alongside. Thinking is a numeric
-          # reasoning_effort in the chat template (none 0.0 ... high 0.9, the
-          # default); IDs pin it like the Qwen models. Sampling per the model's
-          # generation_config (temperature 1.0).
-          cmd: >
-            llama-server
-            --port $${PORT}
-            -hf ggml-org/Inkling-2-Mini-GGUF:Q8_0
-            -ngl 99
-            --cache-type-k q8_0
-            --cache-type-v q8_0
-            --ctx-size 262144
-          ttl: 900
-          filters:
-            setParamsByID:
-              "inkling-2-mini":
-                chat_template_kwargs:
-                  reasoning_effort: none
-                temperature: 1.0
-              "inkling-2-mini:think":
-                chat_template_kwargs:
-                  reasoning_effort: medium
-                temperature: 1.0
-
-        "qwen3-embedding-4b":
-          cmd: >
-            llama-server
-            --port $${PORT}
-            -hf Qwen/Qwen3-Embedding-4B-GGUF:Q8_0
-            -ngl 99
-            --embedding
-            --pooling last
-          ttl: 120
-
-        "qwen3-embedding-0.6b":
-          cmd: >
-            llama-server
-            --port $${PORT}
-            -hf Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0
-            -ngl 99
-            --embedding
-            --pooling last
-          # Pinned alongside the chat model (~1GB): kills the measured 3.4s
-          # cold-swap on mnemo/Vane embedding calls.
+            --ctx-size 8192
+            --batch-size 2048
+            --ubatch-size 2048
           ttl: 0
 
         # Speech via audio.cpp, bundled in the unified image.
-        # audiocpp_server serves /v1/audio/speech + /v1/audio/transcriptions
-        # and takes --port, so llama-swap manages it like any llama-server.
+        # audiocpp_server serves /v1/audio/speech, /v1/audio/transcriptions, and
+        # diarization, taking --port so llama-swap manages it like llama-server.
         # Must run FROM its install dir: the server resolves model_specs/
         # against CWD (the model_spec_override config key does not take effect).
-        "qwen3-asr-0.6b":
+        "qwen3-asr-1.7b":
           cmd: >-
             sh -c "cd /usr/local/share/audiocpp && exec audiocpp_server
             --config /config/audiocpp-asr.json --host 127.0.0.1 --port $${PORT}"
-          # Always on (2026-11-01): Orion's voice input must not pay the ~4 s
-          # cold load. 2.1 GiB VRAM + ~0.7 GB RSS, co-resident via the `asr`
-          # matrix member, so it never evicts the chat model.
+          # Always on: Orion voice input must not pay a cold load (~3.5 GiB VRAM).
           ttl: 0
 
-        "qwen3-tts-0.6b":
+        "qwen3-tts-1.7b":
           cmd: >-
             sh -c "cd /usr/local/share/audiocpp && exec audiocpp_server
             --config /config/audiocpp-tts.json --host 127.0.0.1 --port $${PORT}"
           ttl: 600
 
+        "sortformer-diar-4spk":
+          cmd: >-
+            sh -c "cd /usr/local/share/audiocpp && exec audiocpp_server
+            --config /config/audiocpp-diar.json --host 127.0.0.1 --port $${PORT}"
+          ttl: 600
+
         # sd.cpp image models (sd-server, bundled in the unified image), reading
-        # ComfyUI's checkpoints from the shared PV mounted at /comfy-models.
-        "z-image-turbo":
+        # checkpoints/encoders/VAEs from the shared PV mounted at /comfy-models.
+        # Running any image model evicts qwen4-35b-a3b (img matrix set) while
+        # keeping embeddings, reranker, and speech resident (~74 GiB VRAM free).
+        "flux-3-klein":
           cmd: >-
-            sd-server --listen-ip 127.0.0.1 --listen-port $${PORT}
-            --diffusion-model /comfy-models/diffusion_models/z_image_turbo_bf16.safetensors
-            --llm /comfy-models/text_encoders/qwen_3_4b.safetensors
-            --vae /comfy-models/vae/ae.safetensors
-            --cfg-scale 1 --steps 8 --seed -1
+            sd-server --listen-ip 127.0.0.1 --listen-port $${PORT} --seed -1
+            --diffusion-model /comfy-models/diffusion_models/flux-3-image-klein-Q8_0.gguf
+            --llm /comfy-models/text_encoders/Qwen3VL-4B-Instruct-Q8_0.gguf
+            --vae /comfy-models/vae/flux2-vae.safetensors
+            --cfg-scale 1.0 --steps 16 --sampling-method euler
           ttl: 600
           checkEndpoint: /
 
-        "qwen-image-edit-rapid-nsfw":
+        # Qwen-Image-2.1 Turbo (8-step distilled) paired with the Heretic
+        # abliterated Qwen3-VL-8B text encoder + mmproj for both T2I and editing.
+        "qwen-image-2.1":
           cmd: >-
             sd-server --listen-ip 127.0.0.1 --listen-port $${PORT} --seed -1
-            -m /comfy-models/checkpoints/Qwen-Rapid-AIO-NSFW-v23.safetensors
-            --llm /comfy-models/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors
-            --model-args qwen_image_zero_cond_t=true
-            --cfg-scale 1 --steps 6 --sampling-method euler_a --scheduler beta
-          checkEndpoint: /
+            --diffusion-model /comfy-models/diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors
+            --vae /comfy-models/vae/qwen_image_2.1_vae_bf16.safetensors
+            --llm /comfy-models/text_encoders/qwen3vl_8b_heretic-Q8_0.gguf
+            --llm_vision /comfy-models/text_encoders/mmproj-qwen3vl_8b_heretic-f16.gguf
+            --sigmas qwen-image-2.1-turbo --steps 8 --cfg-scale 1.0 --sampling-method euler
           ttl: 600
+          checkEndpoint: /
 
-        "cyberrealistic-pony":
+        # MiniMax-H3-Image pruned INT8 ConvRot + full 32B Qwen3-VL text encoder
+        # (vision tower + DeepStack mergers bundled in the safetensors file for
+        # both T2I and reference-image editing).
+        "minimax-h3-image":
           cmd: >-
             sd-server --listen-ip 127.0.0.1 --listen-port $${PORT} --seed -1
-            -m /comfy-models/checkpoints/CyberRealisticPony_V18.0_F16.safetensors
-            --clip-skip 2 --cfg-scale 5 --steps 30 --sampling-method dpm++2m --scheduler karras
-          checkEndpoint: /
+            --diffusion-model /comfy-models/diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors
+            --vae /comfy-models/vae/minimax_h3_image_vae_fp16.safetensors
+            --llm /comfy-models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+            --cfg-scale 1.0 --steps 6 --sampling-method euler --sigmas minimax-h3-image
+            --diffusion-fa --vae-tiling --offload-to-cpu
           ttl: 600
+          checkEndpoint: /
 
       matrix:
         vars:
-          q3827: "qwen3.8-27b"
-          qfn: "qwen3.8-flash-next"
-          g31: "gemma-4-31b"
-          g26: "gemma-4-26b-a4b"
-          mg30: "muse-glimmer-30b"
-          q35: "qwen3.5-9b"
-          ink: "inkling-2-mini"
-          # LiteLLM routes embed calls to 0.6b; must be in-matrix or llama-swap
-          # evicts the chat model when embedding starts (exclusive default).
-          emb: "qwen3-embedding-0.6b"
-          # mnemo calls it directly; OpenWebUI through LiteLLM.
-          qrr: "qwen3-reranker-4b"
-          # Speech: subset semantics make these optional co-residents; without
-          # set membership their first request would evict the pinned chat model.
-          asr: "qwen3-asr-0.6b"
-          tts: "qwen3-tts-0.6b"
-          zit: "z-image-turbo"
-          qie: "qwen-image-edit-rapid-nsfw"
-          pony: "cyberrealistic-pony"
+          q4: "qwen4-35b-a3b"
+          emb: "wemm-embedding-omni-9b"
+          qrr: "qwen3-vl-reranker-8b"
+          asr: "qwen3-asr-1.7b"
+          tts: "qwen3-tts-1.7b"
+          diar: "sortformer-diar-4spk"
+          f3k: "flux-3-klein"
+          qi21: "qwen-image-2.1"
+          mmh3: "minimax-h3-image"
         evict_costs:
-          q3827: 25
-          qfn: 25
-          g31: 25
-          g26: 20
-          mg30: 25
-          q35: 10
-          ink: 20
-          emb: 2
-          qrr: 4
-          asr: 2
-          tts: 2
-          zit: 10
-          qie: 10
-          pony: 10
+          q4: 25
+          emb: 8
+          qrr: 8
+          asr: 3
+          tts: 3
+          diar: 1
+          f3k: 10
+          qi21: 12
+          mmh3: 20
         sets:
-          # One chat model + embedding + the reranker, co-resident so RAG calls
-          # never evict the chat model.
-          # muse-glimmer-30b stays outside the group (exclusive swap-in).
-          llm: "(q3827 | qfn | g31 | g26 | q35 | ink) & emb & qrr & asr & tts"
-          # One image model instead of a chat model, keeping embedding, reranker
-          # and speech resident.
-          img: "(zit | qie | pony) & emb & qrr & asr & tts"
+          # Always-on chat + omni embedding + VL reranker + ASR, with on-demand
+          # TTS and diarization co-resident so RAG/speech calls never evict Qwen4.
+          llm: "q4 & emb & qrr & asr & tts & diar"
+          # One image model instead of Qwen4, keeping embedding, reranker, and
+          # speech resident (~74 GiB free for the active image model).
+          img: "(f3k | qi21 | mmh3) & emb & qrr & asr & tts & diar"
     YAML
 
     "audiocpp-asr.json" = jsonencode({
@@ -467,9 +255,9 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
       device    = 0
       lazy_load = false
       models = [{
-        id     = "qwen3-asr-0.6b"
+        id     = "qwen3-asr-1.7b"
         family = "qwen3_asr"
-        path   = "/models/audiocpp/models/Qwen3-ASR-0.6B-GGUF"
+        path   = "/models/audiocpp/models/Qwen3-ASR-1.7B-GGUF"
         task   = "asr"
         mode   = "offline"
       }]
@@ -485,10 +273,25 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
       # requests select them via the OpenAI `voice` field.
       voice_dir = "/models/audiocpp/voices"
       models = [{
-        id     = "qwen3-tts-0.6b"
+        id     = "qwen3-tts-1.7b"
         family = "qwen3_tts"
-        path   = "/models/audiocpp/models/Qwen3-TTS-12Hz-0.6B-Base-GGUF"
+        path   = "/models/audiocpp/models/Qwen3-TTS-12Hz-1.7B-Base-GGUF"
         task   = "tts"
+        mode   = "offline"
+      }]
+    })
+
+    "audiocpp-diar.json" = jsonencode({
+      host      = "127.0.0.1"
+      port      = 9202 # overridden by --port
+      backend   = "cuda"
+      device    = 0
+      lazy_load = false
+      models = [{
+        id     = "sortformer-diar-4spk"
+        family = "sortformer_diar"
+        path   = "/models/audiocpp/models/Sortformer-Diar-4spk-v1-GGUF"
+        task   = "diar"
         mode   = "offline"
       }]
     })

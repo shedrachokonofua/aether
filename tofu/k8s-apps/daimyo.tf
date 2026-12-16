@@ -1715,9 +1715,9 @@ resource "helm_release" "daimyo" {
       # right turn among the first eight for 68% bare and fused, 84% with
       # rare words weighted and the instruction, 93% reranked.
       memory = {
-        embeddingModel       = "aether/qwen3-embedding:0.6b"
+        embeddingModel       = "aether/wemm-embedding-omni-9b"
         embeddingQueryPrefix = "Instruct: Given a question a person asks their assistant, retrieve the passages of their past conversations that answer it\nQuery: "
-        rerankModel          = "aether/qwen3-reranker-4b"
+        rerankModel          = "aether/qwen3-vl-reranker-8b"
         dreamerModel         = "moira/frontier"
         dreamerBudgetUsd     = 50
         observerModel        = "moira/balanced"
