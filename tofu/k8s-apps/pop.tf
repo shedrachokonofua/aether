@@ -127,6 +127,26 @@ resource "random_password" "pop_origin_password" {
   special = false
 }
 
+# Pulls so/gnomon images (private); kept for the gnomon CNPG image.
+resource "kubernetes_secret_v1" "pop_gitlab_registry" {
+  metadata {
+    name      = "pop-gitlab-registry"
+    namespace = local.pop_namespace
+  }
+  type = "kubernetes.io/dockerconfigjson"
+  data = {
+    ".dockerconfigjson" = jsonencode({
+      auths = {
+        (local.gitlab_registry_host) = {
+          username = local.secrets["gitlab.registry_pull_user"]
+          password = local.secrets["gitlab.registry_pull_token"]
+          auth     = base64encode("${local.secrets["gitlab.registry_pull_user"]}:${local.secrets["gitlab.registry_pull_token"]}")
+        }
+      }
+    })
+  }
+}
+
 resource "kubernetes_secret_v1" "pop_cnpg_app" {
   metadata {
     name      = "pop-cnpg-app"
