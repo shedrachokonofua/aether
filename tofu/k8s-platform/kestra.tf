@@ -175,7 +175,7 @@ resource "kubectl_manifest" "kestra_cnpg_cluster" {
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      imageName            = "ghcr.io/cloudnative-pg/postgresql:17.9-standard-trixie@sha256:009265c25f946c965dcc85a2f2a78f6c29925b143fa142350cc4d155259a4024"
+      imageName            = "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5"
       # No arch pin: ghcr.io/cloudnative-pg/postgresql:17.9 and the CNPG
       # sidecars publish linux/arm64. Placement is decided by
       # aether-k8s-arch-labeler + Kyverno arm-pool-guardrails.

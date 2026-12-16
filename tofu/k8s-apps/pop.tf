@@ -197,12 +197,11 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      # Postgres 16.14 with gnomon and gnomon_c (so/gnomon docker/cnpg/Dockerfile),
-      # on CNPG's 16.14 standard trixie image. Was 16.14 system bullseye, now
-      # out of Debian support; the databases use the C locale (initdb above),
-      # so the glibc change needs no reindex. The image build starts a server
+      # Postgres 18.7 with gnomon and gnomon_c (so/gnomon docker/cnpg/Dockerfile),
+      # on CNPG's 18.7 standard trixie image, reached from 16.14 by CNPG's
+      # in-place pg_upgrade. Databases use the C locale. The image build starts a server
       # with gnomon_c preloaded. amd64-only, hence the nodeSelector.
-      imageName        = "${local.gitlab_registry_host}/so/gnomon/cnpg:16.14-gnomon1.0.2@sha256:bb528c94383026c2735aa71ed9fd441ba141770d2b515adf2c3e2b72dfb13379"
+      imageName        = "${local.gitlab_registry_host}/so/gnomon/cnpg:18.7-gnomon1.0.2@sha256:55319d1afd8f563ab61329102d125e21c81d34fd52c25321d3b2bd9fe45429f5"
       imagePullSecrets = [{ name = kubernetes_secret_v1.pop_gitlab_registry.metadata[0].name }]
       affinity         = { nodeSelector = { "kubernetes.io/arch" = "amd64" } }
       # gnomon_c's OpenTelemetry export: spans for gnomon function calls in
