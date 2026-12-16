@@ -21,7 +21,7 @@
 locals {
   # Pinned so/turmeric main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/turmeric/charts/turmeric:0.1.0-g<sha>.
-  turmeric_chart_release = "0b4b4256e7f18fc7f9550aebd81eecce90dc7e22"
+  turmeric_chart_release = "18e22e41566c75f2b3e1ee745c1d5a8521b212aa"
 
   turmeric_namespace = local.namespaces["turmeric"]
   turmeric_host      = "turmeric.home.shdr.ch"
@@ -32,7 +32,7 @@ locals {
   }
 
   turmeric_image_repo   = "${local.gitlab_registry_host}/so/turmeric/turmeric"
-  turmeric_image_digest = "sha256:eb98fc0c19507eb112202b94356716c51a0fa0518f391dd94ac91d06a39887d3"
+  turmeric_image_digest = "sha256:553be2e88429d15bf08ef9946d26d5c53c84dff113f884203fa30c13b5c46cb5"
 
   turmeric_cnpg          = "turmeric-cnpg"
   turmeric_database      = "turmeric"
