@@ -93,6 +93,72 @@ resource "kubernetes_secret_v1" "augur_clickhouse" {
   }
 }
 
+locals {
+  augur_s3_endpoint = "https://s3.seaweed.home.shdr.ch"
+  augur_s3_bucket   = "augur"
+  augur_s3_region   = "us-east-1"
+}
+
+# Scoped SeaweedFS S3 credentials for Augur's `ticks/` and `models/` prefixes.
+# The identity is rendered into db_backups.tf's seaweedfs-s3.json and pushed with
+# `task seaweedfs:s3-identities:deploy`.
+resource "random_password" "augur_s3_access_key" {
+  length  = 20
+  special = false
+}
+
+resource "random_password" "augur_s3_secret_key" {
+  length  = 40
+  special = false
+}
+
+# Same bucket creation as orion.tf (terraform_data.orion_buckets): curl --aws-sigv4
+# with the SeaweedFS admin identity, creating the bucket only if HEAD fails.
+resource "terraform_data" "augur_buckets" {
+  triggers_replace = [local.augur_s3_bucket]
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      set -eu
+      url="$S3_ENDPOINT/$S3_BUCKET"
+      if ! curl -fsSI --aws-sigv4 "aws:amz:us-east-1:s3" \
+        --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+        "$url" >/dev/null 2>&1; then
+        curl -fsS -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" \
+          --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+          -H "x-amz-content-sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" \
+          "$url" >/dev/null
+      fi
+    EOT
+    environment = {
+      AWS_ACCESS_KEY_ID     = local.secrets["seaweedfs.s3_admin_access_key"]
+      AWS_SECRET_ACCESS_KEY = local.secrets["seaweedfs.s3_admin_secret_key"]
+      S3_ENDPOINT           = local.augur_s3_endpoint
+      S3_BUCKET             = local.augur_s3_bucket
+    }
+  }
+}
+
+# Key names follow orion-env (orion.tf orion_env): S3_ENDPOINT, S3_BUCKET,
+# S3_REGION, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY. Nothing consumes this
+# secret yet; the Augur chart does not support S3.
+resource "kubernetes_secret_v1" "augur_s3" {
+  metadata {
+    name      = "augur-s3"
+    namespace = local.augur_namespace
+    labels    = local.augur_labels
+  }
+
+  type = "Opaque"
+  data = {
+    S3_ENDPOINT          = local.augur_s3_endpoint
+    S3_BUCKET            = local.augur_s3_bucket
+    S3_REGION            = local.augur_s3_region
+    S3_ACCESS_KEY_ID     = random_password.augur_s3_access_key.result
+    S3_SECRET_ACCESS_KEY = random_password.augur_s3_secret_key.result
+  }
+}
+
 resource "kubernetes_secret_v1" "augur_registry" {
   metadata {
     name      = "augur-registry"

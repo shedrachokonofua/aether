@@ -365,6 +365,24 @@ locals {
       ],
       [
         {
+          name = "augur"
+          credentials = [{
+            accessKey = random_password.augur_s3_access_key.result
+            secretKey = random_password.augur_s3_secret_key.result
+          }]
+          # Read/Write/List only, no Tagging: same action set as x-bridge.
+          actions = [
+            "Read:${local.augur_s3_bucket}",
+            "Write:${local.augur_s3_bucket}",
+            "List:${local.augur_s3_bucket}",
+            "Read:${local.augur_s3_bucket}/*",
+            "Write:${local.augur_s3_bucket}/*",
+            "List:${local.augur_s3_bucket}/*",
+          ]
+        }
+      ],
+      [
+        {
           name = "x-bridge"
           credentials = [{
             accessKey = random_password.x_bridge_s3_access_key.result
