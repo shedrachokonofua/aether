@@ -127,26 +127,6 @@ resource "random_password" "pop_origin_password" {
   special = false
 }
 
-# Pulls Pop's Postgres image (so/gnomon is private).
-resource "kubernetes_secret_v1" "pop_gitlab_registry" {
-  metadata {
-    name      = "pop-gitlab-registry"
-    namespace = local.pop_namespace
-  }
-  type = "kubernetes.io/dockerconfigjson"
-  data = {
-    ".dockerconfigjson" = jsonencode({
-      auths = {
-        (local.gitlab_registry_host) = {
-          username = local.secrets["gitlab.registry_pull_user"]
-          password = local.secrets["gitlab.registry_pull_token"]
-          auth     = base64encode("${local.secrets["gitlab.registry_pull_user"]}:${local.secrets["gitlab.registry_pull_token"]}")
-        }
-      }
-    })
-  }
-}
-
 resource "kubernetes_secret_v1" "pop_cnpg_app" {
   metadata {
     name      = "pop-cnpg-app"
@@ -185,7 +165,7 @@ resource "kubernetes_config_map_v1" "pop_cnpg_init_sql" {
 }
 
 resource "kubectl_manifest" "pop_cnpg_cluster" {
-  depends_on = [kubernetes_secret_v1.pop_cnpg_app, kubernetes_secret_v1.pop_cnpg_origin, kubernetes_config_map_v1.pop_cnpg_init_sql, kubernetes_secret_v1.pop_apps_cnpg, kubernetes_secret_v1.pop_gitlab_registry]
+  depends_on = [kubernetes_secret_v1.pop_cnpg_app, kubernetes_secret_v1.pop_cnpg_origin, kubernetes_config_map_v1.pop_cnpg_init_sql, kubernetes_secret_v1.pop_apps_cnpg]
   yaml_body = yamlencode({
     apiVersion = "postgresql.cnpg.io/v1"
     kind       = "Cluster"
@@ -194,26 +174,8 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      # Postgres 16.14 with gnomon and gnomon_c (so/gnomon docker/cnpg/Dockerfile),
-      # on CNPG's 16.14 standard trixie image. Was 16.14 system bullseye, now
-      # out of Debian support; the databases use CNPG's default C locale, so
-      # the glibc change needs no reindex. amd64-only, hence the nodeSelector.
-      imageName        = "${local.gitlab_registry_host}/so/gnomon/cnpg:16.14-gnomon1.0.2@sha256:5ccb6a649b58c6c27fbbfc81a5086f2f87b6d37060afcf2a699808b371ccbf7b"
-      imagePullSecrets = [{ name = kubernetes_secret_v1.pop_gitlab_registry.metadata[0].name }]
-      affinity         = { nodeSelector = { "kubernetes.io/arch" = "amd64" } }
-      # gnomon_c's OpenTelemetry export: spans for gnomon function calls in
-      # statements that carry a sampled traceparent, and the module's
-      # counters, to the node's collector (pop-egress allows it). Nothing is
-      # traced until a database runs `create extension gnomon`.
-      postgresql = {
-        shared_preload_libraries = ["gnomon_c"]
-        parameters = {
-          "gnomon.otel_endpoint"            = local.pop_otel_endpoint
-          "gnomon.otel_service_name"        = "pop-postgres"
-          "gnomon.otel_resource_attributes" = "k8s.namespace.name=${local.pop_namespace},db.cnpg.cluster=${local.pop_database_cluster}"
-        }
-      }
-      storage = { size = "10Gi", storageClass = local.cnpg_storage_class }
+      imageName            = "ghcr.io/cloudnative-pg/postgresql:16.14"
+      storage              = { size = "10Gi", storageClass = local.cnpg_storage_class }
       bootstrap = { initdb = {
         database = local.pop_database
         owner    = local.pop_database_user
