@@ -548,6 +548,19 @@ resource "helm_release" "aether_nats" {
                 max_mem  = 0
                 max_file = 512 * local.events_nats_mib
               }
+              # Cross-account JetStream ingest services: Orion publishes upsert/delete
+              # requests from `personal` and receives real JetStream `PubAck` replies
+              # from `DELPHI_INGEST` without needing a second NATS mTLS identity.
+              exports = [
+                {
+                  service  = "delphi.ingest.orion-notes.>"
+                  accounts = ["personal"]
+                },
+                {
+                  service  = "delphi.ingest.orion-threads.>"
+                  accounts = ["personal"]
+                },
+              ]
               users = [
                 { user = local.events_nats_delphi_server_uri },
               ]
@@ -588,92 +601,113 @@ resource "helm_release" "aether_nats" {
             }
           },
           {
-            for org, uri in local.events_nats_daimyo_org_uris : org => {
-              jetstream = {
-                max_mem  = 0
-                max_file = lookup(local.events_nats_daimyo_org_max_file, org, 512 * local.events_nats_mib)
-              }
-              users = concat(
-                [{ user = uri }],
-                contains(keys(local.events_nats_cicada_org_uris), org) ? [{
-                  # Least-privilege Cicada v2 durable pull consumer on `TASKS-<org>` (§3.2).
-                  user = local.events_nats_cicada_org_uris[org]
-                  permissions = {
-                    publish = {
-                      allow = [
-                        "$JS.API.INFO",
-                        "$JS.API.STREAM.INFO.TASKS-${org}",
-                        "$JS.API.CONSUMER.INFO.TASKS-${org}.cicada-*",
-                        "$JS.API.CONSUMER.CREATE.TASKS-${org}.cicada-*",
-                        "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.cicada-*",
-                        "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.cicada-*",
-                        "$JS.ACK.TASKS-${org}.cicada-*",
-                      ]
+            for org, uri in local.events_nats_daimyo_org_uris : org => merge(
+              {
+                jetstream = {
+                  max_mem  = 0
+                  max_file = lookup(local.events_nats_daimyo_org_max_file, org, 512 * local.events_nats_mib)
+                }
+                users = concat(
+                  [{ user = uri }],
+                  contains(keys(local.events_nats_cicada_org_uris), org) ? [{
+                    # Least-privilege Cicada v2 durable pull consumer on `TASKS-<org>` (§3.2).
+                    user = local.events_nats_cicada_org_uris[org]
+                    permissions = {
+                      publish = {
+                        allow = [
+                          "$JS.API.INFO",
+                          "$JS.API.STREAM.INFO.TASKS-${org}",
+                          "$JS.API.CONSUMER.INFO.TASKS-${org}.cicada-*",
+                          "$JS.API.CONSUMER.CREATE.TASKS-${org}.cicada-*",
+                          "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.cicada-*",
+                          "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.cicada-*",
+                          "$JS.ACK.TASKS-${org}.cicada-*",
+                        ]
+                      }
+                      subscribe = {
+                        allow = ["_INBOX.>"]
+                      }
                     }
-                    subscribe = {
-                      allow = ["_INBOX.>"]
+                  }] : [],
+                  org == "personal" ? [{
+                    # Least-privilege Metatron durable pull consumer on `TASKS-personal`
+                    # (`daimyo.personal.swarms.metatron.>`). NATS wildcards match whole
+                    # dot-delimited tokens only (`*` does not glob prefixes), so bind
+                    # explicitly to the `metatron-swarms` durable name and `.>` for acks.
+                    user = local.events_nats_metatron_personal_uri
+                    permissions = {
+                      publish = {
+                        allow = [
+                          "$JS.API.INFO",
+                          "$JS.API.STREAM.INFO.TASKS-${org}",
+                          "$JS.API.CONSUMER.INFO.TASKS-${org}.metatron-swarms",
+                          "$JS.API.CONSUMER.CREATE.TASKS-${org}.metatron-swarms",
+                          "$JS.API.CONSUMER.CREATE.TASKS-${org}.metatron-swarms.>",
+                          "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.metatron-swarms",
+                          "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.metatron-swarms.>",
+                          "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.metatron-swarms",
+                          "$JS.ACK.TASKS-${org}.metatron-swarms.>",
+                        ]
+                      }
+                      subscribe = {
+                        allow = ["_INBOX.>"]
+                      }
                     }
-                  }
-                }] : [],
-                org == "personal" ? [{
-                  # Least-privilege Metatron durable pull consumer on `TASKS-personal`
-                  # (`daimyo.personal.swarms.metatron.>`). NATS wildcards match whole
-                  # dot-delimited tokens only (`*` does not glob prefixes), so bind
-                  # explicitly to the `metatron-swarms` durable name and `.>` for acks.
-                  user = local.events_nats_metatron_personal_uri
-                  permissions = {
-                    publish = {
-                      allow = [
-                        "$JS.API.INFO",
-                        "$JS.API.STREAM.INFO.TASKS-${org}",
-                        "$JS.API.CONSUMER.INFO.TASKS-${org}.metatron-swarms",
-                        "$JS.API.CONSUMER.CREATE.TASKS-${org}.metatron-swarms",
-                        "$JS.API.CONSUMER.CREATE.TASKS-${org}.metatron-swarms.>",
-                        "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.metatron-swarms",
-                        "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.metatron-swarms.>",
-                        "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.metatron-swarms",
-                        "$JS.ACK.TASKS-${org}.metatron-swarms.>",
-                      ]
+                  }] : [],
+                  org == "personal" ? [{
+                    # Least-privilege Orion durable pull consumers on `TASKS-personal`
+                    # (`orion-schedules` for `daimyo.personal.tasks.personal.*.*.state`),
+                    # `WORKFLOWS-personal` (`orion-approvals` for `daimyo.personal.approvals.>`),
+                    # and event-driven Delphi JetStream ingest publishes (`delphi.ingest.orion-*`).
+                    user = local.events_nats_orion_personal_uri
+                    permissions = {
+                      publish = {
+                        allow = [
+                          "$JS.API.INFO",
+                          "$JS.API.STREAM.INFO.TASKS-${org}",
+                          "$JS.API.CONSUMER.INFO.TASKS-${org}.orion-schedules",
+                          "$JS.API.CONSUMER.CREATE.TASKS-${org}.orion-schedules",
+                          "$JS.API.CONSUMER.CREATE.TASKS-${org}.orion-schedules.>",
+                          "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.orion-schedules",
+                          "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.orion-schedules.>",
+                          "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.orion-schedules",
+                          "$JS.ACK.TASKS-${org}.orion-schedules.>",
+                          "$JS.API.STREAM.INFO.WORKFLOWS-${org}",
+                          "$JS.API.CONSUMER.INFO.WORKFLOWS-${org}.orion-approvals",
+                          "$JS.API.CONSUMER.CREATE.WORKFLOWS-${org}.orion-approvals",
+                          "$JS.API.CONSUMER.CREATE.WORKFLOWS-${org}.orion-approvals.>",
+                          "$JS.API.CONSUMER.DURABLE.CREATE.WORKFLOWS-${org}.orion-approvals",
+                          "$JS.API.CONSUMER.DURABLE.CREATE.WORKFLOWS-${org}.orion-approvals.>",
+                          "$JS.API.CONSUMER.MSG.NEXT.WORKFLOWS-${org}.orion-approvals",
+                          "$JS.ACK.WORKFLOWS-${org}.orion-approvals.>",
+                          "delphi.ingest.orion-notes.>",
+                          "delphi.ingest.orion-threads.>",
+                        ]
+                      }
+                      subscribe = {
+                        allow = ["_INBOX.>"]
+                      }
                     }
-                    subscribe = {
-                      allow = ["_INBOX.>"]
+                  }] : [],
+                )
+              },
+              org == "personal" ? {
+                imports = [
+                  {
+                    service = {
+                      account = "DELPHI"
+                      subject = "delphi.ingest.orion-notes.>"
                     }
-                  }
-                }] : [],
-                org == "personal" ? [{
-                  # Least-privilege Orion durable pull consumers on `TASKS-personal`
-                  # (`orion-schedules` for `daimyo.personal.tasks.personal.*.*.state`)
-                  # and `WORKFLOWS-personal` (`orion-approvals` for `daimyo.personal.approvals.>`).
-                  user = local.events_nats_orion_personal_uri
-                  permissions = {
-                    publish = {
-                      allow = [
-                        "$JS.API.INFO",
-                        "$JS.API.STREAM.INFO.TASKS-${org}",
-                        "$JS.API.CONSUMER.INFO.TASKS-${org}.orion-schedules",
-                        "$JS.API.CONSUMER.CREATE.TASKS-${org}.orion-schedules",
-                        "$JS.API.CONSUMER.CREATE.TASKS-${org}.orion-schedules.>",
-                        "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.orion-schedules",
-                        "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.orion-schedules.>",
-                        "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.orion-schedules",
-                        "$JS.ACK.TASKS-${org}.orion-schedules.>",
-                        "$JS.API.STREAM.INFO.WORKFLOWS-${org}",
-                        "$JS.API.CONSUMER.INFO.WORKFLOWS-${org}.orion-approvals",
-                        "$JS.API.CONSUMER.CREATE.WORKFLOWS-${org}.orion-approvals",
-                        "$JS.API.CONSUMER.CREATE.WORKFLOWS-${org}.orion-approvals.>",
-                        "$JS.API.CONSUMER.DURABLE.CREATE.WORKFLOWS-${org}.orion-approvals",
-                        "$JS.API.CONSUMER.DURABLE.CREATE.WORKFLOWS-${org}.orion-approvals.>",
-                        "$JS.API.CONSUMER.MSG.NEXT.WORKFLOWS-${org}.orion-approvals",
-                        "$JS.ACK.WORKFLOWS-${org}.orion-approvals.>",
-                      ]
+                  },
+                  {
+                    service = {
+                      account = "DELPHI"
+                      subject = "delphi.ingest.orion-threads.>"
                     }
-                    subscribe = {
-                      allow = ["_INBOX.>"]
-                    }
-                  }
-                }] : [],
-              )
-            }
+                  },
+                ]
+              } : {},
+            )
           }
         )
       }
