@@ -131,10 +131,9 @@ in
     after = [ "network-online.target" "seaweedfs-master.service" ];
     wants = [ "network-online.target" "seaweedfs-master.service" ];
 
-    # Automatic sizing reached 296 slots while 25% of the backing disk was
-    # still free, leaving aether-db-dumps with no writable volume. Allow
-    # additional partly-filled collection volumes; retain the 10% free-space
-    # guard below. This is headroom, not a substitute for backup retention.
+    # All 360 volume slots were allocated while physical space remained,
+    # leaving no writable volumes for Augur. Allow additional partly-filled
+    # collection volumes and retain the 10% free-space guard below.
 
     serviceConfig = {
       Type = "simple";
@@ -152,7 +151,7 @@ in
           -dir=${volumeDir} \
           -disk=hdd \
           -dir.idx=${indexDir} \
-          -max=360 \
+          -max=400 \
           -minFreeSpace=10
       '';
       Restart = "always";
