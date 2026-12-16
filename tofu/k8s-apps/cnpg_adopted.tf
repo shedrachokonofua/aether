@@ -270,7 +270,7 @@ resource "kubectl_manifest" "openwebui_cnpg_cluster" {
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      imageName            = "ghcr.io/cloudnative-pg/postgresql:16.14"
+      imageName            = "ghcr.io/cloudnative-pg/postgresql:16.14-standard-trixie@sha256:2c81856361c9155d325f3b709b03fbf46a2c34e5c8a2a379a4390ff96f81bb80"
       resources = {
         claims   = []
         requests = { cpu = "250m", memory = "256Mi" }
@@ -351,7 +351,7 @@ resource "kubectl_manifest" "matrix_cnpg_cluster" {
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      imageName            = "ghcr.io/cloudnative-pg/postgresql:17.10"
+      imageName            = "ghcr.io/cloudnative-pg/postgresql:17.10-standard-trixie@sha256:78c4fdf165e8ffb1b5b7a7fc6b22b3cf37890a338b4c1c8c4d913896129a86da"
       storage = {
         size         = "20Gi"
         storageClass = local.cnpg_storage_class
@@ -419,7 +419,7 @@ resource "kubectl_manifest" "nextcloud_cnpg_cluster" {
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      imageName            = "ghcr.io/cloudnative-pg/postgresql:16.14"
+      imageName            = "ghcr.io/cloudnative-pg/postgresql:16.14-standard-trixie@sha256:2c81856361c9155d325f3b709b03fbf46a2c34e5c8a2a379a4390ff96f81bb80"
       # No arch pin: ghcr.io/cloudnative-pg/postgresql:16.14 and the CNPG
       # sidecars publish linux/arm64. Placement is decided by
       # aether-k8s-arch-labeler + Kyverno arm-pool-guardrails.
