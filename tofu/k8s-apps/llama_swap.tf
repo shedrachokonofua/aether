@@ -133,7 +133,7 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
             -ngl 99
             --embeddings
             --pooling last
-            --ctx-size 16384
+            --ctx-size 32768
             --parallel 4
             --batch-size 4096
             --ubatch-size 2048"
