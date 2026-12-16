@@ -387,7 +387,7 @@ locals {
       }
     }
     sources = local.meridian_sources
-    access = {
+    access = merge({
       "daimyo/orion" = local.meridian_orion_sources
       # Orion server (/api/mcp/home) calls espn & finviz for feed workloads
       # with a keyless projected K8s ServiceAccount JWT.
@@ -409,7 +409,11 @@ locals {
       "daimyo/metatron-appsec"   = ["sourcegull", "deskplane"]
       "daimyo/metatron-verifier" = ["sourcegull", "deskplane"]
       "keycloak/shdrch"          = ["*"]
-    }
+      }, { for name, sources in {
+        "daimyo/turmeric-investigator-explain"   = ["turmeric"]
+        "daimyo/turmeric-investigator"           = ["turmeric", "sourcegull", "clickstack"]
+        "daimyo/turmeric-investigator-reproduce" = ["turmeric", "sourcegull", "clickstack", "deskplane"]
+    } : name => sources if local.turmeric_investigator_enabled })
     # Whoever may sign in to OpenWebUI (OAUTH_ALLOWED_ROLES, openwebui.tf)
     # gets, as themselves, the sources that only read public information:
     # nothing of the home, nothing that is one person's account.

@@ -473,6 +473,19 @@ resource "helm_release" "turmeric" {
         user = local.turmeric_clickhouse_user
       }
       api = {
+        agentRuntime = {
+          kind = local.turmeric_investigator_enabled ? "daimyo" : "none"
+          daimyo = {
+            endpoint       = "http://daimyo-api.daimyo-system.svc:80"
+            org            = "personal"
+            project        = "personal"
+            agent          = "turmeric-investigator"
+            operation      = "investigate"
+            timeoutSeconds = 180
+            oauthUrl       = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+            existingSecret = local.turmeric_investigator_enabled ? kubernetes_secret_v1.turmeric_runtime[0].metadata[0].name : ""
+          }
+        }
         jwtIssuers = [
           {
             issuer                 = "https://auth.shdr.ch/realms/aether"
@@ -491,7 +504,12 @@ resource "helm_release" "turmeric" {
               "projects:read", "events:read", "replay:read",
               "query:read", "definition:read", "sql:read", "metering:read",
             ]
-            agentGrants = {
+            agentGrants = merge({
+              for name in keys(local.turmeric_agents) : name => {
+                role   = "viewer"
+                scopes = ["events:read", "replay:read"]
+              } if local.turmeric_investigator_enabled
+              }, {
               orion = {
                 role = "member"
                 scopes = [
@@ -510,7 +528,7 @@ resource "helm_release" "turmeric" {
                   "sql:read", "metering:read",
                 ]
               }
-            }
+            })
           },
         ]
       }

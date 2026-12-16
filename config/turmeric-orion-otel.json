@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "service_name": "orion",
+  "service_namespace": "orion",
+  "deployment_environment": "home"
+}

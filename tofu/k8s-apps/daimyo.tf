@@ -24,9 +24,8 @@
 locals {
   # Pinned so/daimyo main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/daimyo/charts/daimyo:0.1.0-g<sha>.
-  # chart 3e5b04b2 (main pipeline 24388): pluggable SearchBackend trait with Delphi adoption
-  # (`search.backend = "delphi"` + projected ServiceAccount token). Zero CRD or migration changes since 779bf46d.
-  daimyo_chart_release = "3e5b04b2b987d9dca904ef5ccc9898c25e4a251c"
+  # Pipeline 25185 publishes the single-query agent list and migration 0107.
+  daimyo_chart_release = "fa67426cdd64350de4742a3b6bf6a5161df4e4af"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -499,10 +498,8 @@ locals {
   # MCP tools (WS-9 #2; paired with sidecar + molecule below). Zero DB migrations; zero CRD changes.
   # 4ab4498b (main pipeline 21655, build:daimyo-server #78631): apply monthly
   # project and organization limits to new session turns. No database migration.
-  # 3e5b04b2 (main pipeline 24388, build:daimyo-server #92392): pluggable SearchBackend trait
-  # with DelphiSearchBackend (`daimyo.<org>.memory` & `daimyo.<org>.recall`), per-org egress
-  # control, and `RecallSqlPlan` `unnest()` CTE for `semantic_score()`. Zero migrations; sidecar/molecule unchanged.
-  daimyo_server_tag = "sha256:460d14109621f7b3c3ec268cd19ce985a8d5bf9b7f3df67eb1cec5bf93149867"
+  # fa67426c, build:daimyo-server job 95513.
+  daimyo_server_tag = "sha256:25945aad6a76cf43c2b452673765fd10bf4789775ac21661e5c3a27a6836317f"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -2747,7 +2744,14 @@ resource "kubectl_manifest" "daimyo_org" {
             principal      = { claim = "azp", prefix = "svc:" }
             requiredClaims = { azp = "inquest-workflow", preferred_username = "service-account-inquest-workflow" }
           },
-        ], local.daimyo_cicada_issuers)
+          ], local.turmeric_investigator_enabled ? [
+          {
+            issuer         = "https://auth.shdr.ch/realms/aether"
+            audiences      = ["daimyo"]
+            principal      = { claim = "azp", prefix = "svc:" }
+            requiredClaims = { azp = "turmeric-runtime", preferred_username = "service-account-turmeric-runtime" }
+          }
+        ] : [], local.daimyo_cicada_issuers)
       } : {},
       # personal: per-agent GitLab identities over the org's group grants and
       # the read-only `dev` ServiceAccount kubernetes grants bind. `values()`

@@ -19,7 +19,7 @@ yuba-validate:
   script:
     - |
       set -eu
-      sh scripts/ci-nix-run.sh bash yq-go babashka coreutils findutils gawk -- bash -c '
+      sh scripts/ci-nix-run.sh bash yq-go babashka coreutils findutils gawk gnused -- bash -c '
         set -euo pipefail
         bash -n scripts/yuba-cred
         bash -n scripts/ci-yuba-env.sh

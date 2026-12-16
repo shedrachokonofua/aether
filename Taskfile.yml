@@ -1170,3 +1170,8 @@ tasks:
     desc: Upgrade Proxmox VE 8 to 9 (serial, one node at a time)
     cmds:
       - ansible-playbook ansible/playbooks/upgrade_pve_8_to_9.yml {{.CLI_ARGS}}
+
+  turmeric:orion:enable-otel:
+    desc: Enable Orion UX metrics with TURMERIC_API_TOKEN after project admin approval
+    cmds:
+      - bash scripts/turmeric-orion-otel.sh

@@ -840,3 +840,29 @@ probeable endpoints) via the `synthetic_probe_targets` output consumed by
 `otel_config.yml.j2`, and (b) feeds the `probe_criticality`/`probe_exposure`
 labels that decide whether a probe failure pages (`probe-failed-public`) or
 digests (`probe-failed-internal`). No alert or scrape edit is needed per app.
+
+## Orion UX metrics
+
+Turmeric exports per-project UX metrics over OTLP. The desired Orion settings
+live in `config/turmeric-orion-otel.json`. Aether has no Turmeric provider
+configured. The API write requires explicit live-change approval and a
+Turmeric Orion admin token with `projects:read` and `projects:write`.
+With that token in `TURMERIC_API_TOKEN`, run `task turmeric:orion:enable-otel`
+in the Nix shell. The task checks the current settings and verifies the PUT.
+To disable a previously disabled export again, PUT `{"enabled":false}` to
+`/api/v1/projects/93683bdb-d3bf-4115-b2c8-e186b3f2ed27/otel-export`.
+Changing settings resets export counters.
+
+After Orion traffic has reached a completed export window, check ClickHouse
+for samples. The edge injector uses an upstream `X-Release` response header
+when available. Turmeric omits `service.version` for unversioned samples.
+
+```sql
+SELECT MetricName, ResourceAttributes['service.version'] AS release, count()
+FROM merge('otel', '^otel_metrics_(gauge|sum|histogram)$')
+WHERE TimeUnix > now() - INTERVAL 1 HOUR
+  AND MetricName LIKE 'turmeric.ux.%'
+  AND ServiceName = 'orion'
+  AND ResourceAttributes['turmeric.project_id'] = '93683bdb-d3bf-4115-b2c8-e186b3f2ed27'
+GROUP BY ALL
+```

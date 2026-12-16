@@ -167,6 +167,7 @@ home.shdr.ch {
 {% call traced_proxy('home_edge_orion') %}
   {% if secrets.turmeric is defined and secrets.turmeric.edge is defined and secrets.turmeric.edge.orion is defined %}
   turmeric {
+    release_header X-Release
     api https://turmeric.home.shdr.ch
     ingest https://turmeric.home.shdr.ch
     project {{ secrets.turmeric.edge.orion.project }}
@@ -365,6 +366,7 @@ cicada.home.shdr.ch {
 {% call traced_proxy('home_edge_cicada') %}
   {% if secrets.turmeric is defined and secrets.turmeric.edge is defined and secrets.turmeric.edge.cicada is defined %}
   turmeric {
+    release_header X-Release
     api https://turmeric.home.shdr.ch
     ingest https://turmeric.home.shdr.ch
     project {{ secrets.turmeric.edge.cicada.project }}
@@ -1059,6 +1061,7 @@ api.siren.home.shdr.ch {
 {% call traced_proxy('home_edge_' ~ slug) %}
   {% if secrets.turmeric is defined and secrets.turmeric.edge is defined and secrets.turmeric.edge[slug] is defined %}
   turmeric {
+    release_header X-Release
     api https://turmeric.home.shdr.ch
     ingest https://turmeric.home.shdr.ch
     project {{ secrets.turmeric.edge[slug].project }}
@@ -1398,6 +1401,7 @@ api.siren.home.shdr.ch {
 {% call traced_proxy('home_edge_public_helios', define_matcher=false) %}
         {% if secrets.turmeric is defined and secrets.turmeric.edge is defined and secrets.turmeric.edge.helios is defined %}
         turmeric {
+          release_header X-Release
           api https://turmeric.home.shdr.ch
           ingest https://turmeric.home.shdr.ch
           project {{ secrets.turmeric.edge.helios.project }}
