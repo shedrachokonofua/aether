@@ -37,10 +37,13 @@ locals {
   # guarded finalize, BIGINT cursor fix (MR !11).
   # pop-origin: so/pop main 3f4cdd02 (pipeline #23422): includes a48616a7 accepting
   # OrgConfig.ci_roles in the shared pop-orgs document (plus rust-otel-kit adoption).
+  # pop-api, pop-origin and chart: so/pop main 9f96057 (pipeline #25247): origin
+  # in-memory blob cache, storage-free 304s, cacheable hashed assets on SSO
+  # deploys, framework hashed-output dirs immutable, replica spread.
   # The precondition on helm_release.pop keeps refusing to apply if either tag
   # is ever reset to null.
-  pop_api_image_tag    = "sha256:2b0f9005ac5e863b98a30d243dbefd082678fa818c0bab9584d38a4ba396a8f4"
-  pop_origin_image_tag = "sha256:e7fba5313885a8376154d49cf2d3b75f1ba0ab084e7268f5c04f23007f86b775"
+  pop_api_image_tag    = "sha256:490ca55f0400c914aa5cf5c23d639332f4c200837f3c78c8214bebeac5793c6b"
+  pop_origin_image_tag = "sha256:7e203d4ab4eb70b1d1796bdf943d194a3f655d45258cda5002a606a9f9298e83"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
@@ -242,7 +245,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "818b8cc044b1b116cdd211317c0434948992738a"
+  pop_chart_release = "9f9605777833f4db16bad4adb9bf7635fbad6ea6"
 }
 
 resource "terraform_data" "pop_chart" {
