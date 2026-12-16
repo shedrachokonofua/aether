@@ -1,10 +1,8 @@
 # Augur owns the chart, analytics schema and live event publisher. Aether
 # owns credentials, event permissions, storage, placement and routing.
 locals {
-  augur_release         = "61463992d49ea98621d0a91b432cd83eff0ece1d"
-  augur_image_digest    = "sha256:5c89d5b684955c34c3e68ff3e6f638d366593cc84c23164bcc35672cd895569a"
-  augur_ml_image_digest = "sha256:a1eda4986af6f632e47c26ba583f53f9753afa2f6cf6f187d85d54f745c5809b"
-  augur_namespace       = lookup(local.namespaces, "augur", "augur")
+  augur_release   = "3c01dd07fab500030aa1dc0371ac5b9de26fbf90"
+  augur_namespace = lookup(local.namespaces, "augur", "augur")
   augur_labels = {
     "app.kubernetes.io/part-of"    = "augur"
     "app.kubernetes.io/managed-by" = "opentofu"
@@ -294,7 +292,9 @@ resource "helm_release" "augur" {
     augur = {
       image = {
         repository = "${local.gitlab_registry_host}/so/augur/augur"
-        digest     = local.augur_image_digest
+        tag        = "main"
+        digest     = ""
+        pullPolicy = "Always"
       }
       auth = { mode = "proxy", proxyHeader = "X-Forwarded-User" }
       clickhouse = {
@@ -327,7 +327,9 @@ resource "helm_release" "augur" {
       artifactClaim = kubernetes_persistent_volume_claim_v1.augur_models.metadata[0].name
       image = {
         repository = "${local.gitlab_registry_host}/so/augur/augur-ml"
-        digest     = local.augur_ml_image_digest
+        tag        = "main"
+        digest     = ""
+        pullPolicy = "Always"
       }
       checkpoint = { storageClassName = local.platform_cfg.storage_class_ceph_rbd }
       gpu        = { enabled = true, preferredHost = "talos-smith" }
@@ -345,4 +347,29 @@ resource "helm_release" "augur" {
     }
     training = { enabled = false }
   })]
+}
+
+# Opt the chart-produced Deployments into aether-k8s-roller so pushes to
+# so/augur/augur:main and so/augur/augur-ml:main roll automatically without
+# manual digest bumps. Uses server-side apply on its own field manager so
+# roller's rollout annotations never fight OpenTofu.
+resource "kubernetes_annotations" "augur_roller" {
+  for_each = toset(["augur", "augur-ml", "augur-trainer"])
+
+  depends_on = [helm_release.augur]
+
+  api_version = "apps/v1"
+  kind        = "Deployment"
+
+  metadata {
+    name      = each.value
+    namespace = local.augur_namespace
+  }
+
+  annotations = {
+    "roller.aether.sh/enabled" = "true"
+  }
+
+  field_manager = "roller-optin"
+  force         = true
 }
