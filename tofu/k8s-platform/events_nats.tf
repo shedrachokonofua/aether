@@ -616,18 +616,22 @@ resource "helm_release" "aether_nats" {
                 }] : [],
                 org == "personal" ? [{
                   # Least-privilege Metatron durable pull consumer on `TASKS-personal`
-                  # (`daimyo.personal.swarms.metatron.>`).
+                  # (`daimyo.personal.swarms.metatron.>`). NATS wildcards match whole
+                  # dot-delimited tokens only (`*` does not glob prefixes), so bind
+                  # explicitly to the `metatron-swarms` durable name and `.>` for acks.
                   user = local.events_nats_metatron_personal_uri
                   permissions = {
                     publish = {
                       allow = [
                         "$JS.API.INFO",
                         "$JS.API.STREAM.INFO.TASKS-${org}",
-                        "$JS.API.CONSUMER.INFO.TASKS-${org}.metatron-*",
-                        "$JS.API.CONSUMER.CREATE.TASKS-${org}.metatron-*",
-                        "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.metatron-*",
-                        "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.metatron-*",
-                        "$JS.ACK.TASKS-${org}.metatron-*",
+                        "$JS.API.CONSUMER.INFO.TASKS-${org}.metatron-swarms",
+                        "$JS.API.CONSUMER.CREATE.TASKS-${org}.metatron-swarms",
+                        "$JS.API.CONSUMER.CREATE.TASKS-${org}.metatron-swarms.>",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.metatron-swarms",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.metatron-swarms.>",
+                        "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.metatron-swarms",
+                        "$JS.ACK.TASKS-${org}.metatron-swarms.>",
                       ]
                     }
                     subscribe = {
