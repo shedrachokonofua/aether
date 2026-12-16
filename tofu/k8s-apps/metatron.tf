@@ -205,6 +205,94 @@ resource "kubernetes_secret_v1" "metatron_enrichment_secrets" {
   }
 }
 
+# --- Shared aether-nats mTLS identity (24h auto-rotated step-ca cert) --------
+
+resource "kubernetes_config_map_v1" "metatron_step_ca_root" {
+  metadata {
+    name      = "step-ca-root"
+    namespace = local.metatron_ns
+    labels    = local.metatron_labels
+  }
+
+  data = {
+    "ca.crt" = local.step_ca_root_pem
+  }
+}
+
+resource "kubernetes_secret_v1" "metatron_step_ca_provisioner" {
+  metadata {
+    name      = "step-ca-provisioner"
+    namespace = local.metatron_ns
+    labels    = local.metatron_labels
+  }
+
+  data = {
+    password = local.secrets["step_ca.provisioner_password"]
+  }
+}
+
+resource "kubectl_manifest" "metatron_step_issuer" {
+  depends_on = [
+    kubernetes_secret_v1.metatron_step_ca_provisioner,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "certmanager.step.sm/v1beta1"
+    kind       = "StepIssuer"
+    metadata = {
+      name      = "step-ca"
+      namespace = local.metatron_ns
+      labels    = local.metatron_labels
+    }
+    spec = {
+      url      = local.step_ca_url
+      caBundle = base64encode(local.step_ca_root_pem)
+      provisioner = {
+        name = "machine-bootstrap"
+        kid  = local.machine_bootstrap_kid
+        passwordRef = {
+          name      = kubernetes_secret_v1.metatron_step_ca_provisioner.metadata[0].name
+          key       = "password"
+          namespace = local.metatron_ns
+        }
+      }
+    }
+  })
+}
+
+# Dedicated 24h auto-rotated mTLS client cert for Metatron's durable JetStream
+# pull consumer on Daimyo's `TASKS-personal` stream.
+resource "kubectl_manifest" "metatron_nats_cert" {
+  depends_on = [kubectl_manifest.metatron_step_issuer]
+
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata = {
+      name      = "metatron-nats-tls"
+      namespace = local.metatron_ns
+      labels    = local.metatron_labels
+    }
+    spec = {
+      secretName  = "metatron-nats-tls"
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey = {
+        algorithm = "ECDSA"
+        size      = 256
+      }
+      usages     = ["client auth"]
+      commonName = "metatron-nats-personal"
+      uris       = [local.events_nats_metatron_personal_uri]
+      issuerRef = {
+        name  = "step-ca"
+        kind  = "StepIssuer"
+        group = "certmanager.step.sm"
+      }
+    }
+  })
+}
+
 # --- OCI Helm Release (`so/metatron` charts/metatron) -------------------------
 
 resource "helm_release" "metatron" {
@@ -217,6 +305,8 @@ resource "helm_release" "metatron" {
     kubernetes_secret_v1.metatron_interactsh_auth,
     kubernetes_secret_v1.metatron_assumed_breach_registry,
     kubernetes_secret_v1.metatron_recording_proxy_auth,
+    kubernetes_config_map_v1.metatron_step_ca_root,
+    kubectl_manifest.metatron_nats_cert,
     kubectl_manifest.metatron_tailscale_guest_probe_secret,
     kubectl_manifest.metatron_db,
     terraform_data.metatron_bucket,

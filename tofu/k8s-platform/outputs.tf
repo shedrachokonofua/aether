@@ -104,6 +104,7 @@ output "platform_config" {
     events_nats_delphi_server_uri     = local.events_nats_delphi_server_uri
     events_nats_cicada_events_uri     = local.events_nats_cicada_events_uri
     events_nats_cicada_org_uris       = local.events_nats_cicada_org_uris
+    events_nats_metatron_personal_uri = local.events_nats_metatron_personal_uri
 
     # Scheduling / GPU / Observability / Registries / vCluster
     aether_priority_classes = local.aether_priority_classes

@@ -64,6 +64,7 @@ locals {
   events_nats_cicada_org_uris = {
     for org in ["personal", "seven30"] : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}/cicada"
   }
+  events_nats_metatron_personal_uri = "spiffe://aether.shdr.ch/nats/daimyo/org/personal/metatron"
   events_nats_daimyo_org_uris = {
     for org in local.daimyo_orgs : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}"
   }
@@ -613,6 +614,27 @@ resource "helm_release" "aether_nats" {
                     }
                   }
                 }] : [],
+                org == "personal" ? [{
+                  # Least-privilege Metatron durable pull consumer on `TASKS-personal`
+                  # (`daimyo.personal.swarms.metatron.>`).
+                  user = local.events_nats_metatron_personal_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.INFO.TASKS-${org}",
+                        "$JS.API.CONSUMER.INFO.TASKS-${org}.metatron-*",
+                        "$JS.API.CONSUMER.CREATE.TASKS-${org}.metatron-*",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.metatron-*",
+                        "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.metatron-*",
+                        "$JS.ACK.TASKS-${org}.metatron-*",
+                      ]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX.>"]
+                    }
+                  }
+                }] : [],
               )
             }
           }
@@ -852,6 +874,20 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
             matchLabels = {
               "io.kubernetes.pod.namespace" = module.namespace["cicada"].name
               "app.kubernetes.io/name"      = "cicada"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Metatron control plane (durable pull consumer on `TASKS-personal` for Daimyo swarms).
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = module.namespace["metatron"].name
+              "app.kubernetes.io/name"      = "metatron"
             }
           }]
           toPorts = [{

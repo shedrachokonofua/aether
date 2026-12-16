@@ -197,6 +197,7 @@ locals {
   events_nats_delphi_server_uri     = local.platform_cfg.events_nats_delphi_server_uri
   events_nats_cicada_events_uri     = local.platform_cfg.events_nats_cicada_events_uri
   events_nats_cicada_org_uris       = local.platform_cfg.events_nats_cicada_org_uris
+  events_nats_metatron_personal_uri = local.platform_cfg.events_nats_metatron_personal_uri
   cicada_grafana_webhook_secret     = local.platform_sec.cicada_grafana_webhook_secret
   gpu_node_selector                 = local.platform_cfg.gpu_node_selector
   gpu_neo_node_selector             = local.platform_cfg.gpu_neo_node_selector
