@@ -1,8 +1,8 @@
 {
   "id": "11111111-2101-4000-8000-000000000001",
   "revision": 0,
-  "last_node_id": 13,
-  "last_link_id": 13,
+  "last_node_id": 11,
+  "last_link_id": 11,
   "nodes": [
     {
       "id": 1,
@@ -12,7 +12,7 @@
         40
       ],
       "size": [
-        400,
+        440,
         82
       ],
       "inputs": [],
@@ -26,7 +26,7 @@
         }
       ],
       "widgets_values": [
-        "qwen_image_2.1_turbo_int8_convrot.safetensors",
+        "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors",
         "default"
       ],
       "flags": {},
@@ -38,13 +38,13 @@
     },
     {
       "id": 2,
-      "type": "QwenImage21Cache",
+      "type": "LoraLoaderModelOnly",
       "pos": [
-        480,
+        520,
         40
       ],
       "size": [
-        260,
+        380,
         82
       ],
       "inputs": [
@@ -64,25 +64,103 @@
         }
       ],
       "widgets_values": [
+        "chatrlabs-omni-turbo-8step-fp32.safetensors",
+        1.0
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "LoraLoaderModelOnly"
+      }
+    },
+    {
+      "id": 3,
+      "type": "QwenImage21Cache",
+      "pos": [
+        940,
+        40
+      ],
+      "size": [
+        240,
+        82
+      ],
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            3
+          ]
+        }
+      ],
+      "widgets_values": [
         "auto",
         "default"
       ],
       "flags": {},
-      "order": 2,
+      "order": 3,
       "mode": 0,
       "properties": {
         "Node name for S&R": "QwenImage21Cache"
       }
     },
     {
-      "id": 3,
+      "id": 4,
+      "type": "ModelSamplingFlux",
+      "pos": [
+        1220,
+        40
+      ],
+      "size": [
+        260,
+        130
+      ],
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            5
+          ]
+        }
+      ],
+      "widgets_values": [
+        0.6935483870967742,
+        0.5,
+        1024,
+        1024
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "ModelSamplingFlux"
+      }
+    },
+    {
+      "id": 5,
       "type": "CLIPLoader",
       "pos": [
         40,
         170
       ],
       "size": [
-        400,
+        440,
         106
       ],
       "inputs": [],
@@ -91,7 +169,7 @@
           "name": "CLIP",
           "type": "CLIP",
           "links": [
-            3
+            4
           ]
         }
       ],
@@ -101,21 +179,21 @@
         "default"
       ],
       "flags": {},
-      "order": 3,
+      "order": 5,
       "mode": 0,
       "properties": {
         "Node name for S&R": "CLIPLoader"
       }
     },
     {
-      "id": 4,
+      "id": 6,
       "type": "VAELoader",
       "pos": [
         40,
         320
       ],
       "size": [
-        400,
+        440,
         58
       ],
       "inputs": [],
@@ -124,7 +202,7 @@
           "name": "VAE",
           "type": "VAE",
           "links": [
-            12
+            10
           ]
         }
       ],
@@ -132,17 +210,17 @@
         "qwen_image_2.1_vae_bf16.safetensors"
       ],
       "flags": {},
-      "order": 4,
+      "order": 6,
       "mode": 0,
       "properties": {
         "Node name for S&R": "VAELoader"
       }
     },
     {
-      "id": 5,
+      "id": 7,
       "type": "TextEncodeQwenImage21",
       "pos": [
-        480,
+        520,
         170
       ],
       "size": [
@@ -153,7 +231,7 @@
         {
           "name": "clip",
           "type": "CLIP",
-          "link": 3
+          "link": 4
         },
         {
           "name": "images.image_1",
@@ -173,14 +251,14 @@
           "name": "positive",
           "type": "CONDITIONING",
           "links": [
-            4
+            6
           ]
         },
         {
           "name": "negative",
           "type": "CONDITIONING",
           "links": [
-            5
+            7
           ]
         },
         {
@@ -195,17 +273,17 @@
         1024
       ],
       "flags": {},
-      "order": 5,
+      "order": 7,
       "mode": 0,
       "properties": {
         "Node name for S&R": "TextEncodeQwenImage21"
       }
     },
     {
-      "id": 6,
+      "id": 8,
       "type": "EmptyLatentImage",
       "pos": [
-        480,
+        520,
         470
       ],
       "size": [
@@ -218,7 +296,7 @@
           "name": "LATENT",
           "type": "LATENT",
           "links": [
-            10
+            8
           ]
         }
       ],
@@ -228,218 +306,76 @@
         1
       ],
       "flags": {},
-      "order": 6,
+      "order": 8,
       "mode": 0,
       "properties": {
         "Node name for S&R": "EmptyLatentImage"
       }
     },
     {
-      "id": 7,
-      "type": "CFGGuider",
+      "id": 9,
+      "type": "KSampler",
       "pos": [
-        950,
-        40
+        1530,
+        100
       ],
       "size": [
-        240,
-        98
+        315,
+        262
       ],
       "inputs": [
         {
           "name": "model",
           "type": "MODEL",
-          "link": 2
+          "link": 5
         },
         {
           "name": "positive",
           "type": "CONDITIONING",
-          "link": 4
+          "link": 6
         },
         {
           "name": "negative",
           "type": "CONDITIONING",
-          "link": 5
+          "link": 7
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 8
         }
       ],
       "outputs": [
         {
-          "name": "GUIDER",
-          "type": "GUIDER",
-          "links": [
-            7
-          ]
-        }
-      ],
-      "widgets_values": [
-        1.0
-      ],
-      "flags": {},
-      "order": 7,
-      "mode": 0,
-      "properties": {
-        "Node name for S&R": "CFGGuider"
-      }
-    },
-    {
-      "id": 8,
-      "type": "RandomNoise",
-      "pos": [
-        950,
-        180
-      ],
-      "size": [
-        240,
-        82
-      ],
-      "inputs": [],
-      "outputs": [
-        {
-          "name": "NOISE",
-          "type": "NOISE",
-          "links": [
-            6
-          ]
-        }
-      ],
-      "widgets_values": [
-        42,
-        "randomize"
-      ],
-      "flags": {},
-      "order": 8,
-      "mode": 0,
-      "properties": {
-        "Node name for S&R": "RandomNoise"
-      }
-    },
-    {
-      "id": 9,
-      "type": "KSamplerSelect",
-      "pos": [
-        950,
-        300
-      ],
-      "size": [
-        240,
-        58
-      ],
-      "inputs": [],
-      "outputs": [
-        {
-          "name": "SAMPLER",
-          "type": "SAMPLER",
-          "links": [
-            8
-          ]
-        }
-      ],
-      "widgets_values": [
-        "euler"
-      ],
-      "flags": {},
-      "order": 9,
-      "mode": 0,
-      "properties": {
-        "Node name for S&R": "KSamplerSelect"
-      }
-    },
-    {
-      "id": 10,
-      "type": "ManualSigmas",
-      "pos": [
-        950,
-        400
-      ],
-      "size": [
-        300,
-        82
-      ],
-      "inputs": [],
-      "outputs": [
-        {
-          "name": "SIGMAS",
-          "type": "SIGMAS",
+          "name": "LATENT",
+          "type": "LATENT",
           "links": [
             9
           ]
         }
       ],
       "widgets_values": [
-        "1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0"
+        42,
+        "randomize",
+        8,
+        1.0,
+        "euler",
+        "simple",
+        1.0
       ],
       "flags": {},
-      "order": 10,
+      "order": 9,
       "mode": 0,
       "properties": {
-        "Node name for S&R": "ManualSigmas"
+        "Node name for S&R": "KSampler"
       }
     },
     {
-      "id": 11,
-      "type": "SamplerCustomAdvanced",
-      "pos": [
-        1290,
-        120
-      ],
-      "size": [
-        260,
-        146
-      ],
-      "inputs": [
-        {
-          "name": "noise",
-          "type": "NOISE",
-          "link": 6
-        },
-        {
-          "name": "guider",
-          "type": "GUIDER",
-          "link": 7
-        },
-        {
-          "name": "sampler",
-          "type": "SAMPLER",
-          "link": 8
-        },
-        {
-          "name": "sigmas",
-          "type": "SIGMAS",
-          "link": 9
-        },
-        {
-          "name": "latent_image",
-          "type": "LATENT",
-          "link": 10
-        }
-      ],
-      "outputs": [
-        {
-          "name": "output",
-          "type": "LATENT",
-          "links": [
-            11
-          ]
-        },
-        {
-          "name": "denoised_output",
-          "type": "LATENT",
-          "links": []
-        }
-      ],
-      "flags": {},
-      "order": 11,
-      "mode": 0,
-      "properties": {
-        "Node name for S&R": "SamplerCustomAdvanced"
-      }
-    },
-    {
-      "id": 12,
+      "id": 10,
       "type": "VAEDecode",
       "pos": [
-        1590,
-        120
+        1890,
+        140
       ],
       "size": [
         210,
@@ -449,12 +385,12 @@
         {
           "name": "samples",
           "type": "LATENT",
-          "link": 11
+          "link": 9
         },
         {
           "name": "vae",
           "type": "VAE",
-          "link": 12
+          "link": 10
         }
       ],
       "outputs": [
@@ -462,23 +398,23 @@
           "name": "IMAGE",
           "type": "IMAGE",
           "links": [
-            13
+            11
           ]
         }
       ],
       "flags": {},
-      "order": 12,
+      "order": 10,
       "mode": 0,
       "properties": {
         "Node name for S&R": "VAEDecode"
       }
     },
     {
-      "id": 13,
+      "id": 11,
       "type": "SaveImage",
       "pos": [
-        1840,
-        80
+        2140,
+        100
       ],
       "size": [
         360,
@@ -488,7 +424,7 @@
         {
           "name": "images",
           "type": "IMAGE",
-          "link": 13
+          "link": 11
         }
       ],
       "outputs": [
@@ -499,10 +435,10 @@
         }
       ],
       "widgets_values": [
-        "QwenImage2.1_Turbo"
+        "QwenImage2.1_Omni_Turbo"
       ],
       "flags": {},
-      "order": 13,
+      "order": 11,
       "mode": 0,
       "properties": {
         "Node name for S&R": "SaveImage"
@@ -522,7 +458,7 @@
       2,
       2,
       0,
-      7,
+      3,
       0,
       "MODEL"
     ],
@@ -530,87 +466,71 @@
       3,
       3,
       0,
+      4,
+      0,
+      "MODEL"
+    ],
+    [
+      4,
       5,
+      0,
+      7,
       0,
       "CLIP"
     ],
     [
+      5,
       4,
-      5,
       0,
-      7,
-      1,
-      "CONDITIONING"
-    ],
-    [
-      5,
-      5,
-      1,
-      7,
-      2,
-      "CONDITIONING"
+      9,
+      0,
+      "MODEL"
     ],
     [
       6,
-      8,
-      0,
-      11,
-      0,
-      "NOISE"
-    ],
-    [
-      7,
       7,
       0,
-      11,
+      9,
       1,
-      "GUIDER"
+      "CONDITIONING"
+    ],
+    [
+      7,
+      7,
+      1,
+      9,
+      2,
+      "CONDITIONING"
     ],
     [
       8,
-      9,
+      8,
       0,
-      11,
-      2,
-      "SAMPLER"
-    ],
-    [
       9,
-      10,
-      0,
-      11,
       3,
-      "SIGMAS"
+      "LATENT"
+    ],
+    [
+      9,
+      9,
+      0,
+      10,
+      0,
+      "LATENT"
     ],
     [
       10,
       6,
       0,
-      11,
-      4,
-      "LATENT"
-    ],
-    [
-      11,
-      11,
-      0,
-      12,
-      0,
-      "LATENT"
-    ],
-    [
-      12,
-      4,
-      0,
-      12,
+      10,
       1,
       "VAE"
     ],
     [
-      13,
-      12,
+      11,
+      10,
       0,
-      13,
+      11,
       0,
       "IMAGE"
     ]
