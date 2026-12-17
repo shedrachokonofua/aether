@@ -62,7 +62,7 @@ locals {
   # and pop_chart_release point at a build containing edge-live. Flip this
   # in the same change as that bump. Everything else here (Keycloak exchange,
   # NATS user, client cert, network policy) is inert for older builds.
-  pop_edge_live = false
+  pop_edge_live = true
   # Platform grants per Pop project (pop decisions §40/§41). `pop.toml` only
   # requests: `[identity] audiences` must appear in identity_audiences (and
   # have an audience mapper on the realm's pop-visitor client, keycloak.tf),
