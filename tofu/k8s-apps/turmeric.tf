@@ -21,7 +21,7 @@
 locals {
   # Pinned so/turmeric main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/turmeric/charts/turmeric:0.1.0-g<sha>.
-  turmeric_chart_release = "5348b72818161e8c695386963b51064219a803be"
+  turmeric_chart_release = "aabae5d19ba425d8b7630a7659595c19711206bb"
 
   turmeric_namespace = local.namespaces["turmeric"]
   turmeric_host      = "turmeric.home.shdr.ch"
@@ -31,8 +31,7 @@ locals {
     "app.kubernetes.io/managed-by" = "opentofu"
   }
 
-  turmeric_image_repo   = "${local.gitlab_registry_host}/so/turmeric/turmeric"
-  turmeric_image_digest = "sha256:ed5cf7d9dc9d6cd34e0f26719eafe2ffa282c4efe345c36e194ed410d524940b"
+  turmeric_image_repo = "${local.gitlab_registry_host}/so/turmeric/turmeric"
 
   turmeric_cnpg          = "turmeric-cnpg"
   turmeric_database      = "turmeric"
@@ -442,7 +441,9 @@ resource "helm_release" "turmeric" {
   values = [yamlencode({
     image = {
       repository  = local.turmeric_image_repo
-      digest      = local.turmeric_image_digest
+      tag         = "main"
+      digest      = ""
+      pullPolicy  = "Always"
       pullSecrets = [{ name = kubernetes_secret_v1.turmeric_registry.metadata[0].name }]
     }
     telemetry = {
@@ -569,6 +570,7 @@ resource "helm_release" "turmeric" {
         }
       }
       migrate = {
+        initContainer = true
         resources = {
           requests = { cpu = "50m", memory = "64Mi" }
           limits   = { cpu = "500m", memory = "256Mi" }
@@ -624,4 +626,34 @@ resource "kubernetes_manifest" "turmeric_route" {
       ]
     }
   }
+}
+
+# Opt the chart-produced Deployments into aether-k8s-roller so pushes to
+# so/turmeric/turmeric:main roll automatically without manual digest bumps.
+# Each Deployment runs `turmeric migrate` as an initContainer (serialized via
+# pg_advisory_lock) before serving traffic. Uses server-side apply on its own
+# field manager so roller's rollout annotations never fight OpenTofu.
+resource "kubernetes_annotations" "turmeric_roller" {
+  for_each = toset([
+    "turmeric-turmeric-api",
+    "turmeric-turmeric-ingest",
+    "turmeric-turmeric-worker",
+  ])
+
+  depends_on = [helm_release.turmeric]
+
+  api_version = "apps/v1"
+  kind        = "Deployment"
+
+  metadata {
+    name      = each.value
+    namespace = local.turmeric_namespace
+  }
+
+  annotations = {
+    "roller.aether.sh/enabled" = "true"
+  }
+
+  field_manager = "roller-optin"
+  force         = true
 }
