@@ -503,7 +503,7 @@ locals {
   # multi-approval await, dedicated Cedar workflow::signal, chain-owned approval continuation. No DB migration.
   # 9d972e07 (main pipeline 25419, build:daimyo-server job 96302): per-session ordered
   # NATS log daimyo.<org>.sessionlog.<session> in stream SESSIONLOG-<org>. No DB migration.
-  daimyo_server_tag = "sha256:d4b20900cb5f1809218cb71b00b0c81b69e4c27b1d18c40bd3fb2d5564bdaa54"
+  daimyo_server_tag = "sha256:6c93a9d50e2a31f94635e5fc471c0dcaa11c5caf394df1c743169c509684de2e"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.

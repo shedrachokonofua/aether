@@ -16,9 +16,9 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  cicada_release      = "42ec9addcab1b8fc29835ebc4d46e29588dda33d"
+  cicada_release      = "c5fda838673ed7438a866ce0b3d54d34c862e65c"
   cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest = "sha256:ba80670211b0c977fdc45ee4c79a7cce610f93e74c221a22a95799f80fd8bf1a"
+  cicada_image_digest = "sha256:c60354d0c3f610afbd7424e20ce05f0a32622b2910775ebfab49fce32abc5af0"
   cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -385,6 +385,32 @@ resource "kubectl_manifest" "cicada_org_personal" {
   })
 }
 
+# Delegate GitLab group `so` (74) to `personal` with zero per-repo onboarding:
+# agents can read, plan, branch, test, open MRs, and review any `so/*` repo,
+# while merge and deploy remain gated until explicitly opted in.
+resource "kubectl_manifest" "cicada_delegation_personal_so" {
+  depends_on = [
+    kubectl_manifest.cicada_delegation_crd,
+    kubectl_manifest.cicada_org_personal,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "cicada.shdr.ch/v1alpha1"
+    kind       = "CicadaDelegation"
+    metadata = {
+      name   = "personal-so"
+      labels = local.cicada_labels
+    }
+    spec = {
+      org               = "personal"
+      forge             = "gitlab"
+      groupId           = 74
+      groupPath         = "so"
+      defaultDelegation = ["read", "observe", "produce", "exercise", "review", "write_branch"]
+    }
+  })
+}
+
 # Shared bearer secret for Daimyo workflow HTTP grants calling Cicada's
 # deterministic executor routes (`/intents/*`, `/effects/*`, `/review/*`, `/ci/*`).
 resource "random_password" "cicada_executor_token" {
@@ -518,10 +544,12 @@ resource "helm_release" "cicada_daimyo" {
     org            = "personal"
     daimyoInstance = local.daimyo_instance
     project        = "cicada"
+    approvers      = ["user:shdrch"]
     harness = {
       kind           = "omp"
       model          = "moira/strong"
       modelBudgetUsd = 5
+      builderImage   = ""
     }
     cicada = {
       baseUrl            = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}"
