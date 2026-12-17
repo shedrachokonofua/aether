@@ -16,9 +16,9 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  cicada_release      = "e95b0038df88c97a3a22e86cddf65848f072123c"
+  cicada_release      = "810aa6cdb7542a7c51bc9e3e9e14f7732a29c1e4"
   cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest = "sha256:cb82366ba78ce34ec83afc6ccb73549ca1d0a993f19f8a2d32d897e86401b804"
+  cicada_image_digest = "sha256:a9981a0bbb75fb0fe9c0f3e16b7455d595360bc1636d1ffd34662b9a4e95d456"
   cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -454,6 +454,7 @@ resource "kubernetes_secret_v1" "cicada_secrets" {
     CICADA_OPERATOR_ISSUER      = "https://auth.shdr.ch/realms/aether"
     CICADA_OPERATOR_CLIENT_ID   = "cicada-operator"
     CICADA_EXECUTOR_TOKEN       = random_password.cicada_executor_token.result
+    CICADA_NATS_URL             = local.events_nats_url
     OTEL_EXPORTER_OTLP_ENDPOINT = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
     OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf"
   }
@@ -513,6 +514,12 @@ resource "helm_release" "cicada" {
       metatronNamespace      = local.metatron_ns
       grafanaNamespace       = local.namespaces["grafana"]
       popNamespace           = local.pop_namespace
+    }
+    natsBridge = {
+      enabled             = true
+      caConfigMapName     = kubernetes_config_map_v1.cicada_step_ca_root.metadata[0].name
+      eventsTlsSecretName = "cicada-nats-events-tls"
+      orgTlsSecretName    = "cicada-nats-org-personal-tls"
     }
   })]
 }

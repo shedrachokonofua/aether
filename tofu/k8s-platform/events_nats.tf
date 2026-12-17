@@ -504,9 +504,9 @@ resource "helm_release" "aether_nats" {
                     }
                   }
                 },
-                # Dedicated Cicada v2 durable pull consumer on `GITLAB` (§7.2, §8.8).
-                # Scoped strictly to `cicada-*` consumers on stream `GITLAB`; cannot
-                # publish forge events or read unrelated streams.
+                # Dedicated Cicada durable pull consumer on `GITLAB` (`cicada-v3-gitlab`).
+                # NATS wildcards match whole dot-delimited tokens only, so bind explicitly
+                # to the `cicada-v3-gitlab` durable name and `.>` for filtered create/acks.
                 {
                   user = local.events_nats_cicada_events_uri
                   permissions = {
@@ -514,11 +514,13 @@ resource "helm_release" "aether_nats" {
                       allow = [
                         "$JS.API.INFO",
                         "$JS.API.STREAM.INFO.GITLAB",
-                        "$JS.API.CONSUMER.INFO.GITLAB.cicada-*",
-                        "$JS.API.CONSUMER.CREATE.GITLAB.cicada-*",
-                        "$JS.API.CONSUMER.DURABLE.CREATE.GITLAB.cicada-*",
-                        "$JS.API.CONSUMER.MSG.NEXT.GITLAB.cicada-*",
-                        "$JS.ACK.GITLAB.cicada-*",
+                        "$JS.API.CONSUMER.INFO.GITLAB.cicada-v3-gitlab",
+                        "$JS.API.CONSUMER.CREATE.GITLAB.cicada-v3-gitlab",
+                        "$JS.API.CONSUMER.CREATE.GITLAB.cicada-v3-gitlab.>",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.GITLAB.cicada-v3-gitlab",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.GITLAB.cicada-v3-gitlab.>",
+                        "$JS.API.CONSUMER.MSG.NEXT.GITLAB.cicada-v3-gitlab",
+                        "$JS.ACK.GITLAB.cicada-v3-gitlab.>",
                       ]
                     }
                     subscribe = {
@@ -621,7 +623,8 @@ resource "helm_release" "aether_nats" {
                 users = concat(
                   [{ user = uri }],
                   contains(keys(local.events_nats_cicada_org_uris), org) ? [{
-                    # Least-privilege Cicada v2 durable pull consumer on `TASKS-<org>` (§3.2).
+                    # Least-privilege Cicada bridge publisher to `daimyo.<org>.ext.gitlab`
+                    # plus durable pull consumer permissions on `TASKS-<org>`.
                     user = local.events_nats_cicada_org_uris[org]
                     permissions = {
                       publish = {
@@ -633,6 +636,7 @@ resource "helm_release" "aether_nats" {
                           "$JS.API.CONSUMER.DURABLE.CREATE.TASKS-${org}.cicada-*",
                           "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.cicada-*",
                           "$JS.ACK.TASKS-${org}.cicada-*",
+                          "daimyo.${org}.ext.gitlab",
                         ]
                       }
                       subscribe = {
