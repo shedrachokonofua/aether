@@ -1,37 +1,32 @@
 # =============================================================================
-# Cicada v2 — software factory server (sibling repo so/cicada)
+# Cicada v3 — software factory server (sibling repo so/cicada)
 # =============================================================================
 # One distroless image (registry.gitlab.home.shdr.ch/so/cicada, built by CI on
-# main): `/cicada serve` is the v2 operator & service REST API, embedded UI,
-# role-bound `/mcp`, Pop & Grafana webhook intake, and leader-elected
-# reconciler. aether owns every cluster object. Keel / roller stay off; roll
-# out a verified digest through cicada_image.
+# main): `/cicada serve` is the v3 console API, embedded `/ui` SPA, read-only
+# `/mcp`, Daimyo executor call surface, and in-cluster `CicadaOrg` /
+# `CicadaDelegation` CRD watcher. Workflow orchestration lives in Daimyo.
+# Keel / roller stay off; roll out a verified digest through `cicada_image`.
 #
 # Storage: dedicated single-instance CNPG cluster (`cicada-cnpg` in namespace
 # `cicada`, continuous Barman S3 WAL archiving + daily backups via
-# `cnpg_backups.tf`). The retired v1 `cicada` database on `daimyo-pg`
-# (`kubectl_manifest.cicada_db`) is retained untouched as a read-only archive.
-#
-# Cutover safety (§7.1): `var.cicada_dispatch_enabled` defaults to `false` so
-# the first v2 boot runs in read-only validation mode (initialising the v2
-# baseline and installation UUID while refusing mutating routes with 503).
-# Flip `cicada_dispatch_enabled = true` once validation passes.
-
-variable "cicada_dispatch_enabled" {
-  type        = bool
-  description = "Enable mutating /v1 routes and reconciler dispatch on Cicada v2 (spec §7.1: default false for cutover validation boot, flip true once)."
-  default     = false
-}
+# `cnpg_backups.tf`). Cicada v3 uses a fresh database (`cicada_v3`) on
+# `cicada-cnpg`, leaving the v2 `cicada` database intact alongside the retired
+# v1 archive `cicada` database on `daimyo-pg` (`kubectl_manifest.cicada_db`).
 
 locals {
-  # Cicada v2: so/cicada main b711e24e (MR !101).
-  cicada_image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:9a5a5218f1b6419115287b626a8239de0a5ed5ab1e610c4d1af997ca317a3c4c"
+  # Pinned so/cicada main commit SHA whose CI published OCI charts
+  # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
+  cicada_release      = "42ec9addcab1b8fc29835ebc4d46e29588dda33d"
+  cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
+  cicada_image_digest = "sha256:ba80670211b0c977fdc45ee4c79a7cce610f93e74c221a22a95799f80fd8bf1a"
+  cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
   cicada_host          = "cicada.home.shdr.ch"
   cicada_port          = 8080
   cicada_cnpg          = "cicada-cnpg"
   cicada_database      = "cicada"
+  cicada_v3_database   = "cicada_v3"
   cicada_database_user = "cicada"
   cicada_db_host       = "${local.cicada_cnpg}-rw.${local.cicada_ns}.svc.cluster.local"
   cicada_registry_host = "registry.gitlab.home.shdr.ch"
@@ -43,196 +38,6 @@ locals {
     "app.kubernetes.io/part-of"    = "cicada"
     "app.kubernetes.io/managed-by" = "opentofu"
   }
-
-  # Cicada v2 `cicada.toml` (matches `bins/cicada/src/config.rs`, which enforces
-  # `#[serde(deny_unknown_fields)]`). Contains `database_url`, so it lives in
-  # `cicada-secrets`, not a ConfigMap. Every `*_file` path is read from disk.
-  # v1 GitLab project webhook config (`webhook_token_file`, `webhook_url`) is
-  # removed (§7.3, §8.8).
-  cicada_config = <<-TOML
-    database_url = "postgres://${local.cicada_database_user}:${random_password.cicada_cnpg_password.result}@${local.cicada_db_host}:5432/${local.cicada_database}?sslmode=disable"
-    listen = "0.0.0.0:${local.cicada_port}"
-    registry_path = "/etc/cicada/config/registry.toml"
-    dispatch_enabled = ${var.cicada_dispatch_enabled}
-    default_org = "personal"
-
-    [daimyo]
-    url = "https://daimyo.home.shdr.ch"
-    # In-cluster HTTP for Cicada's outbound calls to Daimyo, avoiding external
-    # hairpin TLS/Caddy/Gateway hops while keeping `url` as the logical origin.
-    http_url = "http://daimyo-api.daimyo-system.svc.cluster.local"
-    token_url = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
-    client_id = "cicada"
-    client_secret_file = "/etc/cicada/secrets/daimyo-client-secret"
-
-    [gitlab]
-    url = "https://gitlab.home.shdr.ch"
-    token_file = "/etc/cicada/secrets/gitlab-token"
-
-    [nats]
-    url = "${local.events_nats_url}"
-    durable = "cicada-v2-reconciler"
-
-    [mcp]
-    # As pods in the Cicada orgs' task namespaces reach this Service.
-    url = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}/mcp"
-    issuers = [${join(", ", [for org in local.daimyo_cicada_orgs : jsonencode("https://daimyo.home.shdr.ch/orgs/${org}")])}]
-    audience = "cicada"
-
-    [reconciler]
-    resync_interval_secs = 30
-    min_pass_interval_ms = 250
-    max_dispatches = 32
-    max_gitlab_batch = 64
-
-    [auth]
-    issuer = "https://auth.shdr.ch/realms/aether"
-    audience = "cicada"
-    ui_client_id = "cicada-operator"
-    daimyo_url = "http://daimyo-api.daimyo-system.svc.cluster.local"
-
-    # Service callers (Foundry `foundry-cicada` and Metatron `metatron`) are all provisioned in `keycloak_realm.aether`
-    # (`tofu/identity/keycloak.tf`, `keycloak_metatron.tf`) and authenticate
-    # with client-credentials JWTs carrying `aud=cicada-services` (disjoint from
-    # OperatorAuth `aud=cicada`, §5.4). Permissions resolve via registry.toml.
-    [[service_auth]]
-    issuer = "https://auth.shdr.ch/realms/aether"
-    audience = "cicada-services"
-    %{if local.cicada_pop_token != ""}
-
-    [pop]
-    url = "https://pop.home.shdr.ch"
-    token_file = "/etc/cicada/secrets/pop-token"
-    %{endif}
-
-    [[grafana_sources]]
-    org = "personal"
-    source_name = "grafana"
-    webhook_secret_file = "/etc/cicada/secrets/grafana-webhook-secret"
-    poll_interval_secs = 600
-    allowed_lateness_secs = 120
-    reopen_window_secs = 86400
-
-    [otel]
-    endpoint = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318/v1/traces"
-  TOML
-
-  # Cicada v2 server project registry (`crates/cicada-ledger/src/registry.rs`,
-  # §5.2). Maps verified Keycloak `(issuer, sub)` principals to org/project
-  # authority ceilings and service-caller scopes (Foundry, Metatron).
-  # Add further `so/*` and `seven30/*` projects, numeric `repo_bindings`, and
-  # `allowance` / `auto_admit_allowance` entries from the cutover inventory
-  # before flipping `cicada_dispatch_enabled = true`.
-  cicada_registry = <<-TOML
-    [principal_aliases."operator:shdrch"]
-    issuer = "https://auth.shdr.ch/realms/aether"
-    subject = "${local.operator_oidc_subject}"
-
-    [principal_aliases."service:foundry"]
-    issuer = "https://auth.shdr.ch/realms/aether"
-    subject = "${local.foundry_cicada_sa_sub}"
-
-    [principal_aliases."service:metatron"]
-    issuer = "https://auth.shdr.ch/realms/aether"
-    subject = "${local.metatron_sa_sub}"
-
-    [org_intake.personal.principals."operator:shdrch"]
-    control = ["steer", "withdraw", "decide", "fund"]
-
-    [org_intake.seven30.principals."operator:shdrch"]
-    control = ["steer", "withdraw", "decide", "fund"]
-
-    [projects."so/aether"]
-    org = "personal"
-    daimyo_project = "aether"
-    policy_repo = "so/aether"
-    repos = ["so/aether"]
-    default_delegation = ["read", "produce"]
-    reserved = ["merge", "deploy", "direction", "credentials", "permissions", "security_contract"]
-    onboard = false
-
-    [projects."so/aether".resources]
-    "repo/so/aether" = ["read", "produce", "exercise", "review", "write_branch", "merge"]
-
-    [projects."so/aether".principals."operator:shdrch"]
-    allow = ["read", "observe", "produce", "exercise", "review", "write_branch", "merge"]
-    control = ["steer", "withdraw", "decide", "fund"]
-
-    [projects."so/aether".principals."service:metatron"]
-    allow = ["read", "produce", "write_branch"]
-    control = ["steer"]
-    default_delegation = ["read", "produce"]
-
-    [projects."so/aether".policy_paths]
-    "so/aether" = [".cicada/**", ".gitlab-ci.yml", "tofu/**"]
-
-    [projects."so/cicada"]
-    org = "personal"
-    daimyo_project = "cicada"
-    policy_repo = "so/cicada"
-    repos = ["so/cicada"]
-    default_delegation = ["read", "produce"]
-    reserved = ["merge", "policy_change", "security_contract"]
-    onboard = false
-
-    [projects."so/cicada".resources]
-    "repo/so/cicada" = ["read", "produce", "exercise", "review", "write_branch", "merge"]
-
-    [projects."so/cicada".principals."operator:shdrch"]
-    allow = ["read", "observe", "produce", "exercise", "review", "write_branch", "merge"]
-    control = ["steer", "withdraw", "decide", "fund"]
-
-    [projects."so/cicada".policy_paths]
-    "so/cicada" = [".cicada/**", ".gitlab-ci.yml", "crates/cicada-ledger/**", "crates/cicada-api/src/auth.rs", "crates/cicada-api/src/service_auth.rs"]
-
-    [projects."seven30/foundry"]
-    org = "seven30"
-    daimyo_project = "foundry"
-    policy_repo = "seven30/foundry"
-    repos = ["seven30/foundry"]
-    default_delegation = ["read", "produce"]
-    reserved = ["merge", "deploy", "publish_private", "expose", "direction"]
-    onboard = false
-
-    [projects."seven30/foundry".resources]
-    "repo/seven30/foundry" = ["read", "produce", "exercise", "review", "write_branch", "merge"]
-
-    [projects."seven30/foundry".principals."operator:shdrch"]
-    allow = ["read", "observe", "produce", "exercise", "review", "write_branch", "merge"]
-    control = ["steer", "withdraw", "decide", "fund"]
-
-    [projects."seven30/foundry".principals."service:foundry"]
-    allow = ["read", "produce"]
-    control = ["steer"]
-    default_delegation = ["read", "produce"]
-
-    [projects."seven30/foundry".policy_paths]
-    "seven30/foundry" = [".cicada/**", ".gitlab-ci.yml"]
-
-    [projects."seven30/buyerfact"]
-    org = "seven30"
-    daimyo_project = "buyerfact"
-    policy_repo = "seven30/buyerfact"
-    repos = ["seven30/buyerfact"]
-    default_delegation = ["read", "produce"]
-    reserved = ["merge", "deploy", "publish_private", "expose", "direction"]
-    onboard = false
-
-    [projects."seven30/buyerfact".resources]
-    "repo/seven30/buyerfact" = ["read", "produce", "exercise", "review", "write_branch", "merge"]
-
-    [projects."seven30/buyerfact".principals."operator:shdrch"]
-    allow = ["read", "observe", "produce", "exercise", "review", "write_branch", "merge"]
-    control = ["steer", "withdraw", "decide", "fund"]
-
-    [projects."seven30/buyerfact".principals."service:foundry"]
-    allow = ["read", "produce"]
-    control = ["steer"]
-    default_delegation = ["read", "produce"]
-
-    [projects."seven30/buyerfact".policy_paths]
-    "seven30/buyerfact" = [".cicada/**", ".gitlab-ci.yml"]
-  TOML
 }
 
 # Operator-written runtime credentials in OpenBao, read at plan time.
@@ -332,6 +137,24 @@ resource "kubectl_manifest" "cicada_cnpg_cluster" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+# Clean Cicada v3 database on `cicada-cnpg` (preserves v2 `cicada` DB intact).
+resource "kubectl_manifest" "cicada_v3_db" {
+  yaml_body = yamlencode({
+    apiVersion = "postgresql.cnpg.io/v1"
+    kind       = "Database"
+    metadata = {
+      name      = "cicada-v3-db"
+      namespace = local.cicada_ns
+      labels    = local.cicada_labels
+    }
+    spec = {
+      name    = local.cicada_v3_database
+      owner   = local.cicada_database_user
+      cluster = { name = local.cicada_cnpg }
+    }
+  })
 }
 
 # =============================================================================
@@ -528,10 +351,58 @@ resource "kubectl_manifest" "cicada_nats_org_cert" {
 }
 
 # =============================================================================
+# Cicada v3 CRDs, initial CicadaOrg, and OpenBao executor secret
+# =============================================================================
+
+resource "kubectl_manifest" "cicada_org_crd" {
+  yaml_body         = file("${path.module}/cicada-crds/cicada-orgs.yaml")
+  server_side_apply = true
+  force_conflicts   = true
+}
+
+resource "kubectl_manifest" "cicada_delegation_crd" {
+  yaml_body         = file("${path.module}/cicada-crds/cicada-delegations.yaml")
+  server_side_apply = true
+  force_conflicts   = true
+}
+
+resource "kubectl_manifest" "cicada_org_personal" {
+  depends_on = [kubectl_manifest.cicada_org_crd]
+
+  yaml_body = yamlencode({
+    apiVersion = "cicada.shdr.ch/v1alpha1"
+    kind       = "CicadaOrg"
+    metadata = {
+      name   = "personal"
+      labels = local.cicada_labels
+    }
+    spec = {
+      org              = "personal"
+      forge            = "gitlab"
+      aetherRepo       = "so/aether"
+      aetherTargetPath = "tofu/k8s-apps/cicada.tf"
+    }
+  })
+}
+
+# Shared bearer secret for Daimyo workflow HTTP grants calling Cicada's
+# deterministic executor routes (`/intents/*`, `/effects/*`, `/review/*`, `/ci/*`).
+resource "random_password" "cicada_executor_token" {
+  length  = 48
+  special = false
+}
+
+resource "vault_kv_secret_v2" "daimyo_cicada_executor" {
+  mount = "kv"
+  name  = "orgs/personal/cicada-executor"
+  data_json = jsonencode({
+    token = random_password.cicada_executor_token.result
+  })
+}
+
+# =============================================================================
 # Runtime configuration & secrets
 # =============================================================================
-# cicada.toml, registry.toml, and every secret file named by cicada.toml live
-# in one Secret so a config or credential change rolls the pod together.
 
 resource "kubernetes_secret_v1" "cicada_secrets" {
 
@@ -543,417 +414,121 @@ resource "kubernetes_secret_v1" "cicada_secrets" {
 
   type = "Opaque"
 
-  data = merge(
-    {
-      "cicada.toml"            = local.cicada_config
-      "registry.toml"          = local.cicada_registry
-      "daimyo-client-secret"   = data.vault_kv_secret_v2.cicada_gitlab.data["client_secret"]
-      "gitlab-token"           = data.vault_kv_secret_v2.cicada_gitlab.data["token"]
-      "grafana-webhook-secret" = local.cicada_grafana_webhook_secret
-    },
-    local.cicada_pop_token != "" ? { "pop-token" = local.cicada_pop_token } : {},
-  )
+  data = {
+    DATABASE_URL                = "postgres://${local.cicada_database_user}:${random_password.cicada_cnpg_password.result}@${local.cicada_db_host}:5432/${local.cicada_v3_database}?sslmode=disable"
+    CICADA_LISTEN               = "0.0.0.0:${local.cicada_port}"
+    CICADA_ORG                  = "personal"
+    CICADA_GITLAB_URL           = "https://gitlab.home.shdr.ch"
+    CICADA_GITLAB_TOKEN         = data.vault_kv_secret_v2.cicada_gitlab.data["token"]
+    CICADA_DAIMYO_ISSUER        = "https://daimyo.home.shdr.ch/orgs/personal"
+    CICADA_DAIMYO_URL           = "http://daimyo-api.daimyo-system.svc.cluster.local"
+    CICADA_DAIMYO_TOKEN_URL     = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+    CICADA_DAIMYO_CLIENT_ID     = "cicada"
+    CICADA_DAIMYO_CLIENT_SECRET = data.vault_kv_secret_v2.cicada_gitlab.data["client_secret"]
+    CICADA_OPERATOR_ISSUER      = "https://auth.shdr.ch/realms/aether"
+    CICADA_OPERATOR_CLIENT_ID   = "cicada-operator"
+    CICADA_EXECUTOR_TOKEN       = random_password.cicada_executor_token.result
+    OTEL_EXPORTER_OTLP_ENDPOINT = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
+    OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf"
+  }
 }
 
 # =============================================================================
-# Deployment, Service, HTTPRoute, and CiliumNetworkPolicy
+# OCI Helm Releases: control plane (`cicada`) + Daimyo CRs (`cicada-daimyo`)
 # =============================================================================
 
-resource "kubernetes_deployment_v1" "cicada" {
+resource "helm_release" "cicada" {
   depends_on = [
     kubernetes_secret_v1.cicada_secrets,
     kubernetes_secret_v1.cicada_registry,
-    kubectl_manifest.cicada_cnpg_cluster,
-    kubernetes_config_map_v1.cicada_step_ca_root,
-    kubectl_manifest.cicada_nats_events_cert,
-    kubectl_manifest.cicada_nats_org_cert,
+    kubectl_manifest.cicada_v3_db,
+    kubectl_manifest.cicada_org_crd,
+    kubectl_manifest.cicada_delegation_crd,
+    kubectl_manifest.cicada_org_personal,
   ]
 
-  wait_for_rollout = false
-
-  metadata {
-    name      = "cicada"
-    namespace = local.cicada_ns
-    labels    = local.cicada_labels
-    annotations = {
-      # One replica, Recreate, and a digest pin (§7.3 #8): an unreviewed image
-      # must never roll the controller automatically.
-      "roller.aether.sh/enabled" = "false"
-    }
-  }
-
-  spec {
-    replicas = 1
-
-    strategy {
-      type = "Recreate"
-    }
-
-    selector {
-      match_labels = local.cicada_labels
-    }
-
-    template {
-      metadata {
-        labels = local.cicada_labels
-        annotations = {
-          "aether.shdr.ch/config-sha" = sha256("${local.cicada_config}\n---\n${local.cicada_registry}")
-          "aether.shdr.ch/env-sha"    = nonsensitive(sha256(jsonencode(kubernetes_secret_v1.cicada_secrets.data)))
-        }
-      }
-
-      spec {
-        automount_service_account_token = false
-        enable_service_links            = false
-
-        security_context {
-          # distroless nonroot (Dockerfile).
-          run_as_non_root = true
-          run_as_user     = 65532
-          run_as_group    = 65532
-          seccomp_profile { type = "RuntimeDefault" }
-        }
-
-        image_pull_secrets {
-          name = kubernetes_secret_v1.cicada_registry.metadata[0].name
-        }
-
-        container {
-          name              = "cicada"
-          image             = local.cicada_image
-          image_pull_policy = "IfNotPresent"
-          args              = ["serve", "--config", "/etc/cicada/config/cicada.toml"]
-
-          security_context {
-            allow_privilege_escalation = false
-            read_only_root_filesystem  = true
-            run_as_non_root            = true
-            capabilities { drop = ["ALL"] }
-          }
-
-          port {
-            name           = "http"
-            container_port = local.cicada_port
-          }
-
-          # /readyz verifies Postgres ledger connectivity and reports
-          # installation UUID and dispatch_enabled (§7.1).
-          readiness_probe {
-            http_get {
-              path = "/readyz"
-              port = "http"
-            }
-            initial_delay_seconds = 3
-            period_seconds        = 10
-            timeout_seconds       = 5
-          }
-
-          liveness_probe {
-            http_get {
-              path = "/healthz"
-              port = "http"
-            }
-            initial_delay_seconds = 15
-            period_seconds        = 20
-            timeout_seconds       = 5
-            failure_threshold     = 6
-          }
-
-          resources {
-            requests = { cpu = "50m", memory = "128Mi" }
-            limits   = { cpu = "1", memory = "512Mi" }
-          }
-
-          volume_mount {
-            name       = "config"
-            mount_path = "/etc/cicada/config"
-            read_only  = true
-          }
-
-          volume_mount {
-            name       = "secrets"
-            mount_path = "/etc/cicada/secrets"
-            read_only  = true
-          }
-
-          volume_mount {
-            name       = "nats-ca"
-            mount_path = "/etc/cicada/nats/ca"
-            read_only  = true
-          }
-
-          volume_mount {
-            name       = "nats-events-tls"
-            mount_path = "/etc/cicada/nats/events"
-            read_only  = true
-          }
-
-          dynamic "volume_mount" {
-            for_each = toset(local.daimyo_cicada_orgs)
-            content {
-              name       = "nats-org-${volume_mount.value}-tls"
-              mount_path = "/etc/cicada/nats/org-${volume_mount.value}"
-              read_only  = true
-            }
-          }
-        }
-
-        volume {
-          name = "config"
-          secret {
-            secret_name = kubernetes_secret_v1.cicada_secrets.metadata[0].name
-            items {
-              key  = "cicada.toml"
-              path = "cicada.toml"
-            }
-            items {
-              key  = "registry.toml"
-              path = "registry.toml"
-            }
-          }
-        }
-
-        volume {
-          name = "secrets"
-          secret {
-            secret_name  = kubernetes_secret_v1.cicada_secrets.metadata[0].name
-            default_mode = "0444"
-            items {
-              key  = "daimyo-client-secret"
-              path = "daimyo-client-secret"
-            }
-            items {
-              key  = "gitlab-token"
-              path = "gitlab-token"
-            }
-            items {
-              key  = "grafana-webhook-secret"
-              path = "grafana-webhook-secret"
-            }
-            dynamic "items" {
-              for_each = local.cicada_pop_token != "" ? [1] : []
-              content {
-                key  = "pop-token"
-                path = "pop-token"
-              }
-            }
-          }
-        }
-
-        volume {
-          name = "nats-ca"
-          config_map {
-            name = kubernetes_config_map_v1.cicada_step_ca_root.metadata[0].name
-          }
-        }
-
-        volume {
-          name = "nats-events-tls"
-          secret {
-            secret_name = "cicada-nats-events-tls"
-          }
-        }
-
-        dynamic "volume" {
-          for_each = toset(local.daimyo_cicada_orgs)
-          content {
-            name = "nats-org-${volume.value}-tls"
-            secret {
-              secret_name = "cicada-nats-org-${volume.value}-tls"
-            }
-          }
-        }
-      }
-    }
-  }
+  name             = "cicada"
+  namespace        = local.cicada_ns
+  repository       = "oci://${local.cicada_registry_host}/so/cicada/charts"
+  chart            = "cicada"
+  version          = "0.1.0-g${local.cicada_release}"
+  create_namespace = false
+  skip_crds        = true
+  wait             = true
+  atomic           = true
+  timeout          = 300
 
   lifecycle {
-    ignore_changes = [
-      spec[0].template[0].spec[0].priority_class_name,
-    ]
-  }
-}
-
-resource "kubernetes_service_v1" "cicada" {
-
-  metadata {
-    name      = "cicada"
-    namespace = local.cicada_ns
-    labels    = local.cicada_labels
-  }
-
-  spec {
-    selector = local.cicada_labels
-
-    port {
-      name        = "http"
-      port        = local.cicada_port
-      target_port = "http"
+    precondition {
+      condition     = can(regex("^[0-9a-f]{40}$", local.cicada_release))
+      error_message = "cicada_release must be the full commit sha so/cicada CI published OCI charts for."
     }
   }
-}
 
-# Caddy already sends *.home.shdr.ch at the gateway VIP; this is the
-# in-cluster route, same shape as daimyo_route.
-resource "kubernetes_manifest" "cicada_route" {
-  depends_on = [kubernetes_service_v1.cicada]
-
-  field_manager {
-    force_conflicts = true
-  }
-
-  manifest = {
-    apiVersion = "gateway.networking.k8s.io/v1"
-    kind       = "HTTPRoute"
-    metadata = {
-      name      = "cicada"
-      namespace = local.cicada_ns
-      labels    = local.cicada_labels
-    }
-    spec = {
-      parentRefs = [{
-        name        = "main-gateway"
-        namespace   = "default"
-        sectionName = "http"
-      }]
+  values = [yamlencode({
+    replicaCount      = 1
+    image             = { repository = local.cicada_image_repo, tag = local.cicada_image_digest, pullPolicy = "IfNotPresent" }
+    imagePullSecrets  = [{ name = kubernetes_secret_v1.cicada_registry.metadata[0].name }]
+    envFromSecretName = kubernetes_secret_v1.cicada_secrets.metadata[0].name
+    podAnnotations    = { "aether.shdr.ch/env-sha" = nonsensitive(sha256(jsonencode(kubernetes_secret_v1.cicada_secrets.data))) }
+    serviceAccount    = { create = true, name = "cicada", automountServiceAccountToken = true }
+    rbac              = { create = true }
+    service           = { type = "ClusterIP", port = local.cicada_port }
+    resources         = { requests = { cpu = "50m", memory = "128Mi" }, limits = { cpu = "1", memory = "512Mi" } }
+    httpRoute = {
+      enabled   = true
       hostnames = [local.cicada_host]
-      rules = [
-        # Gate Prometheus /metrics from external/LAN gateway routes without touching
-        # authenticated /v1/metrics, /v1/metrics/series, /ui/*, or in-cluster scraping.
-        {
-          matches = [{
-            path = {
-              type  = "PathPrefix"
-              value = "/metrics"
-            }
-          }]
-          filters = [
-            {
-              type = "RequestHeaderModifier"
-              requestHeaderModifier = {
-                set = [{ name = "X-Forwarded-Proto", value = "https" }]
-              }
-            },
-            {
-              type = "URLRewrite"
-              urlRewrite = {
-                path = {
-                  type            = "ReplaceFullPath"
-                  replaceFullPath = "/.well-known/aether-blocked"
-                }
-              }
-            },
-          ]
-          backendRefs = [{
-            name = kubernetes_service_v1.cicada.metadata[0].name
-            port = local.cicada_port
-          }]
-        },
-        {
-          matches = [{
-            path = {
-              type  = "PathPrefix"
-              value = "/"
-            }
-          }]
-          filters = [{
-            type = "RequestHeaderModifier"
-            requestHeaderModifier = {
-              set = [{ name = "X-Forwarded-Proto", value = "https" }]
-            }
-          }]
-          backendRefs = [{
-            name = kubernetes_service_v1.cicada.metadata[0].name
-            port = local.cicada_port
-          }]
-        },
-      ]
     }
-  }
+    networkPolicy = {
+      enabled                = true
+      daimyoNamespace        = local.daimyo_ns
+      allowedTaskNamespaces  = [for org in local.daimyo_cicada_orgs : "${org}-tasks"]
+      observabilityNamespace = "observability"
+      metatronNamespace      = local.metatron_ns
+      grafanaNamespace       = local.namespaces["grafana"]
+      popNamespace           = local.pop_namespace
+    }
+  })]
 }
 
-# The cicada namespace is not default-deny (only task namespaces and the
-# miniflux canary are). These ingress rules restrict who can reach Cicada on
-# :8080: Gateway, agent task namespaces (/mcp), OTel collector, Metatron,
-# Grafana alert intake, and Pop webhook intake. Daimyo workflow engine ingress
-# (retired Inquest v3 `StepKind::Call`) is removed (§16.4).
-resource "kubernetes_manifest" "cicada_ingress" {
-  depends_on = [kubernetes_deployment_v1.cicada]
+resource "helm_release" "cicada_daimyo" {
+  depends_on = [
+    helm_release.cicada,
+    vault_kv_secret_v2.daimyo_cicada_executor,
+  ]
 
-  field_manager {
-    force_conflicts = true
-  }
+  name             = "cicada-daimyo"
+  namespace        = "org-personal"
+  repository       = "oci://${local.cicada_registry_host}/so/cicada/charts"
+  chart            = "cicada-daimyo"
+  version          = "0.1.0-g${local.cicada_release}"
+  create_namespace = false
+  wait             = true
+  atomic           = true
+  timeout          = 300
 
-  manifest = {
-    apiVersion = "cilium.io/v2"
-    kind       = "CiliumNetworkPolicy"
-    metadata = {
-      name      = "cicada-ingress"
-      namespace = local.cicada_ns
-      labels    = local.cicada_labels
-    }
-    spec = {
-      endpointSelector = {
-        matchLabels = { "app.kubernetes.io/name" = "cicada" }
-      }
-      ingress = [
-        {
-          # Gateway (Cilium entity) for https://cicada.home.shdr.ch.
-          fromEntities = ["ingress"]
-          toPorts      = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
-        },
-        {
-          # Agents in the task namespaces of the orgs Cicada works in
-          # (daimyo.tf daimyo_cicada_orgs), /mcp.
-          fromEndpoints = [for org in local.daimyo_cicada_orgs : {
-            matchLabels = { "io.kubernetes.pod.namespace" = "${org}-tasks" }
-          }]
-          toPorts = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
-        },
-        {
-          # Cluster collector scrape of /metrics (otel_collector.tf).
-          fromEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = "observability"
-              "app.kubernetes.io/name"      = "opentelemetry-collector"
-              "app.kubernetes.io/instance"  = "otel-cluster"
-              "component"                   = "standalone-collector"
-            }
-          }]
-          toPorts = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
-        },
-        {
-          # Metatron control plane dispatching human-approved remediation
-          # requests via Cicada v2 service auth (`aud=cicada-services`).
-          fromEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = local.metatron_ns
-              "app.kubernetes.io/name"      = "metatron"
-            }
-          }]
-          toPorts = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
-        },
-        {
-          # Grafana alerting webhook intake (`POST /v1/sources/grafana/deliveries`).
-          fromEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = local.namespaces["grafana"]
-              "app.kubernetes.io/name"      = "grafana"
-            }
-          }]
-          toPorts = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
-        },
-        {
-          # Pop API webhook delivery intake (`POST /v1/sources/{source}/deliveries`).
-          fromEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = local.pop_namespace
-              "app.kubernetes.io/component" = "api"
-            }
-          }]
-          toPorts = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
-        },
-      ]
+  lifecycle {
+    precondition {
+      condition     = can(regex("^[0-9a-f]{40}$", local.cicada_release))
+      error_message = "cicada_release must be the full commit sha so/cicada CI published OCI charts for."
     }
   }
+
+  values = [yamlencode({
+    org            = "personal"
+    daimyoInstance = local.daimyo_instance
+    project        = "cicada"
+    harness = {
+      kind           = "omp"
+      model          = "moira/strong"
+      modelBudgetUsd = 5
+    }
+    cicada = {
+      baseUrl            = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}"
+      executorSecretPath = "orgs/personal/cicada-executor"
+    }
+    cedarPolicies = {
+      enabled = true
+    }
+  })]
 }

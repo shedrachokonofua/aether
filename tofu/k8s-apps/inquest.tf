@@ -41,7 +41,7 @@ resource "helm_release" "inquest" {
     helm_release.daimyo,
     helm_release.meridian,
     kubernetes_deployment_v1.mcp_k8s_ro,
-    kubernetes_manifest.cicada_ingress,
+    helm_release.cicada,
     kubectl_manifest.daimyo_org,
   ]
 
