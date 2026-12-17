@@ -24,8 +24,8 @@
 locals {
   # Pinned so/daimyo main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/daimyo/charts/daimyo:0.1.0-g<sha>.
-  # Pipeline 25305 (20ec3a82): MachineState.onFailure, multi-approval await, dedicated Cedar workflow::signal.
-  daimyo_chart_release = "20ec3a8252628d858e7027e3ee8722359a6617f8"
+  # Pipeline 25512 (8ed6e932): daimyo-expr JSON i64 -> CEL Int + GET /v1/workflow-runs.
+  daimyo_chart_release = "8ed6e9321a5db8082188791e68123ae28c5df27e"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -503,7 +503,9 @@ locals {
   # multi-approval await, dedicated Cedar workflow::signal, chain-owned approval continuation. No DB migration.
   # 9d972e07 (main pipeline 25419, build:daimyo-server job 96302): per-session ordered
   # NATS log daimyo.<org>.sessionlog.<session> in stream SESSIONLOG-<org>. No DB migration.
-  daimyo_server_tag = "sha256:6c93a9d50e2a31f94635e5fc471c0dcaa11c5caf394df1c743169c509684de2e"
+  # 8ed6e932 (main pipeline 25512, build:daimyo-server job 96745): decode i64-fitting JSON
+  # integers as CEL Int in daimyo-expr + GET /v1/workflow-runs (df9f453f). No DB migration.
+  daimyo_server_tag = "sha256:0353ba5c6fe736f8c32feb087e149429da70404fc3950d95e264cedd76afe4f0"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
