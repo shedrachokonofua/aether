@@ -311,38 +311,11 @@ resource "kubernetes_config_map_v1" "pop_nats_ca" {
   data = { "ca.crt" = local.step_ca_root_pem }
 }
 
-resource "kubernetes_secret_v1" "pop_step_ca_provisioner" {
-  metadata {
-    name      = "step-ca-provisioner"
-    namespace = local.pop_namespace
-  }
-  data = { password = local.secrets["step_ca.provisioner_password"] }
-}
-
-resource "kubectl_manifest" "pop_step_issuer" {
-  depends_on = [kubernetes_secret_v1.pop_step_ca_provisioner]
-  yaml_body = yamlencode({
-    apiVersion = "certmanager.step.sm/v1beta1"
-    kind       = "StepIssuer"
-    metadata   = { name = "step-ca", namespace = local.pop_namespace }
-    spec = {
-      url      = local.step_ca_url
-      caBundle = base64encode(local.step_ca_root_pem)
-      provisioner = {
-        name = "machine-bootstrap"
-        kid  = local.machine_bootstrap_kid
-        passwordRef = {
-          name      = kubernetes_secret_v1.pop_step_ca_provisioner.metadata[0].name
-          key       = "password"
-          namespace = local.pop_namespace
-        }
-      }
-    }
-  })
-}
+# The StepIssuer `step-ca` and its `step-ca-provisioner` secret in this
+# namespace already exist: k8s-platform wasmcloud.tf creates them for the pop
+# host group's NATS certs, so pop-origin's client cert reuses that issuer.
 
 resource "kubectl_manifest" "pop_nats_personal_cert" {
-  depends_on = [kubectl_manifest.pop_step_issuer]
   yaml_body = yamlencode({
     apiVersion = "cert-manager.io/v1"
     kind       = "Certificate"
