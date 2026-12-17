@@ -39,6 +39,55 @@ locals {
     "wasmcloud-runtime-tls" = local.events_nats_wasmcloud_pop_runtime_uri
     "wasmcloud-data-tls"    = local.events_nats_wasmcloud_pop_data_uri
   }
+
+  # --- pop function data (so/pop decisions §42–§45) ------------------------
+  # pop's own wash build (so/pop host/, CI job package:host) adds the native
+  # `pop:postgres` host plugin. null keeps the stock host image: pop-api
+  # (fnData.enabled in pop.tf) must stay off until this is set, because a
+  # workload importing pop:postgres cannot bind on the stock host.
+  pop_host_image = null # e.g. { registry = "registry.gitlab.home.shdr.ch", repository = "so/pop/pop-host", tag = "<sha>@sha256:<digest>" }
+  # Extra NATS grants for pop apps, beyond each app's own `pop.<org>.<project>.>`.
+  # Keyed "<org>/<project>"; production deploys only. Every subject here must
+  # also be imported into the POP_DATA account (events_nats.tf), read-only
+  # unless the export says otherwise, e.g.
+  #   "aether/sessions" = { subjects = ["daimyo.personal.sessionlog.>"], streams = [] }
+  pop_fn_nats_grants = {}
+  pop_fn_nats_subject_ceiling = join(",", distinct(concat(
+    ["pop.>", "pop-preview.>"], flatten([for g in values(local.pop_fn_nats_grants) : g.subjects]),
+  )))
+  pop_fn_nats_stream_ceiling = join(",", distinct(concat(
+    ["POP", "POP_PREVIEW"], flatten([for g in values(local.pop_fn_nats_grants) : g.streams]),
+  )))
+}
+
+# Key the pop:postgres role passwords derive from (HMAC per role): pop-api
+# sets them, the pop host group connects with them, nothing stores them.
+resource "random_password" "pop_fn_db_key" {
+  length  = 64
+  special = false
+}
+
+resource "kubernetes_secret_v1" "pop_fn_db_key" {
+  depends_on = [module.namespace["pop"]]
+  metadata {
+    name      = "pop-fn-db-key"
+    namespace = local.pop_namespace
+    labels    = local.wasmcloud_labels
+  }
+  type = "Opaque"
+  data = { key = random_password.pop_fn_db_key.result }
+}
+
+# pop-api reads the declared extra grants (POP_FN_NATS_GRANTS_FILE, chart
+# fnData.natsGrants.configMap).
+resource "kubernetes_config_map_v1" "pop_fn_nats_grants" {
+  depends_on = [module.namespace["pop"]]
+  metadata {
+    name      = "pop-fn-nats-grants"
+    namespace = local.pop_namespace
+    labels    = local.wasmcloud_labels
+  }
+  data = { "grants.json" = jsonencode(local.pop_fn_nats_grants) }
 }
 
 # --- step-ca issuers & 24h auto-rotated NATS mTLS client certificates --------
@@ -228,6 +277,7 @@ resource "helm_release" "wasmcloud" {
     kubernetes_secret_v1.pop_gitlab_registry,
     kubectl_manifest.wasmcloud_nats_certs,
     kubectl_manifest.pop_wasmcloud_nats_certs,
+    kubernetes_secret_v1.pop_fn_db_key,
     terraform_data.wasmcloud_crds,
   ]
 
@@ -314,14 +364,45 @@ resource "helm_release" "wasmcloud" {
           # ("oneshot channel closed but no response was sent"); reproduced
           # locally with `wash dev --enable-meters` against the same component.
           extraArgs = ["--wasi-otel"]
+          image     = local.pop_host_image
+          # wasmcloud-nats's interfaces are async.
+          wasmProposals = ["component-model-async"]
           # Host and wasi-otel plugin telemetry go to the collector's gRPC port
           # (pop-api/pop-origin use OTLP/HTTP on 4318). Since 2.10 the host's
           # OTel init follows the env spec, whose default protocol is
           # http/protobuf, so gRPC is pinned explicitly.
+          # POP_FN_PG_*: the pop:postgres plugin (pop host image only). Each
+          # workload is bound to the database pop-api named for it; the role
+          # password is derived from the mounted key, never configured.
           env = [
             { name = "OTEL_EXPORTER_OTLP_ENDPOINT", value = local.pop_otel_grpc_endpoint },
             { name = "OTEL_EXPORTER_OTLP_PROTOCOL", value = "grpc" },
             { name = "OTEL_RESOURCE_ATTRIBUTES", value = "service.namespace=pop,deployment.environment.name=home" },
+            { name = "POP_FN_PG_HOST", value = "pop-rw.${local.pop_namespace}.svc.cluster.local" },
+            { name = "POP_FN_PG_PORT", value = "5432" },
+            { name = "POP_FN_PG_KEY_FILE", value = "/var/run/pop/fn-db-key/key" },
+          ]
+          volumes = [{
+            name = "pop-fn-db-key"
+            secret = {
+              secretName  = kubernetes_secret_v1.pop_fn_db_key.metadata[0].name
+              defaultMode = 288 # 0440; readable by host fsGroup 65532
+            }
+          }]
+          volumeMounts = [{ name = "pop-fn-db-key", mountPath = "/var/run/pop/fn-db-key", readOnly = true }]
+          # Functions' NATS: the host's POP_DATA data-plane connection (servers
+          # left out, so the data cert comes with it). These are ceilings;
+          # pop-api narrows every workload to its own app's subjects/streams.
+          plugins = [
+            {
+              id                   = "wasmcloud-nats"
+              allowedHosts         = ["${local.events_nats_service_fqdn}:4222"]
+              allowedIpNameLookups = [local.events_nats_service_fqdn]
+              config = {
+                subject-allow = local.pop_fn_nats_subject_ceiling
+                stream-allow  = local.pop_fn_nats_stream_ceiling
+              }
+            },
           ]
         },
         # molecule spike: wasm agents with a shell (brush) and files. Kept off

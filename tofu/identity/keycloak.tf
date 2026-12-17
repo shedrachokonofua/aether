@@ -2790,6 +2790,12 @@ resource "keycloak_openid_client" "pop_visitor" {
   implicit_flow_enabled        = false
   pkce_code_challenge_method   = "S256"
   full_scope_allowed           = false
+  # pop decisions §41: pop-api exchanges the visitor's own token here
+  # (RFC 8693 standard token exchange) for one addressed to an audience a Pop
+  # project is granted (pop.tf `project_grants`), and passes it to that
+  # project's functions. The audiences it can ever get are the
+  # pop_visitor_*_audience mappers below (aether realm only).
+  standard_token_exchange_enabled = each.key == "aether"
   valid_redirect_uris = each.key == "aether" ? [
     "https://pop.home.shdr.ch/auth/aether/callback",
     "https://shdr.ch/_pop/callback",
@@ -2809,6 +2815,44 @@ resource "keycloak_openid_user_realm_role_protocol_mapper" "pop_visitor_roles" {
   add_to_id_token     = true
   add_to_access_token = true
   add_to_userinfo     = true
+}
+
+# Token exchange ceiling for Pop visitor logins (aether realm, pop
+# decisions §41). The visitor's own access token is addressed to pop-visitor
+# so pop-visitor may exchange it; `daimyo` is the only audience Pop projects
+# can be granted. Access tokens only: ID tokens and userinfo are unchanged.
+resource "keycloak_openid_audience_protocol_mapper" "pop_visitor_self_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.pop_visitor["aether"].id
+  name      = "pop-visitor-audience"
+
+  included_client_audience = keycloak_openid_client.pop_visitor["aether"].client_id
+  add_to_id_token          = false
+  add_to_access_token      = true
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "pop_visitor_daimyo_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.pop_visitor["aether"].id
+  name      = "daimyo-audience"
+
+  included_client_audience = keycloak_openid_client.daimyo.client_id
+  add_to_id_token          = false
+  add_to_access_token      = true
+}
+
+# Realm roles as `groups`, the claim Daimyo's org issuers read (daimyo.tf),
+# on the exchanged tokens Pop functions present to Daimyo.
+resource "keycloak_openid_user_realm_role_protocol_mapper" "pop_visitor_groups" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.pop_visitor["aether"].id
+  name      = "realm-roles-groups"
+
+  claim_name          = "groups"
+  multivalued         = true
+  add_to_id_token     = false
+  add_to_access_token = true
+  add_to_userinfo     = false
 }
 
 resource "keycloak_openid_client" "pop_mcp" {

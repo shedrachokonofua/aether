@@ -4,6 +4,7 @@ locals {
   pop_database_user    = "pop"
   pop_database_cluster = "pop"
   pop_database_host    = "${local.pop_database_cluster}-rw.${local.pop_namespace}.svc.cluster.local"
+  pop_cnpg_image       = "${local.gitlab_registry_host}/so/gnomon/cnpg:18.7-gnomon1.0.2@sha256:55319d1afd8f563ab61329102d125e21c81d34fd52c25321d3b2bd9fe45429f5"
   pop_otel_endpoint    = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
   # wash (pop host group) exports only via gRPC OTLP (wasmcloud.tf).
   pop_otel_grpc_endpoint = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4317"
@@ -37,13 +38,13 @@ locals {
   # guarded finalize, BIGINT cursor fix (MR !11).
   # pop-origin: so/pop main 3f4cdd02 (pipeline #23422): includes a48616a7 accepting
   # OrgConfig.ci_roles in the shared pop-orgs document (plus rust-otel-kit adoption).
-  # pop-api, pop-origin and chart: so/pop main 9f96057 (pipeline #25247): origin
-  # in-memory blob cache, storage-free 304s, cacheable hashed assets on SSO
-  # deploys, framework hashed-output dirs immutable, replica spread.
+  # pop-api, pop-origin and chart: so/pop main 00510d8 (pipeline #25420): streaming
+  # function responses (WASI 0.3), dedicated host groups, live streams over NATS,
+  # visitor identity for functions, function data (held off by pop_fn_data_enabled).
   # The precondition on helm_release.pop keeps refusing to apply if either tag
   # is ever reset to null.
-  pop_api_image_tag    = "sha256:490ca55f0400c914aa5cf5c23d639332f4c200837f3c78c8214bebeac5793c6b"
-  pop_origin_image_tag = "sha256:7e203d4ab4eb70b1d1796bdf943d194a3f655d45258cda5002a606a9f9298e83"
+  pop_api_image_tag    = "sha256:73b97f6a82536ea598c3d6dc80ccd673813f2681254433bd387be098192530f3"
+  pop_origin_image_tag = "sha256:36e87e352af8ac51039a6075a45095bd3aed10782c8e21b66b22171c01eff455"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
@@ -54,8 +55,37 @@ locals {
   # (https://auth.shdr.ch/realms/aether — talos_cluster.tf), so the realm URLs
   # are spelled out here; suffixing the var would double the /realms path and
   # no Keycloak token would ever match an org.
+  # pop edge-live (so/pop branch `edge-live`, decisions §40 live streams and
+  # §41 visitor identity for functions; integrated on `platform-integrate`). pop-api and pop-origin parse the org
+  # document with deny_unknown_fields, so `project_grants` and the chart's
+  # `live` values may only ship once pop_api_image_tag, pop_origin_image_tag
+  # and pop_chart_release point at a build containing edge-live. Flip this
+  # in the same change as that bump. Everything else here (Keycloak exchange,
+  # NATS user, client cert, network policy) is inert for older builds.
+  pop_edge_live = false
+  # Platform grants per Pop project (pop decisions §40/§41). `pop.toml` only
+  # requests: `[identity] audiences` must appear in identity_audiences (and
+  # have an audience mapper on the realm's pop-visitor client, keycloak.tf),
+  # and `[live.<channel>]` subjects must sit inside a `live` entry, whose
+  # account is the NATS account pop-origin connects to with the matching
+  # client cert below (events_nats.tf `pop-live` user enforces the same
+  # filters server-side).
+  pop_project_grants_aether = {
+    # Orion's Pop-hosted views of Daimyo sessions (org personal): the
+    # function calls Daimyo as the visitor, the browser follows the session
+    # log through /_pop/live (resumable): Daimyo's per-session log subject
+    # `daimyo.personal.sessionlog.<session>` in stream SESSIONLOG-personal,
+    # whose payloads carry a gap-free session-wide `sequence` (Daimyo spec
+    # §12.2).
+    orion = {
+      identity_audiences = ["daimyo"]
+      live = [
+        { account = "personal", stream = "SESSIONLOG-personal", subjects = ["daimyo.personal.sessionlog.>"] },
+      ]
+    }
+  }
   pop_orgs = {
-    aether = {
+    aether = merge({ for k, v in { project_grants = local.pop_project_grants_aether } : k => v if local.pop_edge_live }, {
       slug               = "aether"
       display_name       = "Aether"
       issuer             = "https://auth.shdr.ch/realms/aether"
@@ -81,7 +111,7 @@ locals {
       agent_issuers = [
         { issuer = "https://daimyo.home.shdr.ch/orgs/personal", audience = "pop", roles = ["pop:deploy", "pop:create"] },
       ]
-    }
+    })
     seven30 = {
       slug               = "seven30"
       display_name       = "Seven30"
@@ -188,7 +218,7 @@ resource "kubernetes_config_map_v1" "pop_cnpg_init_sql" {
 }
 
 resource "kubectl_manifest" "pop_cnpg_cluster" {
-  depends_on = [kubernetes_secret_v1.pop_cnpg_app, kubernetes_secret_v1.pop_cnpg_origin, kubernetes_config_map_v1.pop_cnpg_init_sql, kubernetes_secret_v1.pop_apps_cnpg, kubernetes_secret_v1.pop_gitlab_registry]
+  depends_on = [kubernetes_secret_v1.pop_cnpg_app, kubernetes_secret_v1.pop_cnpg_origin, kubernetes_config_map_v1.pop_cnpg_init_sql, kubernetes_secret_v1.pop_apps_cnpg, kubernetes_secret_v1.pop_fn_bootstrap_cnpg, kubernetes_secret_v1.pop_gitlab_registry]
   yaml_body = yamlencode({
     apiVersion = "postgresql.cnpg.io/v1"
     kind       = "Cluster"
@@ -201,7 +231,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
       # on CNPG's 18.7 standard trixie image, reached from 16.14 by CNPG's
       # in-place pg_upgrade. Databases use the C locale. The image build starts a server
       # with gnomon_c preloaded. amd64-only, hence the nodeSelector.
-      imageName        = "${local.gitlab_registry_host}/so/gnomon/cnpg:18.7-gnomon1.0.2@sha256:55319d1afd8f563ab61329102d125e21c81d34fd52c25321d3b2bd9fe45429f5"
+      imageName        = local.pop_cnpg_image
       imagePullSecrets = [{ name = kubernetes_secret_v1.pop_gitlab_registry.metadata[0].name }]
       affinity         = { nodeSelector = { "kubernetes.io/arch" = "amd64" } }
       # gnomon_c's OpenTelemetry export: spans for gnomon function calls in
@@ -209,6 +239,13 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
       # counters, to the node's collector (pop-egress allows it). Nothing is
       # traced until a database runs `create extension gnomon`.
       postgresql = {
+        # pop function databases (pop_fn_data.tf): an `fn_*` role may log in
+        # only to the database of the same name; every other database rejects
+        # it. CNPG puts these before its catch-all `host all all all` rule.
+        pg_hba = [
+          "host sameuser /^fn_[a-z0-9_]+$ all scram-sha-256",
+          "host all /^fn_[a-z0-9_]+$ all reject",
+        ]
         shared_preload_libraries = ["gnomon_c"]
         parameters = {
           "gnomon.otel_endpoint"            = local.pop_otel_endpoint
@@ -234,6 +271,10 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
         { name = "pop_apps_web", login = false },
         { name = local.pop_apps_roles.authenticator, login = true, inherit = false, inRoles = ["pop_apps_web"], passwordSecret = { name = kubernetes_secret_v1.pop_apps_cnpg["authenticator"].metadata[0].name } },
         { name = local.pop_apps_roles.listener, login = true, passwordSecret = { name = kubernetes_secret_v1.pop_apps_cnpg["listener"].metadata[0].name } },
+        # Creates the unmanaged pop_fn_admin once (pop_fn_data.tf) and is then
+        # unused: CNPG would revoke a managed role's memberships in the fn_*
+        # roles it creates, so the role that creates them cannot be managed.
+        { name = "pop_fn_bootstrap", login = true, createrole = true, createdb = true, passwordSecret = { name = kubernetes_secret_v1.pop_fn_bootstrap_cnpg.metadata[0].name } },
       ] }
       plugins = local.cnpg_plugin_specs["pop"]
     }
@@ -244,7 +285,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "9f9605777833f4db16bad4adb9bf7635fbad6ea6"
+  pop_chart_release = "00510d883c3333c64793c14525004f52fe74f5f8"
 }
 
 resource "terraform_data" "pop_chart" {
@@ -256,6 +297,69 @@ resource "terraform_data" "pop_chart" {
   }
 }
 
+# --- pop-origin live streams: aether-nats mTLS identity ---------------------
+# pop-origin connects to `aether-nats` with an auto-rotated 24h step-ca client
+# cert carrying events_nats_pop_live_personal_uri, which NATS
+# `verify_and_map` maps to the least-privilege `pop-live` user in account
+# `personal` (events_nats.tf). Same pattern as orion.tf.
+
+resource "kubernetes_config_map_v1" "pop_nats_ca" {
+  metadata {
+    name      = "pop-nats-ca"
+    namespace = local.pop_namespace
+  }
+  data = { "ca.crt" = local.step_ca_root_pem }
+}
+
+resource "kubernetes_secret_v1" "pop_step_ca_provisioner" {
+  metadata {
+    name      = "step-ca-provisioner"
+    namespace = local.pop_namespace
+  }
+  data = { password = local.secrets["step_ca.provisioner_password"] }
+}
+
+resource "kubectl_manifest" "pop_step_issuer" {
+  depends_on = [kubernetes_secret_v1.pop_step_ca_provisioner]
+  yaml_body = yamlencode({
+    apiVersion = "certmanager.step.sm/v1beta1"
+    kind       = "StepIssuer"
+    metadata   = { name = "step-ca", namespace = local.pop_namespace }
+    spec = {
+      url      = local.step_ca_url
+      caBundle = base64encode(local.step_ca_root_pem)
+      provisioner = {
+        name = "machine-bootstrap"
+        kid  = local.machine_bootstrap_kid
+        passwordRef = {
+          name      = kubernetes_secret_v1.pop_step_ca_provisioner.metadata[0].name
+          key       = "password"
+          namespace = local.pop_namespace
+        }
+      }
+    }
+  })
+}
+
+resource "kubectl_manifest" "pop_nats_personal_cert" {
+  depends_on = [kubectl_manifest.pop_step_issuer]
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata   = { name = "pop-nats-personal-tls", namespace = local.pop_namespace }
+    spec = {
+      secretName  = "pop-nats-personal-tls"
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey  = { algorithm = "ECDSA", size = 256 }
+      usages      = ["client auth"]
+      commonName  = "pop-live-personal"
+      uris        = [local.events_nats_pop_live_personal_uri]
+      issuerRef   = { name = "step-ca", kind = "StepIssuer", group = "certmanager.step.sm" }
+    }
+  })
+}
+
 resource "kubernetes_config_map_v1" "pop_orgs" {
   metadata {
     name      = "pop-orgs"
@@ -265,7 +369,7 @@ resource "kubernetes_config_map_v1" "pop_orgs" {
 }
 
 resource "helm_release" "pop" {
-  depends_on = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubectl_manifest.pop_apps_database, kubernetes_secret_v1.pop_apps_uri, kubectl_manifest.pop_apps_jwt_key, kubectl_manifest.pop_turmeric_key, kubectl_manifest.pop_turmeric_token]
+  depends_on = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubectl_manifest.pop_apps_database, kubernetes_secret_v1.pop_apps_uri, kubectl_manifest.pop_apps_jwt_key, kubectl_manifest.pop_turmeric_key, kubectl_manifest.pop_turmeric_token, kubectl_manifest.pop_nats_personal_cert, kubernetes_secret_v1.pop_fn_db_admin, kubernetes_job_v1.pop_fn_admin]
   name       = "pop"
   repository = "oci://${local.gitlab_registry_host}/so/pop/charts"
   chart      = "pop"
@@ -342,6 +446,13 @@ resource "helm_release" "pop" {
     podDisruptionBudget = { minAvailable = 1 }
     # pop `[db]` (pop_apps.tf): PostgREST + pop-api provisioning + origin
     # gateway. Secret names match pop_apps.tf.
+    # Functions' own Postgres + NATS (pop_fn_data.tf, so/pop decisions §42–§45).
+    fnData = {
+      enabled    = local.pop_fn_data_enabled
+      admin      = { secretName = kubernetes_secret_v1.pop_fn_db_admin.metadata[0].name, key = "uri" }
+      key        = { secretName = "pop-fn-db-key", mountPath = "/var/run/pop/fn-db.key" }
+      natsGrants = { configMap = "pop-fn-nats-grants", mountPath = "/etc/pop/fn-nats-grants" }
+    }
     apps = {
       enabled       = true
       admin         = { secretName = kubernetes_secret_v1.pop_apps_uri["admin"].metadata[0].name, key = "uri" }
@@ -349,6 +460,16 @@ resource "helm_release" "pop" {
       listener      = { secretName = kubernetes_secret_v1.pop_apps_uri["listener"].metadata[0].name, key = "uri" }
       jwt           = { secretName = "pop-apps-jwt", key = "key", mountPath = "/var/run/pop/apps-jwt.key" }
       postgrest     = { image = { repository = "postgrest/postgrest", tag = "v13.0.6" }, replicas = 2 }
+    }
+    # pop-origin live streams (decisions §40): NATS over mTLS, one client cert
+    # per granted account (pop_nats_personal_cert below). Off until
+    # local.pop_edge_live (the chart before edge-live has no `live` values).
+    live = {
+      enabled        = local.pop_edge_live
+      url            = local.events_nats_url
+      ca             = { configMap = kubernetes_config_map_v1.pop_nats_ca.metadata[0].name, mountPath = "/var/run/pop/nats-ca" }
+      credsMountPath = "/var/run/pop/nats"
+      accounts       = { personal = "pop-nats-personal-tls" }
     }
     # turmeric analytics + replay with pop as its edge (pop_turmeric.tf).
     turmeric = {
@@ -712,6 +833,12 @@ resource "kubernetes_manifest" "pop_hostgroup" {
         {
           toEndpoints = [{ matchLabels = { "k8s:io.kubernetes.pod.namespace" = local.events_ns, "k8s:app.kubernetes.io/instance" = "aether-nats" } }]
           toPorts     = [{ ports = [{ port = "4222", protocol = "TCP" }] }]
+        },
+        # pop:postgres: the pop CNPG cluster. pg_hba confines every fn_* role
+        # to its own database, so this reaches nothing else (pop_fn_data.tf).
+        {
+          toEndpoints = [{ matchLabels = { "k8s:io.kubernetes.pod.namespace" = local.pop_namespace, "k8s:cnpg.io/cluster" = local.pop_database_cluster } }]
+          toPorts     = [{ ports = [{ port = "5432", protocol = "TCP" }] }]
         },
         # OTel collector for --wasi-otel function telemetry (gRPC + HTTP).
         {

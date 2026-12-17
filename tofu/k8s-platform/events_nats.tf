@@ -35,7 +35,9 @@ locals {
   events_nats_mib = 1048576
   events_nats_gib = 1073741824
   events_nats_daimyo_org_max_file = {
-    personal = 3 * 1073741824
+    # 6 GiB: SESSIONLOG-personal keeps 30 days of session events at R3 (~1.4 GiB)
+    # on top of WORKFLOWS-personal (~1.7 GiB at R3).
+    personal = 6 * 1073741824
     seven30  = 2 * 1073741824
     qa       = 512 * 1048576
   }
@@ -66,6 +68,9 @@ locals {
   }
   events_nats_metatron_personal_uri = "spiffe://aether.shdr.ch/nats/daimyo/org/personal/metatron"
   events_nats_orion_personal_uri    = "spiffe://aether.shdr.ch/nats/daimyo/org/personal/orion"
+  # pop-origin live streams (pop decisions §40): read-only browser feeds of
+  # Daimyo session logs granted to Pop projects in pop.tf `project_grants`.
+  events_nats_pop_live_personal_uri = "spiffe://aether.shdr.ch/nats/daimyo/org/personal/pop-live"
   events_nats_daimyo_org_uris = {
     for org in local.daimyo_orgs : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}"
   }
@@ -580,6 +585,12 @@ resource "helm_release" "aether_nats" {
             # Untrusted `pop` user functions get an isolated data-plane account
             # separate from `WASMCLOUD`, while `pop`'s scheduler identity shares
             # `WASMCLOUD` with `runtime-operator` for workload placement only.
+            # Streams POP (`pop.>`) and POP_PREVIEW (`pop-preview.>`) hold every
+            # app's messages; the host plugin confines each app to its own
+            # `pop.<org>.<project>.>`. An extra grant in wasmcloud.tf
+            # `pop_fn_nats_grants` needs its subjects imported here, read-only
+            # (a stream export from the source account), e.g.
+            #   imports = [{ stream = { account = "DAIMYO", subject = "daimyo.personal.sessionlog.>" } }]
             POP_DATA = {
               jetstream = {
                 max_mem  = 0
@@ -686,6 +697,29 @@ resource "helm_release" "aether_nats" {
                       }
                       subscribe = {
                         allow = ["_INBOX.>"]
+                      }
+                    }
+                  }] : [],
+                  org == "personal" ? [{
+                    # pop-origin live streams (pop decisions §40): ephemeral
+                    # push consumers (ack none, inactive_threshold 10s) on
+                    # `SESSIONLOG-personal`, created only through the FILTERED
+                    # create subject so the server checks the filter, for the
+                    # Daimyo per-session log subjects
+                    # (`daimyo.personal.sessionlog.<session>`, Daimyo spec
+                    # §12.2) pop.tf grants to Pop projects; delivery
+                    # and API replies on pop-origin's own `_INBOX_poplive`
+                    # prefix. Read-only: no publishes to data subjects, no acks,
+                    # no durable consumers, no stream or consumer deletes.
+                    user = local.events_nats_pop_live_personal_uri
+                    permissions = {
+                      publish = {
+                        allow = [
+                          "$JS.API.CONSUMER.CREATE.SESSIONLOG-${org}.*.daimyo.${org}.sessionlog.>",
+                        ]
+                      }
+                      subscribe = {
+                        allow = ["_INBOX_poplive.>"]
                       }
                     }
                   }] : [],
@@ -894,6 +928,14 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
                 "wasmcloud.com/hostgroup"     = "pop"
               }
             },
+            # One-shot creation of pop's shared POP / POP_PREVIEW streams with
+            # the pop host group's own POP_DATA identity (k8s-apps pop_fn_data.tf).
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace" = local.pop_namespace
+                "app"                         = "pop-fn-streams"
+              }
+            },
           ]
           toPorts = [{
             ports = [
@@ -959,6 +1001,20 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
             matchLabels = {
               "io.kubernetes.pod.namespace" = module.namespace["metatron"].name
               "app.kubernetes.io/name"      = "metatron"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # pop-origin live streams (ephemeral push consumers on `SESSIONLOG-personal`).
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.pop_namespace
+              "app.kubernetes.io/component" = "origin"
             }
           }]
           toPorts = [{
