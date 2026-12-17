@@ -24,8 +24,8 @@
 locals {
   # Pinned so/daimyo main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/daimyo/charts/daimyo:0.1.0-g<sha>.
-  # Pipeline 25185 publishes the single-query agent list and migration 0107.
-  daimyo_chart_release = "fa67426cdd64350de4742a3b6bf6a5161df4e4af"
+  # Pipeline 25305 (20ec3a82): MachineState.onFailure, multi-approval await, dedicated Cedar workflow::signal.
+  daimyo_chart_release = "20ec3a8252628d858e7027e3ee8722359a6617f8"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -499,7 +499,9 @@ locals {
   # 4ab4498b (main pipeline 21655, build:daimyo-server #78631): apply monthly
   # project and organization limits to new session turns. No database migration.
   # fa67426c, build:daimyo-server job 95513.
-  daimyo_server_tag = "sha256:25945aad6a76cf43c2b452673765fd10bf4789775ac21661e5c3a27a6836317f"
+  # 20ec3a82 (main pipeline 25305, build:daimyo-server job 96043): MachineState.onFailure,
+  # multi-approval await, dedicated Cedar workflow::signal, chain-owned approval continuation. No DB migration.
+  daimyo_server_tag = "sha256:be3528ec25a075e1dd671506f63a6904735ed75a8c155cdd75bb495a6b31dd73"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
