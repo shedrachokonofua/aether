@@ -64,7 +64,7 @@ locals {
   # CI rebuilds a session image only when images/<name>/** changes and tags
   # it with that pipeline's commit (the push head, not necessarily the commit
   # that touched the image) -- check the registry before bumping.
-  deskplane_headless_chromium_tag = "2d2c9e13"
+  deskplane_headless_chromium_tag = "df730443fdad77f48aabd059e2f3ca17b313a81a"
   deskplane_chrome_cdp_tag        = "c0796ff2"
   deskplane_android_tag           = "0112576e"
   deskplane_registry_host         = "registry.gitlab.home.shdr.ch"
