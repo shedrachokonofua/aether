@@ -314,3 +314,31 @@ resource "kubectl_manifest" "pg19_baseline" {
     }
   })
 }
+
+# Preserve Daimyo's existing bucket and PG17 server name when moving from
+# the in-tree archiver. The chart manages its existing daily ScheduledBackup.
+locals {
+  daimyo_backup_store = "daimyo-pg-object-store"
+}
+
+resource "kubectl_manifest" "daimyo_backup_store" {
+  yaml_body = yamlencode({
+    apiVersion = "barmancloud.cnpg.io/v1"
+    kind       = "ObjectStore"
+    metadata   = { name = local.daimyo_backup_store, namespace = local.daimyo_ns }
+    spec = {
+      retentionPolicy = "30d"
+      configuration = {
+        destinationPath = "s3://daimyo-backups/"
+        endpointURL     = local.daimyo_s3_endpoint
+        s3Credentials = {
+          accessKeyId     = { name = kubernetes_secret_v1.daimyo_s3.metadata[0].name, key = "AWS_ACCESS_KEY_ID" }
+          secretAccessKey = { name = kubernetes_secret_v1.daimyo_s3.metadata[0].name, key = "AWS_SECRET_ACCESS_KEY" }
+          region          = { name = kubernetes_secret_v1.daimyo_s3.metadata[0].name, key = "AWS_DEFAULT_REGION" }
+        }
+        wal  = { compression = "gzip" }
+        data = { compression = "gzip" }
+      }
+    }
+  })
+}

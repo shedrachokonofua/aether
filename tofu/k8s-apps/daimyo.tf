@@ -1515,6 +1515,7 @@ resource "kubectl_manifest" "daimyo_nats_client_certs" {
 resource "helm_release" "daimyo" {
   depends_on = [
     terraform_data.daimyo_chart_present,
+    kubectl_manifest.daimyo_backup_store,
     kubectl_manifest.daimyo_agent_crd,
     kubectl_manifest.daimyo_schedule_crd,
     kubectl_manifest.daimyo_org_crd,
@@ -1542,6 +1543,18 @@ resource "helm_release" "daimyo" {
   wait       = true
   atomic     = true
   timeout    = 2400
+
+  # The pinned chart hardcodes native Barman. Keep the existing schedule
+  # and its ownership while switching both resources to the plugin.
+  # Remove this renderer with the chart upgrade to 235b6308 or later.
+  postrender = {
+    binary_path = "yq"
+    args = ["eval", <<-YQ
+      del(select(.kind == "Cluster" and .metadata.name == "daimyo-pg").spec.backup) |
+      (select(.kind == "ScheduledBackup" and .metadata.name == "daimyo-pg-daily").spec) += {"method":"plugin","pluginConfiguration":{"name":"${local.cnpg_barman_plugin_name}"}}
+    YQ
+    , "-"]
+  }
 
   values = [yamlencode({
     fullnameOverride = "daimyo"
@@ -1871,14 +1884,9 @@ resource "helm_release" "daimyo" {
       storageSize = "50Gi"
       # Kyverno cnpg-require-ceph-rbd-storage Enforces this exact class.
       storageClass = "ceph-rbd"
-      backup = {
-        enabled           = true
-        credentialsSecret = kubernetes_secret_v1.daimyo_s3.metadata[0].name
-        endpointURL       = local.daimyo_s3_endpoint
-        destinationPath   = contains(keys(local.aether_postgres_images), "daimyo") ? "s3://daimyo-backups/pg19/" : "s3://daimyo-backups/"
-      }
-      database = "daimyo"
-      owner    = "daimyo"
+      backup       = { enabled = true }
+      database     = "daimyo"
+      owner        = "daimyo"
       # Sized from 2.5 days of kubeletstats (2026-10-12/15): primary p50
       # 262m / p95 317m CPU, working set p95 235 MiB, max 313 MiB. Requests
       # keep the database out of BestEffort; no CPU limit (throttling a
@@ -1887,6 +1895,14 @@ resource "helm_release" "daimyo" {
         # A pod-spec change (e.g. these resources, 2026-10-15) restarted the
         # primary in place: its Ceph RBD volume took ~4 min to move and
         # Daimyo had no primary meanwhile. Promote the replica first instead.
+        plugins = [{
+          name          = local.cnpg_barman_plugin_name
+          isWALArchiver = true
+          parameters = {
+            barmanObjectName = local.daimyo_backup_store
+            serverName       = contains(keys(local.aether_postgres_images), "daimyo") ? "daimyo-pg-pg19" : "daimyo-pg"
+          }
+        }]
         primaryUpdateMethod   = "switchover"
         primaryUpdateStrategy = "unsupervised"
         # 2Gi limit, 768Mi request (2026-11-28; were 1Gi/384Mi): daimyo-pg-1
