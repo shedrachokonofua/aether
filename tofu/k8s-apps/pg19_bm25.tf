@@ -2,15 +2,17 @@
 # OIDs. Keep Delphi stopped until the PG19 rebuild and query check complete.
 locals {
   delphi_pg19_paused  = true
-  delphi_pg19_reindex = false
+  delphi_pg19_reindex = true
 }
 
 resource "kubectl_manifest" "delphi_pg19_reindex" {
-  count = local.delphi_pg19_reindex ? 1 : 0
+  # Job 0 is immutable. Kubernetes collapsed its $$ delimiter before psql
+  # could execute the guard. Job 1 uses a named quote and retains the failed run.
+  count = local.delphi_pg19_reindex ? 2 : 0
   yaml_body = yamlencode({
     apiVersion = "batch/v1"
     kind       = "Job"
-    metadata   = { name = "delphi-pg19-reindex", namespace = local.delphi_namespace }
+    metadata   = { name = count.index == 0 ? "delphi-pg19-reindex" : "delphi-pg19-reindex-v2", namespace = local.delphi_namespace }
     spec = {
       activeDeadlineSeconds = 7200
       backoffLimit          = 0
@@ -34,12 +36,12 @@ resource "kubectl_manifest" "delphi_pg19_reindex" {
             ]
             command = ["sh", "-ec", <<-SH
               psql -X -v ON_ERROR_STOP=1 <<'SQL'
-              DO $$
+              DO ${count.index == 0 ? "$$" : "$guard$"}
               BEGIN
                 IF current_setting('server_version_num')::int / 10000 <> 19 OR pg_is_in_recovery() THEN
                   RAISE EXCEPTION 'Expected a PG19 primary';
                 END IF;
-              END $$;
+              END ${count.index == 0 ? "$$" : "$guard$"};
               SET lock_timeout = '30s';
               SET statement_timeout = '90min';
               SELECT format('REINDEX INDEX %s', c.oid::regclass)
