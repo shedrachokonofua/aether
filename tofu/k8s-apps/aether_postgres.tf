@@ -4,7 +4,9 @@ variable "aether_postgres_digests" {
   description = "Per-cluster PG19 OCI index digests. Stage one offline upgrade at a time. See docs/aether-postgres.md."
   type        = map(string)
   nullable    = false
-  default     = {}
+  default = {
+    metatron = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
+  }
 
   validation {
     condition = alltrue([
@@ -89,7 +91,7 @@ resource "kubectl_manifest" "moira_pg19" {
 
 variable "metatron_postgres_phase" {
   type        = string
-  default     = "legacy"
+  default     = "import"
   description = "Pause both Metatron writers before importing from Daimyo. Activate only after verifying the copy."
   validation {
     condition     = contains(["legacy", "paused", "import", "active"], var.metatron_postgres_phase)

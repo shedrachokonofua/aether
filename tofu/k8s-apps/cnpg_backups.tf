@@ -270,7 +270,7 @@ resource "kubectl_manifest" "cnpg_scheduled_backup" {
         "aether.sh/backup-kind"        = "cnpg"
       }
     }
-    spec = {
+    spec = merge({
       schedule             = each.value.schedule
       backupOwnerReference = "self"
       method               = "plugin"
@@ -281,6 +281,6 @@ resource "kubectl_manifest" "cnpg_scheduled_backup" {
       cluster = {
         name = each.value.cluster
       }
-    }
+    }, contains(["metatron", "moira"], each.key) ? { immediate = true } : {})
   })
 }
