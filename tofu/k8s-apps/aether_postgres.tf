@@ -29,7 +29,7 @@ locals {
 # the digest so the one-time CNPG import captures all committed writes.
 variable "moira_postgres_phase" {
   type        = string
-  default     = "legacy"
+  default     = "paused"
   description = "Move through legacy, paused, import and active in separate reviewed applies."
   validation {
     condition     = contains(["legacy", "paused", "import", "active"], var.moira_postgres_phase)
