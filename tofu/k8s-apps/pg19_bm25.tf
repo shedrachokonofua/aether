@@ -1,7 +1,7 @@
 # pg_upgrade preserves BM25 pages containing PG18 text search configuration
 # OIDs. Keep Delphi stopped until the PG19 rebuild and query check complete.
 locals {
-  delphi_pg19_paused  = false
+  delphi_pg19_paused  = true
   delphi_pg19_reindex = false
 }
 

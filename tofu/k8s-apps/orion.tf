@@ -437,7 +437,7 @@ resource "kubectl_manifest" "orion_cnpg_database" {
       cluster               = { name = local.orion_cnpg }
       databaseReclaimPolicy = "retain"
       extensions = [
-        { name = "pg_textsearch", ensure = "present" },
+        { name = "pg_textsearch", ensure = "present", version = "1.6.1" },
         { name = "vector", ensure = "absent" },
       ]
     }

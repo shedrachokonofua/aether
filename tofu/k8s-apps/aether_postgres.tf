@@ -5,6 +5,10 @@ variable "aether_postgres_digests" {
   type        = map(string)
   nullable    = false
   default = {
+    orion    = "sha256:a0e1cb25e8a8c2cc60acb7eed18036b78192a9c9a95a5bf9e789a58b57413777"
+    mnemo    = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
+    pharos   = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
+    assay    = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
     acta     = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
     turmeric = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
     cicada   = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
