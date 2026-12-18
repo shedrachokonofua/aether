@@ -337,7 +337,7 @@ resource "helm_release" "delphi" {
   }
 
   values = [yamlencode({
-    replicaCount = 2
+    replicaCount = local.delphi_pg19_paused ? 0 : 2
     image = {
       repository = "${local.gitlab_registry_host}/so/delphi/delphi"
       tag        = "latest"

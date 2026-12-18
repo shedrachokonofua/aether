@@ -1,0 +1,65 @@
+# pg_upgrade preserves BM25 pages containing PG18 text search configuration
+# OIDs. Keep Delphi stopped until the PG19 rebuild and query check complete.
+locals {
+  delphi_pg19_paused  = false
+  delphi_pg19_reindex = false
+}
+
+resource "kubectl_manifest" "delphi_pg19_reindex" {
+  count = local.delphi_pg19_reindex ? 1 : 0
+  yaml_body = yamlencode({
+    apiVersion = "batch/v1"
+    kind       = "Job"
+    metadata   = { name = "delphi-pg19-reindex", namespace = local.delphi_namespace }
+    spec = {
+      activeDeadlineSeconds = 7200
+      backoffLimit          = 0
+      template = {
+        spec = {
+          restartPolicy                = "Never"
+          automountServiceAccountToken = false
+          imagePullSecrets             = [{ name = kubernetes_secret_v1.delphi_registry.metadata[0].name }]
+          securityContext              = { runAsNonRoot = true, runAsUser = 26, seccompProfile = { type = "RuntimeDefault" } }
+          containers = [{
+            name            = "reindex"
+            image           = local.aether_postgres_images["delphi"]
+            securityContext = { allowPrivilegeEscalation = false, capabilities = { drop = ["ALL"] } }
+            resources       = { requests = { cpu = "50m", memory = "64Mi" }, limits = { cpu = "1", memory = "256Mi" } }
+            env = [
+              { name = "PGPASSWORD", valueFrom = { secretKeyRef = { name = kubernetes_secret_v1.delphi_cnpg_app.metadata[0].name, key = "password" } } },
+              { name = "PGHOST", value = "${local.delphi_cnpg}-rw" },
+              { name = "PGUSER", value = local.delphi_database_user },
+              { name = "PGDATABASE", value = local.delphi_database },
+              { name = "PGSSLMODE", value = "require" }
+            ]
+            command = ["sh", "-ec", <<-SH
+              psql -X -v ON_ERROR_STOP=1 <<'SQL'
+              DO $$
+              BEGIN
+                IF current_setting('server_version_num')::int / 10000 <> 19 OR pg_is_in_recovery() THEN
+                  RAISE EXCEPTION 'Expected a PG19 primary';
+                END IF;
+              END $$;
+              SET lock_timeout = '30s';
+              SET statement_timeout = '90min';
+              SELECT format('REINDEX INDEX %s', c.oid::regclass)
+              FROM pg_class c JOIN pg_am am ON am.oid = c.relam
+              WHERE am.amname = 'bm25' AND c.relkind = 'i'
+              ORDER BY pg_relation_size(c.oid) DESC
+              \gexec
+              SET enable_seqscan = off;
+              SELECT format('SELECT 1 FROM %s ORDER BY %I <@> %L LIMIT 1', i.indrelid::regclass, a.attname, 'storage')
+              FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+              JOIN pg_am am ON am.oid = c.relam
+              JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+              WHERE am.amname = 'bm25' AND c.relkind = 'i'
+              \gexec
+              SQL
+            SH
+            ]
+          }]
+        }
+      }
+    }
+  })
+}

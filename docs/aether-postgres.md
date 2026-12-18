@@ -2,9 +2,9 @@
 
 ## Scope and starting point
 
-The new image is opt-in per cluster. The default selection is empty. Changing a selected cluster's PostgreSQL major version starts an **offline operation**. Schedule downtime, including for a cluster with a standby. Check the [CNPG 1.30 upgrade procedure](https://cloudnative-pg.io/docs/1.30/postgres_upgrades/) against the installed operator before each change.
+The new image is opt-in per cluster. The committed digest map records migrated clusters. Keep those entries when adding another cluster. Changing a selected cluster's PostgreSQL major version starts an **offline operation**. Schedule downtime, including for a cluster with a standby. Check the [CNPG 1.30 upgrade procedure](https://cloudnative-pg.io/docs/1.30/postgres_upgrades/) against the installed operator before each change.
 
-The December 18 inventory showed CNPG 1.30.1, completed base backups and healthy continuous archiving. Check these again at cutover. A backup record alone does not establish recoverability.
+The initial December 18 inventory showed CNPG 1.30.1, completed base backups and healthy continuous archiving. Check these again at cutover. A backup record alone does not establish recoverability.
 
 | Key in aether_postgres_digests | Source | Required checks |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ The December 18 inventory showed CNPG 1.30.1, completed base backups and healthy
 | acta, assay, pharos, mnemo | PG18.7 | vector versions 0.8.2 through 0.8.6, ANN queries, index validity, Mnemo's recovery source |
 | pop | PG18.7 | Standard image, pop and pop_apps, gnomon_c preload, branch operations, PostgREST policies and notifications |
 | orion | PG18.6 | BM25 image, pg_textsearch 1.5.1 update to 1.6.1, vault table ranking |
-| delphi | PG18.7 | BM25 image, pg_textsearch 1.6.1 and vector 0.8.7, ingest and retrieval |
+| delphi | PG18.6 | BM25 image, pg_textsearch 1.6.1 and vector 0.8.7, ingest and retrieval |
 | daimyo | PG17.11 | Move Metatron first. Verify daimyo, cicada, the retained source database, role grants, RLS, audit continuity, vector and outbox |
 | metatron | PG17.11 on daimyo-pg | Dedicated import below. Verify both clients and the audit history |
 | moira | PG18.4 on litellm-cnpg | Dedicated import below. LiteLLM stays on its own version |
@@ -63,3 +63,21 @@ Keep the source database, role and credentials through the rollback window. If v
 The synthetic PG17 import checked a 5,000-row checksum, foreign key join, ownership, locale and identity sequence. A restored production copy still needs a CNPG import, application checks and a recovery drill. Recheck the released indexes against the rehearsed platform manifests before approving any cluster digest.
 
 Remote Yuba plans archive the Git commit. Use an isolated local commit for phase previews. Confirm the expected resources appear before trusting a plan. Never apply a preview that combines a writer pause with the initial import.
+
+## Cutover record for December 18
+
+Metatron and Moira passed owner-only logical restore checks and consistency checks on temporary volumes. After pausing both writers in each app, all table counts, row checksums and sequence values matched the dedicated PG19 copies. Preserve the original databases for recovery. Their data becomes stale after activation.
+
+The X-Bridge rehearsal restored the PG18 backup and WAL through CNPG on a separate volume. The six tables matched before and after the isolated upgrade and after the production upgrade. The recovery cluster is hibernated. X-Bridge, Pop and Helios now use the standard image. Pop retains its native Gnomon preload. All five new PG19 archives have completed base backups. Check live health and current backup freshness separately.
+
+For each subsequent in-place upgrade, add the key to `pg19_verified_primaries` in `cnpg_backups.tf` only after the new primary reports PG19 and successfully archives WAL. Check the resulting `-pg19-baseline` Backup for completion.
+
+### BM25
+
+A local upgrade of both PG18.6 source images reproduced a missing text-search configuration OID on a previously indexed BM25 table. Updating pg_textsearch alone left the index unusable. REINDEX fixed the query. Recheck the index inventory immediately before upgrading. Orion had no BM25 indexes and Delphi had 16 totaling about 5 GiB.
+
+Use separate commits for the following Delphi operations. In `pg19_bm25.tf` set `delphi_pg19_paused` true. Verify that both replicas have stopped and no other writers remain. Add the BM25 digest, wait for PG19, confirm the extension version and check disk and replication headroom. Then set `delphi_pg19_reindex` true. Verify that the Job completed, every expected index was rebuilt, search queries pass and the standby caught up. Restore the replica count by clearing only the pause flag. Keep the completed Job declaration.
+
+### Daimyo
+
+The original PostgreSQL 17.11 deployment runs Bullseye. The target runs Trixie. Do not combine that distribution change with the major upgrade. On December 18 all four non-template databases used C collation with no dependencies on versioned collations. Recheck that fact. An isolated 5,000-row trial passed a same-major restart on `ghcr.io/cloudnative-pg/postgresql:17.11-standard-trixie@sha256:b310491521ece4ec0f5a44008ac607352e96bff20883833d0acd833d80d26c5b` followed by a separate Trixie PG19 upgrade, vector update and pg_amcheck. Verify roles, libraries, replica health and backup recovery on the production data before the major switch.
