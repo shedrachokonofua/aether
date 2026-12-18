@@ -264,14 +264,17 @@ resource "kubernetes_deployment_v1" "remux" {
             mount_path = "/data"
           }
 
+          # Page cache counts against the limit: the ~1 GB db.sqlite must fit
+          # in it, or every slow UPDATE re-reads the file from Ceph (it read
+          # ~200 MiB/s at 1Gi in Dec 2026).
           resources {
             requests = {
               cpu    = "100m"
-              memory = "256Mi"
+              memory = "1Gi"
             }
             limits = {
               cpu    = "2"
-              memory = "1Gi"
+              memory = "3Gi"
             }
           }
 
