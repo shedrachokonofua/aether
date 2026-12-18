@@ -342,3 +342,20 @@ resource "kubectl_manifest" "daimyo_backup_store" {
     }
   })
 }
+
+# The Helm-managed daily backup targets the same plugin. Capture a baseline
+# after the first PG19 primary has archived WAL to the new server prefix.
+resource "kubectl_manifest" "daimyo_pg19_baseline" {
+  depends_on = [helm_release.daimyo]
+  yaml_body = yamlencode({
+    apiVersion = "postgresql.cnpg.io/v1"
+    kind       = "Backup"
+    metadata   = { name = "daimyo-pg-pg19-baseline", namespace = local.daimyo_ns }
+    spec = {
+      cluster             = { name = "daimyo-pg" }
+      method              = "plugin"
+      target              = "primary"
+      pluginConfiguration = { name = local.cnpg_barman_plugin_name }
+    }
+  })
+}
