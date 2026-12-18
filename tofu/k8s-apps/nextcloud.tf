@@ -60,8 +60,8 @@ locals {
   CONF
   nextcloud_apache_hash   = substr(sha256(local.nextcloud_apache_config), 0, 12)
 
-  # 34.0.5 ships PHP 8.5.12: fixes PHP2Shell RCE (CVE-2026-109618, CVE-2026-109619).
-  nextcloud_server_image   = "nextcloud:34.0.5-apache@sha256:9dbdc711cef21e1767a6e45a97e318e654d9e2ab2c1f1c570bb9cafc94529a18"
+  # 34.0.7 includes the Debian Brotli fix for CVE-2026-111497.
+  nextcloud_server_image   = "nextcloud:34.0.7-apache@sha256:1c9c5168f00386ed5f80952630e7d5dccffa5e4f4f1005ffca1fc8f43ef2f911"
   nextcloud_postgres_image = "postgres:16-alpine"
   nextcloud_redis_image    = "redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe" # digest of the running pod (status imageID), pinned 2026-12-04; move tag and digest together
 
@@ -70,7 +70,7 @@ locals {
   # drifts behind the image, nextcloud goes into upgrade-required mode on every
   # pod start and the bootstrap Jobs error with "Nextcloud or one of the apps
   # require upgrade". Bump in lockstep with nextcloud_server_image.
-  nextcloud_installed_version = "34.0.5.1"
+  nextcloud_installed_version = "34.0.7.2"
 
   nextcloud_server_port   = 80
   nextcloud_postgres_port = 5432

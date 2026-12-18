@@ -16,7 +16,7 @@
 locals {
   yourspotify_api_image    = "yooooomi/your_spotify_server"
   yourspotify_client_image = "yooooomi/your_spotify_client"
-  yourspotify_mongo_image  = "mongo:6"
+  yourspotify_mongo_image  = "mongo:7.0.50@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208"
 
   yourspotify_host     = "your-spotify.home.shdr.ch"
   yourspotify_api_host = "your-spotify-api.home.shdr.ch"

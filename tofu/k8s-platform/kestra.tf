@@ -238,9 +238,11 @@ resource "helm_release" "kestra" {
 
   values = [yamlencode({
     fullnameOverride = "kestra"
+    # Pin the patched 2.0 image independently of the Helm chart.
+    image = { tag = "v2.0.16@sha256:3d190982b172913f85e7dffb30b4e2e86a554eeaa0a3a0c20e469519203e96ac" }
 
     common = {
-      # No arch pin: kestra/kestra:v2.0.3 publishes linux/arm64. Placement is
+      # No arch pin: kestra/kestra:v2.0.16 publishes linux/arm64. Placement is
       # decided by aether-k8s-arch-labeler + Kyverno arm-pool-guardrails.
 
       # Recreate (not RollingUpdate): the standalone pod mounts the RWO ceph-rbd
