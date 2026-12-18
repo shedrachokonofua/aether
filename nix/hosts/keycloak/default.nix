@@ -310,16 +310,21 @@ in
     enableStrictShellChecks = true;
   };
 
-  # The release this host runs: 26.8.2 from nixos-26.11 since 2026-12-05
-  # (upgraded from 26.6.4; the database schema does not go back). A flake
-  # update that moves it fails here, so a Keycloak upgrade is always a
-  # deliberate change with a database backup first.
+  # Keep upgrades deliberate and take a database backup before activation.
   assertions = [{
-    assertion = config.services.keycloak.package.version == "26.8.2";
-    message = "Keycloak is ${config.services.keycloak.package.version}; this host is pinned to 26.8.2";
+    assertion = config.services.keycloak.package.version == "26.8.3";
+    message = "Keycloak is ${config.services.keycloak.package.version}; this host is pinned to 26.8.3";
   }];
 
   services.keycloak = {
+    # Drop this override when nixos-26.11 packages the security release.
+    package = pkgs.keycloak.overrideAttrs (final: _: {
+      version = "26.8.3";
+      src = pkgs.fetchzip {
+        url = "https://github.com/keycloak/keycloak/releases/download/${final.version}/keycloak-${final.version}.zip";
+        hash = "sha256-v/3bse/bIo58lh3h78HAy04I9vMhn0fTlKY2LYyp0Fg=";
+      };
+    });
     enable = true;
     database = {
       type = "postgresql";
