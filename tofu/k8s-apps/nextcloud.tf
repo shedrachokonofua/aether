@@ -641,6 +641,10 @@ resource "kubernetes_deployment_v1" "nextcloud_server" {
               --exclude=/custom_apps/ --exclude=/themes/ \
               /usr/src/nextcloud/ /var/www/html/
             install -d -o www-data -g www-data /var/www/html/themes
+            # Bundled apps can require migrations even when the core version matches.
+            # This single Recreate server owns upgrades. The command is a no-op when current.
+            runuser -u www-data -- php /var/www/html/occ upgrade --no-interaction
+            runuser -u www-data -- php /var/www/html/occ status --exit-code
             exec apache2-foreground
           EOT
           ]

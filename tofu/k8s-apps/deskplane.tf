@@ -1153,6 +1153,11 @@ resource "kubectl_manifest" "deskplane_headless_chromium_prepull" {
         app.kubernetes.io/name: deskplane-headless-chromium-prepull
         app.kubernetes.io/managed-by: OpenTofu
     spec:
+      # Cache-only sleepers serve no traffic. An offline node must not block other pulls.
+      updateStrategy:
+        type: RollingUpdate
+        rollingUpdate:
+          maxUnavailable: "100%"
       selector:
         matchLabels:
           app.kubernetes.io/name: deskplane-headless-chromium-prepull
