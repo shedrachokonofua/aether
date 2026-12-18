@@ -139,10 +139,10 @@
         - claude/haiku-5-5
       frame_gallery:
         # Local default model for diverse art direction and concrete composition.
-        - aether/qwen4-35b-a3b
+        - aether/mistral-5-nano
       pharos:
-        - aether/qwen4-35b-a3b
-        - aether/qwen4-35b-a3b:think
+        - aether/mistral-5-nano
+        - aether/mistral-5-nano:think
       # Delphi (tofu/k8s-apps/delphi.tf): local embeddings/reranker/vision plus
       # opt-in decision models (gemini-decision-2 / gemini-decision-1, gated per-collection by admin egress_allowed).
       delphi:
@@ -268,13 +268,13 @@
   # does not have yet; it changes no existing key.
   tasks:
     - name: Load secrets
-      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, delphi-models, teams]
+      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, gallery-models, pharos-models, delphi-models, teams]
       community.sops.load_vars:
         file: "{{ aether_root }}/secrets/secrets.yml"
         name: secrets
 
     - name: Check LiteLLM key inputs
-      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, delphi-models, teams]
+      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, gallery-models, pharos-models, delphi-models, teams]
       ansible.builtin.assert:
         that:
           - secrets.litellm.master_key is defined
@@ -283,7 +283,7 @@
         fail_msg: "secrets.litellm.master_key and secrets.litellm.virtual_keys are required"
 
     - name: Wait for LiteLLM API
-      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, pharos-models, delphi-models, teams]
+      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, gallery-models, pharos-models, delphi-models, teams]
       ansible.builtin.uri:
         url: "{{ litellm_url }}/health/liveliness"
         method: GET
@@ -439,6 +439,7 @@
       no_log: true
 
     - name: Synchronize frame_gallery virtual-key model allowlist
+      tags: [gallery-models]
       ansible.builtin.uri:
         url: "{{ litellm_url }}/key/update"
         method: POST

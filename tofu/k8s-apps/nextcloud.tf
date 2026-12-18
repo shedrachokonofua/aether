@@ -117,7 +117,7 @@ locals {
   ])), 0, 12))
 
   nextcloud_ai_litellm_url   = "http://litellm.litellm.svc.cluster.local:4000/v1"
-  nextcloud_ai_default_model = "aether/qwen4-35b-a3b"
+  nextcloud_ai_default_model = "aether/mistral-5-nano"
   nextcloud_ai_bootstrap_hash = nonsensitive(substr(sha256(join("|", [
     local.nextcloud_ai_litellm_url,
     local.nextcloud_ai_default_model,

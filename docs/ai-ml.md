@@ -4,6 +4,17 @@ GPU-accelerated inference runs on **Talos Kubernetes**. Most shared AI workloads
 
 ## Kubernetes GPU stack
 
+The default local text model is `aether/mistral-5-nano` (low reasoning effort).
+Use `aether/mistral-5-nano:think` for high effort. Both share a single 262,144-token
+slot. The deployed weights are the OpenUncensored Nano revision `ebe02149`.
+The [conversion job](../tofu/k8s-apps/nano.tf) builds the CUDA server and GGUF on
+the model volume. On a fresh volume, check that the job has completed and its
+`ready` file exists before starting the [proxy](../tofu/k8s-apps/llama_swap.tf).
+
+Orion Local uses the high-effort route. Orion image captions and dedicated
+vision clients use `aether/qwen4-35b-a3b`. Switching between these models
+requires a cold load. Embeddings, reranking, and ASR can stay resident.
+
 | Workload    | Role                                      | Terraform / notes |
 | ----------- | ----------------------------------------- | ----------------- |
 | llama-swap  | Local GGUF inference (`aether/*` models)  | `tofu/home/kubernetes/llama_swap.tf` |

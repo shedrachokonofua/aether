@@ -427,7 +427,7 @@ resource "helm_release" "assay" {
       explore = {
         enabled  = true
         baseUrl  = "http://${kubernetes_service_v1.litellm.metadata[0].name}.${local.litellm_ns}.svc.cluster.local:${local.litellm_port}/v1"
-        model    = "aether/qwen4-35b-a3b"
+        model    = "aether/mistral-5-nano"
         maxSteps = 8
         secretRef = {
           name      = kubernetes_secret_v1.assay_llm.metadata[0].name

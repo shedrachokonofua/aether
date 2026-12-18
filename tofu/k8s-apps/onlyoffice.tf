@@ -14,8 +14,8 @@ locals {
   onlyoffice_port  = 80
 
   onlyoffice_ai_provider_url = "https://litellm.home.shdr.ch"
-  onlyoffice_ai_model_id     = "aether/qwen4-35b-a3b"
-  onlyoffice_ai_model_name   = "Aether Qwen4 35B A3B"
+  onlyoffice_ai_model_id     = "aether/mistral-5-nano"
+  onlyoffice_ai_model_name   = "Aether Mistral 5 Nano"
 
   onlyoffice_ai_settings_json = jsonencode({
     version = 3

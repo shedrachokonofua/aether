@@ -24,9 +24,21 @@ model_list:
   # Each local model is one llama-server with no second deployment to fail over
   # to, so like every single-deployment route it gets only the 5 s router
   # cooldown (router_settings).
-  # qwen4-35b-a3b (UD-Q6_K_XL + Q8_0 engram + built-in MTP) is the pinned
-  # local default alongside wemm-embedding-omni-9b, qwen3-vl-reranker-8b, and
-  # qwen3-asr-1.7b.
+  # Local text default (OpenUncensored Nano). Qwen4 remains available for vision.
+  - model_name: "aether/mistral-5-nano"
+    litellm_params:
+      model: "openai/mistral-5-nano"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: false}
+  - model_name: "aether/mistral-5-nano:think"
+    litellm_params:
+      model: "openai/mistral-5-nano:think"
+      litellm_credential_name: llama_swap_credential
+      use_chat_completions_api: true
+      additional_drop_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: false}
   #
   # Limits are llama-server's --ctx-size (llama_swap.tf); qwen4 loads its repo's
   # mmproj, so it reads images. llama-swap's setParamsByID overrides the client's

@@ -335,6 +335,28 @@ class MoiraRouter(CustomLogger):
         model = str(data.get("model") or "")
         denied = _denied_team_models(user_api_key_dict)
         groups = {g.strip() for g in os.environ.get("MOIRA_GROUPS", "").split(",") if g.strip()}
+        # Older Orion images use ANSWER_MODEL for both text and image indexing.
+        # Restrict the compatibility route to Orion and its permitted vision model.
+        if (
+            model == "aether/mistral-5-nano"
+            and getattr(user_api_key_dict, "key_alias", None) == "orion"
+            and any(
+                isinstance(part, dict) and part.get("type") == "image_url"
+                for message in (data.get("messages") or [])
+                if isinstance(message, dict) and isinstance(message.get("content"), list)
+                for part in message["content"]
+            )
+        ):
+            vision = "aether/qwen4-35b-a3b"
+            allowed = _effective_allowed_models(user_api_key_dict)
+            bound = _team_bound(user_api_key_dict, groups)
+            if (
+                vision not in denied
+                and (allowed is None or vision in allowed)
+                and (bound is None or vision in bound)
+            ):
+                data["model"] = vision
+                return data
         if not (model.startswith("moira/") or model in groups):
             return None
 

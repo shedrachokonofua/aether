@@ -697,21 +697,19 @@ resource "kubernetes_deployment_v1" "openwebui" {
             })
           }
 
-          # Default chat model for new chats. Keep the household "Family
-          # Assistant" model row and read grant in OpenWebUI's DB in sync
-          # through the declarative family-access policy reconciler.
+          # New chats use Nano. Keep existing household model grants and saved selections.
           env {
             name  = "DEFAULT_MODELS"
-            value = "moira/strong"
+            value = "aether/mistral-5-nano"
           }
 
           # Background tasks (titles, tags, follow-ups, search queries) use
           # non-streaming calls, which LiteLLM's ChatGPT subscription routes
-          # reject. Run them on the always-on local default (qwen3.8-flash-next,
+          # reject. Run them on the always-on local default (Mistral 5 Nano,
           # pinned in llama-swap) so no extra model is loaded just for tasks.
           env {
             name  = "TASK_MODEL_EXTERNAL"
-            value = "aether/qwen4-35b-a3b"
+            value = "aether/mistral-5-nano"
           }
 
           # Performance tuning for small multi-user deployments.

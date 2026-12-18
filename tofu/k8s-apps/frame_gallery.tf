@@ -83,7 +83,7 @@ resource "helm_release" "frame_gallery" {
       name = kubernetes_secret_v1.frame_gallery_registry.metadata[0].name
     }]
     env = {
-      LITELLM_MODEL = "aether/qwen4-35b-a3b"
+      LITELLM_MODEL = "aether/mistral-5-nano"
     }
   })]
 }

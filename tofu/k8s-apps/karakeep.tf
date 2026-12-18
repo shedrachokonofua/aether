@@ -264,7 +264,7 @@ resource "kubernetes_deployment_v1" "karakeep" {
           }
           env {
             name  = "INFERENCE_TEXT_MODEL"
-            value = "aether/qwen4-35b-a3b"
+            value = "aether/mistral-5-nano"
           }
           env {
             name  = "INFERENCE_IMAGE_MODEL"

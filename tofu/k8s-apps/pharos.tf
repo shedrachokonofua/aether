@@ -12,8 +12,8 @@
 # on one RBD volume; everything derived from them (source blocks, passages,
 # ideas, readings, checkpoints) lives in the pharos-cnpg Postgres cluster, while
 # search and embeddings live in Delphi (`collection: pharos`). Model access is
-# local-only through LiteLLM (no cloud fallback): aether/qwen4-35b-a3b and
-# aether/qwen4-35b-a3b:think, on a scoped virtual key.
+# local-only through LiteLLM (no cloud fallback): aether/mistral-5-nano and
+# aether/mistral-5-nano:think, on a scoped virtual key.
 #
 # DEPLOYMENT PIN: CI (so/pharos .gitlab-ci.yml) publishes the image as
 # `:<8-char sha>` + `:latest` and chart `pharos` at `0.1.0-g<8-char sha>` to
@@ -290,8 +290,8 @@ resource "helm_release" "pharos" {
       oidcClientId        = "pharos"
       allowedUsers        = local.pharos_allowed_users
       litellmApiBase      = local.pharos_litellm_api_base
-      model               = "aether/qwen4-35b-a3b"
-      reasoningModel      = "aether/qwen4-35b-a3b:think"
+      model               = "aether/mistral-5-nano"
+      reasoningModel      = "aether/mistral-5-nano:think"
       maxSectionChars     = 16000
       modelTimeout        = 600
       delphiUrl           = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080"

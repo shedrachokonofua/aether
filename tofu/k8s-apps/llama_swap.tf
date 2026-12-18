@@ -44,19 +44,40 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
       globalTTL: 300
 
       # Warm the always-on models at boot; all are members of the llm matrix
-      # set (q4 & emb & qrr & asr), so they co-reside (~60-62 GiB / 96 GiB)
+      # set (nano & emb & qrr & asr), so they co-reside
       # instead of swapping each other out.
       hooks:
         on_startup:
           preload:
-            - "qwen4-35b-a3b"
+            - "mistral-5-nano"
             - "wemm-embedding-omni-9b"
             - "qwen3-vl-reranker-8b"
             - "qwen3-asr-1.7b"
 
       models:
+        # OpenUncensored Nano, text-only. Dedicated SM120 binary leaves Qwen's
+        # runtime untouched. Only one long-context request at a time.
+        "mistral-5-nano":
+          cmd: >
+            /models/nano-ebe02149-80ca635e/llama-server
+            --port $${PORT}
+            -m /models/nano-ebe02149-80ca635e/nano.gguf
+            --chat-template-file /models/nano-ebe02149-80ca635e/source/models/templates/mistralai-NemoChonk.jinja
+            --jinja --parallel 1 --ctx-size 262144
+            -ngl 99 --batch-size 512 --ubatch-size 256
+            --temp 1.0 --top-p 1.0 --min-p 0.005
+          ttl: 0
+          filters:
+            setParamsByID:
+              "mistral-5-nano":
+                chat_template_kwargs:
+                  reasoning_effort: low
+              "mistral-5-nano:think":
+                chat_template_kwargs:
+                  reasoning_effort: high
+
         "qwen4-35b-a3b":
-          # Always-on local default (2026-12-15): 35B total / 3B active MoE +
+          # On-demand vision model: 35B total / 3B active MoE +
           # 20.5B per-layer n-gram table (engram) + built-in MTP layer + vision.
           # UD-Q6_K_XL bundles the Q8_0 engram table as split 2 of 2 (21.76 GB),
           # kept off VRAM via `-ot per_layer_token_embd=CPU` and paged on demand
@@ -77,7 +98,7 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
             --ctx-size 262144
             --spec-type draft-mtp
             --spec-draft-n-max 2
-          ttl: 0
+          ttl: 300
           filters:
             setParamsByID:
               "qwen4-35b-a3b":
@@ -182,7 +203,7 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
 
         # sd.cpp image models (sd-server, bundled in the unified image), reading
         # checkpoints/encoders/VAEs from the shared PV mounted at /comfy-models.
-        # Running any image model evicts qwen4-35b-a3b (img matrix set) while
+        # Running any image model evicts the active chat model (img matrix set) while
         # keeping embeddings, reranker, and speech resident (~74 GiB VRAM free).
         "flux-3-klein":
           cmd: >-
@@ -227,6 +248,7 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
 
       matrix:
         vars:
+          nano: "mistral-5-nano"
           q4: "qwen4-35b-a3b"
           emb: "wemm-embedding-omni-9b"
           qrr: "qwen3-vl-reranker-8b"
@@ -237,6 +259,7 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
           qi21: "qwen-image-2.1"
           mmh3: "minimax-h3-image"
         evict_costs:
+          nano: 20
           q4: 25
           emb: 8
           qrr: 8
@@ -248,9 +271,9 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
           mmh3: 20
         sets:
           # Always-on chat + omni embedding + VL reranker + ASR, with on-demand
-          # TTS and diarization co-resident so RAG/speech calls never evict Qwen4.
-          llm: "q4 & emb & qrr & asr & tts & diar"
-          # One image model instead of Qwen4, keeping embedding, reranker, and
+          # TTS and diarization co-resident so RAG/speech calls never evict the chat model.
+          llm: "(q4 | nano) & emb & qrr & asr & tts & diar"
+          # One image model instead of the active chat model, keeping embedding, reranker, and
           # speech resident (~74 GiB free for the active image model).
           img: "(f3k | qi21 | mmh3) & emb & qrr & asr & tts & diar"
     YAML
