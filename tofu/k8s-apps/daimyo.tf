@@ -28,7 +28,7 @@ locals {
   # kernel, session/swarm machines, fenced leases, swarm-attached sandboxes,
   # hierarchical/rolling governance, persistent swarms, StateStore/DocStore,
   # migrations 0108-0119, regenerated Agent CRD).
-  daimyo_chart_release = "6edc0deb3b50a5668eb19a7b3b75f72124c63ede"
+  daimyo_chart_release = "e33318c555d629d1d74f84ae5af6c1b6ca35e465"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline

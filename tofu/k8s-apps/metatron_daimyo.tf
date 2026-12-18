@@ -56,6 +56,7 @@ resource "helm_release" "metatron_daimyo" {
     sandboxClass            = { name = "metatron-kali", image = "${local.gitlab_registry_host}/so/metatron/metatron-kali@${local.metatron_kali_image_digest}", imageRepository = "" }
     cedarPolicies           = { enabled = true }
     kyvernoSandboxHardening = { enabled = true }
+    daimyoCrdRelease        = local.daimyo_chart_release
   })]
 }
 
