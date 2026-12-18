@@ -184,9 +184,7 @@ resource "kubernetes_persistent_volume_claim_v1" "pharos_data" {
 }
 
 # --- Postgres (CNPG) ---------------------------------------------------------
-# pgvector ships in the CNPG PostgreSQL image; the extension is created at
-# bootstrap by the superuser so the application owner never needs it. WAL
-# archiving and daily base backups go to SeaweedFS (cnpg_backups.tf).
+# Delphi handles search. No local vector extension is required.
 
 resource "kubectl_manifest" "pharos_cnpg_cluster" {
   depends_on = [
@@ -224,9 +222,6 @@ resource "kubectl_manifest" "pharos_cnpg_cluster" {
           database = local.pharos_database
           owner    = local.pharos_database_user
           secret   = { name = kubernetes_secret_v1.pharos_cnpg_app.metadata[0].name }
-          postInitApplicationSQL = [
-            "CREATE EXTENSION IF NOT EXISTS vector",
-          ]
         }
       }
       }, contains(keys(local.aether_postgres_images), "pharos") ? {

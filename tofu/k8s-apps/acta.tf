@@ -112,7 +112,7 @@ resource "kubernetes_secret_v1" "acta_runtime" {
 }
 
 # =============================================================================
-# Postgres (CNPG) — PostgreSQL 17.9 + pg_trgm + pgvector
+# Postgres (CNPG) — Acta migration 001 needs pg_trgm and vector before 004 retires them
 # =============================================================================
 
 resource "kubectl_manifest" "acta_cnpg_cluster" {
