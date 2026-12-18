@@ -18,7 +18,7 @@ locals {
   metatron_probes_ns               = local.namespaces["metatron-probes"]
   metatron_host                    = "metatron.home.shdr.ch"
   metatron_port                    = 8080
-  metatron_db_host                 = "daimyo-pg-rw.daimyo-system.svc.cluster.local"
+  metatron_source_host             = "daimyo-pg-rw.daimyo-system.svc.cluster.local"
   metatron_s3_endpoint             = "https://s3.seaweed.home.shdr.ch"
   metatron_s3_region               = "us-east-1"
   metatron_s3_bucket               = "metatron-artifacts"
@@ -155,7 +155,7 @@ resource "kubernetes_secret_v1" "metatron_secrets" {
   type = "Opaque"
   data = merge(
     {
-      "postgres_url"        = "postgres://metatron:${random_password.metatron_db_password.result}@${local.metatron_db_host}:5432/metatron?sslmode=disable"
+      "postgres_url"        = local.metatron_db_url
       "clickhouse_password" = local.metatron_clickhouse_password
       "scan_mac_key"        = random_id.metatron_scan_mac_key.hex
       "oidc_client_secret"  = local.metatron_oauth_client_secret
@@ -187,7 +187,7 @@ resource "kubernetes_secret_v1" "metatron_recording_proxy_pg" {
   }
   type = "Opaque"
   data = {
-    "postgres_url" = "postgres://metatron:${random_password.metatron_db_password.result}@${local.metatron_db_host}:5432/metatron?sslmode=disable"
+    "postgres_url" = local.metatron_db_url
   }
 }
 
@@ -309,6 +309,8 @@ resource "helm_release" "metatron" {
     kubectl_manifest.metatron_nats_cert,
     kubectl_manifest.metatron_tailscale_guest_probe_secret,
     kubectl_manifest.metatron_db,
+    kubectl_manifest.metatron_pg19,
+    kubectl_manifest.metatron_pg19_egress,
     terraform_data.metatron_bucket,
   ]
 
@@ -324,13 +326,17 @@ resource "helm_release" "metatron" {
 
   lifecycle {
     precondition {
+      condition     = local.metatron_pg19 == contains(["import", "active"], var.metatron_postgres_phase)
+      error_message = "Supply a Metatron digest only for import and active phases."
+    }
+    precondition {
       condition     = can(regex("^[0-9a-f]{40}$", local.metatron_release))
       error_message = "metatron_release must be the full commit sha so/metatron CI published an OCI chart for."
     }
   }
 
   values = [yamlencode({
-    replicaCount     = 1
+    replicaCount     = local.metatron_paused ? 0 : 1
     image            = { repository = local.metatron_image_repo, tag = local.metatron_image_digest, pullPolicy = "IfNotPresent" }
     imagePullSecrets = [{ name = kubernetes_secret_v1.metatron_registry.metadata[0].name }]
     serviceAccount   = { create = true, name = "metatron", automountServiceAccountToken = true }
@@ -424,7 +430,7 @@ resource "helm_release" "metatron" {
       }
       httpRoute = { enabled = true }
     }
-    recordingProxy = {
+    recordingProxy = merge({
       enabled          = true
       namespace        = local.metatron_probes_ns
       imagePullSecrets = [{ name = kubernetes_secret_v1.metatron_probes_registry.metadata[0].name }]
@@ -457,11 +463,11 @@ resource "helm_release" "metatron" {
       postgres = {
         secretName   = kubernetes_secret_v1.metatron_recording_proxy_pg.metadata[0].name
         secretKey    = "postgres_url"
-        namespace    = local.daimyo_ns
-        clusterLabel = "daimyo-pg"
+        namespace    = local.metatron_active ? local.metatron_ns : local.daimyo_ns
+        clusterLabel = local.metatron_active ? local.metatron_pg19_cluster : "daimyo-pg"
         port         = 5432
       }
-    }
+    }, local.metatron_paused ? { replicas = 0 } : {})
     probes = {
       namespace         = local.metatron_probes_ns
       otlpLogsUrl       = local.metatron_otlp_logs_url

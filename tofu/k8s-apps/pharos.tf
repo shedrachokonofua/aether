@@ -202,11 +202,11 @@ resource "kubectl_manifest" "pharos_cnpg_cluster" {
       namespace = local.pharos_namespace
       labels    = merge(local.pharos_labels, { "aether.sh/arm-ok" = "true" })
     }
-    spec = {
+    spec = merge({
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      imageName            = "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5"
+      imageName            = lookup(local.aether_postgres_images, "pharos", "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5")
       # No arch pin: ghcr.io/cloudnative-pg/postgresql:16.14 and the CNPG
       # sidecars publish linux/arm64. Placement is decided by
       # aether-k8s-arch-labeler + Kyverno arm-pool-guardrails.
@@ -229,7 +229,9 @@ resource "kubectl_manifest" "pharos_cnpg_cluster" {
           ]
         }
       }
-    }
+      }, contains(keys(local.aether_postgres_images), "pharos") ? {
+      imagePullSecrets = [{ name = kubernetes_secret_v1.pharos_registry.metadata[0].name }]
+    } : {})
   })
 
   lifecycle {

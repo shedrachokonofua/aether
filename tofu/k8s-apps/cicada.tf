@@ -99,11 +99,11 @@ resource "kubectl_manifest" "cicada_cnpg_cluster" {
       namespace = local.cicada_ns
       labels    = local.cicada_labels
     }
-    spec = {
+    spec = merge({
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      imageName            = "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5"
+      imageName            = lookup(local.aether_postgres_images, "cicada", "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5")
       affinity             = local.off_arm_pool
       resources = {
         requests = { cpu = "100m", memory = "256Mi" }
@@ -131,7 +131,9 @@ resource "kubectl_manifest" "cicada_cnpg_cluster" {
           secret   = { name = kubernetes_secret_v1.cicada_cnpg_app.metadata[0].name }
         }
       }
-    }
+      }, contains(keys(local.aether_postgres_images), "cicada") ? {
+      imagePullSecrets = [{ name = kubernetes_secret_v1.cicada_registry.metadata[0].name }]
+    } : {})
   })
 
   lifecycle {

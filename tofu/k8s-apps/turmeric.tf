@@ -367,11 +367,11 @@ resource "kubectl_manifest" "turmeric_cnpg_cluster" {
       namespace = local.turmeric_namespace
       labels    = merge(local.turmeric_labels, { "aether.sh/arm-ok" = "true" })
     }
-    spec = {
+    spec = merge({
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      imageName            = "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5"
+      imageName            = lookup(local.aether_postgres_images, "turmeric", "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5")
       resources = {
         requests = { cpu = "100m", memory = "256Mi" }
         limits   = { cpu = "1000m", memory = "1Gi" }
@@ -388,7 +388,9 @@ resource "kubectl_manifest" "turmeric_cnpg_cluster" {
           secret   = { name = kubernetes_secret_v1.turmeric_cnpg_app.metadata[0].name }
         }
       }
-    }
+      }, contains(keys(local.aether_postgres_images), "turmeric") ? {
+      imagePullSecrets = [{ name = kubernetes_secret_v1.turmeric_registry.metadata[0].name }]
+    } : {})
   })
 
   lifecycle {

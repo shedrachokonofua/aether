@@ -178,11 +178,11 @@ resource "kubectl_manifest" "x_bridge_cnpg_cluster" {
       namespace = local.x_bridge_ns
       labels    = local.x_bridge_labels
     }
-    spec = {
+    spec = merge({
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      imageName            = "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5"
+      imageName            = lookup(local.aether_postgres_images, "x-bridge", "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5")
       storage = {
         size         = "5Gi"
         storageClass = local.cnpg_storage_class
@@ -194,7 +194,9 @@ resource "kubectl_manifest" "x_bridge_cnpg_cluster" {
           owner    = "app"
         }
       }
-    }
+      }, contains(keys(local.aether_postgres_images), "x-bridge") ? {
+      imagePullSecrets = [{ name = kubernetes_secret_v1.x_bridge_gitlab_registry.metadata[0].name }]
+    } : {})
   })
 
   lifecycle {

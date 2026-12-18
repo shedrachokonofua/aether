@@ -1855,7 +1855,7 @@ resource "helm_release" "daimyo" {
       enabled     = true
       clusterName = "daimyo-pg"
       instances   = 2
-      imageName   = "ghcr.io/cloudnative-pg/postgresql:17"
+      imageName   = lookup(local.aether_postgres_images, "daimyo", "ghcr.io/cloudnative-pg/postgresql:17")
       # 50Gi (was 20): on 2026-11-28 both instances filled their volumes and
       # stopped (CNPG "Not enough disk space"), taking daimyo and Cicada down.
       # ceph-rbd expands in place; CNPG resizes the live PVCs.
@@ -1866,7 +1866,7 @@ resource "helm_release" "daimyo" {
         enabled           = true
         credentialsSecret = kubernetes_secret_v1.daimyo_s3.metadata[0].name
         endpointURL       = local.daimyo_s3_endpoint
-        destinationPath   = "s3://daimyo-backups/"
+        destinationPath   = contains(keys(local.aether_postgres_images), "daimyo") ? "s3://daimyo-backups/pg19/" : "s3://daimyo-backups/"
       }
       database = "daimyo"
       owner    = "daimyo"
@@ -1874,7 +1874,7 @@ resource "helm_release" "daimyo" {
       # 262m / p95 317m CPU, working set p95 235 MiB, max 313 MiB. Requests
       # keep the database out of BestEffort; no CPU limit (throttling a
       # database hurts more than it saves); memory limit well above the max.
-      extraSpec = {
+      extraSpec = merge({
         # A pod-spec change (e.g. these resources, 2026-10-15) restarted the
         # primary in place: its Ceph RBD volume took ~4 min to move and
         # Daimyo had no primary meanwhile. Promote the replica first instead.
@@ -1931,7 +1931,9 @@ resource "helm_release" "daimyo" {
             commit_siblings                     = "5"
           }
         }
-      }
+        }, contains(keys(local.aether_postgres_images), "daimyo") ? {
+        imagePullSecrets = [{ name = kubernetes_secret_v1.daimyo_registry.metadata[0].name }]
+      } : {})
     }
     devPostgres  = { enabled = false }
     natsAccounts = { enabled = false }

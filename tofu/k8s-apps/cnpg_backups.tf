@@ -5,7 +5,7 @@
 # `tofu/k8s-platform/cnpg_backups.tf`.
 
 locals {
-  cnpg_backup_targets = {
+  cnpg_backup_targets = merge({
     assay = {
       namespace = local.assay_namespace
       cluster   = local.assay_cnpg
@@ -121,7 +121,21 @@ locals {
       retention = "7d"
       schedule  = "0 27 3 * * *"
     }
-  }
+    }, local.moira_pg19 ? {
+    moira = {
+      namespace = local.moira_ns
+      cluster   = local.moira_pg19_cluster
+      retention = "7d"
+      schedule  = "0 42 3 * * *"
+    }
+    } : {}, local.metatron_pg19 ? {
+    metatron = {
+      namespace = local.metatron_ns
+      cluster   = local.metatron_pg19_cluster
+      retention = "7d"
+      schedule  = "0 47 3 * * *"
+    }
+  } : {})
 
   cnpg_scheduled_backup_targets = {
     for name, target in local.cnpg_backup_targets : name => target
@@ -141,6 +155,7 @@ locals {
       parameters = merge(
         { barmanObjectName = local.cnpg_barman_object_store_names[name] },
         try(target.server_name, null) == null ? {} : { serverName = target.server_name },
+        contains(keys(local.aether_postgres_images), name) ? { serverName = "${target.cluster}-pg19" } : {},
       )
     }]
   }
@@ -240,6 +255,8 @@ resource "kubectl_manifest" "cnpg_scheduled_backup" {
     kubectl_manifest.x_bridge_cnpg_cluster,
     kubectl_manifest.delphi_cnpg_cluster,
     kubectl_manifest.cicada_cnpg_cluster,
+    kubectl_manifest.moira_pg19,
+    kubectl_manifest.metatron_pg19,
   ]
 
   yaml_body = yamlencode({

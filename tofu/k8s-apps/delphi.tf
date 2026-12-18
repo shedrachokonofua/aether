@@ -227,7 +227,7 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
       primaryUpdateStrategy = "unsupervised"
       smartShutdownTimeout  = local.cnpg_smart_shutdown_timeout
       enablePDB             = !local.cnpg_node_maintenance
-      imageName             = "${local.gitlab_registry_host}/so/delphi/postgres:18.6-pgts1.6.1"
+      imageName             = lookup(local.aether_postgres_images, "delphi", "${local.gitlab_registry_host}/so/delphi/postgres:18.6-pgts1.6.1")
       imagePullSecrets      = [{ name = kubernetes_secret_v1.delphi_registry.metadata[0].name }]
       affinity = merge(local.off_arm_pool, {
         enablePodAntiAffinity = true

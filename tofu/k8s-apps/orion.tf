@@ -373,7 +373,7 @@ resource "kubectl_manifest" "orion_cnpg_cluster" {
       # ops/postgres/Dockerfile on the 18.6 standard trixie image. Reached from 16.14
       # (bullseye) via 16.15-standard-trixie, because CNPG's in-place pg_upgrade
       # needs both images on the same OS. Collation is C, so no reindex.
-      imageName        = "registry.gitlab.home.shdr.ch/so/orion/postgres:18.6-pgts1.5.1"
+      imageName        = lookup(local.aether_postgres_images, "orion", "registry.gitlab.home.shdr.ch/so/orion/postgres:18.6-pgts1.5.1")
       imagePullSecrets = [{ name = kubernetes_secret_v1.orion_gitlab_registry.metadata[0].name }]
       postgresql = {
         # pg_textsearch must be preloaded (its README); vector needs nothing here.

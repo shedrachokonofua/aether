@@ -81,6 +81,12 @@ resource "kubernetes_secret_v1" "moira_registry" {
 }
 
 resource "kubernetes_secret_v1" "moira_env" {
+  lifecycle {
+    precondition {
+      condition     = local.moira_pg19 == contains(["import", "active"], var.moira_postgres_phase)
+      error_message = "Set the Moira digest only in import and active phases."
+    }
+  }
 
   metadata {
     name      = "moira-env"
@@ -88,7 +94,7 @@ resource "kubernetes_secret_v1" "moira_env" {
   }
 
   data = {
-    MOIRA_DATABASE_URL = "postgres://moira:${random_password.moira_db_password.result}@${local.litellm_db_host}:5432/moira?sslmode=disable"
+    MOIRA_DATABASE_URL = "postgres://moira:${random_password.moira_db_password.result}@${local.moira_db_host}:5432/moira?sslmode=disable"
     # Same role on the litellm database; it holds only pg_read_all_data there.
     LITELLM_DATABASE_URL = "postgres://moira:${random_password.moira_db_password.result}@${local.litellm_db_host}:5432/litellm?sslmode=disable"
     MOIRA_SIDECAR_TOKEN  = random_password.moira_sidecar_token.result
@@ -148,7 +154,7 @@ resource "kubernetes_deployment_v1" "moira" {
   }
 
   spec {
-    replicas = 2
+    replicas = local.moira_paused ? 0 : 2
 
     strategy {
       type = "RollingUpdate"
@@ -361,7 +367,7 @@ resource "kubernetes_deployment_v1" "moira_poller" {
   }
 
   spec {
-    replicas = 1
+    replicas = local.moira_paused ? 0 : 1
 
     strategy {
       type = "Recreate"
@@ -761,9 +767,9 @@ resource "kubernetes_manifest" "moira_poller_egress" {
           }]
         },
         {
-          toEndpoints = [{
+          toEndpoints = [for cluster in(local.moira_pg19 ? [local.litellm_cnpg_cluster, local.moira_pg19_cluster] : [local.litellm_cnpg_cluster]) : {
             matchLabels = {
-              "cnpg.io/cluster"             = local.litellm_cnpg_cluster
+              "cnpg.io/cluster"             = cluster
               "io.kubernetes.pod.namespace" = local.litellm_ns
             }
           }]

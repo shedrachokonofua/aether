@@ -160,7 +160,7 @@ resource "random_password" "pop_origin_password" {
   special = false
 }
 
-# Pulls so/gnomon images (private); kept for the gnomon CNPG image.
+# Pulls both the legacy Gnomon image and standard Aether Postgres.
 resource "kubernetes_secret_v1" "pop_gitlab_registry" {
   metadata {
     name      = "pop-gitlab-registry"
@@ -227,11 +227,9 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      # Postgres 18.7 with gnomon and gnomon_c (so/gnomon docker/cnpg/Dockerfile),
-      # on CNPG's 18.7 standard trixie image, reached from 16.14 by CNPG's
-      # in-place pg_upgrade. Databases use the C locale. The image build starts a server
-      # with gnomon_c preloaded. amd64-only, hence the nodeSelector.
-      imageName        = local.pop_cnpg_image
+      # PG18 uses the legacy amd64 Gnomon image. Standard Aether PG19
+      # ships both extensions. Preserve the C locale, preload and OTLP settings.
+      imageName        = lookup(local.aether_postgres_images, "pop", local.pop_cnpg_image)
       imagePullSecrets = [{ name = kubernetes_secret_v1.pop_gitlab_registry.metadata[0].name }]
       affinity         = { nodeSelector = { "kubernetes.io/arch" = "amd64" } }
       # gnomon_c's OpenTelemetry export: spans for gnomon function calls in
