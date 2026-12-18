@@ -31,7 +31,7 @@ resource "kubectl_manifest" "pg19_recovery" {
       instances        = 1
       plugins          = local.cnpg_plugin_specs["pg19_recovery"]
       enablePDB        = false
-      imageName        = "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5"
+      imageName        = local.pg19_rehearsal_image
       imagePullSecrets = [{ name = kubernetes_secret_v1.x_bridge_gitlab_registry.metadata[0].name }]
       storage          = { size = "5Gi", storageClass = local.cnpg_storage_class }
       bootstrap        = { recovery = { source = local.x_bridge_cnpg } }

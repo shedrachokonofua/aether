@@ -7,9 +7,10 @@
 locals {
   cnpg_backup_targets = merge({
     pg19_recovery = {
-      namespace = local.x_bridge_ns
-      cluster   = local.pg19_recovery_name
-      retention = "7d"
+      server_name = "x-bridge-restore-18-pg19"
+      namespace   = local.x_bridge_ns
+      cluster     = local.pg19_recovery_name
+      retention   = "7d"
     }
     assay = {
       namespace = local.assay_namespace
