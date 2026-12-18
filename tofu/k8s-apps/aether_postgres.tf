@@ -113,7 +113,7 @@ resource "random_password" "metatron_pg19" {
 }
 
 resource "kubernetes_secret_v1" "metatron_pg19_credentials" {
-  for_each = local.metatron_pg19 ? toset(["source", "owner"]) : toset([])
+  for_each = local.metatron_pg19 ? toset(["source", "owner"]) : toset(["source"])
   metadata {
     name      = "metatron-pg19-${each.key}"
     namespace = local.metatron_ns
