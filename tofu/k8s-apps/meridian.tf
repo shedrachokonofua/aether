@@ -195,6 +195,8 @@ locals {
   meridian_so_skills_commit = "3f98aac68c0acf87c596c42934ce801803e229fb"
   # so/acta commit whose Agent Skill (skills/acta-history) is served.
   meridian_acta_skills_commit = "45cb5756e79beb55e00dc3c1dc511eedcfe2cb96"
+  # so/augur commit whose Agent Skill (skills/augur) is served.
+  meridian_augur_skills_commit = "c6bd2bf6e71673049416fa0ebc287bbc4ce70ee8"
 
   meridian_sources = merge(
     {
@@ -328,6 +330,10 @@ locals {
       }
       acta-skills = {
         skills = "https://gitlab.home.shdr.ch/so/acta.git#${local.meridian_acta_skills_commit}"
+        path   = "skills"
+      }
+      augur-skills = {
+        skills = "https://gitlab.home.shdr.ch/so/augur.git#${local.meridian_augur_skills_commit}"
         path   = "skills"
       }
     },

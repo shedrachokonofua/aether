@@ -34,14 +34,14 @@ resource "helm_release" "cilium" {
     k8sServiceHost       = "127.0.0.1"
     k8sServicePort       = 7445
 
-    # L2 announcements for LoadBalancer services. Shorter leases (defaults
-    # 15s/5s/2s) cut VIP failover when the holder node reboots to ~5s, at ~3x
-    # the lease API traffic (3 VIPs x 8 nodes, 1 request/s per contender).
+    # L2 announcements for LoadBalancer services. Use Cilium's 15s/5s/2s
+    # defaults instead of 5s/3s/1s: cuts continuous lease GET/UPDATE API
+    # traffic across 5 VIPs x 8 nodes by ~3x while keeping failover bounded.
     l2announcements = {
       enabled            = true
-      leaseDuration      = "5s"
-      leaseRenewDeadline = "3s"
-      leaseRetryPeriod   = "1s"
+      leaseDuration      = "15s"
+      leaseRenewDeadline = "5s"
+      leaseRetryPeriod   = "2s"
     }
     externalIPs = { enabled = true }
 

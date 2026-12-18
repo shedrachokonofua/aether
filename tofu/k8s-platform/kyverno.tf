@@ -75,6 +75,11 @@ resource "helm_release" "kyverno" {
 
     cleanupController = {
       replicas = 1
+      # Zero objects use cleanup.kyverno.io/ttl labels (only scheduled
+      # NamespacedDeletingPolicy runs); 15m vs 1m cuts idle SSAR API sweeps 15x.
+      extraArgs = {
+        ttlReconciliationInterval = "15m"
+      }
       resources = {
         requests = { cpu = "25m", memory = "64Mi" }
         limits   = { cpu = "200m", memory = "128Mi" }
@@ -83,6 +88,10 @@ resource "helm_release" "kyverno" {
 
     reportsController = {
       replicas = 1
+      # 1h vs default 15m cuts full 2,320-report resync GET/LIST churn 4x.
+      extraArgs = {
+        resyncPeriod = "1h"
+      }
       resources = {
         requests = { cpu = "50m", memory = "128Mi" }
         limits   = { cpu = "250m", memory = "256Mi" }

@@ -352,9 +352,16 @@ resource "helm_release" "augur" {
         digest     = ""
         pullPolicy = "Always"
       }
-      checkpoint = { storageClassName = local.platform_cfg.storage_class_ceph_rbd }
-      gpu        = { enabled = true, preferredHost = "talos-smith" }
-      resources  = { requests = { cpu = "1", memory = "8Gi" } }
+      # Every 30 steps (~5m) instead of every 10s step cuts 66 MB Ceph RBD
+      # checkpoint writes 30x (~24 -> 0.8 GB/hr raw) while keeping step latency
+      # at ~58ms. Co-locate 140 MiB VRAM workload on talos-neo so talos-smith's
+      # GTX 1660 Super drops from P2/36W to P8/10W idle (~31W AC saved 24/7).
+      checkpoint = {
+        storageClassName = local.platform_cfg.storage_class_ceph_rbd
+        intervalSteps    = 30
+      }
+      gpu       = { enabled = true, preferredHost = "talos-neo" }
+      resources = { requests = { cpu = "1", memory = "2Gi" } }
     }
     # The persistent trainer serves automatic experiments. Leave the manual Job off.
     trainer = {

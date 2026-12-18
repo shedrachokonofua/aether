@@ -386,16 +386,20 @@ resource "talos_machine_configuration_apply" "this" {
               # else; the `oidc-discovery-public` ClusterRoleBinding scopes
               # what unauthenticated callers can actually read.
               "anonymous-auth" = "true"
+              # Periodically send HTTP/2 GOAWAY frames (~0.1% of requests) so
+              # long-lived watches/clients rebalance across all three control-plane
+              # apiservers after any node restart instead of concentrating 90% of
+              # cluster API traffic and GC pressure on a single apiserver.
+              "goaway-chance" = "0.001"
             }
             # Live heap is 1.2-3 GB, but Go's default GC target (2x live)
             # let the busy API servers sit at 7-10 GB RSS for the 30 days to
-            # 2026-10-15. A 5 GiB soft limit makes the GC collect before
-            # growing past it while leaving headroom over the ~4.3 GB live
-            # peak seen on trinity, so it does not thrash. The 3 Gi request
-            # stops the scheduler treating that memory as free (default was
-            # 512Mi).
+            # 2026-10-15. At 5 GiB both trinity (5.06 GiB) and neo (4.93 GiB)
+            # hit the Go GC limiter wall and trinity burned 7-10.8 cores in
+            # GC thrash. Paired with goaway-chance=0.001, 7 GiB gives enough
+            # headroom to stay out of GC thrash without returning to 10 GB RSS.
             env = {
-              GOMEMLIMIT = "5GiB"
+              GOMEMLIMIT = "7GiB"
             }
             resources = {
               requests = {

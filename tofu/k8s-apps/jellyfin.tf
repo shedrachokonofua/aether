@@ -2,7 +2,9 @@
 # Jellyfin — Media Server
 # =============================================================================
 # Migrated from media_stack podman quadlet to Kubernetes.
-# GPU transcoding on whichever node has a free nvidia.com/gpu slice (talos-neo or talos-smith).
+# GPU transcoding prefers talos-smith (GTX 1660 Super: zero idle CUDA context
+# so the card stays at P8/10W between streams, co-located with NFS media HDDs),
+# falling back to talos-neo if talos-smith is unavailable or CPU-full.
 # Includes rclone sidecar for nzbdav WebDAV mount.
 
 locals {
@@ -324,6 +326,21 @@ resource "kubernetes_deployment_v1" "jellyfin" {
         runtime_class_name = "nvidia"
 
         node_selector = local.gpu_node_selector
+
+        affinity {
+          node_affinity {
+            preferred_during_scheduling_ignored_during_execution {
+              weight = 100
+              preference {
+                match_expressions {
+                  key      = "kubernetes.io/hostname"
+                  operator = "In"
+                  values   = ["talos-smith"]
+                }
+              }
+            }
+          }
+        }
 
         init_container {
           name    = "reconcile-config"

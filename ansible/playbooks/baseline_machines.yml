@@ -70,7 +70,10 @@
         mode: "0755"
         content: |
           #!/bin/bash
-          # Pick the most power-efficient dynamic governor each policy supports.
+          # Pick the most power-efficient dynamic governor each policy supports,
+          # and lower scaling_min_freq to hardware cpuinfo_min_freq (amd-pstate-epp
+          # defaults scaling_min_freq to lowest_nonlinear_freq, e.g. 2.98 GHz on
+          # neo's 9950X and 1.1 GHz on niobe's 6900HX, preventing deep low-freq idle).
           for p in /sys/devices/system/cpu/cpu*/cpufreq; do
             [ -d "$p" ] || continue
             avail=$(cat "$p/scaling_available_governors" 2>/dev/null)
@@ -79,10 +82,14 @@
                 echo schedutil > "$p/scaling_governor" 2>/dev/null ;;
               *)
                 echo powersave > "$p/scaling_governor" 2>/dev/null
-                [ -w "$p/energy_performance_preference" ] && echo balance_performance > "$p/energy_performance_preference" 2>/dev/null ;;
+                [ -w "$p/energy_performance_preference" ] && echo balance_power > "$p/energy_performance_preference" 2>/dev/null ;;
             esac
+            if [ -r "$p/cpuinfo_min_freq" ] && [ -w "$p/scaling_min_freq" ]; then
+              cat "$p/cpuinfo_min_freq" > "$p/scaling_min_freq" 2>/dev/null || true
+            fi
           done
           exit 0
+      notify: Restart cpu-power-governor
       tags: [cpufreq]
 
     - name: Install power governor oneshot unit
@@ -112,18 +119,33 @@
       tags: [cpufreq]
 
     # ---------------------------------------------------------------
-    # KVM halt-polling disabled on smith: vcpus spin up to 200us before
-    # halting on idle, burning CPU/power for a wakeup-latency optimization
-    # this power-focused host doesn't need. smith-only (other hosts may run
-    # latency-sensitive VMs). Runtime value set live via sysfs; modprobe.d
-    # persists it across reboots (applied on module load).
+    # KVM halt-polling disabled across all Proxmox hosts: default 200us
+    # halt_poll_ns exceeds neo's ~159us average idle interval and amplifies
+    # qemu host CPU overhead (e.g., VyOS on oracle). Persisted via modprobe.d
+    # and applied live via sysfs with zero reboot.
     # ---------------------------------------------------------------
-    - name: Persist KVM halt_poll_ns=0 on smith
+    - name: Persist KVM halt_poll_ns=0 across Proxmox hosts
       ansible.builtin.copy:
         dest: /etc/modprobe.d/kvm-halt-poll.conf
         mode: "0644"
         content: "options kvm halt_poll_ns=0\n"
-      when: inventory_hostname == "smith"
+      tags: [kvm]
+
+    - name: Read live KVM halt_poll_ns
+      ansible.builtin.slurp:
+        src: /sys/module/kvm/parameters/halt_poll_ns
+      register: kvm_halt_poll_live
+      failed_when: false
+      check_mode: false
+      tags: [kvm]
+
+    - name: Apply KVM halt_poll_ns=0 live via sysfs
+      ansible.builtin.shell: echo 0 > /sys/module/kvm/parameters/halt_poll_ns
+      args:
+        executable: /bin/bash
+      when:
+        - kvm_halt_poll_live is succeeded
+        - (kvm_halt_poll_live.content | b64decode | trim) != "0"
       tags: [kvm]
 
     # ---------------------------------------------------------------
@@ -143,7 +165,22 @@
         path: /etc/default/grub.d
         state: directory
         mode: "0755"
-      tags: [nvme, kdump]
+      tags: [nvme, aspm, kdump]
+
+    - name: Enable PCIe ASPM powersave on non-neo hosts (grub drop-in)
+      ansible.builtin.copy:
+        dest: /etc/default/grub.d/aether-pcie-aspm.cfg
+        mode: "0644"
+        content: |
+          # Managed by ansible (baseline_machines.yml, tag: aspm).
+          # Consumer/mini-PC BIOS defaults leave ASPM disabled on 12-27 PCIe
+          # functions per host, blocking Intel package C-states and wasting
+          # idle link power. Takes effect on next reboot.
+          # Excluded on neo due to Jul 3-4 2026 NVMe timeout stability pin.
+          GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT pcie_aspm.policy=powersave"
+      when: inventory_hostname != "neo"
+      notify: Update grub
+      tags: [aspm]
 
     - name: Pin NVMe/PCIe power states on neo (grub drop-in)
       ansible.builtin.copy:
@@ -198,5 +235,10 @@
       tags: [kdump]
 
   handlers:
+    - name: Restart cpu-power-governor
+      ansible.builtin.systemd:
+        name: cpu-power-governor.service
+        state: restarted
+
     - name: Update grub
       ansible.builtin.command: update-grub
