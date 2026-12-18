@@ -553,6 +553,7 @@ resource "helm_release" "cicada_daimyo" {
     org            = "personal"
     daimyoInstance = local.daimyo_instance
     project        = "cicada"
+    bundleName     = "cicada-molecule-skills"
     approvers      = ["user:shdrch"]
     harness = {
       kind           = "molecule"
