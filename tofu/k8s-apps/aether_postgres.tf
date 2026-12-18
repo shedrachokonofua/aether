@@ -91,7 +91,7 @@ resource "kubectl_manifest" "moira_pg19" {
 
 variable "metatron_postgres_phase" {
   type        = string
-  default     = "import"
+  default     = "active"
   description = "Pause both Metatron writers before importing from Daimyo. Activate only after verifying the copy."
   validation {
     condition     = contains(["legacy", "paused", "import", "active"], var.metatron_postgres_phase)
