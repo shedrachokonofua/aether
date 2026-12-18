@@ -28,10 +28,11 @@ locals {
   # kernel, session/swarm machines, fenced leases, swarm-attached sandboxes,
   # hierarchical/rolling governance, persistent swarms, StateStore/DocStore,
   # migrations 0108-0119, regenerated Agent CRD).
-  # Pipeline 25934 adds plugin backups. Keep CRDs pinned to the running
-  # controller until the next coordinated controller/chart upgrade.
-  daimyo_chart_release = "a0818e0fc03d7d4cad49c74ae6602da2033e5283"
-  daimyo_crd_release   = "e33318c555d629d1d74f84ae5af6c1b6ca35e465"
+  # Pipeline 26026 (0e1bbb4c): Batch 1 + Batch 2 machine primitives (workflow-owned
+  # swarms, atomic POST /v1/swarms bootstrap, standalone role pools, resultSchema,
+  # declarative external triggers, requestBoardMany + group_settled, 0-LLM call/callEnded).
+  daimyo_chart_release = "0e1bbb4c62689b59491d70d81467cccb546730f0"
+  daimyo_crd_release   = "0e1bbb4c62689b59491d70d81467cccb546730f0"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -513,7 +514,9 @@ locals {
   # integers as CEL Int in daimyo-expr + GET /v1/workflow-runs (df9f453f). No DB migration.
   # 6c8742c2 (main pipeline 25805, build:daimyo-server job 97771): P0/P1a/P1b + V1-V5
   # layered verification (migrations 0108-0119; PG19 extensions guarded by IF EXISTS).
-  daimyo_server_tag = "sha256:e921481fffb4818b8ce6305c1dda3e06936df396f34a301cb45f7b2de5925ad5"
+  # 0e1bbb4c (main pipeline 26026, build:daimyo-server job 98667): Batch 1 + Batch 2
+  # machine primitives (atomic swarm bootstrap, external triggers, requestBoardMany, 0-LLM call).
+  daimyo_server_tag = "sha256:d3d86ba666cedcf1410c90d88c712eec119dc87ede997ab40afab19dd2eea255"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -577,7 +580,8 @@ locals {
   # revocation reconciler, migrations 0092-0096, CRD schema updates.
   # sidecar 6c8742c2 (main pipeline 25805, build:daimyo-server job 97771): P0/P1a/P1b
   # lease-bound grants, store tools, context isolation, and swarm sandbox use.
-  daimyo_sidecar_tag = "sha256:b17736bf5f4ca2e070cd2c074936800bf5d096fcdb585f407aaf506b9c5c1a2b"
+  # sidecar 0e1bbb4c (main pipeline 26026, build:daimyo-server job 98667).
+  daimyo_sidecar_tag = "sha256:27d393f0ad6d9be65628759f213d937e42d6417a881846377ccec3a958053ec9"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1354,8 +1358,10 @@ locals {
   # search_tools for 5 minutes. Component pin updated to `ffa8ff9b` (verified in job 94491 precompile log).
   # 6c8742c2 (main pipeline 25805, build:daimyo-molecule job 97772): P0/P1a/P1b
   # (daimyo-kernel, store/lease/sandbox support). Component pin unchanged at `ffa8ff9b`.
-  daimyo_molecule_tag             = "sha256:8ff454d0f9eb95f395c42295398b6e8c1c7ee796512d8eb9bf5938a9720b515f"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:ffa8ff9bcd2491a65c4717929cfe68e41fc6dd24ebba40188b57254076d4405d"
+  # 0e1bbb4c (main pipeline 26026, build:daimyo-molecule job 98668).
+  # Component pin updated to `d351a9a9` (verified in job 98668 precompile log).
+  daimyo_molecule_tag             = "sha256:cff0f2f966b5ba6436186cfa67b715bed81a12ec4794a8551ce1986d8d1750cb"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:d351a9a93103e327c36e0cff98d8100c474a5766a7c55692bb76695a1684704e"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
