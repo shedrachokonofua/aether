@@ -294,7 +294,7 @@ resource "kubectl_manifest" "cnpg_scheduled_backup" {
 # Add a name only after the primary reports PG19 and its new WAL archive
 # is working. A Backup submitted in the image change could run on PG18.
 locals {
-  pg19_verified_primaries = toset(["x-bridge"])
+  pg19_verified_primaries = toset(["pop", "x-bridge"])
 }
 
 resource "kubectl_manifest" "pg19_baseline" {
