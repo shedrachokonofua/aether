@@ -13,6 +13,7 @@ resource "kubernetes_job_v1" "nano_gguf" {
       }
       spec {
         automount_service_account_token = false
+        priority_class_name             = "aether-app"
         restart_policy                  = "Never"
         node_selector                   = local.gpu_neo_node_selector
         container {
