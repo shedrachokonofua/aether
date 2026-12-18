@@ -9,7 +9,7 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release                 = "b8292bb9addce3f25f5128771d2787767774753e"
+  metatron_release                 = "7e0488b1bd2e5c1792ffdd68e878a834425cd8a0"
   metatron_image_repo              = "${local.gitlab_registry_host}/so/metatron"
   metatron_image_digest            = "sha256:f0bab68e2e47bacbd2a63e77f6b58de079c2cf332ebb2a2d9c241f9a3fe7cb05"
   metatron_interactsh_image_digest = "sha256:b635930764c12f106a03cdbf395d32c9425903fa1b4c035dfad7d251edfdcdd6"
