@@ -56,14 +56,15 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
 
       models:
         # OpenUncensored Nano, text-only. Dedicated SM120 binary leaves Qwen's
-        # runtime untouched. Only one long-context request at a time.
+        # runtime untouched. Two concurrent 262K slots (512K shared KV pool,
+        # ~6.5-7 GiB free VRAM with emb/qrr/asr resident for on-demand tts/diar).
         "mistral-5-nano":
           cmd: >
             /models/nano-ebe02149-80ca635e/llama-server
             --port $${PORT}
             -m /models/nano-ebe02149-80ca635e/nano.gguf
             --chat-template-file /models/nano-ebe02149-80ca635e/source/models/templates/mistralai-NemoChonk.jinja
-            --jinja --parallel 1 --ctx-size 262144
+            --jinja --parallel 2 --ctx-size 524288
             -ngl 99 --batch-size 512 --ubatch-size 256
             --temp 1.0 --top-p 1.0 --min-p 0.005
           ttl: 0

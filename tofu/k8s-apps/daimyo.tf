@@ -24,8 +24,11 @@
 locals {
   # Pinned so/daimyo main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/daimyo/charts/daimyo:0.1.0-g<sha>.
-  # Pipeline 25512 (8ed6e932): daimyo-expr JSON i64 -> CEL Int + GET /v1/workflow-runs.
-  daimyo_chart_release = "8ed6e9321a5db8082188791e68123ae28c5df27e"
+  # Pipeline 25807 (6edc0deb): P0/P1a/P1b + V1-V5 verification (shared machine
+  # kernel, session/swarm machines, fenced leases, swarm-attached sandboxes,
+  # hierarchical/rolling governance, persistent swarms, StateStore/DocStore,
+  # migrations 0108-0119, regenerated Agent CRD).
+  daimyo_chart_release = "6edc0deb3b50a5668eb19a7b3b75f72124c63ede"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -505,7 +508,9 @@ locals {
   # NATS log daimyo.<org>.sessionlog.<session> in stream SESSIONLOG-<org>. No DB migration.
   # 8ed6e932 (main pipeline 25512, build:daimyo-server job 96745): decode i64-fitting JSON
   # integers as CEL Int in daimyo-expr + GET /v1/workflow-runs (df9f453f). No DB migration.
-  daimyo_server_tag = "sha256:0353ba5c6fe736f8c32feb087e149429da70404fc3950d95e264cedd76afe4f0"
+  # 6c8742c2 (main pipeline 25805, build:daimyo-server job 97771): P0/P1a/P1b + V1-V5
+  # layered verification (migrations 0108-0119; PG19 extensions guarded by IF EXISTS).
+  daimyo_server_tag = "sha256:e921481fffb4818b8ce6305c1dda3e06936df396f34a301cb45f7b2de5925ad5"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -567,7 +572,9 @@ locals {
   # when `GrantsFile.sandboxes` is non-empty (WS-9 #2; bounded SSE collection + per-op timeouts).
   # sidecar 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
   # revocation reconciler, migrations 0092-0096, CRD schema updates.
-  daimyo_sidecar_tag = "sha256:6b6f4ee995f4bd0c9340fd1f2852599dd33d6b0e25e2a8045530ba1d6dca3aa6"
+  # sidecar 6c8742c2 (main pipeline 25805, build:daimyo-server job 97771): P0/P1a/P1b
+  # lease-bound grants, store tools, context isolation, and swarm sandbox use.
+  daimyo_sidecar_tag = "sha256:b17736bf5f4ca2e070cd2c074936800bf5d096fcdb585f407aaf506b9c5c1a2b"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1342,7 +1349,9 @@ locals {
   # bound synchronous MCP tools/list cache misses with MCP_LIST_TIMEOUT (10s) and evict/cancel
   # stuck clients on timeout so one dead MCP server (e.g. pop during a node reboot) cannot stall
   # search_tools for 5 minutes. Component pin updated to `ffa8ff9b` (verified in job 94491 precompile log).
-  daimyo_molecule_tag             = "sha256:457cfe76b48eb904752603f499c2d77f024ff298eba3d0830bff71c3f460a5af"
+  # 6c8742c2 (main pipeline 25805, build:daimyo-molecule job 97772): P0/P1a/P1b
+  # (daimyo-kernel, store/lease/sandbox support). Component pin unchanged at `ffa8ff9b`.
+  daimyo_molecule_tag             = "sha256:8ff454d0f9eb95f395c42295398b6e8c1c7ee796512d8eb9bf5938a9720b515f"
   daimyo_molecule_agent_component = "molecule-agent@sha256:ffa8ff9bcd2491a65c4717929cfe68e41fc6dd24ebba40188b57254076d4405d"
 }
 
