@@ -16,9 +16,9 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  cicada_release      = "46b18debdea09b271778bd442a16ccf5c7492fcf"
+  cicada_release      = "bc2c6786600bcd4e17f94abb6dc1bfa13a8d486a"
   cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest = "sha256:941e60f82a269c1d5c1bfd09afb383764b5fdb2e22a9139cadd39b46f5451cf9"
+  cicada_image_digest = "sha256:01c73774b8461446d3c67428f98347e852ba1573ac58b17e12396f2d4921d1d4"
   cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -555,10 +555,9 @@ resource "helm_release" "cicada_daimyo" {
     project        = "cicada"
     approvers      = ["user:shdrch"]
     harness = {
-      kind           = "omp"
+      kind           = "molecule"
       model          = "moira/strong"
       modelBudgetUsd = 5
-      builderImage   = ""
     }
     cicada = {
       baseUrl            = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}"
