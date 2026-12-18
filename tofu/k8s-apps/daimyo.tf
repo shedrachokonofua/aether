@@ -28,7 +28,10 @@ locals {
   # kernel, session/swarm machines, fenced leases, swarm-attached sandboxes,
   # hierarchical/rolling governance, persistent swarms, StateStore/DocStore,
   # migrations 0108-0119, regenerated Agent CRD).
-  daimyo_chart_release = "e33318c555d629d1d74f84ae5af6c1b6ca35e465"
+  # Pipeline 25934 adds plugin backups. Keep CRDs pinned to the running
+  # controller until the next coordinated controller/chart upgrade.
+  daimyo_chart_release = "a0818e0fc03d7d4cad49c74ae6602da2033e5283"
+  daimyo_crd_release   = "e33318c555d629d1d74f84ae5af6c1b6ca35e465"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -1161,12 +1164,12 @@ data "http" "daimyo_crd" {
     "daimyo-configbundles.yaml",
   ])
 
-  url = "https://gitlab.home.shdr.ch/api/v4/projects/so%2Fdaimyo/repository/files/deploy%2Fhelm%2Fdaimyo%2Fcrds%2F${each.key}/raw?ref=${local.daimyo_chart_release}"
+  url = "https://gitlab.home.shdr.ch/api/v4/projects/so%2Fdaimyo/repository/files/deploy%2Fhelm%2Fdaimyo%2Fcrds%2F${each.key}/raw?ref=${local.daimyo_crd_release}"
 
   lifecycle {
     postcondition {
       condition     = self.status_code == 200
-      error_message = "Failed to fetch Daimyo CRD ${each.key} at ref ${local.daimyo_chart_release} (HTTP ${self.status_code})."
+      error_message = "Failed to fetch Daimyo CRD ${each.key} at ref ${local.daimyo_crd_release} (HTTP ${self.status_code})."
     }
   }
 }
@@ -1544,18 +1547,6 @@ resource "helm_release" "daimyo" {
   atomic     = true
   timeout    = 2400
 
-  # The pinned chart hardcodes native Barman. Keep the existing schedule
-  # and its ownership while switching both resources to the plugin.
-  # Remove this renderer with the chart upgrade to 235b6308 or later.
-  postrender = {
-    binary_path = "yq"
-    args = ["eval", <<-YQ
-      del(select(.kind == "Cluster" and .metadata.name == "daimyo-pg").spec.backup) |
-      (select(.kind == "ScheduledBackup" and .metadata.name == "daimyo-pg-daily").spec) += {"method":"plugin","pluginConfiguration":{"name":"${local.cnpg_barman_plugin_name}"}}
-    YQ
-    , "-"]
-  }
-
   values = [yamlencode({
     fullnameOverride = "daimyo"
     replicaCount     = 2
@@ -1884,9 +1875,13 @@ resource "helm_release" "daimyo" {
       storageSize = "50Gi"
       # Kyverno cnpg-require-ceph-rbd-storage Enforces this exact class.
       storageClass = "ceph-rbd"
-      backup       = { enabled = true }
-      database     = "daimyo"
-      owner        = "daimyo"
+      backup = {
+        enabled     = true
+        objectStore = local.daimyo_backup_store
+        serverName  = contains(keys(local.aether_postgres_images), "daimyo") ? "daimyo-pg-pg19" : "daimyo-pg"
+      }
+      database = "daimyo"
+      owner    = "daimyo"
       # Sized from 2.5 days of kubeletstats (2026-10-12/15): primary p50
       # 262m / p95 317m CPU, working set p95 235 MiB, max 313 MiB. Requests
       # keep the database out of BestEffort; no CPU limit (throttling a
@@ -1895,14 +1890,6 @@ resource "helm_release" "daimyo" {
         # A pod-spec change (e.g. these resources, 2026-10-15) restarted the
         # primary in place: its Ceph RBD volume took ~4 min to move and
         # Daimyo had no primary meanwhile. Promote the replica first instead.
-        plugins = [{
-          name          = local.cnpg_barman_plugin_name
-          isWALArchiver = true
-          parameters = {
-            barmanObjectName = local.daimyo_backup_store
-            serverName       = contains(keys(local.aether_postgres_images), "daimyo") ? "daimyo-pg-pg19" : "daimyo-pg"
-          }
-        }]
         primaryUpdateMethod   = "switchover"
         primaryUpdateStrategy = "unsupervised"
         # 2Gi limit, 768Mi request (2026-11-28; were 1Gi/384Mi): daimyo-pg-1

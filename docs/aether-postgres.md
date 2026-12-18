@@ -25,7 +25,7 @@ Moira and Metatron move to dedicated clusters. The other clusters change images 
 1. Publish the two PG19 images from so/aether-postgres. Check both index digests, architecture manifests, registry pull access and image UID. Orion and Delphi use the bm25 repository. The other apps use the standard repository.
 2. Restore a recent physical backup to an isolated cluster running the source version. Verify the WAL chain. Inventory databases, roles, slots, preload settings, collations, extension versions, tablespaces, free space and active transactions. Rehearse the complete major upgrade and recovery on the copy. Stop if a required library, extension upgrade path or compatible base OS is missing.
 3. Quiesce all writers, including jobs and other apps using the cluster. Record counts and query results, confirm final backup and WAL archival, and retain the previous archive name. Verify storage health and capacity for the upgrade and replica rebuild.
-4. Add the cluster key and its real OCI index digest to the committed default map in `tofu/k8s-apps/aether_postgres.tf`. Keep previous entries. Do not use a transient environment override. A later omission would request a downgrade. Verify `yuba status` and review `yuba plan k8s-apps`. Resolve any other worktree's WIP first. Expect only the intended image, pull secret and new archive location. CNPG plugin clusters use a separate server name ending in -pg19. Daimyo uses a separate S3 prefix. Retain the original archive for recovery.
+4. Add the cluster key and its real OCI index digest to the committed default map in `tofu/k8s-apps/aether_postgres.tf`. Keep previous entries. Do not use a transient environment override. A later omission would request a downgrade. Verify `yuba status` and review `yuba plan k8s-apps`. Resolve any other worktree's WIP first. Expect only the intended image, pull secret and new archive location. CNPG plugin clusters use a separate server name ending in -pg19. Daimyo uses the same bucket with separate server names for PG17 and PG19. Retain the original archive for recovery.
 5. The human operator applies the reviewed plan. Watch the upgrade job, system identifier, primary, replica re-cloning and archive status. Verify all databases and extension versions. Apply only rehearsed extension updates and index rebuilds, refresh planner statistics and compare the application checks to the pre-upgrade results before resuming traffic.
 6. Take a fresh full PG19 backup immediately and prove restore from its new WAL archive before the next cluster. PITR cannot span the major upgrade. If recovery is needed, stop writes, preserve both clusters and restore the original major into separate storage from its original archive. Reconcile any post-cutover writes before redirecting clients. Never downgrade the image on upgraded storage.
 
@@ -68,9 +68,9 @@ Remote Yuba plans archive the Git commit. Use an isolated local commit for phase
 
 Metatron and Moira passed owner-only logical restore checks and consistency checks on temporary volumes. After pausing both writers in each app, all table counts, row checksums and sequence values matched the dedicated PG19 copies. Preserve the original databases for recovery. Their data becomes stale after activation.
 
-The X-Bridge rehearsal restored the PG18 backup and WAL through CNPG on a separate volume. The six tables matched before and after the isolated upgrade and after the production upgrade. The recovery cluster is hibernated. X-Bridge, Pop and Helios now use the standard image. Pop retains its native Gnomon preload. All five new PG19 archives have completed base backups. Check live health and current backup freshness separately.
+The X-Bridge rehearsal restored the PG18 backup and WAL through CNPG on a separate volume. The six tables matched before and after the isolated upgrade and after the production upgrade. The recovery cluster is hibernated. X-Bridge, Pop and Helios now use the standard image. Pop retains its native Gnomon preload. These five PG19 archives completed base backups. Check live health and current backup freshness separately.
 
-For each subsequent in-place upgrade, add the key to `pg19_verified_primaries` in `cnpg_backups.tf` only after the new primary reports PG19 and successfully archives WAL. Check the resulting `-pg19-baseline` Backup for completion.
+For in-place upgrades managed by the shared backup map, add the key to `pg19_verified_primaries` in `cnpg_backups.tf` only after the new primary reports PG19 and successfully archives WAL. Check the resulting `-pg19-baseline` Backup for completion.
 
 ### BM25
 
@@ -81,3 +81,26 @@ Use separate commits for the following Delphi operations. In `pg19_bm25.tf` set 
 ### Daimyo
 
 The original PostgreSQL 17.11 deployment runs Bullseye. The target runs Trixie. Do not combine that distribution change with the major upgrade. On December 18 all four non-template databases used C collation with no dependencies on versioned collations. Recheck that fact. An isolated 5,000-row trial passed a same-major restart on `ghcr.io/cloudnative-pg/postgresql:17.11-standard-trixie@sha256:b310491521ece4ec0f5a44008ac607352e96bff20883833d0acd833d80d26c5b` followed by a separate Trixie PG19 upgrade, vector update and pg_amcheck. Verify roles, libraries, replica health and backup recovery on the production data before the major switch.
+
+Daimyo moved through PG17.11 on Trixie. The Trixie image lacked the native Barman executable. Before upgrading the major, the Helm release switched WAL and scheduled backups to the Barman Cloud plugin. The timeline history, partial segment and queued WAL reached the existing archive. The queue drained to zero. PG19 now writes to `daimyo-pg-pg19` in the same bucket. Keep `daimyo-pg` for PG17 recovery. The chart change is in so/daimyo commit `235b6308`. The chart published by pipeline 25934 replaces the interim post-renderer. Rendered Cluster, Database and ScheduledBackup specs matched before and after the change.
+
+### Final verification and extension inventory
+
+All 14 active app clusters reported PG19, healthy instances and continuous WAL archiving. The standby rebuilds completed. SQL checks covered both Cicada databases and all four non-template databases on Daimyo. The rollout did not include individual PG19 restore drills for every cluster. Track those separately from backup completion.
+
+Orion upgraded pg_textsearch from 1.5.1 to 1.6.1. The first Delphi Job stopped at the SQL guard because Kubernetes expanded the dollar signs. The retry `delphi-pg19-reindex-v2` used a named delimiter. All 16 BM25 indexes had new physical files and valid catalog entries. All 16 search probes ran and the standby caught up before both app replicas resumed. Rebuild size was 1,989 MiB versus 4,984 MiB before the rebuild.
+
+The December 18 catalog audit covered all 32 non-template databases, including the retained source databases and the postgres maintenance databases. The table lists installed extensions beyond plpgsql. The shared image still provides the extension libraries. Pop retains its gnomon_c preload.
+
+| Application | Kept | Removed | Reason |
+| --- | --- | --- | --- |
+| Acta | None | vector, pg_trgm | Delphi owns search. Migration 004 removed the local search schema. |
+| Assay | vector | pgcrypto | Two schema dependencies on vector. Migration 0002 used digest for a one-time backfill. |
+| Mnemo | pg_trgm | vector, unaccent, pg_prewarm | Sender aliases still use similarity. Local search and RAG were retired. |
+| Pharos | None | vector | Delphi replaced local embeddings. |
+| Orion | pg_textsearch | None | Vault Tables creates BM25 indexes on demand. |
+| Delphi | pg_textsearch, pg_trgm, vector | None | Search indexes and embedding columns depend on them. |
+| Daimyo | pg_trgm, vector | None | Indexes, columns and defaults depend on them. |
+| Cicada, Helios, Metatron, Moira, Pop, Turmeric, X-Bridge | None | None | No additional installed extensions. |
+
+`tofu/k8s-apps/app_extensions.tf` declares retired extensions absent through CNPG after the application rollout. Keep the initial migration dependencies for Acta and Mnemo. Both applications replay historical migrations that require superuser-created extensions. To reintroduce an extension, change its desired state before deploying a migration that depends on it.
