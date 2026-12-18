@@ -2602,6 +2602,16 @@ resource "keycloak_openid_client" "pop" {
   full_scope_allowed = false
 }
 
+# Audience-only client for Augur MCP (`POST /mcp`, keyless RFC 8693 exchange).
+resource "keycloak_openid_client" "augur" {
+  realm_id           = keycloak_realm.aether.id
+  client_id          = "augur"
+  name               = "Augur (audience)"
+  enabled            = true
+  access_type        = "BEARER-ONLY"
+  full_scope_allowed = false
+}
+
 # The audiences Meridian may request in an exchange.
 resource "keycloak_openid_audience_protocol_mapper" "meridian_exchange_deskplane_audience" {
   realm_id  = keycloak_realm.aether.id
@@ -2636,6 +2646,15 @@ resource "keycloak_openid_audience_protocol_mapper" "meridian_exchange_turmeric_
   name      = "turmeric-audience"
 
   included_client_audience = keycloak_openid_client.turmeric.client_id
+  add_to_access_token      = true
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "meridian_exchange_augur_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.meridian_exchange.id
+  name      = "augur-audience"
+
+  included_client_audience = keycloak_openid_client.augur.client_id
   add_to_access_token      = true
 }
 

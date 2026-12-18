@@ -1,7 +1,7 @@
 # Augur owns the chart, analytics schema and live event publisher. Aether
 # owns credentials, event permissions, storage, placement and routing.
 locals {
-  augur_release   = "3c01dd07fab500030aa1dc0371ac5b9de26fbf90"
+  augur_release   = "a509ec51b923537ab49935b0cd9f150c988a8b14"
   augur_namespace = lookup(local.namespaces, "augur", "augur")
   augur_labels = {
     "app.kubernetes.io/part-of"    = "augur"
@@ -235,7 +235,8 @@ resource "kubectl_manifest" "augur_nats_cert" {
   })
 }
 
-# The API receives its authenticated identity through the home gateway.
+# The API receives browser traffic through the home gateway and keyless
+# RFC 8693 OIDC-exchanged MCP traffic solely from Meridian.
 resource "kubectl_manifest" "augur_api_ingress" {
   yaml_body = yamlencode({
     apiVersion = "cilium.io/v2"
@@ -243,10 +244,21 @@ resource "kubectl_manifest" "augur_api_ingress" {
     metadata   = { name = "augur-api", namespace = local.augur_namespace, labels = local.augur_labels }
     spec = {
       endpointSelector = { matchLabels = { "app.kubernetes.io/name" = "augur" } }
-      ingress = [{
-        fromEntities = ["ingress"]
-        toPorts      = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
-      }]
+      ingress = [
+        {
+          fromEntities = ["ingress"]
+          toPorts      = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
+        },
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "k8s:io.kubernetes.pod.namespace" = local.meridian_namespace
+              "app.kubernetes.io/name"          = "meridian"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
+        },
+      ]
     }
   })
 }
@@ -297,6 +309,15 @@ resource "helm_release" "augur" {
         pullPolicy = "Always"
       }
       auth = { mode = "proxy", proxyHeader = "X-Forwarded-User" }
+      mcp = {
+        audience                 = "augur"
+        oidcIssuer               = "https://auth.shdr.ch/realms/aether"
+        operatorSubject          = local.operator_oidc_subject
+        oidcClients              = ["meridian-exchange", "augur"]
+        discoveryClients         = ["meridian-exchange"]
+        discoveryServiceAccounts = ["service-account-meridian-exchange"]
+        daimyoIssuer             = "https://daimyo.home.shdr.ch/orgs/personal"
+      }
       clickhouse = {
         url = local.augur_clickhouse_url
         authSecretRef = {

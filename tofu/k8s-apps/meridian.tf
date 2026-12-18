@@ -301,6 +301,11 @@ locals {
         exchange = "turmeric"
         timeout  = "2m"
       }
+      augur = {
+        about    = "Augur anomaly detection & forecasting: live episodes, fleet health, model lifecycle, evaluation, and operator feedback."
+        mcp      = "http://augur.${local.augur_namespace}.svc.cluster.local:8080/mcp"
+        exchange = "augur"
+      }
       # Hardcover has no MCP server or OpenAPI spec, only GraphQL: served as
       # hardcover_search, _describe, _query and _mutate.
       hardcover = {
