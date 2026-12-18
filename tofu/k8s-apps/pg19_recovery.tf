@@ -24,8 +24,9 @@ resource "kubectl_manifest" "pg19_recovery" {
     apiVersion = "postgresql.cnpg.io/v1"
     kind       = "Cluster"
     metadata = {
-      name      = local.pg19_recovery_name
-      namespace = local.x_bridge_ns
+      name        = local.pg19_recovery_name
+      namespace   = local.x_bridge_ns
+      annotations = { "cnpg.io/hibernation" = "on" }
     }
     spec = {
       instances        = 1

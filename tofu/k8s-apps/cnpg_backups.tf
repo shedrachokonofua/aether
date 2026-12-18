@@ -290,3 +290,27 @@ resource "kubectl_manifest" "cnpg_scheduled_backup" {
     }, contains(["metatron", "moira"], each.key) ? { immediate = true } : {})
   })
 }
+
+# Add a name only after the primary reports PG19 and its new WAL archive
+# is working. A Backup submitted in the image change could run on PG18.
+locals {
+  pg19_verified_primaries = toset([])
+}
+
+resource "kubectl_manifest" "pg19_baseline" {
+  for_each = local.pg19_verified_primaries
+  yaml_body = yamlencode({
+    apiVersion = "postgresql.cnpg.io/v1"
+    kind       = "Backup"
+    metadata = {
+      name      = "${local.cnpg_backup_targets[each.key].cluster}-pg19-baseline"
+      namespace = local.cnpg_backup_targets[each.key].namespace
+    }
+    spec = {
+      cluster             = { name = local.cnpg_backup_targets[each.key].cluster }
+      method              = "plugin"
+      target              = "primary"
+      pluginConfiguration = { name = local.cnpg_barman_plugin_name }
+    }
+  })
+}
