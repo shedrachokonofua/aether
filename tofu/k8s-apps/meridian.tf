@@ -404,6 +404,14 @@ locals {
       "daimyo/inquest-lead"      = ["clickstack", "sourcegull"]
       "daimyo/inquest-telemetry" = ["clickstack", "turmeric", "metatron", "k8s-ro"]
       "daimyo/inquest-code"      = ["sourcegull"]
+      # so/cicada: Molecule Swarm roles — remote so/skills + scoped read-only telemetry/code.
+      "daimyo/builder"      = ["so-skills", "sourcegull"]
+      "daimyo/reviewer"     = ["so-skills", "sourcegull"]
+      "daimyo/triage"       = ["so-skills", "clickstack", "turmeric"]
+      "daimyo/designer"     = ["so-skills", "sourcegull", "clickstack", "turmeric"]
+      "daimyo/lead"         = ["so-skills", "sourcegull", "clickstack", "turmeric"]
+      "daimyo/investigator" = ["so-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron"]
+      "daimyo/verifier"     = ["so-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron"]
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
       "daimyo/metatron-recon"    = ["sourcegull"]
       "daimyo/metatron-appsec"   = ["sourcegull", "deskplane"]
