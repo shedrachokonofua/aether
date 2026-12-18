@@ -1144,8 +1144,127 @@ def scenario_dcr_register_disabled():
         check("llm_dcrc_" not in body, f"POST {path}: must not mint llm_dcrc_ client, got {body!r}")
 
 
+def scenario_multimodal_embeddings_and_rerank():
+    import math
+
+    print("== scenario: llama_mm multimodal embeddings + MRL + multimodal rerank ==")
+
+    def proxy_post(path, payload):
+        status, _, raw = post(path, payload)
+        try:
+            return status, json.loads(raw)
+        except Exception:
+            return status, raw
+
+    # 1. Text-only fast path stays on /v1/embeddings and slices 4096 -> 1024 unit norm.
+    fake_post("/reset")
+    status, body = proxy_post("/v1/embeddings", {
+        "model": "test/wemm-1024",
+        "input": ["alpha", "beta"],
+    })
+    check(status == 200, f"text fast path status: expected 200, got {status} ({body!r})")
+    reqs = backend_calls()
+    check(len(reqs) == 1 and reqs[0]["path"] == "/v1/embeddings",
+          f"text fast path routed to /v1/embeddings, got {[r['path'] for r in reqs]}")
+    check(reqs[0]["body"].get("input") == ["alpha", "beta"],
+          f"text fast path forwarded plain inputs, got {reqs[0]['body']}")
+    check(len(body["data"]) == 2 and len(body["data"][0]["embedding"]) == 1024,
+          f"text fast path MRL sliced to 1024-d, got {len(body['data'][0]['embedding'])}")
+    norm0 = math.sqrt(sum(x * x for x in body["data"][0]["embedding"]))
+    check(abs(norm0 - 1.0) < 1e-5, f"text fast path L2 unit norm ~1.0, got {norm0}")
+
+    # 2. Mixed multimodal batch translates to /upstream/wemm-embedding-omni-9b/embedding,
+    #    preserves item order even when backend replies reversed, and applies MRL 1024-d.
+    fake_post("/reset")
+    status, body = proxy_post("/v1/embeddings", {
+        "model": "test/wemm-1024",
+        "input": [
+            "plain text",
+            "data:image/png;base64,QUJD",
+            {"text": "diagram caption", "image": "data:image/png;base64,REVG"},
+            [
+                {"type": "text", "text": "slide title"},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,R0hJ"}},
+            ],
+        ],
+    })
+    check(status == 200, f"multimodal batch status: expected 200, got {status} ({body!r})")
+    reqs = backend_calls()
+    check(len(reqs) == 1 and reqs[0]["path"] == "/upstream/wemm-embedding-omni-9b/embedding",
+          f"multimodal batch routed to /upstream/.../embedding, got {[r['path'] for r in reqs]}")
+    expected_content = [
+        "plain text",
+        {"prompt_string": "<__media__>", "multimodal_data": ["QUJD"]},
+        {"prompt_string": "<__media__>\ndiagram caption", "multimodal_data": ["REVG"]},
+        {"prompt_string": "slide title\n<__media__>", "multimodal_data": ["R0hJ"]},
+    ]
+    check(reqs[0]["body"].get("content") == expected_content,
+          f"multimodal content translation mismatch:\n got: {reqs[0]['body'].get('content')}\n exp: {expected_content}")
+    check(len(body["data"]) == 4, f"multimodal batch returned 4 vectors, got {len(body['data'])}")
+    for idx, item in enumerate(body["data"]):
+        vec = item["embedding"]
+        check(item["index"] == idx, f"multimodal index[{idx}] sorted in order, got {item['index']}")
+        check(len(vec) == 1024, f"multimodal vec[{idx}] MRL sliced to 1024-d, got {len(vec)}")
+        # Peak coordinate must sit at `idx` (proves reverse-ordered backend response was sorted cleanly).
+        peak = max(range(len(vec)), key=lambda j: vec[j])
+        check(peak == idx, f"multimodal vec[{idx}] peak at {idx}, got {peak}")
+        norm = math.sqrt(sum(x * x for x in vec))
+        check(abs(norm - 1.0) < 1e-5, f"multimodal vec[{idx}] L2 unit norm ~1.0, got {norm}")
+
+    # 3. Explicit MRL dimensions (256) and :4096 passthrough.
+    fake_post("/reset")
+    status, body = proxy_post("/v1/embeddings", {
+        "model": "test/wemm-1024",
+        "dimensions": 256,
+        "input": ["data:image/png;base64,QUJD"],
+    })
+    check(status == 200 and len(body["data"][0]["embedding"]) == 256,
+          f"explicit MRL dimensions=256 failed: status={status} len={len(body['data'][0]['embedding']) if status == 200 else None}")
+
+    fake_post("/reset")
+    status, body = proxy_post("/v1/embeddings", {
+        "model": "test/wemm-4096",
+        "input": ["data:image/png;base64,QUJD"],
+    })
+    check(status == 200 and len(body["data"][0]["embedding"]) == 4096,
+          f":4096 passthrough failed: status={status} len={len(body['data'][0]['embedding']) if status == 200 else None}")
+
+    # 4. SSRF guard: remote http(s) URLs in multimodal inputs are rejected with 400 before backend.
+    fake_post("/reset")
+    status, _ = proxy_post("/v1/embeddings", {
+        "model": "test/wemm-1024",
+        "input": [{"image": "https://evil.example/secret.png"}],
+    })
+    check(status == 400, f"remote image URL must return 400, got {status}")
+    check(len(backend_calls()) == 0, f"remote image URL must not hit backend, got {len(backend_calls())} req(s)")
+
+    # 5. Multimodal /v1/rerank: both dict query and dict documents reach backend intact.
+    fake_post("/reset")
+    mm_query = {"text": "match red square", "image": "data:image/png;base64,QUJD"}
+    mm_docs = [
+        {"text": "red", "image": "data:image/png;base64,QUJD"},
+        {"text": "blue", "image": "data:image/png;base64,REVG"},
+    ]
+    status, body = proxy_post("/v1/rerank", {
+        "model": "test/vl-reranker",
+        "query": mm_query,
+        "documents": mm_docs,
+    })
+    check(status == 200, f"multimodal rerank status: expected 200, got {status} ({body!r})")
+    reqs = backend_calls()
+    check(len(reqs) == 1 and reqs[0]["path"].endswith("/rerank"),
+          f"multimodal rerank routed to /rerank, got {[r['path'] for r in reqs]}")
+    check(reqs[0]["body"].get("query") == mm_query,
+          f"multimodal rerank query preserved, got {reqs[0]['body'].get('query')}")
+    check(reqs[0]["body"].get("documents") == mm_docs,
+          f"multimodal rerank documents preserved, got {reqs[0]['body'].get('documents')}")
+    check(len(body.get("results", [])) == 2,
+          f"multimodal rerank returned 2 scores, got {body}")
+
+
 def main():
     scenario_dcr_register_disabled()
+    scenario_multimodal_embeddings_and_rerank()
     scenario_cache_key_wire()
     scenario_prompt_cache_key()
     scenario_cache_key_header_and_clamp_wire()

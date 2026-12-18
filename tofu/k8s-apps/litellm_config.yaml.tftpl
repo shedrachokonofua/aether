@@ -671,18 +671,21 @@ model_list:
       api_key: "os.environ/GEMINI_DECISION_API_KEY"
 
   # Omni multimodal embeddings via llama-swap (WeMM-Embedding-Omni-9B, native
-  # 4096-d MRL). embedding_mrl_truncator slices + L2-renormalizes to 1024-d by
-  # default (or caller's requested MRL width) so 1024-d pgvector schemas match.
+  # 4096-d MRL). `llama_mm/` keeps text-only batches on `/v1/embeddings` and
+  # translates multimodal inputs (`data:` URIs, `{text, image, ...}` dicts, or
+  # content-parts lists) to llama-server's native `/upstream/<model>/embedding`.
+  # embedding_mrl_truncator slices + L2-renormalizes to 1024-d by default (or
+  # caller's requested MRL width) so 1024-d pgvector schemas match.
   - model_name: "aether/wemm-embedding-omni-9b"
     litellm_params:
-      model: "openai/wemm-embedding-omni-9b"
+      model: "llama_mm/wemm-embedding-omni-9b"
       litellm_credential_name: llama_swap_credential
       encoding_format: "float"
       additional_drop_params: ["dimensions"]
     model_info: {mode: embedding, mrl_dimensions: 1024, mrl_supported_dimensions: [64, 128, 256, 512, 1024, 2048, 4096]}
   - model_name: "aether/wemm-embedding-omni-9b:4096"
     litellm_params:
-      model: "openai/wemm-embedding-omni-9b"
+      model: "llama_mm/wemm-embedding-omni-9b"
       litellm_credential_name: llama_swap_credential
       encoding_format: "float"
       additional_drop_params: ["dimensions"]
@@ -1104,6 +1107,11 @@ litellm_settings:
   #   builder then fails and /v1/responses clients get an error at the end).
   # - embedding_mrl_truncator slices + L2-renormalizes Matryoshka embeddings
   #   from llama-server (WeMM-Embedding-Omni-9B 4096-d -> 1024-d default).
+  # - llama_mm custom provider bridges multimodal `/v1/embeddings` inputs to
+  #   llama-server's native `/upstream/<model>/embedding` (`multimodal_data`).
+  custom_provider_map:
+    - provider: llama_mm
+      custom_handler: aether_hooks.llama_mm_embeddings
   callbacks:
     - aether_hooks.chat_reasoning_effort
     - aether_hooks.prompt_cache_key

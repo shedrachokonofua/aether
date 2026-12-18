@@ -109,7 +109,56 @@ class Handler(BaseHTTPRequestHandler):
                          "/v1/responses", "/responses",
                          "/v1/messages", "/messages"):
             return self._completion(self.path, body)
+        if self.path in ("/v1/embeddings", "/embeddings"):
+            return self._embeddings_v1(self.path, body)
+        if self.path.startswith("/upstream/") and self.path.endswith("/embedding"):
+            return self._embeddings_llama_native(self.path, body)
+        if self.path in ("/v1/rerank", "/rerank"):
+            return self._rerank(self.path, body)
         self._json(404, {"error": {"message": "not found"}})
+
+    def _embeddings_v1(self, path, body):
+        req_headers = {k.lower(): v for k, v in self.headers.items()}
+        REQUESTS.append({"path": path, "headers": req_headers, "body": body})
+        raw_input = body.get("input") or []
+        items = raw_input if isinstance(raw_input, list) else [raw_input]
+        data = []
+        for idx, _ in enumerate(items):
+            # Deterministic 4096-d non-unit vector so MRL truncation + L2 renorm is observable.
+            vec = [float(idx + 1) if j == idx else 0.01 for j in range(4096)]
+            data.append({"object": "embedding", "index": idx, "embedding": vec})
+        return self._json(200, {
+            "object": "list",
+            "model": body.get("model") or "wemm-embedding-omni-9b",
+            "data": data,
+            "usage": {"prompt_tokens": len(items) * 4, "total_tokens": len(items) * 4},
+        })
+
+    def _embeddings_llama_native(self, path, body):
+        req_headers = {k.lower(): v for k, v in self.headers.items()}
+        REQUESTS.append({"path": path, "headers": req_headers, "body": body})
+        content = body.get("content") or []
+        out = []
+        # Return in reverse order to verify the custom provider sorts by index.
+        for idx in reversed(range(len(content))):
+            vec = [float(idx + 2) if j == idx else 0.02 for j in range(4096)]
+            out.append({"index": idx, "embedding": [vec]})
+        return self._json(200, out)
+
+    def _rerank(self, path, body):
+        req_headers = {k.lower(): v for k, v in self.headers.items()}
+        REQUESTS.append({"path": path, "headers": req_headers, "body": body})
+        docs = body.get("documents") or []
+        results = [
+            {"index": i, "relevance_score": round(0.9 - i * 0.3, 4)}
+            for i in range(len(docs))
+        ]
+        return self._json(200, {
+            "model": body.get("model") or "qwen3-vl-reranker-8b",
+            "object": "list",
+            "results": results,
+            "usage": {"prompt_tokens": 50, "total_tokens": 50},
+        })
 
     def _decide(self, body):
         if body.get("model") == "moira/flash":

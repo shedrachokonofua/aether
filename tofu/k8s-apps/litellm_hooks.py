@@ -1595,3 +1595,397 @@ class EmbeddingMRLTruncator(CustomLogger):
 
 
 embedding_mrl_truncator = EmbeddingMRLTruncator()
+
+
+_LLAMA_MEDIA_MARKER = "<__media__>"
+_llama_mm_async_client = httpx.AsyncClient(timeout=120.0)
+_llama_mm_sync_client = httpx.Client(timeout=120.0)
+
+
+def _extract_base64_data_uri(value: Any, *, field: str) -> str:
+    """Validate a `data:<mime>;base64,<payload>` URI and return raw base64."""
+    from litellm.llms.custom_llm import CustomLLMError
+
+    if not isinstance(value, str) or not value.strip():
+        raise CustomLLMError(status_code=400, message=f"{field} must be a non-empty data URI string")
+    raw = value.strip()
+    if not raw.startswith("data:"):
+        raise CustomLLMError(
+            status_code=400,
+            message=f"{field} must be an inline data:<mime>;base64,... URI (remote URLs are rejected)",
+        )
+    header, sep, b64 = raw.partition(",")
+    if not sep or ";base64" not in header.lower() or not b64.strip():
+        raise CustomLLMError(status_code=400, message=f"{field} must be a valid base64 data URI")
+    return b64.strip()
+
+
+def _is_data_uri_string(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    s = value.strip()
+    if not s.startswith("data:"):
+        return False
+    header, sep, b64 = s.partition(",")
+    return bool(sep and ";base64" in header.lower() and b64.strip())
+
+
+def _apply_instruction(text: str, instruction: str | None) -> str:
+    if not instruction or not instruction.strip():
+        return text
+    stripped = text.lstrip()
+    if stripped.startswith("Instruct:"):
+        return text
+    prefix = f"Instruct: {instruction.strip()}\nQuery: "
+    return prefix + text if text else prefix.rstrip()
+
+
+def _normalize_llama_mm_item(item: Any, instruction: str | None = None) -> tuple[Any, bool]:
+    """Translate one embedding input item into llama-server `/embedding` format.
+
+    Returns `(payload_item, has_media)` where `payload_item` is either a plain
+    `str` (when `has_media` is False) or `{"prompt_string": ..., "multimodal_data": [...]}`.
+
+    Accepted caller shapes:
+      1. Plain text string: `"hello"`
+      2. Inline base64 data URI string: `"data:image/png;base64,..."`
+      3. Dict (Moira EMB-6 shape): `{"text"?: str, "image"?: data_uri, "images"?: [data_uri], "audio"?: data_uri, "video"?: data_uri}`
+      4. Ordered content-parts list: `[{"type": "text", "text": "..."}, {"type": "image_url", "image_url": {"url": "data:..."}}, ...]`
+    """
+    from litellm.llms.custom_llm import CustomLLMError
+
+    if isinstance(item, str):
+        if _is_data_uri_string(item):
+            b64 = _extract_base64_data_uri(item, field="input")
+            prompt = _apply_instruction(_LLAMA_MEDIA_MARKER, instruction)
+            return {"prompt_string": prompt, "multimodal_data": [b64]}, True
+        return _apply_instruction(item, instruction), False
+
+    if isinstance(item, dict):
+        media: list[str] = []
+        for single_key in ("image", "audio", "video"):
+            val = item.get(single_key)
+            if val is not None:
+                media.append(_extract_base64_data_uri(val, field=f"input.{single_key}"))
+        images = item.get("images")
+        if images is not None:
+            if not isinstance(images, list):
+                raise CustomLLMError(status_code=400, message="input.images must be a list of data URIs")
+            for idx, img in enumerate(images):
+                media.append(_extract_base64_data_uri(img, field=f"input.images[{idx}]"))
+
+        text_val = item.get("text")
+        if text_val is not None and not isinstance(text_val, str):
+            raise CustomLLMError(status_code=400, message="input.text must be a string")
+        text = text_val or ""
+
+        if not media:
+            if not text:
+                raise CustomLLMError(status_code=400, message="embedding input object must contain text or media")
+            return _apply_instruction(text, instruction), False
+
+        marker_count = text.count(_LLAMA_MEDIA_MARKER)
+        if marker_count == len(media):
+            prompt = text
+        elif marker_count == 0:
+            markers = "\n".join(_LLAMA_MEDIA_MARKER for _ in media)
+            prompt = f"{markers}\n{text}" if text else markers
+        else:
+            raise CustomLLMError(
+                status_code=400,
+                message=f"input.text has {marker_count} {_LLAMA_MEDIA_MARKER} markers for {len(media)} media items",
+            )
+        prompt = _apply_instruction(prompt, instruction)
+        return {"prompt_string": prompt, "multimodal_data": media}, True
+
+    if isinstance(item, list):
+        segments: list[str] = []
+        media = []
+        for idx, part in enumerate(item):
+            if not isinstance(part, dict):
+                raise CustomLLMError(status_code=400, message=f"input part[{idx}] must be an object")
+            ptype = part.get("type")
+            if ptype == "text":
+                t = part.get("text")
+                if not isinstance(t, str):
+                    raise CustomLLMError(status_code=400, message=f"input part[{idx}].text must be a string")
+                segments.append(t)
+            elif ptype == "image_url":
+                img_obj = part.get("image_url")
+                url = img_obj.get("url") if isinstance(img_obj, dict) else img_obj
+                media.append(_extract_base64_data_uri(url, field=f"input part[{idx}].image_url"))
+                segments.append(_LLAMA_MEDIA_MARKER)
+            elif ptype in ("image", "audio", "video"):
+                val = part.get("data") or part.get("url") or part.get(ptype)
+                media.append(_extract_base64_data_uri(val, field=f"input part[{idx}].{ptype}"))
+                segments.append(_LLAMA_MEDIA_MARKER)
+            elif ptype == "input_audio":
+                audio_obj = part.get("input_audio")
+                raw_b64 = audio_obj.get("data") if isinstance(audio_obj, dict) else None
+                if not isinstance(raw_b64, str) or not raw_b64.strip():
+                    raise CustomLLMError(status_code=400, message=f"input part[{idx}].input_audio.data must be base64")
+                if raw_b64.strip().startswith("data:"):
+                    raw_b64 = _extract_base64_data_uri(raw_b64, field=f"input part[{idx}].input_audio.data")
+                media.append(raw_b64.strip())
+                segments.append(_LLAMA_MEDIA_MARKER)
+            else:
+                raise CustomLLMError(status_code=400, message=f"unsupported embedding input part type: {ptype!r}")
+        joined = "\n".join(s for s in segments if s != "")
+        if not media:
+            if not joined:
+                raise CustomLLMError(status_code=400, message="embedding input parts list cannot be empty")
+            return _apply_instruction(joined, instruction), False
+        return {"prompt_string": _apply_instruction(joined, instruction), "multimodal_data": media}, True
+
+    raise CustomLLMError(status_code=400, message=f"unsupported embedding input type: {type(item).__name__}")
+
+
+def _llama_swap_urls(api_base: str | None, model: str) -> tuple[str, str]:
+    """Derive OpenAI `/v1/embeddings` URL and llama-swap `/upstream/<model>/embedding` URL."""
+    from litellm.llms.custom_llm import CustomLLMError
+
+    if not api_base or not isinstance(api_base, str):
+        raise CustomLLMError(status_code=500, message="llama_mm requires api_base (llama-swap URL)")
+    base = api_base.rstrip("/")
+    v1_url = f"{base}/embeddings" if base.endswith("/v1") else f"{base}/v1/embeddings"
+    root = base[:-3] if base.endswith("/v1") else base
+    native_url = f"{root}/upstream/{model}/embedding"
+    return v1_url, native_url
+
+
+def _parse_llama_native_embeddings(payload: Any, expected_count: int) -> list[list[float]]:
+    """Parse llama-server `/embedding` response into an ordered list of vectors."""
+    from litellm.llms.custom_llm import CustomLLMError
+
+    items = payload if isinstance(payload, list) else [payload] if isinstance(payload, dict) else None
+    if items is None:
+        raise CustomLLMError(status_code=502, message="unexpected llama-server /embedding response shape")
+
+    by_index: dict[int, list[float]] = {}
+    for pos, entry in enumerate(items):
+        if not isinstance(entry, dict) or "embedding" not in entry:
+            raise CustomLLMError(status_code=502, message="llama-server /embedding item missing embedding")
+        idx = entry.get("index", pos)
+        emb = entry["embedding"]
+        # llama-server returns [[float, ...]] for pooled embeddings (1 vector per batch item)
+        # or [float, ...] depending on version/endpoint flags.
+        if isinstance(emb, list) and emb and isinstance(emb[0], list):
+            emb = emb[0]
+        if not isinstance(emb, list) or not emb:
+            raise CustomLLMError(status_code=502, message=f"empty embedding returned for index {idx}")
+        by_index[int(idx)] = emb
+
+    out: list[list[float]] = []
+    for i in range(expected_count):
+        if i not in by_index:
+            raise CustomLLMError(
+                status_code=502,
+                message=f"llama-server /embedding response missing index {i} (got {len(by_index)}/{expected_count})",
+            )
+        out.append(by_index[i])
+    return out
+
+
+def _build_embedding_response(
+    model_response: Any,
+    model: str,
+    vectors: list[list[float]],
+    prompt_tokens: int = 0,
+) -> Any:
+    from litellm.types.utils import EmbeddingResponse, Usage
+
+    resp = model_response if isinstance(model_response, EmbeddingResponse) else EmbeddingResponse()
+    resp.model = model
+    resp.object = "list"
+    resp.data = [
+        {"object": "embedding", "index": i, "embedding": vec}
+        for i, vec in enumerate(vectors)
+    ]
+    resp.usage = Usage(prompt_tokens=prompt_tokens, total_tokens=prompt_tokens)
+    return resp
+
+
+def _resolve_timeout_seconds(timeout: Any) -> float | None:
+    if isinstance(timeout, (int, float)) and timeout > 0:
+        return float(timeout)
+    if timeout is not None:
+        read = getattr(timeout, "read", None)
+        if isinstance(read, (int, float)) and read > 0:
+            return float(read)
+    return None
+
+
+class LlamaMultimodalEmbedding(litellm.CustomLLM):
+    """Custom LiteLLM provider (`llama_mm/<model>`) for multimodal llama-server embeddings.
+
+    llama-server's OpenAI `/v1/embeddings` route is text-only; images and other
+    media must be sent to llama-server's native `/embedding` endpoint using
+    `{"content": [{"prompt_string": "<__media__>...", "multimodal_data": [b64]}]}`
+    (routed through llama-swap at `/upstream/<model>/embedding`).
+
+    This provider keeps the text-only fast path on `/v1/embeddings` and
+    transparently translates batches containing inline `data:` URIs, Moira
+    EMB-6 `{text, image, images, audio, video}` dicts, or OpenAI-style content
+    parts lists to `/upstream/<model>/embedding`. Returned `EmbeddingResponse`
+    vectors flow through `EmbeddingMRLTruncator` for MRL slicing + L2 norm.
+    """
+
+    @staticmethod
+    def _prepare(
+        model: str,
+        input_items: Any,
+        optional_params: dict | None,
+        api_base: str | None,
+        api_key: str | None,
+    ) -> tuple[str, dict[str, Any], dict[str, str], bool, int]:
+        from litellm.llms.custom_llm import CustomLLMError
+
+        raw_list = input_items if isinstance(input_items, list) else [input_items]
+        if not raw_list:
+            raise CustomLLMError(status_code=400, message="input must not be empty")
+
+        opts = optional_params or {}
+        instruction = opts.get("instruction")
+        if not isinstance(instruction, str):
+            instruction = None
+
+        normalized: list[Any] = []
+        has_media = False
+        for item in raw_list:
+            norm_item, item_has_media = _normalize_llama_mm_item(item, instruction=instruction)
+            normalized.append(norm_item)
+            has_media = has_media or item_has_media
+
+        v1_url, native_url = _llama_swap_urls(api_base, model)
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if isinstance(api_key, str) and api_key and api_key.lower() != "none":
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        if has_media:
+            return native_url, {"content": normalized}, headers, True, len(normalized)
+        return (
+            v1_url,
+            {"model": model, "input": normalized, "encoding_format": "float"},
+            headers,
+            False,
+            len(normalized),
+        )
+
+    @staticmethod
+    def _decode_response(
+        resp: httpx.Response,
+        *,
+        is_native: bool,
+        model: str,
+        expected_count: int,
+        model_response: Any,
+    ) -> Any:
+        from litellm.llms.custom_llm import CustomLLMError
+
+        if resp.status_code != 200:
+            raise CustomLLMError(status_code=resp.status_code, message=resp.text[:500])
+        try:
+            body = resp.json()
+        except Exception as exc:
+            raise CustomLLMError(status_code=502, message=f"invalid JSON from llama-swap: {exc}") from exc
+
+        if is_native:
+            vectors = _parse_llama_native_embeddings(body, expected_count)
+            return _build_embedding_response(model_response, model, vectors)
+
+        data = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(data, list):
+            raise CustomLLMError(status_code=502, message="unexpected /v1/embeddings response shape")
+        sorted_items = sorted(data, key=lambda d: int(d.get("index", 0)))
+        vectors = [d["embedding"] for d in sorted_items]
+        usage = body.get("usage") if isinstance(body, dict) else None
+        prompt_tokens = int(usage.get("prompt_tokens", 0)) if isinstance(usage, dict) else 0
+        return _build_embedding_response(model_response, model, vectors, prompt_tokens=prompt_tokens)
+
+    def embedding(
+        self,
+        model: str,
+        input: list,
+        model_response: Any,
+        print_verbose: Any,
+        logging_obj: Any,
+        optional_params: dict,
+        api_key: str | None = None,
+        api_base: str | None = None,
+        timeout: Any = None,
+        litellm_params: Any = None,
+    ) -> Any:
+        url, body, headers, is_native, count = self._prepare(
+            model, input, optional_params, api_base, api_key
+        )
+        req_timeout = _resolve_timeout_seconds(timeout)
+        resp = _llama_mm_sync_client.post(
+            url, json=body, headers=headers, **({"timeout": req_timeout} if req_timeout else {})
+        )
+        return self._decode_response(
+            resp, is_native=is_native, model=model, expected_count=count, model_response=model_response
+        )
+
+    async def aembedding(
+        self,
+        model: str,
+        input: list,
+        model_response: Any,
+        print_verbose: Any,
+        logging_obj: Any,
+        optional_params: dict,
+        api_key: str | None = None,
+        api_base: str | None = None,
+        timeout: Any = None,
+        litellm_params: Any = None,
+    ) -> Any:
+        url, body, headers, is_native, count = self._prepare(
+            model, input, optional_params, api_base, api_key
+        )
+        req_timeout = _resolve_timeout_seconds(timeout)
+        resp = await _llama_mm_async_client.post(
+            url, json=body, headers=headers, **({"timeout": req_timeout} if req_timeout else {})
+        )
+        return self._decode_response(
+            resp, is_native=is_native, model=model, expected_count=count, model_response=model_response
+        )
+
+
+llama_mm_embeddings = LlamaMultimodalEmbedding()
+
+
+def _install_multimodal_rerank_query() -> None:
+    """Allow multimodal dict `query` objects on HostedVLLM `/v1/rerank`.
+
+    llama-server's Qwen3-VL-Reranker-8B natively accepts both `documents` and
+    `query` as either a string or `{"text": ..., "image": "data:..."}`.
+    LiteLLM's `RerankRequest` already allows `documents: list[str | dict]`,
+    but types `query: str`, rejecting multimodal queries with a Pydantic error.
+    Re-check this patch point when bumping the LiteLLM image.
+    """
+    from litellm.llms.hosted_vllm.rerank.transformation import HostedVLLMRerankConfig
+
+    orig = HostedVLLMRerankConfig.transform_rerank_request
+    if getattr(orig, "_aether_allows_multimodal_query", False):
+        return
+
+    def transform_rerank_request(
+        self: Any,
+        model: str,
+        optional_rerank_params: dict,
+        headers: dict,
+        litellm_params: dict | None = None,
+    ) -> dict:
+        query = optional_rerank_params.get("query")
+        if isinstance(query, dict):
+            patched = {**optional_rerank_params, "query": ""}
+            payload = orig(self, model, patched, headers, litellm_params)
+            payload["query"] = query
+            return payload
+        return orig(self, model, optional_rerank_params, headers, litellm_params)
+
+    transform_rerank_request._aether_allows_multimodal_query = True  # type: ignore[attr-defined]
+    HostedVLLMRerankConfig.transform_rerank_request = transform_rerank_request  # type: ignore[method-assign]
+
+
+_install_multimodal_rerank_query()
