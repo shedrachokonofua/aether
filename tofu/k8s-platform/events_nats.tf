@@ -552,8 +552,13 @@ resource "helm_release" "aether_nats" {
             }
             DELPHI = {
               jetstream = {
-                max_mem  = 0
-                max_file = 512 * local.events_nats_mib
+                max_mem = 0
+                # 1.5 GiB: Delphi reserves MaxBytes x R3 for DELPHI_INGEST (256 MiB),
+                # DELPHI_CONTROL (64 MiB) and DELPHI_INGEST_DLQ (64 MiB) = 1152 MiB.
+                # Ingest/control are interest + DiscardNew work queues, so a full stream
+                # back-pressures publishers instead of dropping. Delphi pins this value in
+                # internal/ingest/streams.go (DelphiAccountStorageQuota).
+                max_file = 1536 * local.events_nats_mib
               }
               # Cross-account JetStream ingest services: Orion publishes upsert/delete
               # requests from `personal` and receives real JetStream `PubAck` replies
