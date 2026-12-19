@@ -399,8 +399,10 @@ resource "kubectl_manifest" "buildkitd_statefulset" {
                 memory = "1Gi"
               }
               limits = {
-                cpu    = "4"
-                memory = "8Gi"
+                cpu = "4"
+                # Multi-arch Rust/pgrx builds under QEMU (aether-postgres)
+                # OOM-killed buildkitd at 8Gi.
+                memory = "16Gi"
               }
             }
             readinessProbe = {
