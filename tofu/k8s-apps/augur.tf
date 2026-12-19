@@ -1,8 +1,12 @@
 # Augur owns the chart, analytics schema and live event publisher. Aether
 # owns credentials, event permissions, storage, placement and routing.
 locals {
-  augur_release   = "a509ec51b923537ab49935b0cd9f150c988a8b14"
+  augur_release   = "d10c71ffea940265600f914ca9f28d23b3145670"
   augur_namespace = lookup(local.namespaces, "augur", "augur")
+  augur_cnpg      = "augur-cnpg"
+  augur_db_name   = "augur"
+  augur_db_user   = "augur"
+  augur_db_host   = "${local.augur_cnpg}-rw.${local.augur_namespace}.svc.cluster.local"
   augur_labels = {
     "app.kubernetes.io/part-of"    = "augur"
     "app.kubernetes.io/managed-by" = "opentofu"
@@ -279,11 +283,91 @@ resource "kubernetes_persistent_volume_claim_v1" "augur_models" {
   wait_until_bound = false
 }
 
+resource "random_password" "augur_postgres" {
+  length  = 40
+  special = false
+}
+
+resource "kubernetes_secret_v1" "augur_postgres_auth" {
+  metadata {
+    name      = "augur-cnpg-auth"
+    namespace = local.augur_namespace
+    labels    = local.augur_labels
+  }
+  type = "kubernetes.io/basic-auth"
+  data = {
+    username = local.augur_db_user
+    password = random_password.augur_postgres.result
+  }
+}
+
+resource "kubernetes_secret_v1" "augur_postgres_url" {
+  metadata {
+    name      = "augur-postgres-url"
+    namespace = local.augur_namespace
+    labels    = local.augur_labels
+  }
+  type = "Opaque"
+  data = {
+    uri = "postgresql://${local.augur_db_user}:${random_password.augur_postgres.result}@${local.augur_db_host}:5432/${local.augur_db_name}?sslmode=verify-full"
+  }
+}
+
+# Dedicated Aether Postgres PG19 cluster for Augur's operational state store
+# (replaces single-writer SQLite WAL contention with MVCC and prepares for
+# pg_delphi + pg_jetstream).
+resource "kubectl_manifest" "augur_cnpg" {
+  depends_on = [
+    kubernetes_secret_v1.augur_registry,
+    kubernetes_secret_v1.augur_postgres_auth,
+  ]
+  yaml_body = yamlencode({
+    apiVersion = "postgresql.cnpg.io/v1"
+    kind       = "Cluster"
+    metadata = {
+      name      = local.augur_cnpg
+      namespace = local.augur_namespace
+      labels    = local.augur_labels
+    }
+    spec = {
+      instances            = 1
+      smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
+      enablePDB            = !local.cnpg_node_maintenance
+      imageName            = local.aether_postgres_images["augur"]
+      imagePullSecrets     = [{ name = kubernetes_secret_v1.augur_registry.metadata[0].name }]
+      storage              = { size = "20Gi", storageClass = local.cnpg_storage_class }
+      resources = {
+        requests = { cpu = "250m", memory = "512Mi" }
+        limits   = { cpu = "2", memory = "4Gi" }
+      }
+      postgresql = {
+        parameters = {
+          max_connections = "200"
+          shared_buffers  = "512MB"
+          wal_level       = "logical"
+        }
+      }
+      bootstrap = {
+        initdb = {
+          database = local.augur_db_name
+          owner    = local.augur_db_user
+          secret   = { name = kubernetes_secret_v1.augur_postgres_auth.metadata[0].name }
+        }
+      }
+    }
+  })
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 resource "helm_release" "augur" {
   depends_on = [
     terraform_data.augur_otel_rows,
     kubectl_manifest.augur_nats_cert,
     kubectl_manifest.augur_api_ingress,
+    kubectl_manifest.augur_cnpg,
+    kubernetes_secret_v1.augur_postgres_url,
   ]
 
   name             = "augur"
@@ -324,6 +408,18 @@ resource "helm_release" "augur" {
           name    = kubernetes_secret_v1.augur_clickhouse.metadata[0].name
           userKey = "user"
         }
+      }
+      postgres = {
+        enabled = true
+        urlSecretRef = {
+          name = kubernetes_secret_v1.augur_postgres_url.metadata[0].name
+          key  = "uri"
+        }
+        caCertSecretRef = {
+          name = "${local.augur_cnpg}-ca"
+          key  = "ca.crt"
+        }
+        pgJetstream = false
       }
       # Full OTel windows can exceed 2,000 frames. Keep the scoring deadline
       # below the ten-second tick and allow concurrent replay and checkpoint I/O.

@@ -19,12 +19,13 @@ variable "aether_postgres_digests" {
     x-bridge = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
     moira    = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
     metatron = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
+    augur    = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
   }
 
   validation {
     condition = alltrue([
       for app, digest in var.aether_postgres_digests :
-      contains(["acta", "assay", "cicada", "daimyo", "delphi", "helios", "metatron", "mnemo", "moira", "orion", "pharos", "pop", "turmeric", "x-bridge"], app) &&
+      contains(["acta", "assay", "augur", "cicada", "daimyo", "delphi", "helios", "metatron", "mnemo", "moira", "orion", "pharos", "pop", "turmeric", "x-bridge"], app) &&
       can(regex("^sha256:[0-9a-f]{64}$", digest))
     ])
     error_message = "Use a supported app cluster name and a full sha256 OCI index digest."
