@@ -1054,11 +1054,26 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
           }]
         },
         {
-          # Orion app (durable pull consumers on `TASKS-personal` and `WORKFLOWS-personal`; never CNPG).
+          # Orion app (durable pull consumers on `TASKS-personal` and `WORKFLOWS-personal`).
           fromEndpoints = [{
             matchLabels = {
               "io.kubernetes.pod.namespace" = module.namespace["orion"].name
               "app"                         = "orion"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Orion CNPG: pg_jetstream publishes vault_file changes to DELPHI_INGEST
+          # as spiffe://aether.shdr.ch/nats/delphi/source/orion (orion-notes subjects only).
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = module.namespace["orion"].name
+              "cnpg.io/cluster"             = "orion-cnpg"
             }
           }]
           toPorts = [{
