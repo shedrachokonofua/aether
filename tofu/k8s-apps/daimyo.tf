@@ -516,7 +516,10 @@ locals {
   # layered verification (migrations 0108-0119; PG19 extensions guarded by IF EXISTS).
   # 0e1bbb4c (main pipeline 26026, build:daimyo-server job 98667): Batch 1 + Batch 2
   # machine primitives (atomic swarm bootstrap, external triggers, requestBoardMany, 0-LLM call).
-  daimyo_server_tag = "sha256:d3d86ba666cedcf1410c90d88c712eec119dc87ede997ab40afab19dd2eea255"
+  # 8726f867 (main pipeline 26153, build:daimyo-server job 99195): migration 0127
+  # (machine_trigger_subscriptions grants), skip legacy JobKind::SwarmItem delivery for active
+  # Session Machines, and skip board::end_turn premature abandon for active Session Machines.
+  daimyo_server_tag = "sha256:dfef31c18792f85c6ec2238b2dbcfbb8b9da8b82d3de09afcb27b061a9f451bf"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
