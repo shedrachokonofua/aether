@@ -61,8 +61,11 @@ locals {
   events_nats_turmeric_worker_uri       = "spiffe://aether.shdr.ch/nats/turmeric/worker"
   events_nats_turmeric_api_uri          = "spiffe://aether.shdr.ch/nats/turmeric/api"
   events_nats_delphi_server_uri         = "spiffe://aether.shdr.ch/nats/delphi/server"
-  events_nats_daimyo_dev_client_uri     = "spiffe://aether.shdr.ch/nats/daimyo-dev/client"
-  events_nats_cicada_events_uri         = "spiffe://aether.shdr.ch/nats/events/cicada"
+  # pg_jetstream worker inside orion-cnpg (pg_delphi syncs `vault_file` into
+  # `orion-notes`). Same literal in k8s-apps/orion.tf (its Certificate).
+  events_nats_delphi_source_orion_uri = "spiffe://aether.shdr.ch/nats/delphi/source/orion"
+  events_nats_daimyo_dev_client_uri   = "spiffe://aether.shdr.ch/nats/daimyo-dev/client"
+  events_nats_cicada_events_uri       = "spiffe://aether.shdr.ch/nats/events/cicada"
   events_nats_cicada_org_uris = {
     for org in ["personal", "seven30"] : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}/cicada"
   }
@@ -575,6 +578,24 @@ resource "helm_release" "aether_nats" {
               ]
               users = [
                 { user = local.events_nats_delphi_server_uri },
+                {
+                  # One user per source database: the NATS user is what keeps a
+                  # database from writing another app's collections. pg_jetstream
+                  # only looks up DELPHI_INGEST on connect (no stream create).
+                  user = local.events_nats_delphi_source_orion_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "delphi.ingest.orion-notes.>",
+                        "delphi.control.orion-notes.>",
+                        "$JS.API.STREAM.INFO.DELPHI_INGEST",
+                      ]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX.>"]
+                    }
+                  }
+                },
               ]
             }
             WASMCLOUD = {

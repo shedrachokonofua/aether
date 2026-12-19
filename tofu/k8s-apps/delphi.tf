@@ -400,8 +400,10 @@ resource "helm_release" "delphi" {
       DELPHI_NATS_TLS_CERT    = "/var/run/delphi-nats/tls.crt"
       DELPHI_NATS_TLS_KEY     = "/var/run/delphi-nats/tls.key"
       DELPHI_NATS_TLS_CA      = "/var/run/delphi-nats/ca.crt"
-      DELPHI_WORKER_ENABLED   = "true"
-      GOMEMLIMIT              = "190MiB"
+      # pg_delphi sources: collection control + fenced reconcile on DELPHI_CONTROL.
+      DELPHI_NATS_CONTROL_ENABLED = "true"
+      DELPHI_WORKER_ENABLED       = "true"
+      GOMEMLIMIT                  = "190MiB"
     }
   })]
 }

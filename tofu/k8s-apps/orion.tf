@@ -345,6 +345,7 @@ resource "kubernetes_secret_v1" "orion_tables_reader" {
 
 resource "kubectl_manifest" "orion_cnpg_cluster" {
   depends_on = [
+    kubectl_manifest.orion_pg_delphi_nats_cert,
     kubernetes_secret_v1.orion_cnpg_app,
     kubernetes_secret_v1.orion_tables_reader,
     kubernetes_secret_v1.orion_gitlab_registry,
@@ -376,13 +377,49 @@ resource "kubectl_manifest" "orion_cnpg_cluster" {
       imageName        = lookup(local.aether_postgres_images, "orion", "registry.gitlab.home.shdr.ch/so/orion/postgres:18.6-pgts1.5.1")
       imagePullSecrets = [{ name = kubernetes_secret_v1.orion_gitlab_registry.metadata[0].name }]
       postgresql = {
-        # pg_textsearch must be preloaded (its README); vector needs nothing here.
-        shared_preload_libraries = ["pg_textsearch"]
+        # Standard image: pg_textsearch is dropped (no BM25 index used it; notes
+        # search is Delphi). pg_jetstream delivers pg_delphi's committed `vault_file` changes to
+        # Delphi's DELPHI_INGEST stream (notes search), replacing Orion's outbox.
+        shared_preload_libraries = ["pg_jetstream"]
         parameters = {
           tcp_keepalives_idle                 = "60"
           tcp_keepalives_interval             = "10"
           tcp_keepalives_count                = "3"
           idle_in_transaction_session_timeout = "60s"
+          output_plugin_libraries             = "pgoutput, pg_jetstream"
+          hot_standby_feedback                = "on"
+          # Bounds WAL held by the slot if NATS/Delphi is down (50Gi volume).
+          max_slot_wal_keep_size            = "4GB"
+          "pg_jetstream.databases"          = local.orion_database
+          "pg_jetstream.cluster_name"       = local.orion_cnpg
+          "pg_jetstream.nats_urls"          = local.events_nats_url
+          "pg_jetstream.nats_tls_ca_file"   = "/projected/nats/ca.crt"
+          "pg_jetstream.nats_tls_cert_file" = "/projected/nats/tls.crt"
+          "pg_jetstream.nats_tls_key_file"  = "/projected/nats/tls.key"
+          "pg_jetstream.stream_name"        = "DELPHI_INGEST"
+          "pg_jetstream.failover_slot"      = "on"
+        }
+      }
+      # Keyless NATS identity for pg_jetstream: the step-ca client cert below,
+      # re-read on every reconnect, so rotation needs no restart.
+      projectedVolumeTemplate = {
+        defaultMode = 288 # 0440, readable by the postgres group
+        sources = [{
+          secret = {
+            name = "orion-pg-delphi-nats-tls"
+            items = [
+              { key = "tls.crt", path = "nats/tls.crt" },
+              { key = "tls.key", path = "nats/tls.key" },
+              { key = "ca.crt", path = "nats/ca.crt" },
+            ]
+          }
+        }]
+      }
+      # pg_jetstream's logical slot must survive a switchover to the standby.
+      replicationSlots = {
+        highAvailability = {
+          enabled                    = true
+          synchronizeLogicalDecoding = true
         }
       }
       resources = {
@@ -437,8 +474,11 @@ resource "kubectl_manifest" "orion_cnpg_database" {
       cluster               = { name = local.orion_cnpg }
       databaseReclaimPolicy = "retain"
       extensions = [
-        { name = "pg_textsearch", ensure = "present", version = "1.6.1" },
+        { name = "pg_textsearch", ensure = "absent" },
         { name = "vector", ensure = "absent" },
+        # Superuser-only installs; Orion's migrations then call delphi.sync().
+        { name = "pg_jetstream", ensure = "present", version = "0.2.1" },
+        { name = "pg_delphi", ensure = "present", version = "0.1.0" },
       ]
     }
   })
@@ -539,6 +579,44 @@ resource "kubectl_manifest" "orion_nats_personal_cert" {
       usages     = ["client auth"]
       commonName = "orion-nats-personal"
       uris       = [local.events_nats_orion_personal_uri]
+      issuerRef = {
+        name  = "step-ca"
+        kind  = "StepIssuer"
+        group = "certmanager.step.sm"
+      }
+    }
+  })
+}
+
+# pg_jetstream's NATS identity inside orion-cnpg: a user in Delphi's DELPHI
+# account that may publish only `orion-notes` ingest/control subjects
+# (k8s-platform/events_nats.tf). Mounted into the CNPG pods above.
+locals {
+  orion_pg_delphi_nats_uri = "spiffe://aether.shdr.ch/nats/delphi/source/orion"
+}
+
+resource "kubectl_manifest" "orion_pg_delphi_nats_cert" {
+  depends_on = [kubectl_manifest.orion_step_issuer]
+
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata = {
+      name      = "orion-pg-delphi-nats-tls"
+      namespace = local.orion_ns
+      labels    = local.orion_labels
+    }
+    spec = {
+      secretName  = "orion-pg-delphi-nats-tls"
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey = {
+        algorithm = "ECDSA"
+        size      = 256
+      }
+      usages     = ["client auth"]
+      commonName = "orion-pg-delphi"
+      uris       = [local.orion_pg_delphi_nats_uri]
       issuerRef = {
         name  = "step-ca"
         kind  = "StepIssuer"

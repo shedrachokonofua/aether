@@ -7,7 +7,7 @@ variable "aether_postgres_digests" {
   default = {
     daimyo   = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
     delphi   = "sha256:a0e1cb25e8a8c2cc60acb7eed18036b78192a9c9a95a5bf9e789a58b57413777"
-    orion    = "sha256:a0e1cb25e8a8c2cc60acb7eed18036b78192a9c9a95a5bf9e789a58b57413777"
+    orion    = "sha256:5460fa3e83405b58327dbb7fb4e869d7aad0af3517e09f34db8a2bdcdb1f7b85"
     mnemo    = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
     pharos   = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
     assay    = "sha256:76047a7eea42196dc6a872ed14b83a29ca5ace1ffd2c9753ee09ca42c12d4bce"
@@ -35,7 +35,7 @@ variable "aether_postgres_digests" {
 locals {
   aether_postgres_images = {
     for app, digest in var.aether_postgres_digests :
-    app => "${local.gitlab_registry_host}/so/aether-postgres${contains(["delphi", "orion"], app) ? "/bm25" : ""}:19.0@${digest}"
+    app => "${local.gitlab_registry_host}/so/aether-postgres${contains(["delphi"], app) ? "/bm25" : ""}:19.0@${digest}"
   }
 }
 
