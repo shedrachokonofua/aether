@@ -20,7 +20,7 @@ locals {
   # (2) this flag: preload pg_jetstream, its GUCs, failover slots, and the
   # superuser-only pg_jetstream/pg_delphi installs (Orion's migration then
   # calls delphi.sync()).
-  orion_pg_delphi_enabled = false
+  orion_pg_delphi_enabled = true
   orion_pg_jetstream_parameters = {
     output_plugin_libraries = "pgoutput, pg_jetstream"
     hot_standby_feedback    = "on"
