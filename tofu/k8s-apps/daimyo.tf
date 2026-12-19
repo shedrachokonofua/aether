@@ -2568,6 +2568,15 @@ resource "kubernetes_manifest" "daimyo_molecule_network_policy" {
           toPorts = [{ ports = [{ port = tostring(local.mnemo_port), protocol = "TCP" }] }]
         },
         {
+          toEndpoints = [{
+            matchLabels = {
+              "app.kubernetes.io/name"      = "cicada"
+              "io.kubernetes.pod.namespace" = local.cicada_ns
+            }
+          }]
+          toPorts = [{ ports = [{ port = tostring(local.cicada_port), protocol = "TCP" }] }]
+        },
+        {
           # SeaweedFS S3 (journals/snapshots), GitLab, Pop, Deskplane tunnel,
           # standalone Meridian, and public read-only APIs/MCPs across orgs.
           toFQDNs = [for host in distinct(flatten(values(local.daimyo_tasks_fqdns))) : { matchName = host }]
