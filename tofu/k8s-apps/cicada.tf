@@ -558,7 +558,6 @@ resource "helm_release" "cicada_daimyo" {
     approvers      = ["user:shdrch"]
     harness = {
       kind           = "molecule"
-      model          = "moira/strong"
       modelBudgetUsd = 5
     }
     cicada = {
