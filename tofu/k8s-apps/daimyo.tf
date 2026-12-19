@@ -2335,6 +2335,11 @@ resource "kubernetes_manifest" "daimyo_tasks_egress" {
 # has no sidecar and no credentials: it is driven by pod exec, and the code
 # in it is the agent's. Deny it the credential-gated in-cluster services
 # (Deskplane MCP, LiteLLM, the Daimyo API); Cilium denies beat any allow.
+# The Daimyo deny names the API and metrics ports (80, 8080, 9090) rather
+# than the whole pod, so that swarm sandboxes can reach the server's git-only
+# listener on 8082 (daimyo_swarm_sandbox_git_egress below). No other policy
+# allows 8082, so the namespace's default deny still blocks it for every
+# other sandbox.
 resource "kubernetes_manifest" "daimyo_sandbox_egress_deny" {
   for_each   = local.daimyo_orgs
   depends_on = [helm_release.daimyo]
@@ -2377,6 +2382,11 @@ resource "kubernetes_manifest" "daimyo_sandbox_egress_deny" {
               "io.kubernetes.pod.namespace" = local.daimyo_ns
             }
           }]
+          toPorts = [{ ports = [
+            { port = "80", protocol = "TCP" },
+            { port = "8080", protocol = "TCP" },
+            { port = "9090", protocol = "TCP" },
+          ] }]
         },
         {
           toEndpoints = [{
@@ -2387,6 +2397,41 @@ resource "kubernetes_manifest" "daimyo_sandbox_egress_deny" {
           }]
         },
       ]
+    }
+  }
+}
+
+# Swarm sandboxes (one Kata pod per swarm whose roles run in a shared VM)
+# reach Daimyo's git proxy, and only it: daimyo-server serves /v1/git alone
+# on a separate listener, port 8082 `git`. Builders clone and push through it
+# with exec-scoped tokens, so no Git credential ever sits in the VM. The API
+# ports stay denied by daimyo_sandbox_egress_deny above.
+resource "kubernetes_manifest" "daimyo_swarm_sandbox_git_egress" {
+  for_each   = local.daimyo_orgs
+  depends_on = [helm_release.daimyo]
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "daimyo-swarm-sandbox-git-egress"
+      namespace = "${each.key}-tasks"
+      labels    = local.daimyo_labels
+    }
+    spec = {
+      endpointSelector = {
+        matchLabels = { "daimyo.shdr.ch/swarm-sandbox" = "true" }
+      }
+      egress = [{
+        toEndpoints = [{
+          matchLabels = {
+            "app.kubernetes.io/name"      = "daimyo"
+            "app.kubernetes.io/component" = "server"
+            "io.kubernetes.pod.namespace" = local.daimyo_ns
+          }
+        }]
+        toPorts = [{ ports = [{ port = "8082", protocol = "TCP" }] }]
+      }]
     }
   }
 }
