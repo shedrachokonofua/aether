@@ -45,3 +45,40 @@ resource "kubernetes_manifest" "kata_reclaim_runtime_class" {
     }
   }
 }
+
+# Kata with static sizing for one VM shared by many containers
+# (tofu/home/kata/configuration-swarm.toml): a Daimyo swarm's hands. The VM is
+# sized once from the pod-level resources (default_memory 1Gi + the pod's memory
+# limit) and the whole VM is charged to the pod (sandbox_cgroup_only), so
+# podFixed covers default_memory plus about 350Mi of hypervisor and virtiofsd:
+# the pod's host limit is then never below the guest's RAM.
+resource "kubernetes_manifest" "kata_swarm_runtime_class" {
+  manifest = {
+    apiVersion = "node.k8s.io/v1"
+    kind       = "RuntimeClass"
+    metadata = {
+      name = "kata-swarm"
+    }
+    handler = "kata-swarm"
+    overhead = {
+      podFixed = {
+        cpu    = "250m"
+        memory = "1400Mi"
+      }
+    }
+    scheduling = {
+      nodeSelector = {
+        "kubernetes.io/arch"   = "amd64"
+        "aether.sh/kata-swarm" = "true"
+      }
+    }
+  }
+}
+
+# The kata-swarm RuntimeClass was created by hand on 2026-12-19 while the
+# state backend's credentials were expired; adopt it instead of re-creating.
+# A no-op once it is in state.
+import {
+  to = kubernetes_manifest.kata_swarm_runtime_class
+  id = "apiVersion=node.k8s.io/v1,kind=RuntimeClass,name=kata-swarm"
+}

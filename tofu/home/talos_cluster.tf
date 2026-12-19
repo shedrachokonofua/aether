@@ -575,9 +575,16 @@ resource "talos_machine_configuration_apply" "this" {
     # only at boot: on a running node the file appears after its next reboot.
     # (An EtcFileConfig document would be written at once; talos provider
     # 0.11.0 does not know that kind.)
+    #
+    # Third Kata handler, `kata-swarm` (kata_swarm in config/vm.yml, requires
+    # kata_reclaim): one fixed-size VM sized from the pod's aggregate resources
+    # and shared by many unlimited containers (tofu/home/kata/
+    # configuration-swarm.toml says why). Talos merges only
+    # 20-customization.part into the CRI config (a 21-*.part was ignored on
+    # smith, 2026-12-19), so both handlers share that fragment.
     try(each.value.kata_reclaim, false) ? [yamlencode({
       machine = {
-        files = [
+        files = concat([
           {
             path        = "/var/lib/kata-reclaim/configuration.toml"
             op          = "create"
@@ -585,9 +592,9 @@ resource "talos_machine_configuration_apply" "this" {
             content     = file("${path.module}/kata/configuration-reclaim.toml")
           },
           {
-            path    = "/etc/cri/conf.d/20-customization.part"
-            op      = "create"
-            content = <<-EOT
+            path = "/etc/cri/conf.d/20-customization.part"
+            op   = "create"
+            content = join("", [<<-EOT
               [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.kata-reclaim]
                 runtime_type = "io.containerd.kata.v2"
                 privileged_without_host_devices = true
@@ -595,8 +602,24 @@ resource "talos_machine_configuration_apply" "this" {
               [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.kata-reclaim.options]
                 ConfigPath = "/var/lib/kata-reclaim/configuration.toml"
             EOT
+              , try(each.value.kata_swarm, false) ? <<-EOT
+              [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.kata-swarm]
+                runtime_type = "io.containerd.kata.v2"
+                privileged_without_host_devices = true
+                pod_annotations = ["io.katacontainers.*"]
+              [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.kata-swarm.options]
+                ConfigPath = "/var/lib/kata-swarm/configuration.toml"
+            EOT
+            : ""])
           },
-        ]
+          ], try(each.value.kata_swarm, false) ? [
+          {
+            path        = "/var/lib/kata-swarm/configuration.toml"
+            op          = "create"
+            permissions = 420 # 0644
+            content     = file("${path.module}/kata/configuration-swarm.toml")
+          },
+        ] : [])
       }
     })] : [],
 
@@ -802,6 +825,30 @@ resource "kubernetes_labels" "talos_node_kata_reclaim" {
   }
 
   field_manager = "opentofu-aether-node-labels-kata-reclaim"
+}
+
+# Nodes that carry the kata-swarm handler (kata_swarm: true in config/vm.yml);
+# the kata-swarm RuntimeClass selects on this label.
+resource "kubernetes_labels" "talos_node_kata_swarm" {
+  for_each = {
+    for k, v in local.talos_vm_nodes : k => v
+    if try(v.kata_swarm, false)
+  }
+
+  depends_on = [talos_cluster_kubeconfig.this, talos_machine_configuration_apply.this]
+
+  api_version = "v1"
+  kind        = "Node"
+
+  metadata {
+    name = each.value.name
+  }
+
+  labels = {
+    "aether.sh/kata-swarm" = "true"
+  }
+
+  field_manager = "opentofu-aether-node-labels-kata-swarm"
 }
 
 # Kubernetes workloads now live in their own standalone OpenTofu root stack at

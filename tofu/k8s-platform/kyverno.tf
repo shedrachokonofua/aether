@@ -2033,7 +2033,7 @@ resource "kubectl_manifest" "kyverno_legacy_postgres_sts_retirement_cel" {
 #        time (autogen-09..12).
 #   5.   Untrusted/sandbox workloads (`aether.sh/trust-tier=untrusted`,
 #        `aether.shdr.ch/workload-trust=untrusted`, or `daimyo.shdr.ch/sandbox`)
-#        must run under a Kata microVM runtimeClass (`kata` or `kata-reclaim`,
+#        must run under a Kata microVM runtimeClass (`kata`, `kata-reclaim` or `kata-swarm`,
 #        hardening-14-missing-kata-untrusted).
 
 resource "kubectl_manifest" "kyverno_controller_pod_security_guard_rbac" {
@@ -2166,7 +2166,7 @@ resource "kubectl_manifest" "kyverno_require_kata_untrusted_workloads" {
         "policies.kyverno.io/title"       = "Require Kata RuntimeClass for Untrusted Workloads"
         "policies.kyverno.io/category"    = "Isolation"
         "policies.kyverno.io/subject"     = "Pod,Deployment,DaemonSet,StatefulSet,ReplicaSet,Job,CronJob"
-        "policies.kyverno.io/description" = "Require Kata microVM isolation (runtimeClassName: kata or kata-reclaim) on Pods and controller pod templates labeled aether.sh/trust-tier=untrusted, aether.shdr.ch/workload-trust=untrusted, or daimyo.shdr.ch/sandbox."
+        "policies.kyverno.io/description" = "Require Kata microVM isolation (runtimeClassName: kata, kata-reclaim or kata-swarm) on Pods and controller pod templates labeled aether.sh/trust-tier=untrusted, aether.shdr.ch/workload-trust=untrusted, or daimyo.shdr.ch/sandbox."
       }
     }
     spec = {
@@ -2196,8 +2196,8 @@ resource "kubectl_manifest" "kyverno_require_kata_untrusted_workloads" {
         },
       ]
       validations = [{
-        expression = "!variables.isUntrusted || (has(object.spec.runtimeClassName) && object.spec.runtimeClassName in ['kata', 'kata-reclaim'])"
-        message    = "Untrusted or sandbox workloads (aether.sh/trust-tier=untrusted, aether.shdr.ch/workload-trust=untrusted, or daimyo.shdr.ch/sandbox) must specify runtimeClassName: kata or kata-reclaim."
+        expression = "!variables.isUntrusted || (has(object.spec.runtimeClassName) && object.spec.runtimeClassName in ['kata', 'kata-reclaim', 'kata-swarm'])"
+        message    = "Untrusted or sandbox workloads (aether.sh/trust-tier=untrusted, aether.shdr.ch/workload-trust=untrusted, or daimyo.shdr.ch/sandbox) must specify runtimeClassName: kata, kata-reclaim or kata-swarm."
         reason     = "Forbidden"
       }]
     }

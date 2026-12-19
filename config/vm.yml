@@ -406,6 +406,7 @@ talos_trinity:
   kubelet_eviction_memory_available: "5Gi"
   # Carries the kata-reclaim handler (see talos_smith).
   kata_reclaim: true
+  kata_swarm: true
   ip: "10.0.3.16"
   gateway: "10.0.3.1"
 
@@ -469,6 +470,7 @@ talos_niobe:
   local_disk_aio: "native"
   # Carries the kata-reclaim handler (see talos_smith).
   kata_reclaim: true
+  kata_swarm: true
   ip: "10.0.3.18"
   gateway: "10.0.3.1"
 
@@ -496,6 +498,9 @@ talos_smith:
   # aether.sh/kata-reclaim label; the kata handler is unchanged. Every Kata
   # node carries it: Daimyo's pods name the kata-reclaim RuntimeClass.
   kata_reclaim: true
+  # kata-swarm handler (tofu/home/kata/configuration-swarm.toml): fixed-size
+  # shared VMs for Daimyo swarm hands. smith, niobe and trinity, 2026-12-19.
+  kata_swarm: true
   # Same eviction floor as talos_trinity, for the same reason: on 2026-11-18,
   # with eleven pods still on the stock kata handler, the kubelet's available
   # memory here fell from 23 to 8 GiB in two hours.
