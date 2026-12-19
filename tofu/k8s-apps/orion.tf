@@ -24,6 +24,8 @@ locals {
   orion_pg_jetstream_parameters = {
     output_plugin_libraries = "pgoutput, pg_jetstream"
     hot_standby_feedback    = "on"
+    # Standbys copy failover slots (CNPG synchronizeLogicalDecoding needs it).
+    sync_replication_slots = "on"
     # Bounds WAL held by the slot if NATS/Delphi is down (50Gi volume).
     max_slot_wal_keep_size            = "4GB"
     "pg_jetstream.databases"          = local.orion_database
