@@ -527,7 +527,7 @@ locals {
   # label on direct sandbox Pods and SandboxClaim/additionalPodMetadata for per-class CNP scoping.
   # adfc9da3 (main pipeline 26521, build:daimyo-server job 100707): swarm sandbox, git-only
   # proxy port, push fence, requestApproval/approvalResolved, vfs. Migrations 0129-0133.
-  daimyo_server_tag = "sha256:b57d686b93d0a1d9555eaa666a4ad0b6031cb7cf11e7e9b65efb752e36afdb9e"
+  daimyo_server_tag = "sha256:9836c083233d6b309072e0b2ecb6cb4f296e09a04134474feab76d46bddd9006"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
