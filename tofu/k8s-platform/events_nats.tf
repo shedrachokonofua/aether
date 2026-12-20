@@ -329,10 +329,10 @@ resource "helm_release" "aether_nats" {
         }
         fileStore = {
           enabled = true
-          maxSize = "18Gi"
+          maxSize = "90Gi"
           pvc = {
             enabled          = true
-            size             = "20Gi"
+            size             = "100Gi"
             storageClassName = local.cnpg_storage_class
           }
         }
@@ -358,9 +358,9 @@ resource "helm_release" "aether_nats" {
               jetstream = {
                 max_mem = 0
                 # Admission counts stream limits across all three replicas:
-                # GITLAB (4 GiB x 3 = 12 GiB), STORAGE (512 MiB x 3 = 1.5 GiB),
+                # GITLAB (4 GiB x 3 = 12 GiB), STORAGE (10 GiB x 3 = 30 GiB),
                 # AUGUR (256 MiB), and AUGUR_TRAINING (16 MiB).
-                max_file = 15 * local.events_nats_gib
+                max_file = 60 * local.events_nats_gib
               }
               exports = [
                 {

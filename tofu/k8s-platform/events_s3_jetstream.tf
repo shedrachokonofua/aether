@@ -100,7 +100,7 @@ resource "kubernetes_config_map_v1" "s3_jetstream_config" {
         manage_kv        = true
         replicas         = 3
         max_age          = "720h"
-        max_bytes        = 512 * local.events_nats_mib
+        max_bytes        = 10 * local.events_nats_gib
         duplicate_window = "5m"
         publish_timeout  = "10s"
         tls = {
