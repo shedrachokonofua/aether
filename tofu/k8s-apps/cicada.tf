@@ -16,12 +16,9 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  # 2d0d911 (main pipeline 26550): v4 Builder runs in the swarm's shared kata-swarm
-  # sandbox (SandboxClass cicada-builder, compute: swarm), native Daimyo requestApproval
-  # for paused Intent Swarms, sibling-builder drain + retry_failed. Needs Daimyo >= adfc9da3.
-  cicada_release      = "4a7f4b56e51511da1029c7292538f787e3371bd5"
+  cicada_release      = "9db9f50a9021018a0b6d97954cb1f9ffe76af412"
   cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest = "sha256:5cffddfd8ebd64ebf67f7bc0ee2ca77ac93c91137153eb66b8944406244baa0e"
+  cicada_image_digest = "sha256:c876d8de82fb5ae661ced3900b0dc4f484722e94d5d0a992c8922857dcebde41"
   cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
