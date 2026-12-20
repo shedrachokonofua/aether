@@ -36,7 +36,7 @@ locals {
   # git proxy on its own `git` port 8082, lease push fence, requestApproval
   # machine action; SandboxClass CRD gains runtimeClassName + swarm; migrations 0129-0133.
   daimyo_chart_release = "adfc9da31418700eacdbf789febad6db46021c8d"
-  daimyo_crd_release   = "12ecb39d293c14ac0cde6866328a4cc2c815487b"
+  daimyo_crd_release   = "e93d3a84a842088bde8bd6ecf8911dd8ccf0f330"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -534,7 +534,8 @@ locals {
   # bdfa92ea (pipeline 26708) gives each swarm slot private /tmp and /var/tmp volumes.
   # d44374fb (pipeline 26840) drains swarm pods after repeated reset failures (0137).
   # 12ecb39d (pipeline 26893) adds swarm lifecycle controls and workflow leases (0138-0140).
-  daimyo_server_tag = "sha256:4fea89f615e1cba1223b688266e4416882709c4d41f6214264962b4c40d50d87"
+  # e93d3a84 (pipeline 26958) adds board dependency and group projections and named outbox receipts.
+  daimyo_server_tag = "sha256:c2a3a028dff98c5aa211de261ed0c9283d27a849466dfc1e30611ee2af5f3220"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
