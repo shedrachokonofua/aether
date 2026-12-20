@@ -2280,7 +2280,9 @@ resource "keycloak_openid_audience_protocol_mapper" "foundry_cicada_audience" {
 resource "keycloak_openid_audience_protocol_mapper" "foundry_cicada_operator_audience" {
   realm_id  = keycloak_realm.aether.id
   client_id = keycloak_openid_client.foundry_cicada.id
-  name      = "cicada-audience"
+  # Distinct from foundry_cicada_audience's "cicada-audience" (aud
+  # cicada-services): Keycloak mapper names are unique per client.
+  name = "cicada-operator-audience"
 
   included_client_audience = keycloak_openid_client.cicada.client_id
   add_to_access_token      = true
