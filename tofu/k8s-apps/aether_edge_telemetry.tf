@@ -28,7 +28,7 @@ locals {
   edge_telemetry_accounts = nonsensitive(try(data.terraform_remote_state.core.outputs.edge_telemetry_accounts, {}))
   edge_telemetry_enabled  = length(local.edge_telemetry_accounts) > 0
   edge_telemetry_name     = "aether-edge-telemetry"
-  edge_telemetry_image    = "${local.gitlab_registry_host}/so/aether-edge-telemetry@sha256:474e2d8e9fa0b5af4a92126f44e0197b792394876899dbd07c9a5ef241394977"
+  edge_telemetry_image    = "${local.gitlab_registry_host}/so/aether-edge-telemetry@sha256:9e4597bec73ce4cab99e99a10cbc09be0e8c1bfe82cacdeaa86f5a6f0cf74f03"
 
   edge_telemetry_labels = {
     "app.kubernetes.io/name"       = "aether-edge-telemetry"

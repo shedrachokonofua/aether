@@ -47,6 +47,9 @@ locals {
     delphi = ["pg_textsearch"]
     pop    = ["gnomon_c"]
   }
+  pg19_locations = merge(local.cnpg_backup_targets, {
+    augur = { namespace = local.augur_namespace, cluster = local.augur_cnpg }
+  })
   pg19_configs = { for app, profile in module.pg19 : app => profile.postgresql }
   pg19_cluster_overrides = {
     for app, config in local.pg19_configs : app => {
@@ -85,11 +88,11 @@ resource "kubectl_manifest" "pg19_database" {
   yaml_body = yamlencode({
     apiVersion = "postgresql.cnpg.io/v1"
     kind       = "Database"
-    metadata   = { name = "${each.key}-db", namespace = local.cnpg_backup_targets[each.key].namespace }
+    metadata   = { name = "${each.key}-db", namespace = local.pg19_locations[each.key].namespace }
     spec = {
       name                  = each.value.name
       owner                 = each.value.owner
-      cluster               = { name = local.cnpg_backup_targets[each.key].cluster }
+      cluster               = { name = local.pg19_locations[each.key].cluster }
       databaseReclaimPolicy = "retain"
       extensions            = module.pg19[each.key].extensions
     }
