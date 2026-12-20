@@ -2846,6 +2846,16 @@ resource "kubectl_manifest" "daimyo_org" {
             principal      = { claim = "azp", prefix = "svc:" }
             requiredClaims = { azp = "inquest-workflow", preferred_username = "service-account-inquest-workflow" }
           },
+          # Seven30 Foundry's Cicada handoff. Cicada v4 runs in org personal
+          # and admits an operator only if `GET /v1/me/orgs` lists its org, so
+          # Foundry must be admitted here; policy `foundry-cicada-service`
+          # forbids it every Cedar action in this org.
+          {
+            issuer         = "https://auth.shdr.ch/realms/aether"
+            audiences      = ["daimyo"]
+            principal      = { claim = "azp", prefix = "svc:" }
+            requiredClaims = { azp = "foundry-cicada", preferred_username = "service-account-foundry-cicada" }
+          },
           ], local.turmeric_investigator_enabled ? [
           {
             issuer         = "https://auth.shdr.ch/realms/aether"
@@ -3617,6 +3627,28 @@ resource "kubectl_manifest" "daimyo_meridian_service_policy" {
     }
     spec = {
       text = "forbid (principal == Service::\"svc:meridian-exchange\", action, resource);"
+    }
+  })
+}
+
+# Org `personal`: Seven30 Foundry (`svc:foundry-cicada`) is admitted only so
+# Cicada's OperatorAuth sees org personal in `GET /v1/me/orgs` (which runs no
+# Cedar). Cicada starts triage with its own identity, so Foundry needs no
+# Daimyo action here: forbid every one, overriding the baseline's Service
+# default permits.
+resource "kubectl_manifest" "daimyo_foundry_cicada_service_policy" {
+  depends_on = [kubectl_manifest.daimyo_org]
+
+  yaml_body = yamlencode({
+    apiVersion = "daimyo.shdr.ch/v1alpha1"
+    kind       = "Policy"
+    metadata = {
+      name      = "foundry-cicada-service"
+      namespace = "org-personal"
+      labels    = local.daimyo_cr_labels
+    }
+    spec = {
+      text = "forbid (principal == Service::\"svc:foundry-cicada\", action, resource);"
     }
   })
 }

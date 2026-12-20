@@ -2274,6 +2274,18 @@ resource "keycloak_openid_audience_protocol_mapper" "foundry_cicada_audience" {
   add_to_access_token      = true
 }
 
+# aud=cicada: Cicada v4's OperatorAuth accepts only tokens minted for the
+# `cicada` client. Foundry opens owner briefs at POST /api/v1/intents and reads
+# the resulting intent's status there (seven30/foundry DESIGN-0014 handoff).
+resource "keycloak_openid_audience_protocol_mapper" "foundry_cicada_operator_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.foundry_cicada.id
+  name      = "cicada-audience"
+
+  included_client_audience = keycloak_openid_client.cicada.client_id
+  add_to_access_token      = true
+}
+
 resource "keycloak_openid_audience_protocol_mapper" "foundry_cicada_daimyo_audience" {
   realm_id  = keycloak_realm.aether.id
   client_id = keycloak_openid_client.foundry_cicada.id
