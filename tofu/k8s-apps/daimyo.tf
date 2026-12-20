@@ -531,7 +531,8 @@ locals {
   # db63656d adds execution history and checkpoint recovery (0134–0135).
   # Roll out readers before enabling compressed journals.
   # 3d1a9436 (pipeline 26641) adds cancellation tracking (0136) and model continuation.
-  daimyo_server_tag = "sha256:a98de82f94e4936b35103f6eb1dc72eadb8d95ea6c0e1cbc6f9374ed8cdb2a3f"
+  # bdfa92ea (pipeline 26708) gives each swarm slot private /tmp and /var/tmp volumes.
+  daimyo_server_tag = "sha256:200b0d5cb9a555ed4e885385ede04e2992ea8acbcc9b577cf87f2718e7efe459"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -759,7 +760,8 @@ locals {
   # 6f809e39 (main pipeline 21238 build:harness-omp job 77036): emit `msg` on `tool_call` events. omp-dev is not moved.
   # 3614c746 (main pipeline 22518, build:harness-omp job 82779, retried after a flaky
   # prewarm test race): SDK harness changes from Cicada v2 foundations (MR !44).
-  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:47b17609cd6a1eb5ceb916a679dc0ab11755a14a17f1595fe9c96fccad2e4b27"
+  # bdfa92ea removes the kubectl checksum from /tmp.
+  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:e6fce29322f0581532f12584cc5964b4a5355422231cff69da46a888c9090284"
   # strands 18b774bf (main pipeline 19269 build:harness-strands; verify stage ran
   # 13/13 tests on Bun + @strands-agents/harness@0.6.0 + @strands-agents/sdk@1.27.0):
   # parallel MCP discovery with listMaxPages=256, bounded direct MCP tool budget
@@ -799,7 +801,8 @@ locals {
   # stock omp 18.14.1), attested by hand (01M68NEQWDYYD1YNFBX9M71P5G).
   # 3614c746 (main pipeline 22518, build:harness-omp-dev job 82489): rebuilt on the new
   # omp harness (SDK harness changes from Cicada v2 foundations, MR !44).
-  daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:d4f05f9ebbabed08d4d004126f5fd14bb564335beb09362b237b0ccc970d5549"
+  # bdfa92ea disables the npm smoke check compile cache.
+  daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:4cac9652754d41bc5e7ff8ffba8c77155e2317db4c29d61f2819fcf22bcd78db"
   # d7e6ec1 echo (pipeline 6422): org personal's echo, attested there.
   daimyo_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@sha256:fcc3058613f355cefa107d20b1df31f1198fe266d121ebc342190cb47b4a4ca3"
   # 7eaeb9c echo (pipeline 6741, current Python SDK: prompt cancel, no null
