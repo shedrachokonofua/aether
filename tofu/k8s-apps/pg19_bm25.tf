@@ -3,6 +3,8 @@
 locals {
   delphi_pg19_paused  = false
   delphi_pg19_reindex = true
+  # Historical migration Jobs have immutable templates. Retain the image they ran.
+  delphi_pg19_reindex_image = "${local.gitlab_registry_host}/so/aether-postgres/bm25:19.0@sha256:a0e1cb25e8a8c2cc60acb7eed18036b78192a9c9a95a5bf9e789a58b57413777"
 }
 
 resource "kubectl_manifest" "delphi_pg19_reindex" {
@@ -24,7 +26,7 @@ resource "kubectl_manifest" "delphi_pg19_reindex" {
           securityContext              = { runAsNonRoot = true, runAsUser = 26, seccompProfile = { type = "RuntimeDefault" } }
           containers = [{
             name            = "reindex"
-            image           = local.aether_postgres_images["delphi"]
+            image           = local.delphi_pg19_reindex_image
             securityContext = { allowPrivilegeEscalation = false, capabilities = { drop = ["ALL"] } }
             resources       = { requests = { cpu = "50m", memory = "64Mi" }, limits = { cpu = "1", memory = "256Mi" } }
             env = [
