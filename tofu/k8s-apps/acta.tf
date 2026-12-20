@@ -125,9 +125,10 @@ resource "kubectl_manifest" "acta_cnpg_cluster" {
     apiVersion = "postgresql.cnpg.io/v1"
     kind       = "Cluster"
     metadata = {
-      name      = local.acta_cnpg
-      namespace = local.acta_ns
-      labels    = local.acta_labels
+      name        = local.acta_cnpg
+      namespace   = local.acta_ns
+      labels      = local.acta_labels
+      annotations = { "aether.sh/pg-config-sha256" = sha256(jsonencode(local.pg19_cluster_overrides["acta"])) }
     }
     spec = merge({
       instances            = 1
