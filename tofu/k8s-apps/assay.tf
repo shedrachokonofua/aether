@@ -343,7 +343,7 @@ resource "kubectl_manifest" "assay_cnpg_cluster" {
           ]
         }
       }
-      }, contains(keys(local.aether_postgres_images), "assay") ? {
+      }, local.pg19_cluster_overrides["assay"], contains(keys(local.aether_postgres_images), "assay") ? {
       imagePullSecrets = [{ name = kubernetes_secret_v1.assay_gitlab_registry.metadata[0].name }]
     } : {})
   })

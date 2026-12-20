@@ -1895,7 +1895,7 @@ resource "helm_release" "daimyo" {
     # Ingress to task pods comes from the CiliumNetworkPolicies below (the
     # chart's NetworkPolicy selects by the wrong label); keep it off.
     networkPolicy = { create = false }
-    cnpg = {
+    cnpg = merge({
       enabled     = true
       clusterName = "daimyo-pg"
       instances   = 2
@@ -1957,8 +1957,8 @@ resource "helm_release" "daimyo" {
         # 2026-12-12 22:00 UTC. The 4 MB WAL buffer filled 56,740 times. 64MB
         # wal_buffers (restart, same switchover as shared_buffers) and a 1 ms
         # commit_delay so concurrent commits share one flush. No durability change.
-        postgresql = {
-          parameters = {
+        postgresql = merge(try(local.pg19_cluster_overrides["daimyo"].postgresql, {}), {
+          parameters = merge(local.pg19_configs["daimyo"].parameters, {
             track_wal_io_timing                 = "on"
             tcp_keepalives_idle                 = "60"
             tcp_keepalives_interval             = "10"
@@ -1972,12 +1972,12 @@ resource "helm_release" "daimyo" {
             wal_buffers                         = "64MB"
             commit_delay                        = "1000"
             commit_siblings                     = "5"
-          }
-        }
+          })
+        })
         }, contains(keys(local.aether_postgres_images), "daimyo") ? {
         imagePullSecrets = [{ name = kubernetes_secret_v1.daimyo_registry.metadata[0].name }]
       } : {})
-    }
+    }, length(module.pg19["daimyo"].extensions) > 0 ? { extensions = concat(["vector"], module.pg19["daimyo"].extensions[*].name) } : {})
     devPostgres  = { enabled = false }
     natsAccounts = { enabled = false }
     nats         = { enabled = false }

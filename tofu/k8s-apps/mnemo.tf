@@ -151,15 +151,15 @@ resource "kubectl_manifest" "mnemo_cnpg_cluster" {
       # transactional un-bulking grew the visible corpus). random_page_cost
       # matches ceph-rbd-on-flash reality so GIN/ivfflat index scans win
       # over parallel seq scans.
-      postgresql = {
-        parameters = {
+      postgresql = merge(try(local.pg19_cluster_overrides["mnemo"].postgresql, {}), {
+        parameters = merge(local.pg19_configs["mnemo"].parameters, {
           shared_buffers           = "1GB"
           effective_cache_size     = "3GB"
           random_page_cost         = "1.1"
           effective_io_concurrency = "64"
           max_wal_size             = "2GB"
-        }
-      }
+        })
+      })
       affinity = { nodeSelector = { "kubernetes.io/arch" = "amd64" } }
       storage = {
         # 10Gi → 30Gi (2026-07-09): the messages table rewrite for the

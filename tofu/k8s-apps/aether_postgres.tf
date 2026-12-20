@@ -65,7 +65,7 @@ resource "kubectl_manifest" "moira_pg19" {
     apiVersion = "postgresql.cnpg.io/v1"
     kind       = "Cluster"
     metadata   = { name = local.moira_pg19_cluster, namespace = local.moira_ns }
-    spec = {
+    spec = merge({
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
@@ -96,7 +96,7 @@ resource "kubectl_manifest" "moira_pg19" {
         connectionParameters = { host = local.litellm_db_host, user = "moira", dbname = "moira", sslmode = "require" }
         password             = { name = kubernetes_secret_v1.moira_db_credentials.metadata[0].name, key = "password" }
       }]
-    }
+    }, local.pg19_cluster_overrides["moira"])
   })
   lifecycle {
     prevent_destroy = true
@@ -148,7 +148,7 @@ resource "kubectl_manifest" "metatron_pg19" {
     apiVersion = "postgresql.cnpg.io/v1"
     kind       = "Cluster"
     metadata   = { name = local.metatron_pg19_cluster, namespace = local.metatron_ns }
-    spec = {
+    spec = merge({
       instances            = 2
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
@@ -179,7 +179,7 @@ resource "kubectl_manifest" "metatron_pg19" {
         connectionParameters = { host = local.metatron_source_host, user = "metatron", dbname = "metatron", sslmode = "require" }
         password             = { name = kubernetes_secret_v1.metatron_pg19_credentials["source"].metadata[0].name, key = "password" }
       }]
-    }
+    }, local.pg19_cluster_overrides["metatron"])
   })
   lifecycle {
     prevent_destroy = true

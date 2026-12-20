@@ -189,7 +189,7 @@ resource "kubectl_manifest" "helios_cnpg_cluster" {
           secret   = { name = kubernetes_secret_v1.helios_cnpg_app.metadata[0].name }
         }
       }
-      }, contains(keys(local.aether_postgres_images), "helios") ? {
+      }, local.pg19_cluster_overrides["helios"], contains(keys(local.aether_postgres_images), "helios") ? {
       imagePullSecrets = [{ name = kubernetes_secret_v1.helios_registry.metadata[0].name }]
     } : {})
   })

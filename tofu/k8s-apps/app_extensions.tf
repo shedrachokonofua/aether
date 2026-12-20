@@ -48,7 +48,7 @@ resource "kubectl_manifest" "app_extension_cleanup" {
       owner                 = each.value.owner
       cluster               = { name = local.cnpg_backup_targets[each.key].cluster }
       databaseReclaimPolicy = "retain"
-      extensions            = [for name in each.value.retired : { name = name, ensure = "absent" }]
+      extensions            = concat([for name in each.value.retired : { name = name, ensure = "absent" }], module.pg19[each.key].extensions)
     }
   })
   lifecycle {

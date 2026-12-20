@@ -388,7 +388,7 @@ resource "kubectl_manifest" "turmeric_cnpg_cluster" {
           secret   = { name = kubernetes_secret_v1.turmeric_cnpg_app.metadata[0].name }
         }
       }
-      }, contains(keys(local.aether_postgres_images), "turmeric") ? {
+      }, local.pg19_cluster_overrides["turmeric"], contains(keys(local.aether_postgres_images), "turmeric") ? {
       imagePullSecrets = [{ name = kubernetes_secret_v1.turmeric_registry.metadata[0].name }]
     } : {})
   })

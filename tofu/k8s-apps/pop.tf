@@ -237,6 +237,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
       # counters, to the node's collector (pop-egress allows it). Nothing is
       # traced until a database runs `create extension gnomon`.
       postgresql = {
+        shared_preload_libraries = local.pg19_configs["pop"].shared_preload_libraries
         # pop function databases (pop_fn_data.tf): an `fn_*` role may log in
         # only to the database of the same name; every other database rejects
         # it. CNPG puts these before its catch-all `host all all all` rule.
@@ -244,12 +245,11 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
           "host sameuser /^fn_[a-z0-9_]+$ all scram-sha-256",
           "host all /^fn_[a-z0-9_]+$ all reject",
         ]
-        shared_preload_libraries = ["gnomon_c"]
-        parameters = {
+        parameters = merge(local.pg19_configs["pop"].parameters, {
           "gnomon.otel_endpoint"            = local.pop_otel_endpoint
           "gnomon.otel_service_name"        = "pop-postgres"
           "gnomon.otel_resource_attributes" = "k8s.namespace.name=${local.pop_namespace},db.cnpg.cluster=${local.pop_database_cluster}"
-        }
+        })
       }
       storage = { size = "10Gi", storageClass = local.cnpg_storage_class }
       bootstrap = { initdb = {

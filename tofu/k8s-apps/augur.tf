@@ -340,13 +340,13 @@ resource "kubectl_manifest" "augur_cnpg" {
         requests = { cpu = "250m", memory = "512Mi" }
         limits   = { cpu = "2", memory = "4Gi" }
       }
-      postgresql = {
-        parameters = {
+      postgresql = merge(try(local.pg19_cluster_overrides["augur"].postgresql, {}), {
+        parameters = merge(local.pg19_configs["augur"].parameters, {
           max_connections = "200"
           shared_buffers  = "512MB"
           wal_level       = "logical"
-        }
-      }
+        })
+      })
       bootstrap = {
         initdb = {
           database = local.augur_db_name

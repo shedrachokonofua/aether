@@ -242,8 +242,8 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
         storageClass = local.cnpg_storage_class
       }
       postgresql = {
-        shared_preload_libraries = ["pg_textsearch"]
-        parameters = {
+        shared_preload_libraries = local.pg19_configs["delphi"].shared_preload_libraries
+        parameters = merge(local.pg19_configs["delphi"].parameters, {
           shared_buffers                   = "1GB"
           work_mem                         = "16MB"
           effective_cache_size             = "3GB"
@@ -253,7 +253,7 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
           tcp_keepalives_count             = "3"
           "pg_textsearch.memory_limit"     = "64MB"
           "pg_textsearch.max_segment_size" = "256MB"
-        }
+        })
       }
       plugins = local.cnpg_plugin_specs["delphi"]
       bootstrap = {
@@ -297,10 +297,10 @@ resource "kubectl_manifest" "delphi_cnpg_database" {
       owner                 = local.delphi_database_user
       cluster               = { name = local.delphi_cnpg }
       databaseReclaimPolicy = "retain"
-      extensions = [
+      extensions = concat([
         { name = "pg_textsearch", ensure = "present" },
         { name = "vector", ensure = "present" },
-      ]
+      ], module.pg19["delphi"].extensions)
     }
   })
 

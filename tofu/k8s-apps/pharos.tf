@@ -224,7 +224,7 @@ resource "kubectl_manifest" "pharos_cnpg_cluster" {
           secret   = { name = kubernetes_secret_v1.pharos_cnpg_app.metadata[0].name }
         }
       }
-      }, contains(keys(local.aether_postgres_images), "pharos") ? {
+      }, local.pg19_cluster_overrides["pharos"], contains(keys(local.aether_postgres_images), "pharos") ? {
       imagePullSecrets = [{ name = kubernetes_secret_v1.pharos_registry.metadata[0].name }]
     } : {})
   })

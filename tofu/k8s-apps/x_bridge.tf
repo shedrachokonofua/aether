@@ -194,7 +194,7 @@ resource "kubectl_manifest" "x_bridge_cnpg_cluster" {
           owner    = "app"
         }
       }
-      }, contains(keys(local.aether_postgres_images), "x-bridge") ? {
+      }, local.pg19_cluster_overrides["x-bridge"], contains(keys(local.aether_postgres_images), "x-bridge") ? {
       imagePullSecrets = [{ name = kubernetes_secret_v1.x_bridge_gitlab_registry.metadata[0].name }]
     } : {})
   })

@@ -116,16 +116,16 @@ resource "kubectl_manifest" "cicada_cnpg_cluster" {
         size         = "20Gi"
         storageClass = local.cnpg_storage_class
       }
-      postgresql = {
+      postgresql = merge(try(local.pg19_cluster_overrides["cicada"].postgresql, {}), {
         # Keepalives drop dead advisory-lock holders (ReconcilerLock) in ~90s
         # instead of 2h; idle-in-transaction bounds leaked transactions.
-        parameters = {
+        parameters = merge(local.pg19_configs["cicada"].parameters, {
           tcp_keepalives_idle                 = "60"
           tcp_keepalives_interval             = "10"
           tcp_keepalives_count                = "3"
           idle_in_transaction_session_timeout = "60000"
-        }
-      }
+        })
+      })
       plugins = local.cnpg_plugin_specs["cicada"]
       bootstrap = {
         initdb = {
@@ -154,11 +154,11 @@ resource "kubectl_manifest" "cicada_v3_db" {
       namespace = local.cicada_ns
       labels    = local.cicada_labels
     }
-    spec = {
+    spec = merge({
       name    = local.cicada_v3_database
       owner   = local.cicada_database_user
       cluster = { name = local.cicada_cnpg }
-    }
+    }, length(module.pg19["cicada"].extensions) > 0 ? { extensions = module.pg19["cicada"].extensions } : {})
   })
 }
 

@@ -15,28 +15,6 @@
 # the bare apex.
 
 locals {
-  # CNPG rejects an image change and a config change in one update, so the
-  # cutover is two applies: (1) standard image without pg_textsearch, then
-  # (2) this flag: preload pg_jetstream, its GUCs, failover slots, and the
-  # superuser-only pg_jetstream/pg_delphi installs (Orion's migration then
-  # calls delphi.sync()).
-  orion_pg_delphi_enabled = true
-  orion_pg_jetstream_parameters = {
-    output_plugin_libraries = "pgoutput, pg_jetstream"
-    hot_standby_feedback    = "on"
-    # Standbys copy failover slots (CNPG synchronizeLogicalDecoding needs it).
-    sync_replication_slots = "on"
-    # Bounds WAL held by the slot if NATS/Delphi is down (50Gi volume).
-    max_slot_wal_keep_size            = "4GB"
-    "pg_jetstream.databases"          = local.orion_database
-    "pg_jetstream.cluster_name"       = local.orion_cnpg
-    "pg_jetstream.nats_urls"          = local.events_nats_url
-    "pg_jetstream.nats_tls_ca_file"   = "/projected/nats/ca.crt"
-    "pg_jetstream.nats_tls_cert_file" = "/projected/nats/tls.crt"
-    "pg_jetstream.nats_tls_key_file"  = "/projected/nats/tls.key"
-    "pg_jetstream.stream_name"        = "DELPHI_INGEST"
-    "pg_jetstream.failover_slot"      = "on"
-  }
   orion_chart_values     = jsondecode(file("${path.module}/orion_chart_values.json"))
   orion_host             = "home.shdr.ch"
   orion_port             = 3000
@@ -399,20 +377,17 @@ resource "kubectl_manifest" "orion_cnpg_cluster" {
       imageName        = lookup(local.aether_postgres_images, "orion", "registry.gitlab.home.shdr.ch/so/orion/postgres:18.6-pgts1.5.1")
       imagePullSecrets = [{ name = kubernetes_secret_v1.orion_gitlab_registry.metadata[0].name }]
       postgresql = {
-        # Standard image: pg_textsearch is dropped (no BM25 index used it; notes
-        # search is Delphi). pg_jetstream delivers pg_delphi's committed `vault_file` changes to
-        # Delphi's DELPHI_INGEST stream (notes search), replacing Orion's outbox.
-        shared_preload_libraries = [for l in ["pg_jetstream"] : l if local.orion_pg_delphi_enabled]
+        shared_preload_libraries = local.pg19_configs["orion"].shared_preload_libraries
         parameters = merge({
           tcp_keepalives_idle                 = "60"
           tcp_keepalives_interval             = "10"
           tcp_keepalives_count                = "3"
           idle_in_transaction_session_timeout = "60s"
-        }, { for k, v in local.orion_pg_jetstream_parameters : k => v if local.orion_pg_delphi_enabled })
+        }, local.pg19_configs["orion"].parameters)
       }
       # Keyless NATS identity for pg_jetstream: the step-ca client cert below,
       # re-read on every reconnect, so rotation needs no restart.
-      projectedVolumeTemplate = local.orion_pg_delphi_enabled ? {
+      projectedVolumeTemplate = contains(keys(local.pg19_delivery), "orion") ? {
         defaultMode = 288 # 0440, readable by the postgres group
         sources = [{
           secret = {
@@ -429,7 +404,7 @@ resource "kubectl_manifest" "orion_cnpg_cluster" {
       replicationSlots = {
         highAvailability = {
           enabled                    = true
-          synchronizeLogicalDecoding = local.orion_pg_delphi_enabled
+          synchronizeLogicalDecoding = contains(keys(local.pg19_delivery), "orion")
         }
       }
       resources = {
@@ -486,10 +461,7 @@ resource "kubectl_manifest" "orion_cnpg_database" {
       extensions = concat([
         { name = "pg_textsearch", ensure = "absent" },
         { name = "vector", ensure = "absent" },
-        ], [for e in [
-          { name = "pg_jetstream", ensure = "present", version = "0.2.3" },
-          { name = "pg_delphi", ensure = "present", version = "0.1.0" },
-      ] : e if local.orion_pg_delphi_enabled])
+      ], module.pg19["orion"].extensions)
     }
   })
 

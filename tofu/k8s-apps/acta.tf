@@ -168,7 +168,7 @@ resource "kubectl_manifest" "acta_cnpg_cluster" {
           ]
         }
       }
-      }, contains(keys(local.aether_postgres_images), "acta") ? {
+      }, local.pg19_cluster_overrides["acta"], contains(keys(local.aether_postgres_images), "acta") ? {
       imagePullSecrets = [{ name = kubernetes_secret_v1.acta_gitlab_registry.metadata[0].name }]
     } : {})
   })
