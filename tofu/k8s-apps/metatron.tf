@@ -9,11 +9,11 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release                 = "1444a57d1482a51a82856c32ed06d61a6dc1f6f1"
+  metatron_release                 = "85afcfbe0f21d61fd2358bc79e510089374a88f6"
   metatron_image_repo              = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest            = "sha256:8426776e62468440ab42dc0cdddd2ffe430a175d5e93938f54885ae096b6700d"
+  metatron_image_digest            = "sha256:93eab73cc111a0a720c5b17a01e740b202c6098f0ce129d263bbd29997afdd65"
   metatron_interactsh_image_digest = "sha256:b635930764c12f106a03cdbf395d32c9425903fa1b4c035dfad7d251edfdcdd6"
-  metatron_kali_image_digest       = "sha256:1875632c83040ba8ec9b81b6976f22eee57eb04951a7a7081af1fd6fbffafe0c"
+  metatron_kali_image_digest       = "sha256:f628495427770b8c04c5394887f01f9361d72afd88d5de546f2c424da324f067"
   metatron_ns                      = local.namespaces["metatron"]
   metatron_probes_ns               = local.namespaces["metatron-probes"]
   metatron_host                    = "metatron.home.shdr.ch"

@@ -54,6 +54,7 @@ resource "helm_release" "metatron_daimyo" {
     sourcegull              = { enabled = true, url = "http://meridian.${local.meridian_namespace}.svc.cluster.local:8080/mcp", audience = "meridian", namespace = local.meridian_namespace, port = 8080 }
     recordingProxy          = { namespace = local.metatron_probes_ns, port = 8081 }
     sandboxClass            = { name = "metatron-kali", image = "${local.gitlab_registry_host}/so/metatron/metatron-kali@${local.metatron_kali_image_digest}", imageRepository = "" }
+    swarmSandboxClass       = { enabled = true, name = "metatron-kali-swarm", runtimeClassName = "kata-swarm", image = "${local.gitlab_registry_host}/so/metatron/metatron-kali@${local.metatron_kali_image_digest}" }
     cedarPolicies           = { enabled = true }
     kyvernoSandboxHardening = { enabled = true }
     daimyoCrdRelease        = local.daimyo_chart_release
