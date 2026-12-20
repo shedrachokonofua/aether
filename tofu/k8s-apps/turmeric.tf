@@ -21,7 +21,7 @@
 locals {
   # Pinned so/turmeric main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/turmeric/charts/turmeric:0.1.0-g<sha>.
-  turmeric_chart_release = "53edf321b976e5dc7f738b7586537cb8b736b7e4"
+  turmeric_chart_release = "ba56b4ad3838619d18960c3792f4ecde5aca4fa5"
 
   turmeric_namespace = local.namespaces["turmeric"]
   turmeric_host      = "turmeric.home.shdr.ch"
@@ -476,6 +476,9 @@ resource "helm_release" "turmeric" {
         user = local.turmeric_clickhouse_user
       }
       api = {
+        # Kept off until waypoint image pull (`proxyv2:1.30.5-distroless`) or
+        # token-based snapshot auth is wired so `/api/v1/internal/edge/snapshot` stays 404.
+        enableEdgeSnapshot = false
         agentRuntime = {
           kind = local.turmeric_investigator_enabled ? "daimyo" : "none"
           daimyo = {
@@ -535,6 +538,9 @@ resource "helm_release" "turmeric" {
           },
         ]
       }
+      ingest = {
+        trustEdgeReceivedAt = local.edge_telemetry_enabled
+      }
     }
     turmeric = {
       nats = {
@@ -565,7 +571,8 @@ resource "helm_release" "turmeric" {
         }
       }
       api = {
-        replicas = 1
+        replicas      = 1
+        serviceLabels = {}
         resources = {
           requests = { cpu = "50m", memory = "64Mi" }
           limits   = { cpu = "500m", memory = "256Mi" }
@@ -614,6 +621,20 @@ resource "kubernetes_manifest" "turmeric_route" {
             }
           }]
           backendRefs = [{ name = "turmeric-turmeric-ingest", port = 8081 }]
+        },
+        # Never expose cluster-internal edge snapshot endpoints through the Gateway.
+        {
+          matches = [{ path = { type = "PathPrefix", value = "/api/v1/internal" } }]
+          filters = [{
+            type = "URLRewrite"
+            urlRewrite = {
+              path = {
+                type            = "ReplaceFullPath"
+                replaceFullPath = "/api/v1/not-found"
+              }
+            }
+          }]
+          backendRefs = [{ name = "turmeric-turmeric-api", port = 8082 }]
         },
         {
           matches = [{ path = { type = "PathPrefix", value = "/" } }]

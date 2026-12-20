@@ -307,6 +307,14 @@ resource "kubectl_manifest" "edge_telemetry_netpol" {
           toEndpoints = [{
             matchLabels = {
               "k8s:io.kubernetes.pod.namespace" = local.turmeric_namespace
+            }
+          }]
+          toPorts = [{ ports = [{ port = "15008", protocol = "TCP" }] }]
+        },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "k8s:io.kubernetes.pod.namespace" = local.turmeric_namespace
               "app.kubernetes.io/component"     = "ingest"
             }
           }]
@@ -338,11 +346,107 @@ resource "kubectl_manifest" "edge_telemetry_netpol" {
   })
 }
 
-# NOTE: Do NOT attach a bare L4 `ALLOW` AuthorizationPolicy on
-# `app.kubernetes.io/component = api` port 8082 — in Istio that implicitly
-# denies Gateway/UI/MCP traffic to turmeric-api. Enforce path-level isolation
-# for `/api/v1/internal/edge/snapshot` using an Istio L7 waypoint proxy
-# (`security.istio.io/v1` AuthorizationPolicy targeting the waypoint with
-# `action: DENY` when `paths: ["/api/v1/internal/edge/snapshot"]` and
-# `notPrincipals: ["cluster.local/ns/${local.turmeric_namespace}/sa/${local.edge_telemetry_name}"]`)
-# before setting `TURMERIC_ENABLE_EDGE_SNAPSHOT=1`.
+# Istio Ambient L7 waypoint for `turmeric-turmeric-api` (Service-scoped so
+# CNPG Postgres and NATS TCP traffic stay off the L7 proxy).
+resource "kubectl_manifest" "turmeric_waypoint" {
+  count = local.edge_telemetry_enabled ? 1 : 0
+
+  yaml_body = yamlencode({
+    apiVersion = "gateway.networking.k8s.io/v1"
+    kind       = "Gateway"
+    metadata = {
+      name      = "turmeric-waypoint"
+      namespace = local.turmeric_namespace
+      labels = merge(local.edge_telemetry_labels, {
+        "istio.io/waypoint-for" = "service"
+      })
+    }
+    spec = {
+      gatewayClassName = "istio-waypoint"
+      listeners = [{
+        name     = "mesh"
+        port     = 15008
+        protocol = "HBONE"
+      }]
+    }
+  })
+}
+
+# L7 AuthorizationPolicy enforced by `turmeric-waypoint`: denies every caller
+# other than `sa/aether-edge-telemetry` from hitting `/api/v1/internal/edge/snapshot`
+# while leaving all other Turmeric UI/API/MCP routes untouched.
+resource "kubectl_manifest" "turmeric_edge_snapshot_authz" {
+  count      = local.edge_telemetry_enabled ? 1 : 0
+  depends_on = [kubectl_manifest.turmeric_waypoint]
+
+  yaml_body = yamlencode({
+    apiVersion = "security.istio.io/v1"
+    kind       = "AuthorizationPolicy"
+    metadata = {
+      name      = "turmeric-edge-snapshot-deny"
+      namespace = local.turmeric_namespace
+      labels    = local.edge_telemetry_labels
+    }
+    spec = {
+      targetRefs = [{
+        kind  = "Service"
+        group = ""
+        name  = "turmeric-turmeric-api"
+      }]
+      action = "DENY"
+      rules = [{
+        from = [{
+          source = {
+            notPrincipals = [
+              "cluster.local/ns/${local.turmeric_namespace}/sa/${local.edge_telemetry_name}",
+            ]
+          }
+        }]
+        to = [{
+          operation = {
+            paths = [
+              "/api/v1/internal/edge/snapshot",
+              "/api/v1/internal/edge/snapshot/*",
+            ]
+          }
+        }]
+      }]
+    }
+  })
+}
+
+# Temporary permissive ingress policy on `turmeric-turmeric-api` while
+# `turmeric-waypoint` image pull (`registry.istio.io/release/proxyv2:1.30.5-distroless`)
+# is resolved separately; keeps kubelet probes, Gateway, meridian, and pop healthy
+# with zero patch-mode deletes.
+resource "kubectl_manifest" "turmeric_api_ingress_netpol" {
+  count      = local.edge_telemetry_enabled ? 1 : 0
+  depends_on = [kubectl_manifest.turmeric_waypoint]
+
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "turmeric-api-ingress"
+      namespace = local.turmeric_namespace
+      labels    = local.edge_telemetry_labels
+    }
+    spec = {
+      endpointSelector = {
+        matchLabels = {
+          "app.kubernetes.io/instance"  = "turmeric"
+          "app.kubernetes.io/component" = "api"
+        }
+      }
+      ingress = [{
+        fromEntities = ["all"]
+        toPorts = [{
+          ports = [
+            { port = "8082", protocol = "TCP" },
+            { port = "15008", protocol = "TCP" },
+          ]
+        }]
+      }]
+    }
+  })
+}

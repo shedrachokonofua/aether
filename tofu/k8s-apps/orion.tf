@@ -618,6 +618,7 @@ resource "helm_release" "orion" {
   timeout         = 900
   atomic          = false
   cleanup_on_fail = false
+  max_history     = 5
 
   values = [yamlencode(merge(local.orion_chart_values, {
     image       = { repository = "registry.gitlab.home.shdr.ch/so/orion/main", tag = "latest" }
@@ -1007,11 +1008,12 @@ removed {
 
 # Mnemo for the `orion` agent's mnemo grant and for `orion-feed-mail`, the
 # follow-up runner that reads his mail archive and has no web tools: its MCP
-# has no auth, so the name is the boundary. Their task pods may resolve and
-# reach mnemo.home.shdr.ch (the gateway, which mnemo-ingress admits); other
-# personal agents (the other orion-feed-* runners, trip-planner)
-# cannot resolve it. Additive to daimyo_tasks_egress (daimyo.tf), which keeps
-# default-deny and the rest of the DNS allowlist.
+# has no auth, so the name is the boundary. In-cluster molecule sessions reach
+# http://mnemo.mnemo.svc.cluster.local:4000/mcp via daimyo-molecule-network-policy
+# + mnemo-ingress; this legacy task-pod rule keeps mnemo.home.shdr.ch reachable
+# for direct task-pod harnesses. Other personal agents (the other orion-feed-*
+# runners, trip-planner) cannot resolve it. Additive to daimyo_tasks_egress
+# (daimyo.tf), which keeps default-deny and the rest of the DNS allowlist.
 resource "kubernetes_manifest" "orion_agent_egress" {
   field_manager {
     force_conflicts = true

@@ -173,6 +173,7 @@ locals {
       extra_labels = {
         "aether.shdr.ch/arch"              = "amd64"
         "goldilocks.fairwinds.com/enabled" = "true"
+        "istio.io/dataplane-mode"          = "ambient"
       }
     }
     "agent-sandbox-system" = {
