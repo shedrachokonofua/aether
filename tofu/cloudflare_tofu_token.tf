@@ -48,6 +48,10 @@ resource "cloudflare_api_token" "tofu" {
         { id = "c07321b023e944ff818fec44d8203567" }, # Cloudflare Tunnel Write
         { id = "b05b28e839c54467a7d6cba5d3abb5a3" }, # Access: Audit Logs Read
         { id = "c1fde68c7bcc44588cbb6ddbc16d6480" }, # Account Settings Read
+        { id = "366f57075ffc42689627bcf8242a1b6d" }, # Queues Write
+        { id = "f7f0eda5697f475c90846e879bab8666" }, # Workers KV Storage Write
+        { id = "bf7481a1826f439697cb59a20b22293e" }, # Workers R2 Storage Write
+        { id = "e086da7e2179491d91ee5f35b3ca210a" }, # Workers Scripts Write
       ]
       resources = jsonencode({
         "com.cloudflare.api.account.*" = "*"

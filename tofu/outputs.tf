@@ -240,3 +240,9 @@ output "kubernetes_secrets" {
   value       = module.home.kubernetes_secrets
   sensitive   = true
 }
+
+output "edge_telemetry_accounts" {
+  description = "Cloudflare Pull Queue / R2 / KV coordinates for aether-edge-telemetry in k8s-apps"
+  value       = local.edge_telemetry_accounts
+  sensitive   = true
+}

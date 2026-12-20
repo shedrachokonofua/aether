@@ -89,6 +89,13 @@ variable "cloud_audit_cloudflare_api_token" {
   description = "Cloudflare Audit-Logs-Read token for vigil (cloud_audit.tf)"
 }
 
+variable "edge_telemetry_tokens" {
+  type        = map(string)
+  sensitive   = true
+  default     = {}
+  description = "Per-account scoped Cloudflare API tokens for aether-edge-telemetry (kv/aether/edge-telemetry)"
+}
+
 variable "cloud_audit_oci_token_exchange_client_id" {
   type        = string
   sensitive   = false # client ids are not secrets; kept with the secret for convenience

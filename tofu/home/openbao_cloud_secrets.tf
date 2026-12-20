@@ -29,3 +29,13 @@ resource "vault_kv_secret_v2" "metatron_tailscale_guest_probe" {
     authkey = var.metatron_tailscale_guest_oauth_secret
   })
 }
+
+# Scoped per-account Cloudflare API tokens for aether-edge-telemetry
+# (Queues Write + KV Storage Write + R2 Storage Write), placed under
+# `aether/kubernetes/turmeric/*` so turmeric's namespace SecretStore can read it.
+resource "vault_kv_secret_v2" "edge_telemetry" {
+  count     = length(var.edge_telemetry_tokens) > 0 ? 1 : 0
+  mount     = var.openbao_kv_mount_path
+  name      = "aether/kubernetes/turmeric/edge-telemetry"
+  data_json = jsonencode(var.edge_telemetry_tokens)
+}

@@ -39,6 +39,11 @@ terraform {
       source  = "hashicorp/tls"
       version = "~> 4.0"
     }
+
+    http = {
+      source  = "hashicorp/http"
+      version = ">= 3.0.0"
+    }
   }
 }
 
@@ -174,6 +179,9 @@ module "home" {
 
   # Metatron ephemeral Tailscale guest-isolation probe OAuth secret -> OpenBao
   metatron_tailscale_guest_oauth_secret = tailscale_oauth_client.metatron_guest_probe.key
+
+  # aether-edge-telemetry per-account scoped CF API tokens -> OpenBao kv/aether/edge-telemetry
+  edge_telemetry_tokens = local.edge_telemetry_tokens
 
   projects_root = var.projects_root
 }
