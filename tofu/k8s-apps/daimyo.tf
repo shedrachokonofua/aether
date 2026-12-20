@@ -36,7 +36,7 @@ locals {
   # git proxy on its own `git` port 8082, lease push fence, requestApproval
   # machine action; SandboxClass CRD gains runtimeClassName + swarm; migrations 0129-0133.
   daimyo_chart_release = "adfc9da31418700eacdbf789febad6db46021c8d"
-  daimyo_crd_release   = "7c139ad6a81065b20f932da4e8ebd50b3e98874e"
+  daimyo_crd_release   = "0a894058bf6c9f0f4edc9ae45b1d66a239078c37"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -536,7 +536,8 @@ locals {
   # 12ecb39d (pipeline 26893) adds swarm lifecycle controls and workflow leases (0138-0140).
   # e93d3a84 (pipeline 26958) adds board dependency and group projections and named outbox receipts.
   # 7c139ad6 (pipeline 27008) adds operation selection, CEL bindings, action groups and launch retries (0141).
-  daimyo_server_tag = "sha256:87903eac2bc8c7a317222dabc0a8a11c8b6432bf800c23454385b85573a87015"
+  # 0a894058 (pipeline 27026) adds purpose-bound taskToken auth on workflow/machine calls, YAML 1.1 CRD fix, and call attempt fences.
+  daimyo_server_tag = "sha256:86df0f128a95d294e0a2f26747c3c6117e815b395f2d47645a21fc9fb4791ce7"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -2846,16 +2847,6 @@ resource "kubectl_manifest" "daimyo_org" {
             principal      = { claim = "azp", prefix = "svc:" }
             requiredClaims = { azp = "inquest-workflow", preferred_username = "service-account-inquest-workflow" }
           },
-          # Seven30 Foundry's Cicada handoff. Cicada v4 runs in org personal
-          # and admits an operator only if `GET /v1/me/orgs` lists its org, so
-          # Foundry must be admitted here; policy `foundry-cicada-service`
-          # forbids it every Cedar action in this org.
-          {
-            issuer         = "https://auth.shdr.ch/realms/aether"
-            audiences      = ["daimyo"]
-            principal      = { claim = "azp", prefix = "svc:" }
-            requiredClaims = { azp = "foundry-cicada", preferred_username = "service-account-foundry-cicada" }
-          },
           ], local.turmeric_investigator_enabled ? [
           {
             issuer         = "https://auth.shdr.ch/realms/aether"
@@ -3606,11 +3597,9 @@ resource "kubectl_manifest" "daimyo_meridian_service_policy" {
   })
 }
 
-# Org `personal`: Seven30 Foundry (`svc:foundry-cicada`) is admitted only so
-# Cicada's OperatorAuth sees org personal in `GET /v1/me/orgs` (which runs no
-# Cedar). Cicada starts triage with its own identity, so Foundry needs no
-# Daimyo action here: forbid every one, overriding the baseline's Service
-# default permits.
+# RETIRED: Cicada is now multi-org (`personal` + `seven30`), so `svc:foundry-cicada`
+# is no longer admitted to org `personal`. Retained temporarily for patch-mode
+# apply compatibility; remove via `yuba reconcile`.
 resource "kubectl_manifest" "daimyo_foundry_cicada_service_policy" {
   depends_on = [kubectl_manifest.daimyo_org]
 

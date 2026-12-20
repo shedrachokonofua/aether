@@ -19,9 +19,9 @@ locals {
   # 2d0d911 (main pipeline 26550): v4 Builder runs in the swarm's shared kata-swarm
   # sandbox (SandboxClass cicada-builder, compute: swarm), native Daimyo requestApproval
   # for paused Intent Swarms, sibling-builder drain + retry_failed. Needs Daimyo >= adfc9da3.
-  cicada_release      = "6116ed86c62535692eafb385384071ad55eda299"
+  cicada_release      = "c29095fd27a292254f13ee7716f9ee44fad2dc61"
   cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest = "sha256:e7be7e3d0117f17e861cb96d5cc4fcacded2e2ef784818b014e9fdc7026fd7d1"
+  cicada_image_digest = "sha256:7a08a0f8437db79463730e15d6d6fa6cd893d7ce6a6c96b1c34f835b18e797fc"
   cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -416,8 +416,53 @@ resource "kubectl_manifest" "cicada_delegation_personal_so" {
   })
 }
 
-# Shared bearer secret for Daimyo workflow HTTP grants calling Cicada's
-# deterministic executor routes (`/intents/*`, `/effects/*`, `/review/*`, `/ci/*`).
+resource "kubectl_manifest" "cicada_org_seven30" {
+  depends_on = [kubectl_manifest.cicada_org_crd]
+
+  yaml_body = yamlencode({
+    apiVersion = "cicada.shdr.ch/v1alpha1"
+    kind       = "CicadaOrg"
+    metadata = {
+      name   = "seven30"
+      labels = local.cicada_labels
+    }
+    spec = {
+      org              = "seven30"
+      forge            = "gitlab"
+      aetherRepo       = "so/aether"
+      aetherTargetPath = "tofu/k8s-apps/cicada.tf"
+    }
+  })
+}
+
+# Delegate GitLab group `seven30` (79) to `seven30` with the same read/review/branch
+# baseline as `personal`.
+resource "kubectl_manifest" "cicada_delegation_seven30" {
+  depends_on = [
+    kubectl_manifest.cicada_delegation_crd,
+    kubectl_manifest.cicada_org_seven30,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "cicada.shdr.ch/v1alpha1"
+    kind       = "CicadaDelegation"
+    metadata = {
+      name   = "seven30"
+      labels = local.cicada_labels
+    }
+    spec = {
+      org               = "seven30"
+      forge             = "gitlab"
+      groupId           = 79
+      groupPath         = "seven30"
+      defaultDelegation = ["read", "observe", "produce", "exercise", "review", "write_branch"]
+    }
+  })
+}
+
+# RETIRED: Cicada workflows and machines now authenticate with per-org Daimyo
+# ES256 taskTokens (`aud: cicada-effects`, `purpose: call`). Retained temporarily
+# for patch-mode apply compatibility; remove via `yuba reconcile`.
 resource "random_password" "cicada_executor_token" {
   length  = 48
   special = false
@@ -446,26 +491,22 @@ resource "kubernetes_secret_v1" "cicada_secrets" {
   type = "Opaque"
 
   data = {
-    DATABASE_URL                        = "postgres://${local.cicada_database_user}:${random_password.cicada_cnpg_password.result}@${local.cicada_db_host}:5432/${local.cicada_v3_database}?sslmode=disable"
-    CICADA_LISTEN                       = "0.0.0.0:${local.cicada_port}"
-    CICADA_ORG                          = "personal"
-    CICADA_GITLAB_URL                   = "https://gitlab.home.shdr.ch"
-    CICADA_GITLAB_TOKEN                 = data.vault_kv_secret_v2.cicada_gitlab.data["token"]
-    CICADA_DAIMYO_ISSUER                = "https://daimyo.home.shdr.ch/orgs/personal"
-    CICADA_DAIMYO_URL                   = "http://daimyo-api.daimyo-system.svc.cluster.local"
-    CICADA_DAIMYO_TOKEN_URL             = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
-    CICADA_DAIMYO_CLIENT_ID             = "cicada"
-    CICADA_DAIMYO_CLIENT_SECRET         = data.vault_kv_secret_v2.cicada_gitlab.data["client_secret"]
-    CICADA_OPERATOR_ISSUER              = "https://auth.shdr.ch/realms/aether"
-    CICADA_OPERATOR_CLIENT_ID           = "cicada-operator"
-    CICADA_EXECUTOR_TOKEN               = random_password.cicada_executor_token.result
-    CICADA_GRAFANA_WEBHOOK_SECRET       = local.cicada_grafana_webhook_secret
-    CICADA_INVESTIGATION_REPORTER_TOKEN = random_password.cicada_wave["investigation-reporter"].result
-    CICADA_MITIGATION_TOKEN             = random_password.cicada_wave["mitigation"].result
-    CICADA_AUGUR_MODE                   = "shadow"
-    CICADA_NATS_URL                     = local.events_nats_url
-    OTEL_EXPORTER_OTLP_ENDPOINT         = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
-    OTEL_EXPORTER_OTLP_PROTOCOL         = "http/protobuf"
+    DATABASE_URL                  = "postgres://${local.cicada_database_user}:${random_password.cicada_cnpg_password.result}@${local.cicada_db_host}:5432/${local.cicada_v3_database}?sslmode=disable"
+    CICADA_LISTEN                 = "0.0.0.0:${local.cicada_port}"
+    CICADA_GITLAB_URL             = "https://gitlab.home.shdr.ch"
+    CICADA_GITLAB_TOKEN           = data.vault_kv_secret_v2.cicada_gitlab.data["token"]
+    CICADA_DAIMYO_ISSUER_BASE     = "https://daimyo.home.shdr.ch"
+    CICADA_DAIMYO_URL             = "http://daimyo-api.daimyo-system.svc.cluster.local"
+    CICADA_DAIMYO_TOKEN_URL       = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+    CICADA_DAIMYO_CLIENT_ID       = "cicada"
+    CICADA_DAIMYO_CLIENT_SECRET   = data.vault_kv_secret_v2.cicada_gitlab.data["client_secret"]
+    CICADA_OPERATOR_ISSUER        = "https://auth.shdr.ch/realms/aether"
+    CICADA_OPERATOR_CLIENT_ID     = "cicada-operator"
+    CICADA_GRAFANA_WEBHOOK_SECRET = local.cicada_grafana_webhook_secret
+    CICADA_AUGUR_MODE             = "shadow"
+    CICADA_NATS_URL               = local.events_nats_url
+    OTEL_EXPORTER_OTLP_ENDPOINT   = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
+    OTEL_EXPORTER_OTLP_PROTOCOL   = "http/protobuf"
   }
 }
 
@@ -481,6 +522,8 @@ resource "helm_release" "cicada" {
     kubectl_manifest.cicada_org_crd,
     kubectl_manifest.cicada_delegation_crd,
     kubectl_manifest.cicada_org_personal,
+    kubectl_manifest.cicada_org_seven30,
+    kubectl_manifest.cicada_nats_org_cert,
   ]
 
   name             = "cicada"
@@ -528,21 +571,30 @@ resource "helm_release" "cicada" {
       enabled             = true
       caConfigMapName     = kubernetes_config_map_v1.cicada_step_ca_root.metadata[0].name
       eventsTlsSecretName = "cicada-nats-events-tls"
-      orgTlsSecretName    = "cicada-nats-org-personal-tls"
+      orgs = [
+        for org in local.daimyo_cicada_orgs : {
+          name          = org
+          tlsSecretName = "cicada-nats-org-${org}-tls"
+        }
+      ]
     }
   })]
 }
 
+moved {
+  from = helm_release.cicada_daimyo
+  to   = helm_release.cicada_daimyo["personal"]
+}
+
 resource "helm_release" "cicada_daimyo" {
+  for_each = toset(local.daimyo_cicada_orgs)
   depends_on = [
     helm_release.daimyo,
     helm_release.cicada,
-    vault_kv_secret_v2.daimyo_cicada_executor,
-    vault_kv_secret_v2.daimyo_cicada_wave,
   ]
 
   name             = "cicada-daimyo"
-  namespace        = "org-personal"
+  namespace        = "org-${each.key}"
   repository       = "oci://${local.cicada_registry_host}/so/cicada/charts"
   chart            = "cicada-daimyo"
   version          = "0.1.0-g${local.cicada_release}"
@@ -559,20 +611,20 @@ resource "helm_release" "cicada_daimyo" {
   }
 
   values = [yamlencode({
-    org            = "personal"
+    org            = each.key
     daimyoInstance = local.daimyo_instance
     project        = "cicada"
     bundleName     = "cicada-molecule-skills"
     approvers      = ["user:shdrch"]
+    git = {
+      repos = each.key == "seven30" ? ["seven30/*"] : ["so/*"]
+    }
     harness = {
       kind           = "molecule"
       modelBudgetUsd = 5
     }
     cicada = {
-      baseUrl              = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}"
-      executorSecretPath   = "orgs/personal/cicada-executor"
-      reporterSecretPath   = "orgs/personal/cicada-investigation-reporter"
-      mitigationSecretPath = "orgs/personal/cicada-mitigation"
+      baseUrl = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}"
     }
     sandboxes = {
       design = {
@@ -585,7 +637,9 @@ resource "helm_release" "cicada_daimyo" {
   })]
 }
 
-# Separate grants for the wave callback and the owner-approved rollback workflow.
+# RETIRED: replaced by per-org Daimyo ES256 taskTokens (`aud: cicada-effects`,
+# `purpose: call`) with cryptographic workload narrowing in cicada-server.
+# Retained temporarily for patch-mode apply compatibility; remove via `yuba reconcile`.
 resource "random_password" "cicada_wave" {
   for_each = toset(["investigation-reporter", "mitigation"])
   length   = 48
