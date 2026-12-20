@@ -77,7 +77,8 @@ resource "kubectl_manifest" "pg19_database" {
   yaml_body = yamlencode({
     apiVersion = "postgresql.cnpg.io/v1"
     kind       = "Database"
-    metadata   = { name = "${each.key}-db", namespace = local.pg19_locations[each.key].namespace }
+    # litellm/moira-db still belongs to the retained LiteLLM cluster.
+    metadata = { name = each.key == "moira" ? "moira-pg19-db" : "${each.key}-db", namespace = local.pg19_locations[each.key].namespace }
     spec = {
       name                  = each.value.name
       owner                 = each.value.owner
