@@ -574,8 +574,12 @@ resource "helm_release" "turmeric" {
         }
       }
       api = {
-        replicas      = 1
-        serviceLabels = {}
+        replicas = 1
+        # Explicitly opt out of the unused turmeric-waypoint so Helm overwrites
+        # the stale istio.io/use-waypoint label from an interrupted upgrade.
+        serviceLabels = {
+          "istio.io/use-waypoint" = "none"
+        }
         resources = {
           requests = { cpu = "50m", memory = "64Mi" }
           limits   = { cpu = "500m", memory = "256Mi" }
