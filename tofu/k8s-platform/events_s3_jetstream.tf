@@ -7,7 +7,7 @@
 
 locals {
   s3_jetstream_vip      = "10.0.3.31"
-  s3_jetstream_image    = "registry.gitlab.home.shdr.ch/so/s3-jetstream:3936171d2a3a74f958c3fd7bda36f35c0985b4cb@sha256:ada7ec886faa67fa89add76035ad9cb0fd4ad4870fd6c17f5c808e0fc1e9029d"
+  s3_jetstream_image    = "registry.gitlab.home.shdr.ch/so/s3-jetstream:9313cf6b26b08f599d9c4cd398569cfe4fe7342d@sha256:b17a98783d610389a387955d82737e75fd5d23615fde7b4fd324aec9a95e7ff1"
   s3_jetstream_port     = 9096
   s3_jetstream_name     = "s3-jetstream"
   s3_jetstream_aws_url  = try(data.terraform_remote_state.core.outputs.aws_s3_jetstream_sqs_queue_url, "")
@@ -133,7 +133,7 @@ resource "kubernetes_config_map_v1" "s3_jetstream_config" {
         {
           name            = "seaweedfs"
           provider        = "seaweedfs-filer"
-          enabled         = false # Flip to true after VyOS VLAN3 -> 10.0.2.11:18888 rule is added in configure_router.yml.
+          enabled         = true
           source_uri      = "https://s3.seaweed.home.shdr.ch"
           include_removed = true
           seaweedfs_filer = {
@@ -149,16 +149,18 @@ resource "kubernetes_config_map_v1" "s3_jetstream_config" {
         {
           name            = "aws"
           provider        = "sqs"
-          enabled         = false # Queue live (aether-s3-jetstream); enable once IAM auth (Keycloak OIDC or Roles Anywhere) is wired.
+          enabled         = true
           source_uri      = "https://s3.${local.s3_jetstream_aws_reg}.amazonaws.com"
           include_removed = true
           sqs = {
-            queue_url               = local.s3_jetstream_aws_url != "" ? local.s3_jetstream_aws_url : "https://sqs.${local.s3_jetstream_aws_reg}.amazonaws.com/000000000000/aether-s3-jetstream"
-            region                  = local.s3_jetstream_aws_reg
-            role_arn                = local.s3_jetstream_aws_role
-            web_identity_token_file = "/var/run/secrets/aws/token"
-            max_messages            = 10
-            wait_time_seconds       = 20
+            queue_url                = local.s3_jetstream_aws_url != "" ? local.s3_jetstream_aws_url : "https://sqs.${local.s3_jetstream_aws_reg}.amazonaws.com/000000000000/aether-s3-jetstream"
+            region                   = local.s3_jetstream_aws_reg
+            role_arn                 = local.s3_jetstream_aws_role
+            web_identity_token_file  = "/var/run/secrets/tokens/keycloak"
+            token_exchange_url       = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+            token_exchange_client_id = "s3-jetstream"
+            max_messages             = 10
+            wait_time_seconds        = 20
           }
         },
       ]
@@ -230,6 +232,34 @@ resource "kubernetes_deployment_v1" "s3_jetstream" {
           image = local.s3_jetstream_image
           args  = ["serve", "-config", "/etc/s3-jetstream/config/config.yaml"]
 
+          env {
+            name = "POD_NAME"
+            value_from {
+              field_ref {
+                field_path = "metadata.name"
+              }
+            }
+          }
+          env {
+            name = "POD_NAMESPACE"
+            value_from {
+              field_ref {
+                field_path = "metadata.namespace"
+              }
+            }
+          }
+          env {
+            name = "NODE_NAME"
+            value_from {
+              field_ref {
+                field_path = "spec.nodeName"
+              }
+            }
+          }
+          env {
+            name  = "OTEL_RESOURCE_ATTRIBUTES"
+            value = "k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE),k8s.node.name=$(NODE_NAME)"
+          }
           env {
             name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
             value = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
@@ -316,8 +346,8 @@ resource "kubernetes_deployment_v1" "s3_jetstream" {
             read_only  = true
           }
           volume_mount {
-            name       = "aws-oidc-token"
-            mount_path = "/var/run/secrets/aws"
+            name       = "tokens"
+            mount_path = "/var/run/secrets/tokens"
             read_only  = true
           }
         }
@@ -349,13 +379,13 @@ resource "kubernetes_deployment_v1" "s3_jetstream" {
           }
         }
         volume {
-          name = "aws-oidc-token"
+          name = "tokens"
           projected {
             sources {
               service_account_token {
-                audience           = "sts.amazonaws.com"
-                expiration_seconds = 3600
-                path               = "token"
+                audience           = "https://auth.shdr.ch/realms/aether"
+                expiration_seconds = 600
+                path               = "keycloak"
               }
             }
           }
@@ -494,7 +524,14 @@ resource "kubernetes_manifest" "s3_jetstream_network_policy" {
           }]
         },
         {
-          # Outbound HTTPS for AWS SQS / future remote S3 pull/poll sources.
+          # Keycloak federated-jwt token exchange (split-horizon auth.shdr.ch -> Caddy 10.0.2.2).
+          toCIDR = ["10.0.2.2/32"]
+          toPorts = [{
+            ports = [{ port = "443", protocol = "TCP" }]
+          }]
+        },
+        {
+          # Outbound HTTPS for AWS STS/SQS and future remote S3 pull/poll sources.
           toEntities = ["world"]
           toPorts = [{
             ports = [{ port = "443", protocol = "TCP" }]

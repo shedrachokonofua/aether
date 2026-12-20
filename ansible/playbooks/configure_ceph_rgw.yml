@@ -710,38 +710,149 @@
       delay: 2
       tags: [rgw_notifications]
 
-    - name: Ensure persistent HTTP notification topic s3-jetstream
+    - name: Discover RGW bucket owners and credentials for notification sync
       ansible.builtin.command:
         cmd: python3 -
         stdin: |
-          import boto3, os
-          sns = boto3.client(
-              "sns",
-              endpoint_url=os.environ["RGW_ENDPOINT"],
-              region_name=os.environ["RGW_ZONEGROUP"],
-              aws_access_key_id=os.environ["RGW_ACCESS_KEY"],
-              aws_secret_access_key=os.environ["RGW_SECRET_KEY"],
-          )
-          resp = sns.create_topic(
-              Name="s3-jetstream",
-              Attributes={
-                  "push-endpoint": "http://10.0.3.31:9096/webhooks/ceph",
-                  "persistent": "true",
-                  "OpaqueData": "ceph-rgw",
-              },
-          )
-          print(resp["TopicArn"])
+          import json, subprocess
+
+          def rgw(*args):
+              return json.loads(subprocess.check_output(["radosgw-admin", *args], text=True))
+
+          users_by_uid = {}
+          root_by_account = {}
+          for uid in rgw("user", "list"):
+              try:
+                  info = rgw("user", "info", "--uid=" + uid)
+              except subprocess.CalledProcessError:
+                  continue
+              keys = info.get("keys") or []
+              if not keys:
+                  continue
+              cred = {
+                  "uid": uid,
+                  "access_key": keys[0]["access_key"],
+                  "secret_key": keys[0]["secret_key"],
+                  "tenant": info.get("tenant") or "",
+                  "account_id": info.get("account_id") or "",
+              }
+              users_by_uid[uid] = cred
+              if info.get("account_id") and info.get("type") == "root":
+                  root_by_account[info["account_id"]] = cred
+
+          owners = {}
+          for b in rgw("bucket", "stats"):
+              owner = b.get("owner") or ""
+              bucket = b.get("bucket") or ""
+              if not owner or not bucket:
+                  continue
+              cred = root_by_account.get(owner) or users_by_uid.get(owner)
+              if not cred:
+                  continue
+              entry = owners.setdefault(owner, {**cred, "owner": owner, "buckets": []})
+              entry["buckets"].append(bucket)
+
+          # Always ensure the global admin topic exists even if admin owns no buckets.
+          if "admin" not in owners and "admin" in users_by_uid:
+              owners["admin"] = {**users_by_uid["admin"], "owner": "admin", "buckets": []}
+
+          print(json.dumps(list(owners.values())))
+      register: rgw_notif_owners
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ rgw_admin_host }}"
+      no_log: true
+      tags: [rgw_notifications]
+
+    - name: Ensure s3-jetstream topic and subscribe all Ceph RGW buckets
+      ansible.builtin.command:
+        cmd: python3 -
+        stdin: |
+          import boto3, json, os
+
+          endpoint = os.environ["RGW_ENDPOINT"]
+          region = os.environ["RGW_ZONEGROUP"]
+          push_endpoint = os.environ["S3_JETSTREAM_WEBHOOK_URL"]
+          topic_name = "s3-jetstream"
+          target_events = ["s3:ObjectCreated:*", "s3:ObjectRemoved:*"]
+
+          owners = json.loads(os.environ["RGW_NOTIF_OWNERS"])
+          summary = {"topics": [], "updated": [], "unchanged": [], "errors": []}
+
+          for o in owners:
+              sns = boto3.client(
+                  "sns",
+                  endpoint_url=endpoint,
+                  region_name=region,
+                  aws_access_key_id=o["access_key"],
+                  aws_secret_access_key=o["secret_key"],
+              )
+              s3 = boto3.client(
+                  "s3",
+                  endpoint_url=endpoint,
+                  region_name=region,
+                  aws_access_key_id=o["access_key"],
+                  aws_secret_access_key=o["secret_key"],
+              )
+              topic_arn = sns.create_topic(
+                  Name=topic_name,
+                  Attributes={
+                      "push-endpoint": push_endpoint,
+                      "persistent": "true",
+                      "OpaqueData": "ceph-rgw",
+                  },
+              )["TopicArn"]
+              summary["topics"].append({"owner": o["owner"], "arn": topic_arn})
+
+              for bucket in sorted(set(o["buckets"])):
+                  label = f"{o['tenant']}/{bucket}" if o["tenant"] else bucket
+                  cur = s3.get_bucket_notification_configuration(Bucket=bucket)
+                  existing_topics = cur.get("TopicConfigurations", [])
+                  desired = {
+                      "Id": topic_name,
+                      "TopicArn": topic_arn,
+                      "Events": target_events,
+                  }
+                  already = any(
+                      t.get("Id") == topic_name
+                      and t.get("TopicArn") == topic_arn
+                      and sorted(t.get("Events", [])) == sorted(target_events)
+                      and not t.get("Filter")
+                      for t in existing_topics
+                  )
+                  if already:
+                      summary["unchanged"].append(label)
+                      continue
+                  new_cfg = {}
+                  for k in ("QueueConfigurations", "LambdaFunctionConfigurations", "EventBridgeConfiguration"):
+                      if cur.get(k):
+                          new_cfg[k] = cur[k]
+                  kept = [t for t in existing_topics if t.get("Id") != topic_name]
+                  new_cfg["TopicConfigurations"] = kept + [desired]
+                  s3.put_bucket_notification_configuration(
+                      Bucket=bucket,
+                      NotificationConfiguration=new_cfg,
+                  )
+                  summary["updated"].append(label)
+
+          print(json.dumps(summary))
       environment:
         RGW_ENDPOINT: "http://{{ hostvars[rgw_admin_host].ansible_host }}:{{ rgw_port }}"
         RGW_ZONEGROUP: "{{ rgw_zonegroup }}"
-        RGW_ACCESS_KEY: "{{ rgw_api_admin_access_key }}"
-        RGW_SECRET_KEY: "{{ rgw_api_admin_secret_key }}"
-      register: rgw_s3_jetstream_topic
-      changed_when: false
+        S3_JETSTREAM_WEBHOOK_URL: "http://10.0.3.31:9096/webhooks/ceph"
+        RGW_NOTIF_OWNERS: "{{ rgw_notif_owners.stdout }}"
+      register: rgw_s3_jetstream_sync
+      changed_when: "(rgw_s3_jetstream_sync.stdout | from_json).updated | length > 0"
       run_once: true
       delegate_to: localhost
       become: false
       no_log: true
+      tags: [rgw_notifications]
+
+    - name: Report s3-jetstream bucket notification sync summary
+      ansible.builtin.debug:
+        msg: "{{ rgw_s3_jetstream_sync.stdout | from_json }}"
+      run_once: true
       tags: [rgw_notifications]
 
   handlers:

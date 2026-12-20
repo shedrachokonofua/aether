@@ -3,7 +3,7 @@
 
 resource "aws_iam_openid_connect_provider" "keycloak" {
   url            = "https://auth.shdr.ch/realms/aether"
-  client_id_list = ["toolbox", "openbao", "cloud-audit"]
+  client_id_list = ["toolbox", "openbao", "cloud-audit", "s3-jetstream"]
 
   tags = {
     Name = "aether-oidc"

@@ -314,7 +314,7 @@
 
     - name: Run read-only gitlab-stream preflight verification
       ansible.builtin.command:
-        cmd: podman exec gitlab-stream /gitlab-stream verify --config /etc/gitlab-stream/config.yaml
+        cmd: podman exec gitlab-stream /gitlab-jetstream verify --config /etc/gitlab-stream/config.yaml
       register: gitlab_stream_verify
       changed_when: false
 

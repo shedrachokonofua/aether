@@ -68,11 +68,12 @@ locals {
 }
 
 module "aws" {
-  source                   = "./aws"
-  aws_region               = var.aws_region
-  aws_notification_email   = local.aws.notification_email
-  keycloak_shdrch_sub      = local.identity_cfg.keycloak_shdrch_user_id
-  keycloak_cloud_audit_sub = local.identity_cfg.cloud_audit_sub
+  source                    = "./aws"
+  aws_region                = var.aws_region
+  aws_notification_email    = local.aws.notification_email
+  keycloak_shdrch_sub       = local.identity_cfg.keycloak_shdrch_user_id
+  keycloak_cloud_audit_sub  = local.identity_cfg.cloud_audit_sub
+  keycloak_s3_jetstream_sub = local.identity_cfg.s3_jetstream_sub
 }
 
 module "google" {
@@ -131,25 +132,25 @@ variable "talos_ebpf_profiling_ready" {
 }
 
 module "home" {
-  talos_ebpf_profiling_ready       = var.talos_ebpf_profiling_ready
-  notifications_ses_smtp_username  = module.aws.ses_smtp_username
-  notifications_ses_smtp_password  = module.aws.ses_smtp_password
-  notification_email               = local.aws.notification_email
-  source                           = "./home"
-  secrets                          = data.sops_file.secrets.data
-  authorized_keys                  = local.authorized_keys
-  proxmox_endpoint                 = local.home.proxmox.endpoint
-  proxmox_username                 = local.home.proxmox.username
-  proxmox_password                 = local.home.proxmox.password
-  router_password                       = local.home.router_password
-  desktop_password                      = local.home.desktop_password
-  keycloak_shdrch_email                 = local.home.keycloak.shdrch_email
-  openbao_kv_mount_path                 = local.identity_cfg.kv_mount_path
-  operator_oidc_subject                 = local.identity_cfg.keycloak_shdrch_user_id
-  keycloak_oauth2_proxy_client_secret   = local.identity_sec.oauth2_proxy_client_secret
-  litellm_google_maps_api_key           = local.litellm_google_maps_api_key
-  litellm_gemini_decision_api_key       = local.litellm_gemini_decision_api_key
-  litellm_google_maps_enabled           = local.litellm_google_maps_enabled
+  talos_ebpf_profiling_ready          = var.talos_ebpf_profiling_ready
+  notifications_ses_smtp_username     = module.aws.ses_smtp_username
+  notifications_ses_smtp_password     = module.aws.ses_smtp_password
+  notification_email                  = local.aws.notification_email
+  source                              = "./home"
+  secrets                             = data.sops_file.secrets.data
+  authorized_keys                     = local.authorized_keys
+  proxmox_endpoint                    = local.home.proxmox.endpoint
+  proxmox_username                    = local.home.proxmox.username
+  proxmox_password                    = local.home.proxmox.password
+  router_password                     = local.home.router_password
+  desktop_password                    = local.home.desktop_password
+  keycloak_shdrch_email               = local.home.keycloak.shdrch_email
+  openbao_kv_mount_path               = local.identity_cfg.kv_mount_path
+  operator_oidc_subject               = local.identity_cfg.keycloak_shdrch_user_id
+  keycloak_oauth2_proxy_client_secret = local.identity_sec.oauth2_proxy_client_secret
+  litellm_google_maps_api_key         = local.litellm_google_maps_api_key
+  litellm_gemini_decision_api_key     = local.litellm_gemini_decision_api_key
+  litellm_google_maps_enabled         = local.litellm_google_maps_enabled
 
   # The home gateway's own DNS-01 token (cloudflare_caddy_tokens.tf) -> Bao
   # kv/aether/home-gateway-stack for the NixOS guest.

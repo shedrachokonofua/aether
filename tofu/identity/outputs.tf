@@ -80,6 +80,7 @@ output "identity_config" {
     kv_mount_path           = vault_mount.kv.path
     keycloak_shdrch_user_id = keycloak_user.shdrch_aether.id
     cloud_audit_sub         = keycloak_openid_client.cloud_audit.service_account_user_id
+    s3_jetstream_sub        = keycloak_openid_client.s3_jetstream.service_account_user_id
     keycloak_realm_url      = "https://auth.shdr.ch/realms/aether"
     keycloak_ceph_rgw_cid   = keycloak_openid_client.ceph_rgw.client_id
     delphi_admin_sa_sub     = keycloak_openid_client.delphi.service_account_user_id
