@@ -22,7 +22,6 @@ locals {
   # Temporary rollout state. Remove an entry after verifying the preload restart.
   # CNPG requires separate image and configuration changes.
   pg19_rollout = {
-    x-bridge = "preload"
   }
 
   # Only provisioned identities may send data. No automatic stream creation.
