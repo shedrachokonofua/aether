@@ -22,7 +22,7 @@ locals {
   # Temporary rollout state. Remove an entry after verifying the preload restart.
   # CNPG requires separate image and configuration changes.
   pg19_rollout = {
-    assay    = "legacy"
+    assay    = "preload"
     augur    = "legacy"
     cicada   = "legacy"
     daimyo   = "legacy"
