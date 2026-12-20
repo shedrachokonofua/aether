@@ -1864,14 +1864,6 @@ resource "helm_release" "daimyo" {
           compactionIntervalSecs = 300
         }
       }
-      sandbox = {
-        warmPools = {
-          "personal/dev" = {
-            template = "dev-sandbox"
-            warmpool = "dev-sandbox"
-          }
-        }
-      }
     }
     orgs = [
       { name = "personal" },
