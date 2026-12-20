@@ -441,8 +441,10 @@ talos_neo:
   # cannot (the userspace sender dies with the kernel). Selects the
   # serial-console installer schematic (cloud_images.tf).
   serial_console: true
-  # Standard Kata only. The reclaim and swarm handlers require separate Talos configuration.
+  # All three handlers use the upgraded Proxmox host kernel on Neo.
   kata: true
+  kata_reclaim: true
+  kata_swarm: true
   # Local NVMe (local-lvm on neo) for GPU model/state storage. Mounted on the
   # Talos node at /var/mnt/gpu-storage and exposed to k8s via a static local PV.
   gpu_storage_disk_gb: 500
