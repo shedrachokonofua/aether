@@ -32,7 +32,6 @@ locals {
     metatron = "legacy"
     mnemo    = "legacy"
     moira    = "legacy"
-    orion    = "preload"
     pharos   = "legacy"
     pop      = "legacy"
     turmeric = "legacy"
