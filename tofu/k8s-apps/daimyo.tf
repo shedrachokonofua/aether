@@ -532,7 +532,8 @@ locals {
   # Roll out readers before enabling compressed journals.
   # 3d1a9436 (pipeline 26641) adds cancellation tracking (0136) and model continuation.
   # bdfa92ea (pipeline 26708) gives each swarm slot private /tmp and /var/tmp volumes.
-  daimyo_server_tag = "sha256:200b0d5cb9a555ed4e885385ede04e2992ea8acbcc9b577cf87f2718e7efe459"
+  # d44374fb (pipeline 26840) drains swarm pods after repeated reset failures (0137).
+  daimyo_server_tag = "sha256:7f8a2d3121007d23eea42689288aa2184bcd8d5db0753f695840d4c20c26418b"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
