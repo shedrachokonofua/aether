@@ -441,11 +441,8 @@ talos_neo:
   # cannot (the userspace sender dies with the kernel). Selects the
   # serial-console installer schematic (cloud_images.tf).
   serial_console: true
-  # No Kata (nested VMs) here: on this Zen 5 host, nested KVM leaks the Kata
-  # guest's exception state into this VM's kernel (panics jump to Kata-guest
-  # kernel addresses: asm_exc_page_fault, do_error_trap), and each panic risks
-  # the Blackwell FLR wedge. Drops the aether.sh/kata label (talos_cluster.tf).
-  kata: false
+  # Standard Kata only. The reclaim and swarm handlers require separate Talos configuration.
+  kata: true
   # Local NVMe (local-lvm on neo) for GPU model/state storage. Mounted on the
   # Talos node at /var/mnt/gpu-storage and exposed to k8s via a static local PV.
   gpu_storage_disk_gb: 500
