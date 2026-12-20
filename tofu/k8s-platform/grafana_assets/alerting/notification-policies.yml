@@ -16,8 +16,17 @@ policies:
         continue: false
       - receiver: apprise-critical
         matchers: [channel = page]
+        continue: true
+      - receiver: cicada-critical
+        matchers: [channel = page]
         continue: false
       - receiver: apprise-digest
+        matchers: [channel = digest]
+        group_wait: 15m
+        group_interval: 12h
+        repeat_interval: 24h
+        continue: true
+      - receiver: cicada-digest
         matchers: [channel = digest]
         group_wait: 15m
         group_interval: 12h
@@ -25,8 +34,17 @@ policies:
         continue: false
       - receiver: apprise-critical
         matchers: [domain = security, severity = critical]
+        continue: true
+      - receiver: cicada-critical
+        matchers: [domain = security, severity = critical]
         continue: false
       - receiver: apprise-security
+        matchers: [domain = security]
+        group_wait: 15m
+        group_interval: 12h
+        repeat_interval: 24h
+        continue: true
+      - receiver: cicada-security
         matchers: [domain = security]
         group_wait: 15m
         group_interval: 12h
@@ -37,10 +55,26 @@ policies:
         group_wait: 15m
         group_interval: 12h
         repeat_interval: 24h
+        continue: true
+      - receiver: cicada-digest
+        matchers: [criticality = low]
+        group_wait: 15m
+        group_interval: 12h
+        repeat_interval: 24h
         continue: false
       - receiver: apprise-critical
+        matchers: [criticality = high]
+        continue: true
+      - receiver: cicada-critical
         matchers: [criticality = high]
         continue: false
       - receiver: apprise-critical
         matchers: [severity = critical]
+        continue: true
+      - receiver: cicada-critical
+        matchers: [severity = critical]
+        continue: false
+      - receiver: apprise-standard
+        continue: true
+      - receiver: cicada-standard
         continue: false

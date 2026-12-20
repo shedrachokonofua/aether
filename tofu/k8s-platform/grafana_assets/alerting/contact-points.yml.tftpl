@@ -16,8 +16,10 @@ contactPoints:
           url: "https://apprise.home.shdr.ch/notify/aether?tags=standard&:message=body"
           httpMethod: POST
         disableResolveMessage: false
-      # Cicada v2 Grafana alert intake (§16.4); direct human paging stays on
-      # `apprise-standard` above (§16.3).
+
+  - orgId: 1
+    name: cicada-standard
+    receivers:
       - uid: inquest-standard
         type: webhook
         settings:%{ if cicada_grafana_webhook_enabled }
@@ -44,8 +46,10 @@ contactPoints:
           url: "https://apprise.home.shdr.ch/notify/aether?tags=critical&:message=body"
           httpMethod: POST
         disableResolveMessage: false
-      # Cicada v2 Grafana alert intake (§16.4); direct human paging stays on
-      # `apprise-critical` above (§16.3).
+
+  - orgId: 1
+    name: cicada-critical
+    receivers:
       - uid: inquest-webhook
         type: webhook
         settings:%{ if cicada_grafana_webhook_enabled }
@@ -79,6 +83,10 @@ contactPoints:
             {{ range .Alerts }}- [{{ .Status }}] {{ .Labels.alertname }}{{ if .Annotations.summary }}: {{ .Annotations.summary }}{{ end }}
             {{ end }}
         disableResolveMessage: false
+
+  - orgId: 1
+    name: cicada-digest
+    receivers:
       - uid: inquest-digest
         type: webhook
         settings:%{ if cicada_grafana_webhook_enabled }
@@ -112,6 +120,10 @@ contactPoints:
             {{ range .Alerts }}- [{{ .Status }}] {{ .Labels.alertname }}{{ if .Annotations.summary }}: {{ .Annotations.summary }}{{ end }}
             {{ end }}
         disableResolveMessage: false
+
+  - orgId: 1
+    name: cicada-security
+    receivers:
       - uid: inquest-security
         type: webhook
         settings:%{ if cicada_grafana_webhook_enabled }

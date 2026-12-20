@@ -542,6 +542,11 @@ resource "helm_release" "aether_nats" {
                     publish = {
                       allow = [
                         "$JS.API.INFO",
+                        "$JS.API.STREAM.INFO.AUGUR",
+                        "$JS.API.CONSUMER.INFO.AUGUR.cicada-v4-augur",
+                        "$JS.API.CONSUMER.CREATE.AUGUR.cicada-v4-augur.augur.episodes.v1",
+                        "$JS.API.CONSUMER.MSG.NEXT.AUGUR.cicada-v4-augur",
+                        "$JS.ACK.AUGUR.cicada-v4-augur.>",
                         "$JS.API.STREAM.INFO.GITLAB",
                         "$JS.API.CONSUMER.INFO.GITLAB.cicada-v3-gitlab",
                         "$JS.API.CONSUMER.CREATE.GITLAB.cicada-v3-gitlab",
