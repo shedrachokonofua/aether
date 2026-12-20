@@ -31,8 +31,12 @@ locals {
   # Pipeline 26026 (0e1bbb4c): Batch 1 + Batch 2 machine primitives (workflow-owned
   # swarms, atomic POST /v1/swarms bootstrap, standalone role pools, resultSchema,
   # declarative external triggers, requestBoardMany + group_settled, 0-LLM call/callEnded).
-  daimyo_chart_release = "0e1bbb4c62689b59491d70d81467cccb546730f0"
-  daimyo_crd_release   = "0e1bbb4c62689b59491d70d81467cccb546730f0"
+  # Pipeline 26521 (adfc9da3): swarm sandboxes (one kata-swarm pod per swarm,
+  # slot-<n> containers, daimyo-exec Landlock wrapper, vfs materialization),
+  # git proxy on its own `git` port 8082, lease push fence, requestApproval
+  # machine action; SandboxClass CRD gains runtimeClassName + swarm; migrations 0129-0133.
+  daimyo_chart_release = "adfc9da31418700eacdbf789febad6db46021c8d"
+  daimyo_crd_release   = "adfc9da31418700eacdbf789febad6db46021c8d"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -521,7 +525,9 @@ locals {
   # Session Machines, and skip board::end_turn premature abandon for active Session Machines.
   # 8a50786f (main pipeline 26301, build:daimyo-server job 99733): stamp daimyo.shdr.ch/sandbox-class
   # label on direct sandbox Pods and SandboxClaim/additionalPodMetadata for per-class CNP scoping.
-  daimyo_server_tag = "sha256:a89dba85147a131e12a636a039f70486fbded80a58771a2e56009430cbe26142"
+  # adfc9da3 (main pipeline 26521, build:daimyo-server job 100707): swarm sandbox, git-only
+  # proxy port, push fence, requestApproval/approvalResolved, vfs. Migrations 0129-0133.
+  daimyo_server_tag = "sha256:b57d686b93d0a1d9555eaa666a4ad0b6031cb7cf11e7e9b65efb752e36afdb9e"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -586,7 +592,9 @@ locals {
   # sidecar 6c8742c2 (main pipeline 25805, build:daimyo-server job 97771): P0/P1a/P1b
   # lease-bound grants, store tools, context isolation, and swarm sandbox use.
   # sidecar 0e1bbb4c (main pipeline 26026, build:daimyo-server job 98667).
-  daimyo_sidecar_tag = "sha256:27d393f0ad6d9be65628759f213d937e42d6417a881846377ccec3a958053ec9"
+  # sidecar adfc9da3 (main pipeline 26521, job 100707): also carries the static /daimyo-exec
+  # that swarm sandbox pods install (sandbox.execImage defaults to this image).
+  daimyo_sidecar_tag = "sha256:47d23dda9d326bf4f963a208ec0d6a0a1408745795c105ced7d5bb7b5254ea0b"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1365,8 +1373,10 @@ locals {
   # (daimyo-kernel, store/lease/sandbox support). Component pin unchanged at `ffa8ff9b`.
   # 0e1bbb4c (main pipeline 26026, build:daimyo-molecule job 98668).
   # Component pin updated to `d351a9a9` (verified in job 98668 precompile log).
-  daimyo_molecule_tag             = "sha256:cff0f2f966b5ba6436186cfa67b715bed81a12ec4794a8551ce1986d8d1750cb"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:d351a9a93103e327c36e0cff98d8100c474a5766a7c55692bb76695a1684704e"
+  # adfc9da3 (main pipeline 26521, build:daimyo-molecule job 100708): RemoteWorkspace adapter
+  # for swarm sandboxes. Component pin updated to `0b1e4b34` (verified in job 100708 precompile log).
+  daimyo_molecule_tag             = "sha256:56d3fb67c04d11bcb3254616ad66d19cc82bb1dcb9adba997c3257483ec12066"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:0b1e4b34de2673e1ee2a6a1a1c778a6de71cfe465a912ab78c3f6e8f64588d0b"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
