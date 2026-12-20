@@ -169,8 +169,11 @@ resource "helm_release" "trivy_operator" {
       # The 2026-07-31 incident showed that 168h retained a full week of report
       # churn in etcd; 24h is enough because Grafana/Prometheus retain findings
       # history and reports regenerate on the scan schedule.
-      scannerReportTTL                             = "24h"
-      vulnerabilityScannerEnabled                  = true
+      scannerReportTTL            = "24h"
+      vulnerabilityScannerEnabled = true
+      # SBOMReport CRDs are unused in Aether and bloated etcd to 277 MB (880
+      # reports, >56% of etcd in-use), causing ~3s range read stalls (2026-12-20).
+      sbomGenerationEnabled                        = false
       configAuditScannerEnabled                    = true
       rbacAssessmentScannerEnabled                 = true
       infraAssessmentScannerEnabled                = true

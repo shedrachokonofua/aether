@@ -904,6 +904,20 @@ resource "kubernetes_manifest" "mnemo_cilium_network" {
             ports = [{ port = tostring(local.mnemo_port), protocol = "TCP" }]
           }]
         },
+        # Daimyo molecule runners (Orion / personal agents) call Mnemo's MCP
+        # endpoint in-cluster instead of hairpinning through Caddy + main-gateway.
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.daimyo_ns
+              "app.kubernetes.io/name"      = "daimyo"
+              "app.kubernetes.io/component" = "molecule"
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = tostring(local.mnemo_port), protocol = "TCP" }]
+          }]
+        },
         # OTel standalone collector metrics on :9187.
         {
           fromEndpoints = [{

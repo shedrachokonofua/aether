@@ -43,7 +43,10 @@ resource "helm_release" "cilium" {
       leaseRenewDeadline = "5s"
       leaseRetryPeriod   = "2s"
     }
-    externalIPs = { enabled = true }
+    # Roll cilium-agent pods automatically when cilium-config changes so
+    # updates like l2announcements lease timings actually take effect.
+    rollOutCiliumPods = true
+    externalIPs       = { enabled = true }
 
     # Hubble observability — Prom-scrapeable L4 + L7 metrics with
     # source/destination workload labels. Lets us answer "is service X
