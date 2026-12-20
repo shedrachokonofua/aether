@@ -360,7 +360,7 @@ nodes.
   controller pod-security guards, `require-kata` on untrusted workloads, and
   `tier=unclassified` quarantine for out-of-band namespaces.
 - **Shared mTLS event fabric & multi-runtime execution:** One `step-ca` mTLS
-  **NATS JetStream** cluster (`aether-nats`) links `gitlab-stream` (Go Postgres
+  **NATS JetStream** cluster (`aether-nats`) links `gitlab-jetstream` (Go Postgres
   `pgoutput` logical replication + Container Registry notifications), `Daimyo`,
   `Turmeric`, `Delphi`, and **wasmCloud** WebAssembly components — including
   event-driven **`aether-k8s-roller`** (instant registry-push rollouts) and scheduled `aether-comfyui-reaper` (flushing idle
@@ -525,7 +525,7 @@ every other host survives an outage with bounded degradation:
 | Layer | Components |
 | --- | --- |
 | **Virtualization & OS** | Proxmox VE, Talos Linux, NixOS (`26.11`), VyOS, Fedora |
-| **Kubernetes Platform** | Kubernetes, Cilium (eBPF CNI, Gateway API, L2 VIP, KubePrism, Hubble flow export), Istio Ambient (SPIFFE mTLS), Kata Containers, vCluster, wasmCloud (`aether-k8s-roller`, `aether-comfyui-reaper`), shared mTLS `aether-nats` JetStream, `gitlab-stream` CDC, Medik8s `NodeHealthCheck`, CloudNativePG (PG 17/18), Ceph & NFS CSI (`VolumeSnapshot`), Kyverno `v1.20` (pure CEL `v1`), External Secrets, cert-manager (`step-issuer`, `istio-csr`), Goldilocks / VPA, rootless mTLS BuildKit, Headlamp, Hubble UI |
+| **Kubernetes Platform** | Kubernetes, Cilium (eBPF CNI, Gateway API, L2 VIP, KubePrism, Hubble flow export), Istio Ambient (SPIFFE mTLS), Kata Containers, vCluster, wasmCloud (`aether-k8s-roller`, `aether-comfyui-reaper`), shared mTLS `aether-nats` JetStream, `gitlab-jetstream` CDC, `s3-jetstream` object events, Medik8s `NodeHealthCheck`, CloudNativePG (PG 17/18), Ceph & NFS CSI (`VolumeSnapshot`), Kyverno `v1.20` (pure CEL `v1`), External Secrets, cert-manager (`step-issuer`, `istio-csr`), Goldilocks / VPA, rootless mTLS BuildKit, Headlamp, Hubble UI |
 | **Network & Edge** | VyOS (7-VLAN zone firewall, FRR), AWS Lightsail DMZ, 4-site WireGuard fabric, Technitium DNS (3-node anycast HA), Caddy, WireProxy / HAProxy, Cloudflare, Tailscale, CrowdSec |
 | **Storage & Backup** | Ceph (RBD, CephFS, RGW), ZFS RAID10, SeaweedFS S3 (STS/OIDC), `ncps` & `Attic` Nix caches, NFS, SMB, Proxmox Backup Server (Ceph fleecing), Restic, Backrest, AWS S3 (30d Object Lock `GOVERNANCE`) → Glacier Deep Archive |
 | **Identity & Secrets** | `step-ca` (root CA, X.509, SSH CA), Keycloak (OIDC/MFA), AWS IAM Roles Anywhere, Google WIF, OCI UPST, OpenBao (Raft, Transit, KMS auto-unseal, K8s auth), SOPS, offline Age break-glass |

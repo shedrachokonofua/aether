@@ -27,6 +27,10 @@ output "aws_offsite_backup_trust_anchor_arn" {
   value = module.aws.offsite_backup_trust_anchor_arn
 }
 
+output "aws_s3_jetstream_sqs_queue_url" {
+  value = module.aws.s3_jetstream_sqs_queue_url
+}
+
 output "aws_public_gateway_ip" {
   value = module.aws.public_gateway_ip
 }

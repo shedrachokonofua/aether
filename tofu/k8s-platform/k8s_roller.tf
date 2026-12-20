@@ -7,7 +7,7 @@
 #
 # Flow:
 #   GitLab Container Registry push
-#     -> `so/gitlab-stream` -> `aether-nats` (`EVENTS` / `GITLAB` stream)
+#     -> `so/gitlab-jetstream` -> `aether-nats` (`EVENTS` / `GITLAB` stream)
 #     -> `wasmcloud-nats` durable JetStream push consumers (`aether-k8s-roller`)
 #     -> `aether-k8s-roller` lists Deployments & CronJobs over verified HTTPS
 #        (`/k8s-ca/ca.crt`) and Strategic-Merge-Patches matching workloads

@@ -169,7 +169,7 @@ Upgrade side effects observed:
 `wasm32-wasip2` component on `wasmcloud-system` `hostgroup-ops`) replaces
 polling Keel. Instead of polling the GitLab registry every 5 s, it consumes
 `gitlab.*.*[.…].registry.push` CloudEvents 1.0 from `aether-nats`
-(`EVENTS`/`GITLAB` stream, fed by `so/gitlab-stream`) and Strategic-Merge-Patches
+(`EVENTS`/`GITLAB` stream, fed by `so/gitlab-jetstream`) and Strategic-Merge-Patches
 matching Deployments and CronJobs directly over the Kubernetes API (TLS verified
 against `kube-root-ca.crt`, minimal ClusterRole limited to `get/list/patch` on
 `apps/deployments` and `batch/cronjobs` — zero `secrets` access).

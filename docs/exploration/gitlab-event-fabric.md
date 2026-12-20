@@ -1,7 +1,7 @@
-# Shared Aether NATS Event Fabric & `so/gitlab-stream` Rollout Plan
+# Shared Aether NATS Event Fabric & `so/gitlab-jetstream` Rollout Plan
 
 > **Status:** Phase 1 complete (2026-12-11) — `aether-nats`, Daimyo mTLS cutover, Technitium DNS (`nats.home.shdr.ch → 10.0.3.30`), and `so/gitlab-stream` sidecar on GitLab VM (`10.0.3.7`) all live; Phase 2 downstream consumers next
-> **Companion OSS repo:** `so/gitlab-stream` (`DESIGN.md` owns the generic Go PG CDC + Registry → NATS JetStream CloudEvents 1.0 bridge)
+> **Companion OSS repo:** `so/gitlab-jetstream` (`DESIGN.md` owns the generic Go PG CDC + Registry → NATS JetStream CloudEvents 1.0 bridge)
 > **Scope here:** Aether-specific infrastructure (`events` shared NATS JetStream cluster, GitLab VM `10.0.3.7` sidecar, Daimyo external-NATS cutover, and downstream Aether consumers)
 
 ---
@@ -10,7 +10,7 @@
 
 Today Aether runs three isolated app-private NATS subcharts (`daimyo-nats`, `turmeric-nats`, `wasmcloud-system`), while GitLab integrations rely on per-repo webhooks (`cicada.tf`), polling (`keel.tf` accounts for ~70% of GitLab's Rails requests), or have zero visibility into GitLab changes (`inquest`, ClickHouse, `metatron`).
 
-Deploying one shared **`aether-nats`** JetStream cluster fed by **`so/gitlab-stream`** gives Aether a single durable nervous system (`gitlab.>`, and later `deploy.>`, `cicada.>`, `inquest.>`, `metatron.>`) with zero point-to-point webhook glue.
+Deploying one shared **`aether-nats`** JetStream cluster fed by **`so/gitlab-jetstream`** gives Aether a single durable nervous system (`gitlab.>`, and later `storage.>`, `deploy.>`, `cicada.>`, `inquest.>`, `metatron.>`) with zero point-to-point webhook glue.
 
 ```mermaid
 flowchart LR
@@ -82,7 +82,7 @@ Live on `10.0.3.7` via Ansible ([site.yml](../../ansible/playbooks/gitlab/site.y
 Verified in `so/daimyo`:
 - `deploy/helm/daimyo/Chart.yaml` explicitly supports `nats.enabled = false` + external NATS via `config.nats.default` and per-org `config.nats.orgs`.
 - `crates/daimyo-workflow/src/triggers.rs` consumes **CloudEvents 1.0 JSON** directly from `TRIGGERS-<org>` (`daimyo.<org>.ext.>`).
-- Because `so/gitlab-stream` emits **CloudEvents 1.0** natively, NATS JetStream **Account Exports/Imports + Stream Sourcing with `SubjectTransform`** can mirror:
+- Because `so/gitlab-jetstream` emits **CloudEvents 1.0** natively, NATS JetStream **Account Exports/Imports + Stream Sourcing with `SubjectTransform`** can mirror:
   - `gitlab.so.>` → `daimyo.personal.ext.gitlab.so.>`
   - `gitlab.seven30.>` → `daimyo.seven30.ext.gitlab.seven30.>`
   directly inside NATS with **zero HTTP webhook bridge or translator daemon**.
@@ -97,7 +97,7 @@ Verified in `so/daimyo`:
 - [x] Add mTLS (`caFile`/`clientCertFile`/`clientKeyFile`) + configurable `[nats.streams]` (`replicas`, per-stream `maxAge`) to `so/daimyo`, migrate Daimyo onto `aether-nats` (`nats.enabled = false`, 4 auto-rotated 24h `step-ca` client certs, `R=3` streams with `24h` `TASKS`/`AUDIT`, `30d` `WORKFLOWS`, `7d` `TRIGGERS`), and retire embedded `daimyo-nats` StatefulSet.
 - [x] Delete retired `daimyo-nats-js-daimyo-nats-{0,1,2}` PVCs (`3 × 10Gi ceph-rbd` reclaimed in `daimyo-system`).
 - [x] Apply Technitium DNS config (`nats.home.shdr.ch -> 10.0.3.30` via `task configure:adguard-secondary` and `task configure:adguard`).
-- [x] Implement, test, & publish `so/gitlab-stream` (`861037f9`, Go, PG 17 column-filtered publication with zero schema mismatches across 57 tables, CloudEvents 1.0, `/registry` receiver, Prometheus `/metrics`, `S2` compression + `AllowDirect`, mTLS cert hot-reload).
+- [x] Implement, test, & publish `so/gitlab-jetstream` (`861037f9`, Go, PG 17 column-filtered publication with zero schema mismatches across 57 tables, CloudEvents 1.0, `/registry` receiver, Prometheus `/metrics`, `S2` compression + `AllowDirect`, mTLS cert hot-reload).
 - [x] Enable `wal_level = 'logical'` + `registry['notifications']` + `gitlab-stream` sidecar inside `gitlab.pod` (`10.0.3.7`) with 24h auto-renewed `step-ca` mTLS cert and `aether-otel-collector` scrape.
 - [x] Verify live Registry + PG CDC CloudEvents landing in `aether-nats` `GITLAB` stream (`R=3`, `S2`, TLS 1.3 mTLS).
 

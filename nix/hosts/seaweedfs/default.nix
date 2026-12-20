@@ -77,6 +77,7 @@ in
   networking.firewall.allowedTCPPorts = [
     ports.s3
     ports.filer
+    (ports.filer + 10000) # filer gRPC (SubscribeMetadata for s3-jetstream)
     ports.master
     ports.volume
   ];

@@ -951,9 +951,9 @@
           # SeaweedFS S3 + Filer (live rule 25; keep declared so full applies do not stomp it)
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 25 action accept
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 25 protocol tcp
-          - set firewall ipv4 name SERVICES-to-TRUSTED rule 25 destination port {{ vm.seaweedfs.ports.s3 }},{{ vm.seaweedfs.ports.filer }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 25 destination port {{ vm.seaweedfs.ports.s3 }},{{ vm.seaweedfs.ports.filer }},{{ vm.seaweedfs.ports.filer | int + 10000 }}
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 25 destination address {{ vm.seaweedfs.ip }}
-          - set firewall ipv4 name SERVICES-to-TRUSTED rule 25 description 'Allow S3 and Filer to SeaweedFS'
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 25 description 'Allow S3, Filer, and Filer gRPC to SeaweedFS'
           # Estate scanner — Kestra typed SSH dispatch only (dst estate-scanner:22).
           # Source = Talos node IPs (Cilium SNATs pod egress to the node).
           # Do not reuse rule 25 (SeaweedFS). Not MGMT / Proxmox.

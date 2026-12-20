@@ -241,6 +241,11 @@ resource "kubernetes_manifest" "cilium_ip_pool" {
           start = local.events_nats_vip
           stop  = local.events_nats_vip
         },
+        # Unified S3 object event bridge webhook VIP (s3-jetstream -> 10.0.3.31:9096)
+        {
+          start = local.s3_jetstream_vip
+          stop  = local.s3_jetstream_vip
+        },
       ]
     }
   }

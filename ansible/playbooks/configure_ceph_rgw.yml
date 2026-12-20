@@ -19,7 +19,7 @@
 
     rgw_port: 7480
     rgw_frontends: "beast port={{ rgw_port }}"
-    rgw_enable_apis: "s3, sts, admin, iam"
+    rgw_enable_apis: "s3, sts, admin, iam, notifications"
 
     rgw_instance: "rgw.{{ inventory_hostname }}"
     rgw_client: "client.rgw.{{ inventory_hostname }}"
@@ -391,12 +391,14 @@
       register: rgw_apis_current
       changed_when: false
       failed_when: false
+      tags: [rgw_notifications]
 
     - name: Set rgw_enable_apis
       ansible.builtin.command:
         cmd: ceph config set "{{ rgw_client }}" rgw_enable_apis "{{ rgw_enable_apis }}"
       when: rgw_apis_current.stdout != rgw_enable_apis
       notify: Restart RGW
+      tags: [rgw_notifications]
 
     - name: Read rgw_s3_auth_use_sts
       ansible.builtin.command:
@@ -690,6 +692,57 @@
       run_once: true
       delegate_to: localhost
       become: false
+
+    # =========================================================================
+    # Bucket notification persistent HTTP topic -> s3-jetstream
+    # =========================================================================
+    - name: Flush RGW restarts before configuring notification topics
+      ansible.builtin.meta: flush_handlers
+      tags: [rgw_notifications]
+
+    - name: Wait for RGW HTTP endpoint after notifications API enablement
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ rgw_port }}/"
+        status_code: [200, 403]
+      register: rgw_notif_ready
+      until: rgw_notif_ready.status in [200, 403]
+      retries: 20
+      delay: 2
+      tags: [rgw_notifications]
+
+    - name: Ensure persistent HTTP notification topic s3-jetstream
+      ansible.builtin.command:
+        cmd: python3 -
+        stdin: |
+          import boto3, os
+          sns = boto3.client(
+              "sns",
+              endpoint_url=os.environ["RGW_ENDPOINT"],
+              region_name=os.environ["RGW_ZONEGROUP"],
+              aws_access_key_id=os.environ["RGW_ACCESS_KEY"],
+              aws_secret_access_key=os.environ["RGW_SECRET_KEY"],
+          )
+          resp = sns.create_topic(
+              Name="s3-jetstream",
+              Attributes={
+                  "push-endpoint": "http://10.0.3.31:9096/webhooks/ceph",
+                  "persistent": "true",
+                  "OpaqueData": "ceph-rgw",
+              },
+          )
+          print(resp["TopicArn"])
+      environment:
+        RGW_ENDPOINT: "http://{{ hostvars[rgw_admin_host].ansible_host }}:{{ rgw_port }}"
+        RGW_ZONEGROUP: "{{ rgw_zonegroup }}"
+        RGW_ACCESS_KEY: "{{ rgw_api_admin_access_key }}"
+        RGW_SECRET_KEY: "{{ rgw_api_admin_secret_key }}"
+      register: rgw_s3_jetstream_topic
+      changed_when: false
+      run_once: true
+      delegate_to: localhost
+      become: false
+      no_log: true
+      tags: [rgw_notifications]
 
   handlers:
     - name: Restart RGW

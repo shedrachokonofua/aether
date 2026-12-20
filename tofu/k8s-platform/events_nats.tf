@@ -48,6 +48,7 @@ locals {
   events_nats_augur_uri                 = "spiffe://aether.shdr.ch/nats/events/augur"
   events_nats_augur_trainer_uri         = "spiffe://aether.shdr.ch/nats/events/augur-trainer"
   events_nats_gitlab_stream_uri         = "spiffe://aether.shdr.ch/nats/events/gitlab-stream"
+  events_nats_s3_jetstream_uri          = "spiffe://aether.shdr.ch/nats/events/s3-jetstream"
   events_nats_wasmcloud_ops_ro_uri      = "spiffe://aether.shdr.ch/nats/events/wasmcloud-ops-ro"
   events_nats_wasmcloud_ops_rw_uri      = "spiffe://aether.shdr.ch/nats/events/wasmcloud-ops-rw"
   events_nats_observer_uri              = "spiffe://aether.shdr.ch/nats/events/observer"
@@ -356,9 +357,10 @@ resource "helm_release" "aether_nats" {
             EVENTS = {
               jetstream = {
                 max_mem = 0
-                # Admission counts the 4 GiB GITLAB limit across its three replicas.
-                # AUGUR uses 256 MiB and AUGUR_TRAINING uses 16 MiB, leaving 752 MiB.
-                max_file = 13 * local.events_nats_gib
+                # Admission counts stream limits across all three replicas:
+                # GITLAB (4 GiB x 3 = 12 GiB), STORAGE (512 MiB x 3 = 1.5 GiB),
+                # AUGUR (256 MiB), and AUGUR_TRAINING (16 MiB).
+                max_file = 15 * local.events_nats_gib
               }
               exports = [
                 {
@@ -409,7 +411,7 @@ resource "helm_release" "aether_nats" {
                     subscribe = { allow = ["_INBOX.>"] }
                   }
                 },
-                # Least-privilege GitLab CDC + Registry publisher (`so/gitlab-stream`).
+                # Least-privilege GitLab CDC + Registry publisher (`so/gitlab-jetstream`).
                 {
                   user = local.events_nats_gitlab_stream_uri
                   permissions = {
@@ -419,6 +421,30 @@ resource "helm_release" "aether_nats" {
                         "$JS.API.STREAM.INFO.GITLAB",
                         "$JS.API.STREAM.CREATE.GITLAB",
                         "$JS.API.STREAM.UPDATE.GITLAB",
+                      ]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX.>"]
+                    }
+                  }
+                },
+                # Least-privilege S3 object event bridge (`so/s3-jetstream`).
+                {
+                  user = local.events_nats_s3_jetstream_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "storage.>",
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.INFO.STORAGE",
+                        "$JS.API.STREAM.CREATE.STORAGE",
+                        "$JS.API.STREAM.UPDATE.STORAGE",
+                        "$JS.API.STREAM.INFO.KV_s3_jetstream_state",
+                        "$JS.API.STREAM.CREATE.KV_s3_jetstream_state",
+                        "$JS.API.STREAM.UPDATE.KV_s3_jetstream_state",
+                        "$JS.API.DIRECT.GET.KV_s3_jetstream_state.>",
+                        "$JS.API.STREAM.MSG.GET.KV_s3_jetstream_state",
+                        "$KV.s3_jetstream_state.>",
                       ]
                     }
                     subscribe = {

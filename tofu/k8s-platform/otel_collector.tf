@@ -1062,6 +1062,35 @@ resource "helm_release" "otel_collector_deployment" {
                 ]
               },
               {
+                # Unified S3 object event bridge (`events` namespace): :9096/metrics.
+                job_name        = "s3-jetstream"
+                scrape_interval = "30s"
+                kubernetes_sd_configs = [{
+                  role       = "pod"
+                  namespaces = { names = [local.events_ns] }
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_label_app_kubernetes_io_instance"]
+                    action        = "keep"
+                    regex         = "s3-jetstream;s3-jetstream"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_container_port_name"]
+                    action        = "keep"
+                    regex         = "http"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_namespace"]
+                    target_label  = "namespace"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_name"]
+                    target_label  = "pod"
+                  },
+                ]
+              },
+              {
                 # Self-telemetry for in-cluster OTel collectors (otel-daemonset
                 # and otel-cluster) on :8888 so queue fullness, refused items,
                 # and exporter failures are visible in ClickHouse and alerts.
