@@ -487,7 +487,7 @@ resource "kubectl_manifest" "orion_cnpg_database" {
         { name = "pg_textsearch", ensure = "absent" },
         { name = "vector", ensure = "absent" },
         ], [for e in [
-          { name = "pg_jetstream", ensure = "present", version = "0.2.1" },
+          { name = "pg_jetstream", ensure = "present", version = "0.2.3" },
           { name = "pg_delphi", ensure = "present", version = "0.1.0" },
       ] : e if local.orion_pg_delphi_enabled])
     }
