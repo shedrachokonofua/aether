@@ -9,9 +9,9 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release                 = "85afcfbe0f21d61fd2358bc79e510089374a88f6"
+  metatron_release                 = "4587fc233a2937067de4255a6407a169aa016a6a"
   metatron_image_repo              = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest            = "sha256:93eab73cc111a0a720c5b17a01e740b202c6098f0ce129d263bbd29997afdd65"
+  metatron_image_digest            = "sha256:a7662fe7171a98f5c17eaf7ad12967b3a8291ad99a73ba466c5ac313faddab1c"
   metatron_interactsh_image_digest = "sha256:b635930764c12f106a03cdbf395d32c9425903fa1b4c035dfad7d251edfdcdd6"
   metatron_kali_image_digest       = "sha256:f628495427770b8c04c5394887f01f9361d72afd88d5de546f2c424da324f067"
   metatron_ns                      = local.namespaces["metatron"]
@@ -383,6 +383,7 @@ resource "helm_release" "metatron" {
         defaultBudgetUsd           = 0
         defaultMemberTurnBudgetUsd = 0
         defaultTtl                 = "60m"
+        swarmSandboxClass          = "metatron-kali-swarm"
         keycloakTokenUrl           = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
         clientId                   = "metatron"
         clientSecretFile           = "/var/run/secrets/metatron/oidc_client_secret"
