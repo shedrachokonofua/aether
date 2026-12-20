@@ -36,7 +36,7 @@ locals {
   # git proxy on its own `git` port 8082, lease push fence, requestApproval
   # machine action; SandboxClass CRD gains runtimeClassName + swarm; migrations 0129-0133.
   daimyo_chart_release = "adfc9da31418700eacdbf789febad6db46021c8d"
-  daimyo_crd_release   = "db63656db8428fd0431fbf4c89174dec4acc8fbe"
+  daimyo_crd_release   = "12ecb39d293c14ac0cde6866328a4cc2c815487b"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -533,7 +533,8 @@ locals {
   # 3d1a9436 (pipeline 26641) adds cancellation tracking (0136) and model continuation.
   # bdfa92ea (pipeline 26708) gives each swarm slot private /tmp and /var/tmp volumes.
   # d44374fb (pipeline 26840) drains swarm pods after repeated reset failures (0137).
-  daimyo_server_tag = "sha256:7f8a2d3121007d23eea42689288aa2184bcd8d5db0753f695840d4c20c26418b"
+  # 12ecb39d (pipeline 26893) adds swarm lifecycle controls and workflow leases (0138-0140).
+  daimyo_server_tag = "sha256:4fea89f615e1cba1223b688266e4416882709c4d41f6214264962b4c40d50d87"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -1386,7 +1387,8 @@ locals {
   # adfc9da3 (main pipeline 26521, build:daimyo-molecule job 100708): RemoteWorkspace adapter
   # for swarm sandboxes. Component pin updated to `0b1e4b34` (verified in job 100708 precompile log).
   # 3d1a9436 pairs the runner with the agent compiled in job 101181.
-  daimyo_molecule_tag             = "sha256:2ea85a1e8b05a8114e20a97994e97e2bdfd73029404a469680e6691ace54247b"
+  # ee728b14 (job 102210) includes MCP connection retries with the same agent digest.
+  daimyo_molecule_tag             = "sha256:6b773126c740ef0ba99bdcccf897dc293629ff87f5232b1c3ca6236e2b2af345"
   daimyo_molecule_agent_component = "molecule-agent@sha256:62e2fd2ec6d7748e0846fb6dcc6c7caeae5b6262b52baa7dcc70eba5afd7984d"
 }
 
