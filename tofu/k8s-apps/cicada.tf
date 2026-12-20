@@ -19,9 +19,9 @@ locals {
   # 2d0d911 (main pipeline 26550): v4 Builder runs in the swarm's shared kata-swarm
   # sandbox (SandboxClass cicada-builder, compute: swarm), native Daimyo requestApproval
   # for paused Intent Swarms, sibling-builder drain + retry_failed. Needs Daimyo >= adfc9da3.
-  cicada_release      = "a2104f42a712751341c4256055e47d4441024937"
+  cicada_release      = "39e5baf4bc8f86a810e0db2b0edf8dd8ca361343"
   cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest = "sha256:337751de6dda1ac91339b875626905af31e07e4b36fc271933821846de9eb3b2"
+  cicada_image_digest = "sha256:18e8e42dca875f44dba6041901c8e120aae197d36c5cf485848628d1136be10e"
   cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
