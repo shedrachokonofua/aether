@@ -530,7 +530,8 @@ locals {
   # c640e258 (job 100993) isolates outbox effects and commits board changes with their receipts.
   # db63656d adds execution history and checkpoint recovery (0134–0135).
   # Roll out readers before enabling compressed journals.
-  daimyo_server_tag = "sha256:3fe767c7ec8090a08fce6bc968619b9c43f9eefa9b30c9560519dcbce80e504e"
+  # 3d1a9436 (pipeline 26641) adds cancellation tracking (0136) and model continuation.
+  daimyo_server_tag = "sha256:a98de82f94e4936b35103f6eb1dc72eadb8d95ea6c0e1cbc6f9374ed8cdb2a3f"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -783,7 +784,8 @@ locals {
   # session_alarm job kinds in daimyo-agent-sdk.
   # strands + workflow-runner: 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
   # revocation reconciler, migrations 0092-0096, CRD schema updates.
-  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:cd400526162ea342dff6cd490a0b590f645a8b6d2888d4e082fd6db76318ab85"
+  # 3d1a9436 updates Strands for model continuation.
+  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:3845b5f870d57486fc90baa361e141e83b64d3e2fc1a39f6394a5ae448a2b7e1"
   daimyo_harness_workflow_runner_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-workflow-runner@sha256:b41ee2ea2993555a89746e130c0f53f60a90c59586f4a840dc81b6510b4610d3"
   # omp-dev 2849969 (main pipeline 14169 build:harness-omp-dev): the dev
   # toolchains layered on the omp harness above, so `dev` gets omp 18.22.2,
@@ -1379,8 +1381,9 @@ locals {
   # Component pin updated to `d351a9a9` (verified in job 98668 precompile log).
   # adfc9da3 (main pipeline 26521, build:daimyo-molecule job 100708): RemoteWorkspace adapter
   # for swarm sandboxes. Component pin updated to `0b1e4b34` (verified in job 100708 precompile log).
-  daimyo_molecule_tag             = "sha256:f67105b84c612efe152ed4faa2611e4d3e62422db3cfdcc5812278a3e668f900"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:0b1e4b34de2673e1ee2a6a1a1c778a6de71cfe465a912ab78c3f6e8f64588d0b"
+  # 3d1a9436 pairs the runner with the agent compiled in job 101181.
+  daimyo_molecule_tag             = "sha256:2ea85a1e8b05a8114e20a97994e97e2bdfd73029404a469680e6691ace54247b"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:62e2fd2ec6d7748e0846fb6dcc6c7caeae5b6262b52baa7dcc70eba5afd7984d"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
