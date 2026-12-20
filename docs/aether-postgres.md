@@ -1,5 +1,23 @@
 # Custom application databases on Aether Postgres 19
 
+## Shared PG19 defaults
+
+The [release manifest](../tofu/k8s-apps/modules/postgres_defaults/defaults.json) is vendored from `so/aether-postgres/build/defaults.json`. Update it from the same release as the image. The [shared module](../tofu/k8s-apps/modules/postgres_defaults/main.tf) supplies versioned SQL objects, ordered preloads and database-specific worker settings. The image build checks the manifest against the installed control files. Run `tofu -chdir=tofu/k8s-apps/modules/postgres_defaults test` for the isolated rendering tests.
+
+The scope is one application database per PG19 cluster. Cicada targets `cicada_v3`. Pop tenant and function databases, historical databases and recovery clones are outside the profile. Cluster hooks and shared memory still affect the whole instance. Existing search removals stay in effect. Delphi retains BM25. The Daimyo chart accepts extension names only, so it installs image defaults and needs explicit verification of existing extension versions.
+
+A database without a broker binding has JetStream disabled. Adding a binding requires a mounted identity, subject grants and a provisioned stream. Only Orion has this wiring. Local diagnostic collection and audit hooks do not authorize exporting query data. Application-specific policies, jobs, subscriptions, search mappings and grants remain explicit.
+
+TTL policies need a persistent runner. The native dynamic worker stops at restart. After a database administrator registers the first policy, schedule `SELECT cron.schedule('aether-ttl', '* * * * *', 'SELECT public.ttl_runner()');` under the authorized maintenance identity in that database. Unschedule it when removing the last policy. Keep the policy table restricted and avoid a second dynamic worker.
+
+For existing databases, roll one cluster at a time. A single-instance cluster has downtime during a restart.
+
+1. Keep its entry in `pg19_rollout` at `legacy` while changing its immutable image digest. Verify readiness, backups, archiving, current primary, expected replicas and available extension versions.
+2. Set the entry to `preload` in a separate change. Confirm all pods have restarted where needed, no settings require restart, and workers target the intended database. Inspect PostgreSQL logs for failed worker connections or preload errors.
+3. Remove the entry to enable the default profile. Check the CNPG Database observed generation, installed versions, application connectivity, ordinary transactions, any existing delivery slots and replica catch-up before the next cluster.
+
+Keep the last working digest and configuration for recovery. Before SQL installation, revert a failed preload change independently of the image. After installation, preserve the extension libraries and fix forward or restore a verified backup. Removing the SQL catalog objects can destroy dependent application data.
+
 ## Scope and starting point
 
 The new image is opt-in per cluster. The committed digest map records migrated clusters. Keep those entries when adding another cluster. Changing a selected cluster's PostgreSQL major version starts an **offline operation**. Schedule downtime, including for a cluster with a standby. Check the [CNPG 1.30 upgrade procedure](https://cloudnative-pg.io/docs/1.30/postgres_upgrades/) against the installed operator before each change.
@@ -22,7 +40,7 @@ Moira and Metatron move to dedicated clusters. The other clusters change images 
 
 ## Upgrade one existing cluster
 
-1. Publish the two PG19 images from so/aether-postgres. Check both index digests, architecture manifests, registry pull access and image UID. Orion and Delphi use the bm25 repository. The other apps use the standard repository.
+1. Publish the two PG19 images from so/aether-postgres. Check both index digests, architecture manifests, registry pull access and image UID. Delphi uses the bm25 repository. The other apps use the standard repository.
 2. Restore a recent physical backup to an isolated cluster running the source version. Verify the WAL chain. Inventory databases, roles, slots, preload settings, collations, extension versions, tablespaces, free space and active transactions. Rehearse the complete major upgrade and recovery on the copy. Stop if a required library, extension upgrade path or compatible base OS is missing.
 3. Quiesce all writers, including jobs and other apps using the cluster. Record counts and query results, confirm final backup and WAL archival, and retain the previous archive name. Verify storage health and capacity for the upgrade and replica rebuild.
 4. Add the cluster key and its real OCI index digest to the committed default map in `tofu/k8s-apps/aether_postgres.tf`. Keep previous entries. Do not use a transient environment override. A later omission would request a downgrade. Verify `yuba status` and review `yuba plan k8s-apps`. Resolve any other worktree's WIP first. Expect only the intended image, pull secret and new archive location. CNPG plugin clusters use a separate server name ending in -pg19. Daimyo uses the same bucket with separate server names for PG17 and PG19. Retain the original archive for recovery.
