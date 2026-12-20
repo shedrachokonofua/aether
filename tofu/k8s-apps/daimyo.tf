@@ -3409,10 +3409,8 @@ resource "kubectl_manifest" "daimyo_personal_dev_sandbox_class" {
   })
 }
 
-# Pre-warmed agent-sandbox template and warm pool for `personal/dev` sandboxes.
-# Pre-labeling template pods with `daimyo.shdr.ch/sandbox: warmpool` ensures
-# `daimyo-sandbox-egress-deny` matches them from boot while Daimyo's orphan
-# reaper leaves idle warm-pool pods untouched until claimed.
+# Retain the standalone template for explicit SandboxClaims. Daimyo launches
+# personal/dev pods directly and keeps no idle replicas.
 resource "kubectl_manifest" "daimyo_personal_dev_sandbox_template" {
   depends_on = [
     kubernetes_secret_v1.daimyo_tasks_registry,
@@ -3491,29 +3489,6 @@ resource "kubectl_manifest" "daimyo_personal_dev_sandbox_template" {
             }
           }]
         }
-      }
-    }
-  })
-}
-
-resource "kubectl_manifest" "daimyo_personal_dev_sandbox_warmpool" {
-  depends_on = [kubectl_manifest.daimyo_personal_dev_sandbox_template]
-
-  yaml_body = yamlencode({
-    apiVersion = "extensions.agents.x-k8s.io/v1alpha1"
-    kind       = "SandboxWarmPool"
-    metadata = {
-      name      = "dev-sandbox"
-      namespace = local.namespaces["personal-tasks"]
-      labels    = local.daimyo_labels
-    }
-    spec = {
-      replicas = 2
-      sandboxTemplateRef = {
-        name = "dev-sandbox"
-      }
-      updateStrategy = {
-        type = "OnReplenish"
       }
     }
   })
