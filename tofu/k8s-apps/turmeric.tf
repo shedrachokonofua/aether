@@ -21,7 +21,7 @@
 locals {
   # Pinned so/turmeric main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/turmeric/charts/turmeric:0.1.0-g<sha>.
-  turmeric_chart_release = "ba56b4ad3838619d18960c3792f4ecde5aca4fa5"
+  turmeric_chart_release = "6072ec1479c67187f38ea165c5bdaca558c4ff59"
 
   turmeric_namespace = local.namespaces["turmeric"]
   turmeric_host      = "turmeric.home.shdr.ch"
@@ -476,9 +476,12 @@ resource "helm_release" "turmeric" {
         user = local.turmeric_clickhouse_user
       }
       api = {
-        # Kept off until waypoint image pull (`proxyv2:1.30.5-distroless`) or
-        # token-based snapshot auth is wired so `/api/v1/internal/edge/snapshot` stays 404.
-        enableEdgeSnapshot = false
+        enableEdgeSnapshot = local.edge_telemetry_enabled
+        edgeSnapshotJwt = {
+          issuer   = "https://oidc.k8s.home.shdr.ch"
+          audience = "turmeric-edge-snapshot"
+          subject  = "system:serviceaccount:${local.turmeric_namespace}:${local.edge_telemetry_name}"
+        }
         agentRuntime = {
           kind = local.turmeric_investigator_enabled ? "daimyo" : "none"
           daimyo = {

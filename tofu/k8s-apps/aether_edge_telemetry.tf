@@ -12,23 +12,21 @@
 #     Service Binding (`TELEMETRY_EDGE`) — zero public DNS, zero token.
 #   - Puller -> CF Queue + KV + R2 uses ONE scoped Bearer token per account
 #     (Queues Write, KV Storage Write, R2 Storage Write) stored in OpenBao.
-#   - Puller -> turmeric-turmeric-ingest:8081 (`X-Edge-Received-At`) and
-#     turmeric-turmeric-api:8082 (`/api/v1/internal/edge/snapshot`) are
-#     authorized strictly by Istio Ambient mTLS + AuthorizationPolicy +
-#     CiliumNetworkPolicy (no shared static secrets).
+#   - Puller -> turmeric-turmeric-ingest:8081 (`X-Edge-Received-At`) is
+#     cluster-internal, and Puller -> turmeric-turmeric-api:8082
+#     (`/api/v1/internal/edge/snapshot`) uses keyless projected Kubernetes
+#     ServiceAccount JWTs (`audience = "turmeric-edge-snapshot"`, 1h rotation)
+#     verified against cluster OIDC JWKS (`https://oidc.k8s.home.shdr.ch`)
+#     and pinned strictly to `system:serviceaccount:turmeric:aether-edge-telemetry`.
 #
 # Automatically activates once `core` applies `cloudflare_edge_telemetry.tf`
 # and exports `output.edge_telemetry_accounts` (zero manual IDs or toggles).
-#
-# Before enabling `TURMERIC_TRUST_EDGE_RECEIVED_AT=1` /
-# `TURMERIC_ENABLE_EDGE_SNAPSHOT=1` on Turmeric, enroll `turmeric` in Istio
-# Ambient mTLS with an L7 waypoint policy scoped to `/api/v1/internal/edge/snapshot`.
 
 locals {
   edge_telemetry_accounts = nonsensitive(try(data.terraform_remote_state.core.outputs.edge_telemetry_accounts, {}))
   edge_telemetry_enabled  = length(local.edge_telemetry_accounts) > 0
   edge_telemetry_name     = "aether-edge-telemetry"
-  edge_telemetry_image    = "${local.gitlab_registry_host}/so/aether-edge-telemetry@sha256:9e4597bec73ce4cab99e99a10cbc09be0e8c1bfe82cacdeaa86f5a6f0cf74f03"
+  edge_telemetry_image    = "${local.gitlab_registry_host}/so/aether-edge-telemetry@sha256:3d2bbe15006b658cf4d6ccd35185367cc688de2137130dd6943fd3e1e6a72518"
 
   edge_telemetry_labels = {
     "app.kubernetes.io/name"       = "aether-edge-telemetry"
@@ -46,10 +44,11 @@ locals {
       request_timeout  = "15s"
     }
     sync = {
-      enabled       = true
-      interval      = "30s"
-      snapshot_path = "/api/v1/internal/edge/snapshot"
-      sdk_paths     = []
+      enabled         = true
+      interval        = "30s"
+      snapshot_path   = "/api/v1/internal/edge/snapshot"
+      auth_token_file = "/var/run/secrets/turmeric-snapshot/token"
+      sdk_paths       = []
     }
     accounts = [
       for name, acc in local.edge_telemetry_accounts : {
@@ -182,6 +181,7 @@ resource "kubernetes_deployment_v1" "edge_telemetry" {
           "prometheus.io/scrape" = "true"
           "prometheus.io/port"   = "8080"
           "prometheus.io/path"   = "/metrics"
+          "aether.sh/config-sha" = sha256(yamlencode(local.edge_telemetry_config))
         }
       }
 
@@ -220,6 +220,12 @@ resource "kubernetes_deployment_v1" "edge_telemetry" {
           volume_mount {
             name       = "config"
             mount_path = "/etc/edge-telemetry"
+            read_only  = true
+          }
+
+          volume_mount {
+            name       = "turmeric-snapshot-token"
+            mount_path = "/var/run/secrets/turmeric-snapshot"
             read_only  = true
           }
 
@@ -265,6 +271,19 @@ resource "kubernetes_deployment_v1" "edge_telemetry" {
           name = "config"
           config_map {
             name = kubernetes_config_map_v1.edge_telemetry[0].metadata[0].name
+          }
+        }
+
+        volume {
+          name = "turmeric-snapshot-token"
+          projected {
+            sources {
+              service_account_token {
+                path               = "token"
+                expiration_seconds = 3600
+                audience           = "turmeric-edge-snapshot"
+              }
+            }
           }
         }
       }
