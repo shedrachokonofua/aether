@@ -19,9 +19,9 @@ locals {
   # 2d0d911 (main pipeline 26550): v4 Builder runs in the swarm's shared kata-swarm
   # sandbox (SandboxClass cicada-builder, compute: swarm), native Daimyo requestApproval
   # for paused Intent Swarms, sibling-builder drain + retry_failed. Needs Daimyo >= adfc9da3.
-  cicada_release      = "39e5baf4bc8f86a810e0db2b0edf8dd8ca361343"
+  cicada_release      = "84c49a47d481a627926c90be3fa4746bbea683d7"
   cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest = "sha256:18e8e42dca875f44dba6041901c8e120aae197d36c5cf485848628d1136be10e"
+  cicada_image_digest = "sha256:16d3e2862afa9cdd97aacf99b66e509f3e76c6c24ff49842a3ceb26fe98ff41c"
   cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -566,6 +566,11 @@ resource "helm_release" "cicada_daimyo" {
     cicada = {
       baseUrl            = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}"
       executorSecretPath = "orgs/personal/cicada-executor"
+    }
+    sandboxes = {
+      design = {
+        image = "${local.cicada_registry_host}/so/cicada/design@sha256:6c5340e5b0b94b5ca1c8ffecd80d564d25fb351d2160766efce85229ca52632b"
+      }
     }
     cedarPolicies = {
       enabled = true
