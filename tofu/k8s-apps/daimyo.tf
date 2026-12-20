@@ -597,7 +597,8 @@ locals {
   # sidecar 0e1bbb4c (main pipeline 26026, build:daimyo-server job 98667).
   # sidecar adfc9da3 (main pipeline 26521, job 100707): also carries the static /daimyo-exec
   # that swarm sandbox pods install (sandbox.execImage defaults to this image).
-  daimyo_sidecar_tag = "sha256:47d23dda9d326bf4f963a208ec0d6a0a1408745795c105ced7d5bb7b5254ea0b"
+  # db63656d writes compressed, indexed journals. Keep compatible readers on rollback.
+  daimyo_sidecar_tag = "sha256:3c905807f47b09d8a43b9881023834308ccacfba629115593dbb4adba3f2e745"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -685,7 +686,7 @@ locals {
   # 6f809e39 (main pipeline 21238 build:harness-claude-code job 77035): emit `msg` on `tool_call` events.
   # 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
   # revocation reconciler, migrations 0092-0096, CRD schema updates. (SDK harness changes)
-  daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@sha256:4eee4f4e8926e1d56f41b7495dcea32b6c06db96abf6bddb23d833b54d512ccd"
+  daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@sha256:635fc8d4b9fcb686c3308a9ae3b7f775fc505091d767ded131d3a78724039ab6"
   # omp b78f555 (MR !22, main pipeline 11821 build:harness-omp): a structured
   # answer that misses its output schema gets one repair turn before the
   # engine fails it with `schema` (Cicada G25: 13 lens tasks in 14 h ended in
@@ -757,7 +758,7 @@ locals {
   # 6f809e39 (main pipeline 21238 build:harness-omp job 77036): emit `msg` on `tool_call` events. omp-dev is not moved.
   # 3614c746 (main pipeline 22518, build:harness-omp job 82779, retried after a flaky
   # prewarm test race): SDK harness changes from Cicada v2 foundations (MR !44).
-  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:ab53f4528b6340a67727dd1072cd111c2672e518cd3d0f04fb769592a7f1f397"
+  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:47b17609cd6a1eb5ceb916a679dc0ab11755a14a17f1595fe9c96fccad2e4b27"
   # strands 18b774bf (main pipeline 19269 build:harness-strands; verify stage ran
   # 13/13 tests on Bun + @strands-agents/harness@0.6.0 + @strands-agents/sdk@1.27.0):
   # parallel MCP discovery with listMaxPages=256, bounded direct MCP tool budget
@@ -782,8 +783,8 @@ locals {
   # session_alarm job kinds in daimyo-agent-sdk.
   # strands + workflow-runner: 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
   # revocation reconciler, migrations 0092-0096, CRD schema updates.
-  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:d8b13942f0e973ce05f67256f846bf8b546a11a056495925e57f9ccadef72de8"
-  daimyo_harness_workflow_runner_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-workflow-runner@sha256:3ab7b969f7661ae5676834435b0153e1a23815d3dc77896cf709a9cdb7edcc87"
+  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:cd400526162ea342dff6cd490a0b590f645a8b6d2888d4e082fd6db76318ab85"
+  daimyo_harness_workflow_runner_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-workflow-runner@sha256:b41ee2ea2993555a89746e130c0f53f60a90c59586f4a840dc81b6510b4610d3"
   # omp-dev 2849969 (main pipeline 14169 build:harness-omp-dev): the dev
   # toolchains layered on the omp harness above, so `dev` gets omp 18.22.2,
   # `eval` and the harness changes main has made since 177e319 (the omp notes
@@ -796,7 +797,7 @@ locals {
   # stock omp 18.14.1), attested by hand (01M68NEQWDYYD1YNFBX9M71P5G).
   # 3614c746 (main pipeline 22518, build:harness-omp-dev job 82489): rebuilt on the new
   # omp harness (SDK harness changes from Cicada v2 foundations, MR !44).
-  daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:c35880101e345269c8ff42b1a50065a32c27dac7af347c7659be850878bed010"
+  daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:d4f05f9ebbabed08d4d004126f5fd14bb564335beb09362b237b0ccc970d5549"
   # d7e6ec1 echo (pipeline 6422): org personal's echo, attested there.
   daimyo_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@sha256:fcc3058613f355cefa107d20b1df31f1198fe266d121ebc342190cb47b4a4ca3"
   # 7eaeb9c echo (pipeline 6741, current Python SDK: prompt cancel, no null
@@ -1378,7 +1379,7 @@ locals {
   # Component pin updated to `d351a9a9` (verified in job 98668 precompile log).
   # adfc9da3 (main pipeline 26521, build:daimyo-molecule job 100708): RemoteWorkspace adapter
   # for swarm sandboxes. Component pin updated to `0b1e4b34` (verified in job 100708 precompile log).
-  daimyo_molecule_tag             = "sha256:56d3fb67c04d11bcb3254616ad66d19cc82bb1dcb9adba997c3257483ec12066"
+  daimyo_molecule_tag             = "sha256:f67105b84c612efe152ed4faa2611e4d3e62422db3cfdcc5812278a3e668f900"
   daimyo_molecule_agent_component = "molecule-agent@sha256:0b1e4b34de2673e1ee2a6a1a1c778a6de71cfe465a912ab78c3f6e8f64588d0b"
 }
 
