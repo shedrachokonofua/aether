@@ -22,7 +22,7 @@ locals {
   # Temporary rollout state. Remove an entry after verifying the preload restart.
   # CNPG requires separate image and configuration changes.
   pg19_rollout = {
-    pharos   = "legacy"
+    pharos   = "preload"
     pop      = "legacy"
     turmeric = "legacy"
     x-bridge = "legacy"
