@@ -36,7 +36,7 @@ locals {
   # git proxy on its own `git` port 8082, lease push fence, requestApproval
   # machine action; SandboxClass CRD gains runtimeClassName + swarm; migrations 0129-0133.
   daimyo_chart_release = "adfc9da31418700eacdbf789febad6db46021c8d"
-  daimyo_crd_release   = "adfc9da31418700eacdbf789febad6db46021c8d"
+  daimyo_crd_release   = "db63656db8428fd0431fbf4c89174dec4acc8fbe"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -528,7 +528,9 @@ locals {
   # adfc9da3 (main pipeline 26521, build:daimyo-server job 100707): swarm sandbox, git-only
   # proxy port, push fence, requestApproval/approvalResolved, vfs. Migrations 0129-0133.
   # c640e258 (job 100993) isolates outbox effects and commits board changes with their receipts.
-  daimyo_server_tag = "sha256:d675330d837d5ba832ea9a447a0365105da8ccc24be2357fe589d30c7dcc7d76"
+  # db63656d adds execution history and checkpoint recovery (0134–0135).
+  # Roll out readers before enabling compressed journals.
+  daimyo_server_tag = "sha256:3fe767c7ec8090a08fce6bc968619b9c43f9eefa9b30c9560519dcbce80e504e"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
