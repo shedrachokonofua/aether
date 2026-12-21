@@ -338,7 +338,7 @@ locals {
         skills = "https://gitlab.home.shdr.ch/so/augur.git#${local.meridian_augur_skills_commit}"
         path   = "skills"
       }
-      diagram-design = {
+      diagram-skills = {
         skills = "https://github.com/cathrynlavery/diagram-design.git#${local.meridian_diagram_design_commit}"
         path   = "skills"
       }
@@ -424,11 +424,11 @@ locals {
       # so/cicada: Molecule Swarm roles — remote so/skills + diagram-design + scoped read-only telemetry/code.
       "daimyo/builder"      = ["so-skills", "sourcegull"]
       "daimyo/builder-agy"  = ["so-skills", "sourcegull"]
-      "daimyo/reviewer"     = ["so-skills", "diagram-design", "sourcegull"]
-      "daimyo/triage"       = ["so-skills", "augur-skills", "diagram-design", "clickstack", "turmeric", "augur", "metatron"]
-      "daimyo/designer"     = ["so-skills", "diagram-design", "sourcegull", "clickstack", "turmeric"]
-      "daimyo/lead"         = ["so-skills", "diagram-design", "sourcegull", "clickstack", "turmeric"]
-      "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-design", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi"]
+      "daimyo/reviewer"     = ["so-skills", "diagram-skills", "sourcegull"]
+      "daimyo/triage"       = ["so-skills", "augur-skills", "diagram-skills", "clickstack", "turmeric", "augur", "metatron"]
+      "daimyo/designer"     = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric"]
+      "daimyo/lead"         = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric"]
+      "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi"]
       "daimyo/verifier"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi"]
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
       "daimyo/metatron-recon"    = ["sourcegull"]
