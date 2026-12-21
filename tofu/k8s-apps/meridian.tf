@@ -192,7 +192,7 @@ locals {
   # so/orion commit whose chart skills are served.
   meridian_orion_skills_commit = "04a6e2cfbbab0c261d6b42422b52c45c2e81568d"
   # so/skills commit whose universal software-engineering skills are served.
-  meridian_so_skills_commit = "3f98aac68c0acf87c596c42934ce801803e229fb"
+  meridian_so_skills_commit = "0327c63caacced0a77dc623769ba6a2acfd50c96"
   # so/acta commit whose Agent Skill (skills/acta-history) is served.
   meridian_acta_skills_commit = "45cb5756e79beb55e00dc3c1dc511eedcfe2cb96"
   # so/augur commit whose Agent Skill (skills/augur-ops) is served.
