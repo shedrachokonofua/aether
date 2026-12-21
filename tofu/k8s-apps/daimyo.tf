@@ -539,7 +539,8 @@ locals {
   # 0a894058 (pipeline 27026) adds purpose-bound taskToken auth on workflow/machine calls, YAML 1.1 CRD fix, and call attempt fences.
   # 1d746c4d (pipeline 27035) adds owned swarm steps and workflow chain leases (0142).
   # f33c0e39 (pipeline 27136) adds HarnessKind::Agy (self-authenticated personal agy harness) and RoleSpec.agents failover with quota cooldown.
-  daimyo_server_tag = "sha256:8b6a24e3cacbbbcd881363d4606986f5a4486ed167b5b0a01152d4519d6bce9c"
+  # 512d878d (job 104248) preserves the strongest context policy until the next runTurn.
+  daimyo_server_tag = "sha256:8e9aaacb1917d76e2ea3ce87e194e5f58d0edd190e3139b45a7ac61ac920dd17"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.

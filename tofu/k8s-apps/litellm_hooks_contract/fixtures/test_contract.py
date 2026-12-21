@@ -879,6 +879,72 @@ def scenario_anthropic_cache_policy():
     check(orig["system"] == "top-level system" and "cache_control" not in json.dumps(orig["messages"]),
           "anthropic unit: original kwargs never mutated")
 
+    # 7. Ephemeral trailing user turn-meter after tool_result: both tool_result
+    # AND trailing user get 1h markers within the 4-slot cap (deferring sys-0),
+    # so Turn N+1 hits cache on the durable tool_result prefix.
+    fake_post("/reset")
+    status, _, text = post("/v1/chat/completions", {
+        "model": "test/claude-cache",
+        "max_tokens": 256,
+        "tools": TOOLS,
+        "messages": [
+            {"role": "system", "content": "base prompt"},
+            {"role": "system", "content": "skill catalog"},
+            {"role": "user", "content": "run tool"},
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "call_1", "type": "function", "function": {"name": "submit", "arguments": "{}"}},
+            ]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "durable tool output"},
+            {"role": "user", "content": "Elapsed: 42s · Turn 5 / 80"},
+        ],
+    })
+    check(status == 200, f"anthropic turn-meter: succeeded, got {status}: {text[:300]}")
+    calls = [c for c in backend_calls() if c["path"].endswith("/messages")]
+    if calls:
+        body = calls[0]["body"]
+        tools = body.get("tools") or []
+        system = body.get("system") or []
+        last_msg = (body.get("messages") or [{}])[-1]
+        parts = last_msg.get("content") or []
+        check(bool(tools) and tools[-1].get("cache_control") == one_h,
+              f"anthropic turn-meter: last tool got 1h, got {tools}")
+        check(len(system) == 2 and "cache_control" not in system[0] and system[1].get("cache_control") == one_h,
+              f"anthropic turn-meter: last system got 1h (first deferred for durable tail), got {system}")
+        check(
+            len(parts) == 2
+            and parts[0].get("type") == "tool_result" and parts[0].get("cache_control") == one_h
+            and parts[1].get("type") == "text" and parts[1].get("cache_control") == one_h,
+            f"anthropic turn-meter: both tool_result and trailing user got 1h, got {parts}",
+        )
+
+    # 8. Unit check: signed thinking_blocks preserved on Anthropic, stripped on non-Anthropic.
+    tb = [{"type": "thinking", "thinking": "plan", "signature": "sig_abc"}]
+    orig_tb = {
+        "model": "openai/gpt-6.3-astra",
+        "messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "", "thinking_blocks": tb, "tool_calls": [
+                {"id": "call_1", "type": "function", "function": {"name": "read", "arguments": "{}"}},
+            ]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+        ],
+        "metadata": {"model_info": {}, "deployment_model_name": "chatgpt/gpt-6.3-astra"},
+    }
+    stripped = asyncio.run(aether_hooks.deployment_adapter.async_pre_call_deployment_hook(orig_tb, "acompletion"))
+    check(stripped is not None and "thinking_blocks" not in stripped["messages"][1],
+          f"non-anthropic guard: thinking_blocks stripped, got {stripped}")
+    check("thinking_blocks" in orig_tb["messages"][1],
+          "non-anthropic guard: original kwargs not mutated")
+
+    orig_anth = {
+        "model": "anthropic/claude-opus-5-5",
+        "messages": orig_tb["messages"],
+        "metadata": {"model_info": {}, "deployment_model_name": "claude/opus-5-5"},
+    }
+    kept = asyncio.run(aether_hooks.deployment_adapter.async_pre_call_deployment_hook(orig_anth, "acompletion"))
+    check(kept is None or kept["messages"][1].get("thinking_blocks") == tb,
+          f"anthropic guard: thinking_blocks preserved, got {kept}")
+
 
 def scenario_alibaba_cache_policy():
     print("cache policy (alibaba): system + tail ephemeral (no ttl), tools untouched")

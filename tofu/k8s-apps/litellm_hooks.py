@@ -913,6 +913,28 @@ class DeploymentAdapter(CustomLogger):
                 changed = True
                 logger.info("deployment_adapter: %s prepended empty system message", deployment)
 
+        # Signed Anthropic `thinking_blocks` are provider-bound: strip them
+        # when Moira routes or fails over a session to a non-Anthropic route so
+        # OpenAI/ChatGPT/Muse/etc. upstreams never reject the unknown field.
+        target_model = str(out.get("model") or "")
+        target_provider = str(out.get("custom_llm_provider") or "")
+        is_anthropic = target_model.startswith("anthropic/") or target_provider == "anthropic"
+        messages = out.get("messages")
+        if not is_anthropic and isinstance(messages, list) and any(
+            isinstance(m, dict) and "thinking_blocks" in m for m in messages
+        ):
+            out["messages"] = [
+                {k: v for k, v in m.items() if k != "thinking_blocks"}
+                if isinstance(m, dict) and "thinking_blocks" in m
+                else m
+                for m in messages
+            ]
+            changed = True
+            logger.info(
+                "deployment_adapter: %s stripped Anthropic thinking_blocks for non-Anthropic deployment",
+                deployment,
+            )
+
         if info.get("system_as_string") is True:
             system = out.get("system")
             joined = _join_text_blocks(system)
@@ -1116,9 +1138,13 @@ def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -
                 remaining -= 1
                 injected += 1
 
-    # 2. First and last system block (top-level `system` or leading Chat system messages).
+    # 2. Last system block first (caches tools + full system prefix). When
+    # multiple system blocks exist, the first system block is deferred to step 4
+    # so dual conversation-tail breakpoints (for ephemeral trailing user meters)
+    # take priority over redundant system-prefix splits within the 4-slot cap.
     messages = out.get("messages")
     new_messages: list[Any] | None = None
+    deferred_first_system: tuple[str, int, int | None] | None = None
 
     def ensure_messages_copy() -> list[Any]:
         nonlocal new_messages
@@ -1135,20 +1161,16 @@ def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -
                 injected += 1
         elif isinstance(system, list):
             cacheable = [i for i, block in enumerate(system) if _is_cacheable_block(block)]
-            targets = [cacheable[0]] if len(cacheable) == 1 else ([cacheable[0], cacheable[-1]] if cacheable else [])
-            new_system: list[Any] | None = None
-            for idx in targets:
-                if remaining <= 0:
-                    break
-                if system[idx].get("cache_control"):
-                    continue
-                if new_system is None:
+            if cacheable:
+                last_idx = cacheable[-1]
+                if not system[last_idx].get("cache_control"):
                     new_system = list(system)
-                new_system[idx] = {**new_system[idx], "cache_control": dict(marker)}
-                remaining -= 1
-                injected += 1
-            if new_system is not None:
-                out["system"] = new_system
+                    new_system[last_idx] = {**new_system[last_idx], "cache_control": dict(marker)}
+                    out["system"] = new_system
+                    remaining -= 1
+                    injected += 1
+                if len(cacheable) > 1 and not system[cacheable[0]].get("cache_control"):
+                    deferred_first_system = ("top", cacheable[0], None)
     elif remaining > 0 and isinstance(messages, list):
         sys_slots: list[tuple[int, int | None]] = []
         for m_idx, msg in enumerate(messages):
@@ -1162,85 +1184,147 @@ def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -
                 for p_idx, part in enumerate(content):
                     if _is_cacheable_block(part):
                         sys_slots.append((m_idx, p_idx))
-        targets = [sys_slots[0]] if len(sys_slots) == 1 else ([sys_slots[0], sys_slots[-1]] if sys_slots else [])
-        for m_idx, p_idx in targets:
-            if remaining <= 0:
-                break
+        if sys_slots:
+            last_m, last_p = sys_slots[-1]
             cur_list = new_messages if new_messages is not None else messages
-            msg = cur_list[m_idx]
-            if p_idx is None:
-                if msg.get("cache_control"):
-                    continue
-                copied = ensure_messages_copy()
-                copied[m_idx] = {
-                    **msg,
-                    "content": [{"type": "text", "text": msg["content"], "cache_control": dict(marker)}],
-                }
-                remaining -= 1
-                injected += 1
+            msg = cur_list[last_m]
+            if last_p is None:
+                if not msg.get("cache_control"):
+                    copied = ensure_messages_copy()
+                    copied[last_m] = {
+                        **msg,
+                        "content": [{"type": "text", "text": msg["content"], "cache_control": dict(marker)}],
+                    }
+                    remaining -= 1
+                    injected += 1
             else:
                 parts = msg["content"]
-                if parts[p_idx].get("cache_control"):
-                    continue
-                copied = ensure_messages_copy()
-                new_parts = list(parts)
-                new_parts[p_idx] = {**new_parts[p_idx], "cache_control": dict(marker)}
-                copied[m_idx] = {**msg, "content": new_parts}
-                remaining -= 1
-                injected += 1
+                if not parts[last_p].get("cache_control"):
+                    copied = ensure_messages_copy()
+                    new_parts = list(parts)
+                    new_parts[last_p] = {**new_parts[last_p], "cache_control": dict(marker)}
+                    copied[last_m] = {**msg, "content": new_parts}
+                    remaining -= 1
+                    injected += 1
+            if len(sys_slots) > 1:
+                first_m, first_p = sys_slots[0]
+                cur_list = new_messages if new_messages is not None else messages
+                fmsg = cur_list[first_m]
+                already = (
+                    bool(fmsg.get("cache_control"))
+                    if first_p is None
+                    else bool(fmsg["content"][first_p].get("cache_control"))
+                )
+                if not already:
+                    deferred_first_system = ("msg", first_m, first_p)
 
-    # 3. Conversation tail: last cacheable non-system message / content part.
+    # 3. Conversation tail: mark the last cacheable non-system message. On
+    # Anthropic, when that tail is a `user` message immediately preceded by a
+    # `tool`/`function`/`user` message (e.g. an ephemeral turn-meter trailer),
+    # also mark that preceding durable message so the next turn hits cache on
+    # the full conversation history instead of missing on the changed trailer.
+    def _mark_message_tail(m_idx: int) -> bool:
+        nonlocal remaining, injected
+        if remaining <= 0:
+            return False
+        cur_list = new_messages if new_messages is not None else messages
+        msg = cur_list[m_idx]
+        role = msg.get("role")
+        if fmt == "anthropic" and role in ("tool", "function"):
+            # LiteLLM's convert_to_anthropic_tool_result forwards message-level
+            # cache_control onto the emitted Anthropic tool_result block itself.
+            content = msg.get("content")
+            if msg.get("cache_control") or (
+                isinstance(content, list)
+                and any(isinstance(p, dict) and p.get("cache_control") for p in content)
+            ):
+                return True
+            copied = ensure_messages_copy()
+            copied[m_idx] = {**msg, "cache_control": dict(marker)}
+            remaining -= 1
+            injected += 1
+            return True
+        content = msg.get("content")
+        if isinstance(content, str):
+            if msg.get("cache_control"):
+                return True
+            if not content.strip():
+                return False
+            copied = ensure_messages_copy()
+            copied[m_idx] = {
+                **msg,
+                "content": [{"type": "text", "text": content, "cache_control": dict(marker)}],
+            }
+            remaining -= 1
+            injected += 1
+            return True
+        if isinstance(content, list):
+            last_part_idx = next(
+                (i for i in range(len(content) - 1, -1, -1) if _is_cacheable_block(content[i])),
+                None,
+            )
+            if last_part_idx is None:
+                return False
+            if content[last_part_idx].get("cache_control") or msg.get("cache_control"):
+                return True
+            copied = ensure_messages_copy()
+            new_parts = list(content)
+            new_parts[last_part_idx] = {**new_parts[last_part_idx], "cache_control": dict(marker)}
+            copied[m_idx] = {**msg, "content": new_parts}
+            remaining -= 1
+            injected += 1
+            return True
+        return False
+
     if remaining > 0 and isinstance(messages, list):
         cur_list = new_messages if new_messages is not None else messages
+        tail_idx: int | None = None
         for m_idx in range(len(cur_list) - 1, -1, -1):
             msg = cur_list[m_idx]
             if not isinstance(msg, dict) or msg.get("role") in ("system", "developer"):
                 continue
-            role = msg.get("role")
-            if fmt == "anthropic" and role in ("tool", "function"):
-                # LiteLLM's convert_to_anthropic_tool_result forwards message-level
-                # cache_control onto the emitted Anthropic tool_result block itself.
-                content = msg.get("content")
-                if msg.get("cache_control") or (
-                    isinstance(content, list)
-                    and any(isinstance(p, dict) and p.get("cache_control") for p in content)
-                ):
-                    break
-                copied = ensure_messages_copy()
-                copied[m_idx] = {**msg, "cache_control": dict(marker)}
-                remaining -= 1
-                injected += 1
+            if _mark_message_tail(m_idx):
+                tail_idx = m_idx
                 break
-            content = msg.get("content")
-            if isinstance(content, str):
-                if msg.get("cache_control"):
+        if (
+            fmt == "anthropic"
+            and remaining > 0
+            and tail_idx is not None
+            and cur_list[tail_idx].get("role") == "user"
+        ):
+            for prev_idx in range(tail_idx - 1, -1, -1):
+                prev = cur_list[prev_idx]
+                if not isinstance(prev, dict) or prev.get("role") in ("system", "developer"):
                     break
-                if not content.strip():
-                    continue
-                copied = ensure_messages_copy()
-                copied[m_idx] = {
-                    **msg,
-                    "content": [{"type": "text", "text": content, "cache_control": dict(marker)}],
+                if prev.get("role") not in ("tool", "function", "user"):
+                    break
+                if _mark_message_tail(prev_idx):
+                    break
+
+    # 4. Optional first system block if a slot remains (protects callers with a
+    # volatile trailing system block when only one conversation-tail slot was needed).
+    if remaining > 0 and deferred_first_system is not None:
+        kind, idx, p_idx = deferred_first_system
+        if kind == "top":
+            sys_list = list(out["system"])
+            sys_list[idx] = {**sys_list[idx], "cache_control": dict(marker)}
+            out["system"] = sys_list
+            remaining -= 1
+            injected += 1
+        else:
+            copied = ensure_messages_copy()
+            fmsg = copied[idx]
+            if p_idx is None:
+                copied[idx] = {
+                    **fmsg,
+                    "content": [{"type": "text", "text": fmsg["content"], "cache_control": dict(marker)}],
                 }
-                remaining -= 1
-                injected += 1
-                break
-            if isinstance(content, list):
-                last_part_idx = next(
-                    (i for i in range(len(content) - 1, -1, -1) if _is_cacheable_block(content[i])),
-                    None,
-                )
-                if last_part_idx is None:
-                    continue
-                if content[last_part_idx].get("cache_control") or msg.get("cache_control"):
-                    break
-                copied = ensure_messages_copy()
-                new_parts = list(content)
-                new_parts[last_part_idx] = {**new_parts[last_part_idx], "cache_control": dict(marker)}
-                copied[m_idx] = {**msg, "content": new_parts}
-                remaining -= 1
-                injected += 1
-                break
+            else:
+                new_parts = list(fmsg["content"])
+                new_parts[p_idx] = {**new_parts[p_idx], "cache_control": dict(marker)}
+                copied[idx] = {**fmsg, "content": new_parts}
+            remaining -= 1
+            injected += 1
 
     if new_messages is not None:
         out["messages"] = new_messages
