@@ -875,8 +875,10 @@ daimyo org in `daimyo_litellm_team_orgs` (`daimyo.tf`, today `seven30`) sets
 keys in that team, Cicada's included. Long-lived keys join a team by alias
 (`litellm_team_keys`: `seven30`, `seven30-foundry`). Teams and their lists
 live in `register_litellm_virtual_keys.yml` (`litellm_teams`, `--tags
-teams`): `seven30` gets every model but the operator's Claude, ChatGPT and
-Muse subscriptions, and no `moira/frontier`. For a team key the
+teams`): `seven30` has explicit team access to `moira/frontier`, `moira/strong`,
+`moira/balanced`, `moira/flash`, `moira/cyber`, and the concrete `claude/*`,
+`chatgpt/*`, `meta/*`, and shared pool models listed there (Claude and ChatGPT
+enabled 2026-12-21). For a team key the
 `moira_router` hook sends Moira only the team's concrete names
 (`_team_bound`), so `moira/strong` routes among the team's members; it never
 fails open to a tier alias's static default and drops out-of-team

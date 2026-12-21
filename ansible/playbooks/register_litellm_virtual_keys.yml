@@ -205,10 +205,8 @@
     # daimyo_litellm_team_orgs mints the org's keys in the team of the same
     # name). A team key reaches only these models; tier and router names admit
     # the request and Moira picks among the concrete names (litellm_hooks.py
-    # _team_bound). None of the operator's own Claude or ChatGPT subscriptions,
-    # and no moira/frontier (2026-11-28); meta/muse-wonder-1.0-contributor is
-    # temporarily allowed (2026-12-01) so moira/strong stays available while
-    # kimi/k3.1-pro is exhausted and qwen-cloud/qwen4-max returns 403. The
+    # _team_bound). Claude and ChatGPT subscription models are enabled for
+    # seven30 (2026-12-21) alongside moira/frontier and moira/strong. The
     # operator's own org `personal` has no team.
     litellm_team_models: &litellm_team_models
       - moira/frontier
@@ -221,6 +219,16 @@
       - router/mimo-v2.6-pro
       - router/mimo-v2.6-flash
       - router/deepseek-v4-pro
+      - chatgpt/gpt-6.3-astra
+      - chatgpt/gpt-6.2-sol
+      - chatgpt/gpt-6.1-terra
+      - chatgpt/gpt-6-luna
+      - claude/opus-5-6
+      - claude/sonnet-5-6
+      - claude/opus-5-5
+      - claude/sonnet-5-5
+      - claude/haiku-5-5
+      - claude/fable-5-2
       - kimi/k3.1-pro
       - kimi/k3
       - meta/muse-wonder-full-1.0-contributor

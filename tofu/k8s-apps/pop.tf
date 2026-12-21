@@ -43,8 +43,8 @@ locals {
   # visitor identity for functions, function data (held off by pop_fn_data_enabled).
   # The precondition on helm_release.pop keeps refusing to apply if either tag
   # is ever reset to null.
-  pop_api_image_tag    = "sha256:a0cb26d92a1e188ae1b3e1bb05a9de46b147975f3dff6255367f3dee56ae2083"
-  pop_origin_image_tag = "sha256:044a76e336db552dc84a74f9e586834bb9c37aed729c94739670cf0cbf489056"
+  pop_api_image_tag    = "sha256:022bbc68f3c161da8996d31e5e47e41ab53a2eb7cd206987709c3693214b2b85"
+  pop_origin_image_tag = "sha256:c91264900385fb815830f765e7e747bbeffa4ddb000b68f8d71294ac3070ee50"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
@@ -287,7 +287,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "2e00dd22e832807a2e02e2a0d6c327c419899b4e"
+  pop_chart_release = "af02ed625965479c4fcb92690c5a93b56a30ae14"
 }
 
 resource "terraform_data" "pop_chart" {
