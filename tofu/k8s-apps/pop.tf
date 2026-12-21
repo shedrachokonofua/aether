@@ -43,8 +43,8 @@ locals {
   # visitor identity for functions, function data (held off by pop_fn_data_enabled).
   # The precondition on helm_release.pop keeps refusing to apply if either tag
   # is ever reset to null.
-  pop_api_image_tag    = "sha256:73b97f6a82536ea598c3d6dc80ccd673813f2681254433bd387be098192530f3"
-  pop_origin_image_tag = "sha256:36e87e352af8ac51039a6075a45095bd3aed10782c8e21b66b22171c01eff455"
+  pop_api_image_tag    = "sha256:a0cb26d92a1e188ae1b3e1bb05a9de46b147975f3dff6255367f3dee56ae2083"
+  pop_origin_image_tag = "sha256:044a76e336db552dc84a74f9e586834bb9c37aed729c94739670cf0cbf489056"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
@@ -244,6 +244,8 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
         pg_hba = [
           "host sameuser /^fn_[a-z0-9_]+$ all scram-sha-256",
           "host all /^fn_[a-z0-9_]+$ all reject",
+          # pop data v2 visitors (pop_data.tf) never reach the shared databases.
+          "host postgres,${local.pop_database},${local.pop_apps_database},pop_template /^pv_[a-z0-9_]+$ all reject",
         ]
         parameters = merge(local.pg19_configs["pop"].parameters, {
           "gnomon.otel_endpoint"            = local.pop_otel_endpoint
@@ -272,7 +274,9 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
         # Creates the unmanaged pop_fn_admin once (pop_fn_data.tf) and is then
         # unused: CNPG would revoke a managed role's memberships in the fn_*
         # roles it creates, so the role that creates them cannot be managed.
-        { name = "pop_fn_bootstrap", login = true, createrole = true, createdb = true, passwordSecret = { name = kubernetes_secret_v1.pop_fn_bootstrap_cnpg.metadata[0].name } },
+        # It also creates pop_data (pop_data.tf). Only a role with BYPASSRLS
+        # can grant that attribute.
+        { name = "pop_fn_bootstrap", login = true, createrole = true, createdb = true, bypassrls = true, passwordSecret = { name = kubernetes_secret_v1.pop_fn_bootstrap_cnpg.metadata[0].name } },
       ] }
       plugins = local.cnpg_plugin_specs["pop"]
     }
@@ -283,7 +287,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "00510d883c3333c64793c14525004f52fe74f5f8"
+  pop_chart_release = "2e00dd22e832807a2e02e2a0d6c327c419899b4e"
 }
 
 resource "terraform_data" "pop_chart" {
@@ -340,7 +344,7 @@ resource "kubernetes_config_map_v1" "pop_orgs" {
 }
 
 resource "helm_release" "pop" {
-  depends_on = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubectl_manifest.pop_apps_database, kubernetes_secret_v1.pop_apps_uri, kubectl_manifest.pop_apps_jwt_key, kubectl_manifest.pop_turmeric_key, kubectl_manifest.pop_turmeric_token, kubectl_manifest.pop_nats_personal_cert, kubernetes_secret_v1.pop_fn_db_admin, kubernetes_job_v1.pop_fn_admin]
+  depends_on = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubectl_manifest.pop_apps_database, kubernetes_secret_v1.pop_apps_uri, kubectl_manifest.pop_apps_jwt_key, kubectl_manifest.pop_turmeric_key, kubectl_manifest.pop_turmeric_token, kubectl_manifest.pop_nats_personal_cert, kubernetes_secret_v1.pop_fn_db_admin, kubernetes_job_v1.pop_fn_admin, kubectl_manifest.pop_data_template]
   name       = "pop"
   repository = "oci://${local.gitlab_registry_host}/so/pop/charts"
   chart      = "pop"
@@ -423,6 +427,12 @@ resource "helm_release" "pop" {
       admin      = { secretName = kubernetes_secret_v1.pop_fn_db_admin.metadata[0].name, key = "uri" }
       key        = { secretName = "pop-fn-db-key", mountPath = "/var/run/pop/fn-db.key" }
       natsGrants = { configMap = "pop-fn-nats-grants", mountPath = "/etc/pop/fn-nats-grants" }
+    }
+    dataV2 = {
+      enabled  = local.pop_data_stage == "enabled"
+      template = "pop_template"
+      api      = kubernetes_secret_v1.pop_data_admin.metadata[0].name
+      origin   = kubernetes_secret_v1.pop_data_visitor.metadata[0].name
     }
     apps = {
       enabled       = true
