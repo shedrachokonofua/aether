@@ -28,15 +28,15 @@ tiers:
   frontier:
     min: 54
     members:
-      chatgpt/gpt-6.3-astra: high            # AA 58, 52.1x prolite subsidy, ~5m / 13s TTFA
-      claude/opus-5-5: xhigh                 # AA 54, 58.6x Claude subsidy; avoids Opus max 5.8m TTFA and Fable 4.3x quota tax
+      chatgpt/gpt-6.3-astra: high            # AA 58, $2.39/task, 52.1x prolite subsidy, ~5m / 13s TTFA
+      claude/opus-5-6: high                  # AA 61, $2.12/task, 3.5x less Claude quota & +7.6 AA vs opus-5-5:xhigh ($7.40)
   strong:
     min: 44
     max: 53
     members:
-      chatgpt/gpt-6.3-astra: { effort: medium, force: true }  # AA 54, 2.9m / 3s TTFA, 52.1x subsidy
+      chatgpt/gpt-6.3-astra: { effort: medium, force: true }  # AA 54, $1.20/task, 2.9m / 3s TTFA, 52.1x subsidy
       meta/muse-wonder-full-1.0-contributor: max              # AA 46
-      claude/opus-5-5: medium                                 # AA 45, saves 30% Claude quota vs high; +7 AA over Sonnet high
+      claude/sonnet-5-6: medium                               # AA 49, $0.73/task, 4.0x less Claude quota & +4.4 AA vs opus-5-5:medium ($2.91)
   balanced:
     min: 33
     max: 43

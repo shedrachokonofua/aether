@@ -843,6 +843,76 @@ model_list:
   # maps ttl: "1h" to cacheRetention: "long" and suppresses its auto-5m markers.
   # LiteLLM prices cache reads, 5m writes and 1h writes separately from
   # ordinary input. Explicit zeroes keep subscription traffic off USD budgets.
+  # Claude 5.6 (Opus 5.6 / Sonnet 5.6): thinking is always on (adaptive),
+  # sampling params (temperature/top_p/top_k) and forced tool_choice return 400,
+  # and native structured outputs require explicit model_info capability flags
+  # until LiteLLM's bundled model_cost map includes the 5.6 IDs.
+  - model_name: "claude/sonnet-5-6"
+    litellm_params:
+      model: "anthropic/claude-sonnet-5-6"
+      litellm_credential_name: claude_bridge_credential
+      additional_drop_params: ["temperature", "top_p", "top_k"]
+      timeout: 900
+      stream_timeout: 900
+    model_info:
+      input_cost_per_token: 0
+      output_cost_per_token: 0
+      cache_read_input_token_cost: 0
+      cache_creation_input_token_cost: 0
+      cache_creation_input_token_cost_above_1hr: 0
+      mode: chat
+      max_input_tokens: 1000000
+      max_output_tokens: 128000
+      supports_function_calling: true
+      supports_reasoning: true
+      supports_vision: true
+      supports_adaptive_thinking: true
+      thinking_always_on: true
+      supports_sampling_params: false
+      supports_forced_tool_use: false
+      supports_assistant_prefill: false
+      supports_native_structured_output: true
+      supports_response_schema: true
+      supports_output_config: true
+      supports_low_reasoning_effort: true
+      supports_xhigh_reasoning_effort: true
+      supports_max_reasoning_effort: true
+      default_reasoning_effort: "medium"
+      cache_policy: {format: anthropic, ttl: "1h"}
+      supported_openai_params: *openai_reasoning_params
+  - model_name: "claude/opus-5-6"
+    litellm_params:
+      model: "anthropic/claude-opus-5-6"
+      litellm_credential_name: claude_bridge_credential
+      additional_drop_params: ["temperature", "top_p", "top_k"]
+      timeout: 900
+      stream_timeout: 900
+    model_info:
+      input_cost_per_token: 0
+      output_cost_per_token: 0
+      cache_read_input_token_cost: 0
+      cache_creation_input_token_cost: 0
+      cache_creation_input_token_cost_above_1hr: 0
+      mode: chat
+      max_input_tokens: 1000000
+      max_output_tokens: 128000
+      supports_function_calling: true
+      supports_reasoning: true
+      supports_vision: true
+      supports_adaptive_thinking: true
+      thinking_always_on: true
+      supports_sampling_params: false
+      supports_forced_tool_use: false
+      supports_assistant_prefill: false
+      supports_native_structured_output: true
+      supports_response_schema: true
+      supports_output_config: true
+      supports_low_reasoning_effort: true
+      supports_xhigh_reasoning_effort: true
+      supports_max_reasoning_effort: true
+      default_reasoning_effort: "medium"
+      cache_policy: {format: anthropic, ttl: "1h"}
+      supported_openai_params: *openai_reasoning_params
   - model_name: "claude/sonnet-5-5"
     litellm_params:
       model: "anthropic/claude-sonnet-5-5"
