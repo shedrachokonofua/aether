@@ -37,8 +37,8 @@ groups:
                     AND workload != ''
                     AND baseline_status = 'known_baseline'
                     AND ifNull(node_cpu_wait_pct, 0) >= 10
-                    AND delta_w1_mcpu >= 100
-                    AND delta_w2_mcpu >= 100
+                    AND delta_w1_mcpu >= 250
+                    AND delta_w2_mcpu >= 250
                 ORDER BY value DESC, node, namespace, workload
               refId: A
           - refId: B
@@ -60,7 +60,7 @@ groups:
               refId: C
         noDataState: OK
         execErrState: Error
-        for: 2m
+        for: 5m
         labels:
           severity: warning
           domain: observability
@@ -70,7 +70,7 @@ groups:
           __dashboardUid__: talos-kubelet-cpu
           __panelId__: "16"
           summary: '{{ $labels.namespace }}/{{ $labels.workload }} gained at least {{ $values.B.Value | printf "%.0f" }} mCPU on {{ $labels.node }} while CPU wait reached 10% or more'
-          description: 'Both five-minute windows exceeded the prior 15-minute baseline by at least 100 mCPU and reached 1.5 times baseline. Run task ctl -- cpu or open https://grafana.home.shdr.ch/d/incident-landing/incident-landing?var-node={{ $labels.node }}&var-namespace={{ $labels.namespace }} to correlate with deployments, batch jobs, request latency and errors before intervening. Node pressure alone cannot identify the cause.'
+          description: 'Both five-minute windows exceeded the prior 15-minute baseline by at least 250 mCPU and reached 1.5 times baseline. Run task ctl -- cpu or open https://grafana.home.shdr.ch/d/incident-landing/incident-landing?var-node={{ $labels.node }}&var-namespace={{ $labels.namespace }} to correlate with deployments, batch jobs, request latency and errors before intervening. Node pressure alone cannot identify the cause.'
 
       # nix-builder powers itself off after one idle hour (nix/hosts/nix-builder/default.nix
       # nix-builder-idle-shutdown); suppress it only while pve_up for qemu/1033 is 0 on >=3

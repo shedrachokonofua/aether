@@ -21,6 +21,7 @@ GRANT SHOW COLUMNS ON {{ database }}.* TO hyperdx_reader_role;
 {% endfor %}
 GRANT dictGet ON network.identity TO hyperdx_reader_role;
 GRANT dictGet ON metatron.* TO hyperdx_reader_role;
+GRANT SELECT ON system.data_skipping_indices TO hyperdx_reader_role;
 CREATE SETTINGS PROFILE OR REPLACE hyperdx_reader_profile SETTINGS
     readonly = 2 READONLY,
     max_execution_time = 60 MIN 1 MAX 120,

@@ -464,6 +464,67 @@ resource "terraform_data" "delphi_daimyo_namespace_grant" {
   }
 }
 
+# Declarative read-only namespace grants for Cicada operational agents on
+# `augur.*` collections. Daimyo workload JWTs carry an ephemeral run ULID in
+# `sub` and the stable workload name in `agent`, which Delphi surfaces as role
+# `agent:<name>`. Scoped strictly to `augur.` (not `daimyo.personal.*`).
+resource "terraform_data" "delphi_cicada_read_grants" {
+  depends_on = [
+    helm_release.delphi,
+    kubernetes_manifest.delphi_route,
+  ]
+
+  triggers_replace = [
+    local.delphi_base_url,
+    "augur.|https://daimyo.home.shdr.ch/orgs/personal|role:agent:investigator,agent:verifier|read|v1",
+  ]
+
+  provisioner "local-exec" {
+    # Pure POSIX sh + curl (zero python3/jq dependency on management-stack).
+    command = <<-EOT
+      set -eu
+      cfg="$(mktemp "$${TMPDIR:-/tmp}/delphi-cicada-grants.XXXXXX")"
+      trap 'rm -f "$cfg"' EXIT INT TERM
+      chmod 600 "$cfg"
+
+      tok_resp="$(curl -fsS -X POST "$TOKEN_URL" \
+        -d "grant_type=client_credentials" \
+        -d "client_id=delphi" \
+        --data-urlencode "client_secret=$CLIENT_SECRET")"
+      access_token="$(printf '%s' "$tok_resp" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
+      if [ -z "$access_token" ]; then
+        echo "failed to mint Keycloak client_credentials token for delphi" >&2
+        exit 1
+      fi
+      printf 'header = "Authorization: Bearer %s"\n' "$access_token" > "$cfg"
+
+      for agent in investigator verifier; do
+        payload="{\"prefix\":\"augur.\",\"issuer\":\"https://daimyo.home.shdr.ch/orgs/personal\",\"principal_type\":\"role\",\"principal_value\":\"agent:$agent\",\"permission\":\"read\",\"max_egress_allowed\":false}"
+        attempt=1
+        ok=0
+        while [ "$attempt" -le 5 ]; do
+          if curl -fsS -X PUT -K "$cfg" -H 'Content-Type: application/json' \
+            -d "$payload" "$DELPHI_URL/v1/namespace-grants" >/dev/null; then
+            ok=1
+            break
+          fi
+          sleep 3
+          attempt=$((attempt + 1))
+        done
+        if [ "$ok" -ne 1 ]; then
+          echo "failed to upsert Delphi namespace grant for augur. agent:$agent" >&2
+          exit 1
+        fi
+      done
+    EOT
+    environment = {
+      TOKEN_URL     = "${local.delphi_oidc_issuer}/protocol/openid-connect/token"
+      CLIENT_SECRET = local.delphi_oauth_client_secret
+      DELPHI_URL    = local.delphi_base_url
+    }
+  }
+}
+
 # --- Private route -----------------------------------------------------------
 
 resource "kubernetes_manifest" "delphi_route" {

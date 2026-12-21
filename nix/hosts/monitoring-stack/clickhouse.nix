@@ -123,6 +123,8 @@ let
     -- dictGet is its own privilege; SELECT on the database does not cover it.
     GRANT dictGet ON network.identity TO hyperdx_reader_role;
     GRANT dictGet ON metatron.* TO hyperdx_reader_role;
+    -- HyperDX queries system.data_skipping_indices to use ClickHouse skip indices.
+    GRANT SELECT ON system.data_skipping_indices TO hyperdx_reader_role;
     CREATE SETTINGS PROFILE OR REPLACE hyperdx_reader_profile SETTINGS
         readonly = 2 READONLY,
         max_execution_time = 60 MIN 1 MAX 120,
