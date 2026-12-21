@@ -7,6 +7,8 @@
 locals {
   nvidia_device_plugin_version = "v0.19.0"
   dcgm_exporter_version        = "4.8.1"
+  nvidia_gpu_exporter_image    = "docker.io/utkuozdemir/nvidia_gpu_exporter:2.2.0"
+  nvidia_gpu_exporter_port     = 9835
 
   # nodeSelector must NOT pin the Talos extension version label: the value
   # embeds driver+toolkit versions and changes on every Talos upgrade —
@@ -249,4 +251,136 @@ resource "helm_release" "dcgm_exporter" {
       limits   = { cpu = "500m", memory = "1Gi" }
     }
   })]
+}
+
+# =============================================================================
+# NVIDIA GPU Exporter (NVML / nvidia-smi) — Per-Process VRAM & Throttle Reasons
+# =============================================================================
+# Supplements dcgm-exporter (which only reports card-level VRAM on time-sliced
+# GPUs) with per-process VRAM attribution (`nvidia_smi_compute_app_used_memory_bytes`
+# + `container_id` via `/proc/<pid>/cgroup`) and clock throttle reasons / pstate.
+# Scraped per-endpoint by the OTEL Deployment collector.
+
+resource "kubernetes_daemon_set_v1" "nvidia_gpu_exporter" {
+  depends_on = [helm_release.nvidia_device_plugin]
+
+  metadata {
+    name      = "nvidia-gpu-exporter"
+    namespace = module.namespace["gpu-system"].name
+    labels = {
+      "app.kubernetes.io/name" = "nvidia-gpu-exporter"
+    }
+  }
+
+  spec {
+    selector {
+      match_labels = {
+        "app.kubernetes.io/name" = "nvidia-gpu-exporter"
+      }
+    }
+
+    template {
+      metadata {
+        labels = {
+          "app.kubernetes.io/name" = "nvidia-gpu-exporter"
+        }
+      }
+
+      spec {
+        runtime_class_name = "nvidia"
+        host_pid           = true
+
+        affinity {
+          node_affinity {
+            required_during_scheduling_ignored_during_execution {
+              node_selector_term {
+                match_expressions {
+                  key      = "extensions.talos.dev/nvidia-container-toolkit-lts"
+                  operator = "Exists"
+                }
+              }
+            }
+          }
+        }
+
+        container {
+          name  = "nvidia-gpu-exporter"
+          image = local.nvidia_gpu_exporter_image
+          args = [
+            "--collect.compute-apps",
+            "--collect.compute-apps-identity",
+            "--web.listen-address=:${local.nvidia_gpu_exporter_port}",
+          ]
+
+          env {
+            name  = "NVIDIA_VISIBLE_DEVICES"
+            value = "all"
+          }
+
+          env {
+            name  = "NVIDIA_DRIVER_CAPABILITIES"
+            value = "utility"
+          }
+
+          port {
+            name           = "metrics"
+            container_port = local.nvidia_gpu_exporter_port
+          }
+
+          security_context {
+            run_as_user                = 0
+            read_only_root_filesystem  = true
+            allow_privilege_escalation = false
+          }
+
+          liveness_probe {
+            http_get {
+              path = "/metrics"
+              port = "metrics"
+            }
+            initial_delay_seconds = 10
+            period_seconds        = 30
+            timeout_seconds       = 5
+          }
+
+          readiness_probe {
+            http_get {
+              path = "/metrics"
+              port = "metrics"
+            }
+            initial_delay_seconds = 5
+            period_seconds        = 15
+            timeout_seconds       = 5
+          }
+
+          resources {
+            requests = { cpu = "50m", memory = "64Mi" }
+            limits   = { cpu = "250m", memory = "256Mi" }
+          }
+        }
+      }
+    }
+  }
+}
+
+resource "kubernetes_service_v1" "nvidia_gpu_exporter" {
+  metadata {
+    name      = "nvidia-gpu-exporter"
+    namespace = module.namespace["gpu-system"].name
+    labels = {
+      "app.kubernetes.io/name" = "nvidia-gpu-exporter"
+    }
+  }
+
+  spec {
+    cluster_ip = "None"
+    selector = {
+      "app.kubernetes.io/name" = "nvidia-gpu-exporter"
+    }
+    port {
+      name        = "metrics"
+      port        = local.nvidia_gpu_exporter_port
+      target_port = "metrics"
+    }
+  }
 }

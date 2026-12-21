@@ -701,6 +701,58 @@ resource "helm_release" "otel_collector_deployment" {
                 ]
               },
               {
+                # Per-process GPU VRAM (`nvidia_smi_compute_app_used_memory_bytes` +
+                # `container_id`) and clock throttle reasons / pstate on GPU nodes.
+                job_name        = "nvidia-gpu-exporter"
+                scrape_interval = "30s"
+                kubernetes_sd_configs = [{
+                  role       = "endpoints"
+                  namespaces = { names = [module.namespace["gpu-system"].name] }
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_service_name"]
+                    action        = "keep"
+                    regex         = "nvidia-gpu-exporter"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_endpoint_port_name"]
+                    action        = "keep"
+                    regex         = "metrics"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_node_name"]
+                    target_label  = "node"
+                  },
+                ]
+              },
+              {
+                # Read-only stat() metadata for model weights & config files on
+                # gpu-model-storage (size, mtime, presence; zero file contents).
+                job_name        = "gpu-model-filestat-exporter"
+                scrape_interval = "60s"
+                kubernetes_sd_configs = [{
+                  role       = "endpoints"
+                  namespaces = { names = [local.gpu_model_storage_ns] }
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_service_name"]
+                    action        = "keep"
+                    regex         = "gpu-model-filestat-exporter"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_endpoint_port_name"]
+                    action        = "keep"
+                    regex         = "metrics"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_node_name"]
+                    target_label  = "node"
+                  },
+                ]
+              },
+              {
                 job_name        = "node-exporter"
                 scrape_interval = "30s"
                 kubernetes_sd_configs = [{

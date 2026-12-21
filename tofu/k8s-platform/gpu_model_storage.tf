@@ -12,13 +12,40 @@
 #   /llama-swap/models/   GGUF cache (migration TBD)
 
 locals {
-  gpu_local_sc_name      = "talos-neo-local"
-  gpu_model_storage_pv   = "gpu-model-storage"
-  gpu_model_storage_pvc  = "gpu-model-storage"
-  gpu_model_storage_size = "500Gi"
-  gpu_model_storage_path = "/var/mnt/gpu-storage"
-  gpu_model_storage_node = "talos-neo"
-  gpu_model_storage_ns   = module.namespace["ai-serving"].name
+  gpu_local_sc_name       = "talos-neo-local"
+  gpu_model_storage_pv    = "gpu-model-storage"
+  gpu_model_storage_pvc   = "gpu-model-storage"
+  gpu_model_storage_size  = "500Gi"
+  gpu_model_storage_path  = "/var/mnt/gpu-storage"
+  gpu_model_storage_node  = "talos-neo"
+  gpu_model_storage_ns    = module.namespace["ai-serving"].name
+  filestat_exporter_image = "docker.io/mdoubez/filestat_exporter:0.4.5"
+  filestat_exporter_port  = 9943
+  gpu_model_filestat_yaml = yamlencode({
+    exporter = {
+      listen_address        = ":9943"
+      enable_crc32_metric   = false
+      enable_nb_line_metric = false
+      trees = [{
+        tree_name = "gpu-model-storage"
+        tree_root = "/gpu-storage/"
+        files = [{
+          patterns = [
+            "comfyui/root/ComfyUI/models/**/*.safetensors",
+            "comfyui/root/ComfyUI/models/**/*.ckpt",
+            "comfyui/root/ComfyUI/models/**/*.pt",
+            "comfyui/root/ComfyUI/models/**/*.pth",
+            "comfyui/root/ComfyUI/models/**/*.gguf",
+            "comfyui/root/ComfyUI/models/**/*.bin",
+            "comfyui/root/ComfyUI/extra_model_paths.yaml",
+            "llama-swap/models/**/*.gguf",
+            "llama-swap/models/**/*.safetensors",
+            "llama-swap/models/**/*.bin",
+          ]
+        }]
+      }]
+    }
+  })
 }
 
 # =============================================================================
@@ -98,6 +125,160 @@ resource "kubernetes_persistent_volume_claim_v1" "gpu_model_storage" {
 
     resources {
       requests = { storage = local.gpu_model_storage_size }
+    }
+  }
+}
+
+# =============================================================================
+# Read-only Model Inventory Exporter (filestat_exporter)
+# =============================================================================
+# Mounts gpu-model-storage read-only on talos-neo and exports stat() metadata
+# (presence, size_bytes, mtime — never file contents or CRC32 hashes) for
+# model weights and ComfyUI path configs so ClickStack/agents can verify
+# model availability without exec access.
+
+resource "kubernetes_config_map_v1" "gpu_model_filestat_config" {
+  metadata {
+    name      = "gpu-model-filestat-config"
+    namespace = local.gpu_model_storage_ns
+    labels = {
+      "app.kubernetes.io/name" = "gpu-model-filestat-exporter"
+    }
+  }
+
+  data = {
+    "filestat.yaml" = local.gpu_model_filestat_yaml
+  }
+}
+
+resource "kubernetes_deployment_v1" "gpu_model_filestat_exporter" {
+  depends_on = [
+    kubernetes_persistent_volume_claim_v1.gpu_model_storage,
+    kubernetes_config_map_v1.gpu_model_filestat_config,
+  ]
+
+  metadata {
+    name      = "gpu-model-filestat-exporter"
+    namespace = local.gpu_model_storage_ns
+    labels = {
+      "app.kubernetes.io/name" = "gpu-model-filestat-exporter"
+    }
+  }
+
+  spec {
+    replicas = 1
+
+    selector {
+      match_labels = {
+        "app.kubernetes.io/name" = "gpu-model-filestat-exporter"
+      }
+    }
+
+    template {
+      metadata {
+        labels = {
+          "app.kubernetes.io/name" = "gpu-model-filestat-exporter"
+        }
+        annotations = {
+          "aether.sh/config-sha256" = sha256(local.gpu_model_filestat_yaml)
+        }
+      }
+
+      spec {
+        node_selector = local.gpu_neo_node_selector
+
+        container {
+          name  = "filestat-exporter"
+          image = local.filestat_exporter_image
+          args  = ["-config.file=/etc/filestat/filestat.yaml"]
+
+          port {
+            name           = "metrics"
+            container_port = local.filestat_exporter_port
+          }
+
+          security_context {
+            read_only_root_filesystem  = true
+            allow_privilege_escalation = false
+            capabilities {
+              drop = ["ALL"]
+            }
+          }
+
+          liveness_probe {
+            http_get {
+              path = "/metrics"
+              port = "metrics"
+            }
+            initial_delay_seconds = 5
+            period_seconds        = 30
+            timeout_seconds       = 5
+          }
+
+          readiness_probe {
+            http_get {
+              path = "/metrics"
+              port = "metrics"
+            }
+            initial_delay_seconds = 3
+            period_seconds        = 15
+            timeout_seconds       = 5
+          }
+
+          resources {
+            requests = { cpu = "10m", memory = "32Mi" }
+            limits   = { cpu = "100m", memory = "128Mi" }
+          }
+
+          volume_mount {
+            name       = "config"
+            mount_path = "/etc/filestat"
+            read_only  = true
+          }
+
+          volume_mount {
+            name       = "gpu-storage"
+            mount_path = "/gpu-storage"
+            read_only  = true
+          }
+        }
+
+        volume {
+          name = "config"
+          config_map {
+            name = kubernetes_config_map_v1.gpu_model_filestat_config.metadata[0].name
+          }
+        }
+
+        volume {
+          name = "gpu-storage"
+          persistent_volume_claim {
+            claim_name = kubernetes_persistent_volume_claim_v1.gpu_model_storage.metadata[0].name
+            read_only  = true
+          }
+        }
+      }
+    }
+  }
+}
+
+resource "kubernetes_service_v1" "gpu_model_filestat_exporter" {
+  metadata {
+    name      = "gpu-model-filestat-exporter"
+    namespace = local.gpu_model_storage_ns
+    labels = {
+      "app.kubernetes.io/name" = "gpu-model-filestat-exporter"
+    }
+  }
+
+  spec {
+    selector = {
+      "app.kubernetes.io/name" = "gpu-model-filestat-exporter"
+    }
+    port {
+      name        = "metrics"
+      port        = local.filestat_exporter_port
+      target_port = "metrics"
     }
   }
 }
