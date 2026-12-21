@@ -6,92 +6,49 @@ effort_caps:
   mimo-v2.6-flash: high
   grok-4.7: xhigh
 
-# Effort per upstream id when the request names none; a request's own effort
-# passes through (capped above). Required for every general-tier member with
-# an explicit effort: that effort is only its AA-rated one, which decides
-# eligibility. `high` where the provider is known to accept it; the rest keep
-# their rated effort until `high` is verified on that leg.
-effort_defaults:
-  claude-opus-5-5: high
-  gpt-6.2-sol: high
-  muse-wonder-full-1.0-contributor: high
-  k3.1-pro: high              # Kimi takes low/high/max
-  gpt-6.1-terra: high
-  muse-wonder-1.0-contributor: high
-  claude-sonnet-5-5: high
-  qwen4-max: high             # Qwen4 takes low/high/xhigh
-  grok-4.7: high
-  claude-haiku-5-5: high
-  qwen3.8-max: xhigh
-  deepseek-v4.1-flash: high   # low/high/max; high verified on Ollama Cloud, Command Code and Go 2026-11-26
-  glm-5.4: max
-  glm-5.3-flash: max
-  gpt-6-luna: high
-
 # Moira tiers / providers / plans / groups.
 #
 # Local-count plans (xiaomi, qwen-cloud, codebuddy) need the operator's
 # purchased tier (total_credits) and renewal date (cycle.anchor); a plan with
 # either null produces no window.
 
-# AA Intelligence Index v5, integer-rounded scores. Each general tier selects
-# one model per shared quota pool; a member's effort is the AA-rated effort
-# that places it in the band (cyber tiers also run it at that effort).
+# AA Intelligence Index v5.1, integer-rounded scores. Each general tier selects
+# one model per shared quota pool and ALWAYS runs that member at its configured
+# effort (caller effort is ignored on explicit-member moira/* tiers; `default`
+# strips caller effort so the provider runs at its native default).
 tiers:
   frontier:
-    min: 50
+    min: 54
     members:
-      claude/opus-5-5: max
-      chatgpt/gpt-6.2-sol: max
-      meta/muse-wonder-full-1.0-contributor: max
-      # Antigravity is out of every tier while Google's ToS suspension of the
-      # account is under appeal (2026-11-25); restore these four entries after.
-      # antigravity/gemini-4-neon: xhigh
-      # Gemini 4 Argon high scores 50, but stays gated until its distinct
-      # subscription quota is covered by the Antigravity usage bridge.
+      chatgpt/gpt-6.3-astra: high            # AA 58, 52.1x prolite subsidy, ~5m / 13s TTFA
+      claude/opus-5-5: xhigh                 # AA 54, 58.6x Claude subsidy; avoids Opus max 5.8m TTFA and Fable 4.3x quota tax
   strong:
-    min: 40
-    max: 49
+    min: 43
+    max: 53
     members:
-      kimi/k3.1-pro: max
-      chatgpt/gpt-6.1-terra: xhigh
-      meta/muse-wonder-1.0-contributor: max
-      claude/sonnet-5-5: high
-      # Neon low (44) outscores Hydrogen medium (41) in the same Gemini pool.
-      # Suspended with Antigravity (see frontier): antigravity/gemini-4-neon: low
-      # Qwen4 Max has one native AA row (43); xhigh is its top effort.
-      qwen-cloud/qwen4-max: xhigh
+      chatgpt/gpt-6.3-astra: { effort: medium, force: true }  # AA 54, 2.9m / 3s TTFA, 52.1x subsidy
+      meta/muse-wonder-full-1.0-contributor: max              # AA 46
+      claude/opus-5-5: medium                                 # AA 45, saves 30% Claude quota vs high; +7 AA over Sonnet high
+      kimi/k3.1-pro: default                                  # AA 43, TB4.1 68.2%
   balanced:
-    min: 30
-    max: 39
+    min: 33
+    max: 42
     members:
-      supergrok/grok-4.7: high
-      claude/haiku-5-5: xhigh
-      qwen-cloud/qwen3.8-max: xhigh
-      ollama-cloud/deepseek-v4.1-flash: max
-      # Command Code and Go carry DeepSeek here instead of MiMo V2.6 Pro since
-      # 2026-11-26 (one member per provider): it scores 32 against 30, its
-      # cache reads cost $0.003/M on both, and Go allows it 100 a month
-      # against MiMo Pro's 15. MiMo Pro stays their cyber member.
-      commandcode/deepseek-v4.1-flash: max
-      opencode-go/deepseek-v4.1-flash: max
-      zai/glm-5.4: max
-      xiaomi/mimo-v2.6-pro: default
-      # Seven30's own Z.AI Coding Plan (co-founder's key, added 2026-11-27;
-      # moved to GLM-5.4 on 2026-11-29). LiteLLM runs one request at a time on
-      # it, so a busy slot answers 429 and the request moves to Moira's fallbacks.
-      seven30/glm-5.4: max
+      qwen-cloud/qwen4-max: default          # AA 39
+      commandcode/deepseek-v4.1-flash: max   # AA 38 (1214), 14x GOAT subsidy
+      opencode-go/deepseek-v4.1-flash: max   # AA 38 (1214), 10x Go subsidy
+      ollama-cloud/deepseek-v4.1-flash: max  # AA 38 (1214), 6x Ollama subsidy
+      meta/muse-ember-1.1: max               # AA 37, $0.07/$0.35 (~87x cheaper than Wonder)
+      zai/glm-5.4: max                       # AA 37
+      seven30/glm-5.4: max                   # AA 37 (Seven30's own Z.AI plan, team-scoped)
+      supergrok/grok-4.7: high               # AA 33, fast high-throughput pool
   flash:
-    min: 25
-    max: 29
+    min: 24
+    max: 32
     members:
-      zai/glm-5.3-flash: max
-      ollama-cloud/glm-5.3-flash: max
-      chatgpt/gpt-6-luna: max
-      xiaomi/mimo-v2.6-flash: default
-      commandcode/mimo-v2.6-flash: default
-      opencode-go/mimo-v2.6-flash: default
-      # Suspended with Antigravity (see frontier): antigravity/gemini-4-hydrogen: low
+      chatgpt/gpt-6.3-astra: { effort: low, force: true }     # AA 39, 1.2m / 2.2s TTFA, 52.1x subsidy
+      xiaomi/mimo-v2.6-pro: default                           # AA 27, sunk annual pool
+      aether/mistral-5-nano:think: { effort: max, force: true }  # AA 33, $0 local GPU (quota: none -> ranks last as infinite backstop)
   # AA Cyber Index v1, checked 2026-10-30: one representative per quota pool.
   # Zero safety blocks across all three evaluations.
   cyber:
@@ -114,13 +71,14 @@ exclude:
   # use Ollama's OpenAI-compatible /v1 instead of LiteLLM's ollama_chat
   # adapter, which had merged parallel tool calls ("Extra data"). Verified
   # with a 7-case matrix per model (litellm_config.yaml.tftpl Ollama block).
-  # aether = local llama-swap (may be enabled later).
+  # aether (local llama-swap) is enabled since every general tier uses explicit
+  # `members:` (only aether/mistral-5-nano:think in flash).
   # clinepass: both Cline Pass legs fail through LiteLLM (glm-5.3-flash 500
   # "empty response content", qwen3.8-max 404 / no `choices`; 1 success since
   # 2026-10-06) while its quota still reads 31% weekly, so Moira ranked it
   # first for moira/strong and agent turns died (2026-10-10). Re-enable each
   # once a direct call through LiteLLM succeeds.
-  providers: [aether, clinepass]
+  providers: [clinepass]
 
 providers:                  # model-name prefix -> provider id + quota source
   - { prefix: "chatgpt/",      id: chatgpt,      quota: { kind: sidecar } }

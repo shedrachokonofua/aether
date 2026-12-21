@@ -411,7 +411,17 @@ class MoiraRouter(CustomLogger):
             base = _routable(groups) if allowed is None or model in allowed else set(allowed)
             payload["allowed_models"] = sorted(base - denied)
         allowed = payload["allowed_models"]
-        route_key = (model, api, payload["stream"], effort, None if allowed is None else tuple(sorted(allowed)))
+        # Explicit moira/* tiers fix effort per member, so caller effort never
+        # differentiates their cached route shape (groups like moira/computer-use
+        # and router/* still honor caller effort).
+        is_tier = model.startswith("moira/") and model not in groups
+        route_key = (
+            model,
+            api,
+            payload["stream"],
+            None if is_tier else effort,
+            None if allowed is None else tuple(sorted(allowed)),
+        )
 
         reused = False
         try:
@@ -481,6 +491,10 @@ class MoiraRouter(CustomLogger):
                 data["reasoning"] = reasoning
             elif api == "chat":
                 data["reasoning_effort"] = route_effort
+        elif is_tier:
+            # Explicit tier member configured as `default`: strip any caller
+            # effort so the provider runs at its native default.
+            _clear_effort(data)
         fallbacks = decision.get("fallbacks")
         if isinstance(fallbacks, list):
             fallbacks = [
@@ -490,7 +504,8 @@ class MoiraRouter(CustomLogger):
         if isinstance(fallbacks, list) and fallbacks:
             data["fallbacks"] = fallbacks
         # Fallbacks may need another effort than the primary (e.g. Muse at max,
-        # Opus at medium); deployment_adapter applies each attempt's own value.
+        # Opus at medium, or Kimi at default/None); deployment_adapter applies
+        # each attempt's own value.
         efforts = decision.get("efforts")
         if isinstance(efforts, dict) and efforts:
             # /v1/responses and /v1/messages keep LiteLLM's metadata in
@@ -499,7 +514,10 @@ class MoiraRouter(CustomLogger):
             # on those routes never cooled the provider (2026-10-09).
             bucket = "litellm_metadata" if isinstance(data.get("litellm_metadata"), dict) else "metadata"
             metadata = data.get(bucket)
-            data[bucket] = {**(metadata if isinstance(metadata, dict) else {}), "moira_efforts": efforts}
+            meta_update: dict[str, Any] = {"moira_efforts": efforts}
+            if is_tier:
+                meta_update["moira_fixed_effort"] = True
+            data[bucket] = {**(metadata if isinstance(metadata, dict) else {}), **meta_update}
         return None
 
     async def async_log_failure_event(self, kwargs: dict[str, Any], response_obj: Any, start_time: Any, end_time: Any) -> None:
@@ -865,21 +883,42 @@ class DeploymentAdapter(CustomLogger):
 
         efforts = None
         model_group = None
+        fixed_effort = False
         for key in ("metadata", "litellm_metadata"):
             bucket = kwargs.get(key)
             if isinstance(bucket, dict):
                 efforts = efforts or bucket.get("moira_efforts")
                 model_group = model_group or bucket.get("model_group")
+                fixed_effort = fixed_effort or bool(bucket.get("moira_fixed_effort"))
         if isinstance(efforts, dict) and isinstance(model_group, str) and model_group in efforts:
             wanted = efforts[model_group]
-            if isinstance(wanted, str) and wanted and _set_effort(out, wanted):
+            if isinstance(wanted, str) and wanted:
+                if _set_effort(out, wanted):
+                    changed = True
+                    logger.info("deployment_adapter: %s reasoning effort -> %s (moira)", model_group, wanted)
+            elif wanted is None and fixed_effort and _clear_effort(out):
                 changed = True
-                logger.info("deployment_adapter: %s reasoning effort -> %s (moira)", model_group, wanted)
+                logger.info("deployment_adapter: %s cleared reasoning effort (moira default)", model_group)
 
         pinned = info.get("reasoning_effort_override")
         if isinstance(pinned, str) and pinned and _set_effort(out, pinned):
             changed = True
             logger.info("deployment_adapter: %s reasoning effort -> %s (reasoning_effort_override)", deployment, pinned)
+
+        temp_override = info.get("temperature_override")
+        if (
+            isinstance(temp_override, (int, float))
+            and not isinstance(temp_override, bool)
+            and "temperature" in out
+            and out["temperature"] is not None
+            and out["temperature"] != temp_override
+        ):
+            logger.info(
+                "deployment_adapter: %s temperature %s -> %s (temperature_override)",
+                deployment, out["temperature"], temp_override,
+            )
+            out["temperature"] = temp_override
+            changed = True
 
         cap = info.get("max_output_tokens")
         if isinstance(cap, int) and cap > 0:
@@ -1158,6 +1197,23 @@ def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -
     if new_messages is not None:
         out["messages"] = new_messages
     return injected
+
+
+def _clear_effort(out: dict[str, Any]) -> bool:
+    """Strip any reasoning effort from `out` without mutating nested dicts; True if anything changed."""
+    changed = False
+    if "reasoning_effort" in out:
+        out.pop("reasoning_effort", None)
+        changed = True
+    reasoning = out.get("reasoning")
+    if isinstance(reasoning, dict) and "effort" in reasoning:
+        cleaned = {k: v for k, v in reasoning.items() if k != "effort"}
+        if cleaned:
+            out["reasoning"] = cleaned
+        else:
+            out.pop("reasoning", None)
+        changed = True
+    return changed
 
 
 def _set_effort(out: dict[str, Any], wanted: str) -> bool:

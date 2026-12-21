@@ -119,13 +119,16 @@ model_list:
 
   # Kimi Coding models (https://api.kimi.com/coding/v1 — OpenAI-compatible).
   # Context and image input from the endpoint's /models; K3 always thinks
-  # (supports_thinking_type "only") and takes low/high/max effort.
+  # (supports_thinking_type "only") and takes low/high/max effort. Kimi rejects
+  # temperature != 1 ("only 1 is allowed for this model") and forced tool_choice
+  # ("tool_choice 'specified' is incompatible with thinking enabled"), so
+  # deployment_adapter pins temperature to 1 and softens forced tool_choice.
   - model_name: "kimi/k3"
     litellm_params:
       model: "openai/k3"
       litellm_credential_name: kimi_credential
       allowed_openai_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, temperature_override: 1, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
   # Kimi K3.1 Pro, same coding subscription. /models advertises 1M context;
   # vision + tools at max effort and max_tokens=131072 verified 2026-10-30.
   # The provider always thinks; supported efforts are low/high/max.
@@ -134,7 +137,7 @@ model_list:
       model: "openai/k3.1-pro"
       litellm_credential_name: kimi_credential
       allowed_openai_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, temperature_override: 1, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
 
   # Qwen Cloud models (https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1)
   # Limits: models.dev `alibaba-token-plan`.
@@ -583,12 +586,11 @@ model_list:
       use_chat_completions_api: true
       allowed_openai_params: ["reasoning_effort"]
     model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 1048576, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
-  # DeepSeek V4.1 Flash 1017 (2026-10-17), the newest DeepSeek; V4.1 Pro has
-  # not shipped. One Ollama Cloud backend, so a pin, not a router/ pool.
-  # Context and capabilities (thinking, tools, vision) from /api/show.
+  # DeepSeek V4.1 Flash 1214 (2026-12-14), the newest DeepSeek checkpoint on
+  # Ollama Cloud (/v1/models verified 2026-12-21). Matches AA v5.1 score 38.
   - model_name: "ollama-cloud/deepseek-v4.1-flash"
     litellm_params:
-      model: "openai/deepseek-v4.1-flash:1017"
+      model: "openai/deepseek-v4.1-flash:1214"
       litellm_credential_name: ollama_cloud_credential
       use_chat_completions_api: true
       allowed_openai_params: ["reasoning_effort"]
@@ -618,6 +620,13 @@ model_list:
       model: "chatgpt/gpt-6-astra"
       allowed_openai_params: ["reasoning_effort"]
     model_info: {system_as_string: true, mode: responses, supports_native_streaming: true, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: &chatgpt_reasoning_params [frequency_penalty, logit_bias, logprobs, top_logprobs, max_tokens, max_completion_tokens, modalities, prediction, n, presence_penalty, seed, stop, stream, stream_options, temperature, top_p, tools, tool_choice, function_call, functions, max_retries, extra_headers, parallel_tool_calls, audio, web_search_options, service_tier, safety_identifier, prompt_cache_key, prompt_cache_retention, store, response_format, reasoning_effort, user]}
+  # GPT-6.3 Astra (2026-12): replaces Sol/Terra/Luna across Moira tiers
+  # (frontier high, strong medium, flash low). Same Codex OAuth Responses contract.
+  - model_name: "chatgpt/gpt-6.3-astra"
+    litellm_params:
+      model: "chatgpt/gpt-6.3-astra"
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {system_as_string: true, mode: responses, supports_native_streaming: true, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *chatgpt_reasoning_params}
   # GPT-6.2 Sol replaced GPT-6.1 Sol (2026-11-23). Like 6.1 it rejects
   # reasoning_effort none/minimal, unlike the GPT-6 slugs.
   - model_name: "chatgpt/gpt-6.2-sol"
@@ -764,6 +773,17 @@ model_list:
       timeout: 900
       stream_timeout: 900
     model_info: {mode: responses, supports_native_streaming: true, max_input_tokens: 1048576, max_output_tokens: 131072, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # Muse Ember 1.1 on the same Muse Code subscription quota (no separate
+  # Contributor suffix; $0.07/$0.35 list price). Efforts minimal..max; 1M
+  # context and 512k max output (pi-catalog muse-code). Verified live 2026-12-21.
+  - model_name: "meta/muse-ember-1.1"
+    litellm_params:
+      model: "openai/responses/muse-subscription/muse-ember-1.1"
+      litellm_credential_name: muse_bridge_credential
+      allowed_openai_params: ["reasoning_effort"]
+      timeout: 900
+      stream_timeout: 900
+    model_info: {mode: responses, supports_native_streaming: true, max_input_tokens: 1048576, max_output_tokens: 524288, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
   # Muse Wonder (Meta's top model, preview) on the same subscription quota,
   # Contributor mode only. Efforts minimal..max; 1,048,576-token context
   # (dev.meta.ai/docs/models). Output cap copied from Spark: Meta publishes none.
@@ -905,55 +925,47 @@ model_list:
       cache_policy: {format: anthropic, ttl: "1h"}
       supported_openai_params: *openai_reasoning_params
 
-  # AA v5 aliases are real fail-open deployments when Moira is unavailable:
-  # Wonder Full max / Wonder max / DeepSeek Flash 1017 max / GLM Flash max.
+  # AA v5.1 aliases are real fail-open deployments when Moira is unavailable:
+  # GPT-6.3 Astra high / Wonder Full max / DeepSeek Flash 1214 max / MiMo Pro / DeepSeek Flash 1214 max.
   # Discovery limits are conservative common-tier operating caps; standalone
-  # pins retain their own limits. Muse routes use Contributor, never Standard.
+  # pins retain their own limits. Muse routes use Contributor/Ember, never Standard.
   - model_name: "moira/frontier"
+    litellm_params:
+      model: "chatgpt/gpt-6.3-astra"
+      allowed_openai_params: ["reasoning_effort"]
+      reasoning_effort: high
+    model_info: {system_as_string: true, mode: responses, supports_native_streaming: true, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *chatgpt_reasoning_params}
+  # Keep unmetered fail-open traffic off the smallest subscription pools.
+  - model_name: "moira/strong"
     litellm_params:
       model: "openai/responses/muse-subscription/muse-wonder-full-1.0-contributor"
       litellm_credential_name: muse_bridge_credential
       allowed_openai_params: ["reasoning_effort"]
       reasoning_effort: max
-      # Muse reasons silently on large agent contexts: the global 120 s cut
-      # aborted in-progress turns (0 bytes relayed) and the timeout then
-      # cooled the subscription (col-a06fd636, 2026-09-28). Match Grok.
       timeout: 900
       stream_timeout: 900
     model_info: {mode: responses, supports_native_streaming: true, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
-  # Keep unmetered fail-open traffic off the smallest subscription pools.
-  - model_name: "moira/strong"
-    litellm_params:
-      model: "openai/responses/muse-subscription/muse-wonder-1.0-contributor"
-      litellm_credential_name: muse_bridge_credential
-      allowed_openai_params: ["reasoning_effort"]
-      reasoning_effort: max
-      timeout: 900
-      stream_timeout: 900
-    model_info: {mode: responses, supports_native_streaming: true, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
-  # Balanced defaults to the existing Ollama Cloud DeepSeek 1017 pin.
+  # Balanced defaults to the Ollama Cloud DeepSeek 1214 pin.
   - model_name: "moira/balanced"
     litellm_params:
-      model: "openai/deepseek-v4.1-flash:1017"
+      model: "openai/deepseek-v4.1-flash:1214"
       litellm_credential_name: ollama_cloud_credential
       use_chat_completions_api: true
       allowed_openai_params: ["reasoning_effort"]
       reasoning_effort: max
     model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 500000, max_output_tokens: 65536, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
-  # Flash defaults to GLM Flash on Ollama rather than Z.AI's smaller 5h pool.
+  # Flash defaults to Xiaomi's annual MiMo V2.6 Pro pool.
   - model_name: "moira/flash"
     litellm_params:
-      model: "openai/glm-5.3-flash"
-      litellm_credential_name: ollama_cloud_credential
-      use_chat_completions_api: true
+      model: "openai/mimo-v2.6-pro"
+      litellm_credential_name: xiaomi_credential
       allowed_openai_params: ["reasoning_effort"]
-      reasoning_effort: max
-    model_info: {unique_response_ids: false, mode: chat, max_input_tokens: 272000, max_output_tokens: 128000, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+    model_info: {mode: chat, max_input_tokens: 262144, max_output_tokens: 128000, supports_forced_tool_choice: false, supports_function_calling: true, supports_reasoning: true, supports_vision: false, supported_openai_params: *openai_reasoning_params}
   # Defensive security work: AA Cyber Index >=40, zero refusals, one model per pool.
-  # Fail-open default matches the curated Ollama representative: DeepSeek 1017 max.
+  # Fail-open default matches the curated Ollama representative: DeepSeek 1214 max.
   - model_name: "moira/cyber"
     litellm_params:
-      model: "openai/deepseek-v4.1-flash:1017"
+      model: "openai/deepseek-v4.1-flash:1214"
       litellm_credential_name: ollama_cloud_credential
       use_chat_completions_api: true
       allowed_openai_params: ["reasoning_effort"]
