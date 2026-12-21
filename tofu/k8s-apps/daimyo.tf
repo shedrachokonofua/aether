@@ -540,7 +540,8 @@ locals {
   # 1d746c4d (pipeline 27035) adds owned swarm steps and workflow chain leases (0142).
   # f33c0e39 (pipeline 27136) adds HarnessKind::Agy (self-authenticated personal agy harness) and RoleSpec.agents failover with quota cooldown.
   # 512d878d (job 104248) preserves the strongest context policy until the next runTurn.
-  daimyo_server_tag = "sha256:8e9aaacb1917d76e2ea3ce87e194e5f58d0edd190e3139b45a7ac61ac920dd17"
+  # 1756ec41 (pipeline 27390) records swarm origins and workflow ownership transfers (0143).
+  daimyo_server_tag = "sha256:be54ea92dc4118a4b7349853b853cad74fcf51bace359b444bba96962ee53906"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -1408,8 +1409,10 @@ locals {
   # for swarm sandboxes. Component pin updated to `0b1e4b34` (verified in job 100708 precompile log).
   # 3d1a9436 pairs the runner with the agent compiled in job 101181.
   # ee728b14 (job 102210) includes MCP connection retries with the same agent digest.
-  daimyo_molecule_tag             = "sha256:5612900e1b8af895a7a9a5f7b49a8f387d1423bd9b9b9212e34e71acd96e78b3"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:a94838c43712b52e7bc9165b080b779881ab60994d818adf090dc961c7d2c9a8"
+  # 27f1bc11 (main pipeline 27391, build:daimyo-molecule job 104626, molecule pin 3ce668f):
+  # preserve and replay signed Anthropic thinking_blocks across tool turns (stripped on fallback).
+  daimyo_molecule_tag             = "sha256:83465a35985664d8a71f26519574825b983382cc7f55bb7e2afe94e0d1986e18"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:10a9c4bbb193912a1311ba8ef57551565c7af349e28ee9c92961d5cbfc16d8bf"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
