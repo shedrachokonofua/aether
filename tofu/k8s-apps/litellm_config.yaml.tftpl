@@ -997,19 +997,19 @@ credential_list:
       description: "Google Antigravity subscription via single-tenant bridge"
   - credential_name: muse_bridge_credential
     credential_values:
-      api_base: https://muse.home.shdr.ch/v1
+      api_base: http://muse-bridge.muse.svc.cluster.local:8080/v1
       api_key: os.environ/MUSE_BRIDGE_API_KEY
     credential_info:
       description: "Muse Code subscription via single-tenant bridge"
   - credential_name: grok_bridge_credential
     credential_values:
-      api_base: https://grok.home.shdr.ch/v1
+      api_base: http://grok-bridge.grok.svc.cluster.local:8080/v1
       api_key: os.environ/GROK_BRIDGE_API_KEY
     credential_info:
       description: "SuperGrok subscription via single-tenant Responses bridge"
   - credential_name: claude_bridge_credential
     credential_values:
-      api_base: https://claude.home.shdr.ch
+      api_base: http://claude-bridge.claude.svc.cluster.local:8080
       api_key: os.environ/CLAUDE_BRIDGE_API_KEY
     credential_info:
       description: "Claude subscription via pi-ai backed single-tenant bridge"
