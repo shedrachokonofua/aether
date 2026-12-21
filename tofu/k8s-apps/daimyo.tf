@@ -815,9 +815,10 @@ locals {
   # omp harness (SDK harness changes from Cicada v2 foundations, MR !44).
   # bdfa92ea disables the npm smoke check compile cache.
   daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:4cac9652754d41bc5e7ff8ffba8c77155e2317db4c29d61f2819fcf22bcd78db"
-  # agy f33c0e39 (main pipeline 27136 build:harness-agy job 103250): unmodified
-  # Google Antigravity CLI 1.6.1 driving stream-json headless, personal org only.
-  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:b1e6124b5717467dfbbd65613e7044887f19defab4822a69d0e99e855a1fac92"
+  # agy 2873adee (main pipeline 27644 build:harness-agy job 105393): unmodified
+  # Google Antigravity CLI driving stream-json headless, with schemaInPrompt=false
+  # + schemaRepair=true so output schemas are passed only via --json-schema.
+  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:09549d8370ad90d080cdeaeeb88c0a2fbea886f5164259caa4b9d592446ec747"
   # d7e6ec1 echo (pipeline 6422): org personal's echo, attested there.
   daimyo_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@sha256:fcc3058613f355cefa107d20b1df31f1198fe266d121ebc342190cb47b4a4ca3"
   # 7eaeb9c echo (pipeline 6741, current Python SDK: prompt cancel, no null
@@ -3803,7 +3804,12 @@ resource "kubectl_manifest" "daimyo_agy_builder_agent" {
         tools           = { bash = true, files = true, web = false }
         maxTurns        = 200
       }
-      resources = { cpu = "2", memory = "4Gi", workspace = "8Gi" }
+      resources = {
+        cpu       = "2"
+        memory    = "4Gi"
+        requests  = { cpu = "250m", memory = "512Mi" }
+        workspace = "8Gi"
+      }
       mounts = [
         {
           name     = "agy-auth"
@@ -3867,7 +3873,12 @@ resource "kubectl_manifest" "daimyo_seven30_agy_builder_agent" {
         tools           = { bash = true, files = true, web = false }
         maxTurns        = 200
       }
-      resources = { cpu = "2", memory = "4Gi", workspace = "8Gi" }
+      resources = {
+        cpu       = "2"
+        memory    = "4Gi"
+        requests  = { cpu = "250m", memory = "512Mi" }
+        workspace = "8Gi"
+      }
       mounts = [
         {
           name     = "agy-auth"
