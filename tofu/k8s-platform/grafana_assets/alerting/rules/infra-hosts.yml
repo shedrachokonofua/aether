@@ -43,8 +43,8 @@ groups:
                     type: gt
                     params: [0]
               refId: C
-        noDataState: Alerting
-        execErrState: Alerting
+        noDataState: OK
+        execErrState: OK
         for: 0s
         labels: {}
         annotations:

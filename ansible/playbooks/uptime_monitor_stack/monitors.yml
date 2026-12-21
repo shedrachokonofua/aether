@@ -44,13 +44,14 @@ monitors:
 
   - name: "aether-monitoring-heartbeat"
     type: "push"
-    interval: 600
+    interval: 180
     push_token: "{{ secrets.uptime_kuma_deadman_push_token }}"
 
   # No probes of home's internals from here (removed 2026-12-07; they never
-  # got through). Grafana and its alerting are covered by the heartbeat above:
-  # Grafana's DeadMansSwitch pushes it every minute. A ClickHouse outage makes
-  # most Grafana rules raise datasource-error alerts at home. Probing either
-  # from vigilant would open home ports to a cloud host: grafana.home.shdr.ch
-  # is home-only (public DNS points at Cloudflare, whose certificate does not
-  # cover *.home.shdr.ch), and ClickHouse would need its query port opened.
+  # got through). Grafana's DeadMansSwitch rule pushes the heartbeat above
+  # about once a minute. A failed or empty evaluation sets it to OK and stops
+  # the push, so Uptime Kuma reports the outage after 180 seconds. Probing
+  # either from vigilant would open home ports to a cloud host:
+  # grafana.home.shdr.ch is home-only (public DNS points at Cloudflare, whose
+  # certificate does not cover *.home.shdr.ch), and ClickHouse would need its
+  # query port opened.

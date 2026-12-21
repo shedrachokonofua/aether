@@ -648,7 +648,7 @@ First-match routing tree (`tofu/home/kubernetes/grafana/alerting/notification-po
 
 | Order | Match | Receiver | Cadence | Meaning |
 |---|---|---|---|---|
-| 1 | `alertname=DeadMansSwitch` | `kuma-deadman` | repeat 3m | heartbeat to the external Uptime-Kuma push monitor |
+| 1 | `alertname=DeadMansSwitch` | `kuma-deadman` | group 1m / repeat 30s | heartbeat to the external Uptime-Kuma push monitor |
 | 2 | `channel=page` | `apprise-critical` | default | non-negotiable pages (backup freshness, PSS-blocked, metrics-pipeline-dead) regardless of tier |
 | 3 | `channel=digest` | `apprise-digest` | group 15m / repeat 24h | explicit review-class |
 | 4 | `domain=security, severity=critical` | `apprise-critical` | default | security pages |
