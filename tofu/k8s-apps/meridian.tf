@@ -421,8 +421,8 @@ locals {
       "daimyo/triage"       = ["so-skills", "clickstack", "turmeric"]
       "daimyo/designer"     = ["so-skills", "sourcegull", "clickstack", "turmeric"]
       "daimyo/lead"         = ["so-skills", "sourcegull", "clickstack", "turmeric"]
-      "daimyo/investigator" = ["so-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron"]
-      "daimyo/verifier"     = ["so-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron"]
+      "daimyo/investigator" = ["so-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur"]
+      "daimyo/verifier"     = ["so-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur"]
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
       "daimyo/metatron-recon"    = ["sourcegull"]
       "daimyo/metatron-appsec"   = ["sourcegull", "deskplane"]
