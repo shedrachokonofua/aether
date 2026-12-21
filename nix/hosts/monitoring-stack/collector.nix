@@ -498,9 +498,11 @@ let
           "service.namespace"
           "deployment.environment.name"
         ];
+        # max_items sized for observed peak of ~21.7k edge spans per 15s ttl window
+        # (ncps CI bursts + caddy-home-gateway tracing, 2026-12-13); 10000 overflowed and fired otel-servicegraph-drops.
         store = {
           ttl = "15s";
-          max_items = 10000;
+          max_items = 50000;
         };
         cache_loop = "2m";
         store_expiration_loop = "10s";
