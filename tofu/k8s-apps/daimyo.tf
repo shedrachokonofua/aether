@@ -1409,10 +1409,11 @@ locals {
   # for swarm sandboxes. Component pin updated to `0b1e4b34` (verified in job 100708 precompile log).
   # 3d1a9436 pairs the runner with the agent compiled in job 101181.
   # ee728b14 (job 102210) includes MCP connection retries with the same agent digest.
-  # 27f1bc11 (main pipeline 27391, build:daimyo-molecule job 104626, molecule pin 3ce668f):
-  # preserve and replay signed Anthropic thinking_blocks across tool turns (stripped on fallback).
-  daimyo_molecule_tag             = "sha256:83465a35985664d8a71f26519574825b983382cc7f55bb7e2afe94e0d1986e18"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:10a9c4bbb193912a1311ba8ef57551565c7af349e28ee9c92961d5cbfc16d8bf"
+  # 4d0d9284 (main pipeline 27580, build:daimyo-molecule job 105128, molecule pin bb5364f):
+  # MCP server instructions, canonical typed discovery, concurrent Promise.all Code Mode,
+  # local arg validation, capabilities_snapshot artifact, and immutable prefix-bound thinking.
+  daimyo_molecule_tag             = "sha256:9e5215041e821de2009b60a5b173e3fd9ff0c17fa4728181100e0ec0dd11a382"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:87a899856e3d3e21e21e7c03ed7bba0c0bad6003959b0c094bd61f27b19240db"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
