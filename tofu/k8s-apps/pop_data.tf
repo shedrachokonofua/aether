@@ -137,6 +137,16 @@ resource "kubernetes_job_v1" "pop_data_role" {
     create = "10m"
     update = "10m"
   }
+
+  lifecycle {
+    ignore_changes = [
+      # Kyverno owns priorityClassName via namespace-tier defaulting. Without
+      # this every plan replaces the immutable Job, which patch mode blocks.
+      spec[0].template[0].spec[0].priority_class_name,
+      # The role exists after one run. A Postgres image change must not replace it.
+      spec[0].template[0].spec[0].container[0].image,
+    ]
+  }
 }
 
 # CNPG installs these as superuser. Clones inherit the extensions and grants.

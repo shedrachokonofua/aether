@@ -610,46 +610,46 @@ resource "helm_release" "cicada_daimyo" {
     }
   }
 
-  values = [yamlencode({
-    org            = each.key
-    daimyoInstance = local.daimyo_instance
-    project        = "cicada"
-    bundleName     = "cicada-molecule-skills"
-    approvers      = ["user:shdrch"]
-    git = {
-      repos = each.key == "seven30" ? ["seven30/*"] : ["so/*"]
-    }
-    harness = merge(
-      {
+  values = [yamlencode(merge(
+    {
+      org            = each.key
+      daimyoInstance = local.daimyo_instance
+      project        = "cicada"
+      bundleName     = "cicada-molecule-skills"
+      approvers      = ["user:shdrch"]
+      git = {
+        repos = each.key == "seven30" ? ["seven30/*"] : ["so/*"]
+      }
+      harness = {
         kind           = "molecule"
         modelBudgetUsd = 5
-      },
-      each.key == "seven30" ? {
-        # seven30 LiteLLM team excludes Claude/ChatGPT (moira/frontier has 0 team members),
-        # so reviewer and designer run on moira/strong (muse-wonder-full -> moira/balanced).
-        roles = {
-          reviewer = { model = "moira/strong", fallbackModels = ["moira/balanced"] }
-          designer = { model = "moira/strong", fallbackModels = ["moira/balanced"] }
+      }
+      cicada = {
+        baseUrl = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}"
+      }
+      agyBuilder = {
+        resources = {
+          cpu = "2"
         }
-      } : {},
-    )
-    cicada = {
-      baseUrl = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}"
-    }
-    agyBuilder = {
-      resources = {
-        cpu = "2"
       }
-    }
-    sandboxes = {
-      design = {
-        image = "${local.cicada_registry_host}/so/cicada/design@sha256:6c5340e5b0b94b5ca1c8ffecd80d564d25fb351d2160766efce85229ca52632b"
+      sandboxes = {
+        design = {
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:6c5340e5b0b94b5ca1c8ffecd80d564d25fb351d2160766efce85229ca52632b"
+        }
       }
-    }
-    cedarPolicies = {
-      enabled = true
-    }
-  })]
+      cedarPolicies = {
+        enabled = true
+      }
+    },
+    each.key == "seven30" ? {
+      # Standalone Seven30 Meridian (seven30/infra): trusts orgs/seven30 tokens
+      # and serves seven30-skills, so-skills, aitmpl, and Pop (seven30-tasks
+      # egress allows meridian.mars.seven30.xyz, not personal meridian.meridian.svc).
+      meridian = {
+        url = "https://meridian.mars.seven30.xyz/mcp"
+      }
+    } : {},
+  ))]
 }
 
 # RETIRED: replaced by per-org Daimyo ES256 taskTokens (`aud: cicada-effects`,
