@@ -359,7 +359,7 @@ resource "helm_release" "aether_nats" {
                 max_mem = 0
                 # Admission counts stream limits across all three replicas:
                 # GITLAB (4 GiB x 3 = 12 GiB), STORAGE (10 GiB x 3 = 30 GiB),
-                # AUGUR (256 MiB), and AUGUR_TRAINING (16 MiB).
+                # Three Augur feeds (256 MiB each) and AUGUR_TRAINING (16 MiB).
                 max_file = 60 * local.events_nats_gib
               }
               exports = [
@@ -377,7 +377,7 @@ resource "helm_release" "aether_nats" {
                 { user = "shdrch@shdr.ch" },
                 # Cluster-local admin cert for verification and stream operations.
                 { user = local.events_nats_events_admin_uri },
-                # Only the API publishes episode transitions and training requests.
+                # Only the API publishes findings, episode transitions and training requests.
                 {
                   user = local.events_nats_augur_uri
                   permissions = {
@@ -386,6 +386,12 @@ resource "helm_release" "aether_nats" {
                         "augur.episodes.v1",
                         "$JS.API.STREAM.INFO.AUGUR",
                         "$JS.API.STREAM.CREATE.AUGUR",
+                        "augur.findings.v1",
+                        "$JS.API.STREAM.INFO.AUGUR_FINDINGS",
+                        "$JS.API.STREAM.CREATE.AUGUR_FINDINGS",
+                        "augur.investigations.v1",
+                        "$JS.API.STREAM.INFO.AUGUR_INVESTIGATIONS",
+                        "$JS.API.STREAM.CREATE.AUGUR_INVESTIGATIONS",
                         "augur.training.v1",
                         "$JS.API.STREAM.INFO.AUGUR_TRAINING",
                         "$JS.API.STREAM.CREATE.AUGUR_TRAINING",
