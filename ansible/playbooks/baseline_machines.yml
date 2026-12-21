@@ -46,9 +46,14 @@
     # base 2.2GHz) to the most power-efficient DYNAMIC governor each host
     # supports. Fleet is heterogeneous:
     #   acpi-cpufreq (smith)          -> schedutil
-    #   intel_pstate / amd-pstate-epp -> powersave gov + balance_performance EPP
+    #   intel_pstate / amd-pstate-epp -> powersave gov + per-host EPP
     #     (on pstate drivers 'powersave' IS the dynamic HWP mode; 'performance'
-    #      pins max clock). A boot-time oneshot applies it — no persistent sysfs.
+    #      pins max clock). Each host sets the EPP value through
+    #     cpu_energy_performance_preference: balance_power is the default for
+    #     the AMD amd-pstate-epp hosts. Intel HWP hosts trinity and oracle use
+    #     balance_performance because on Intel HWP, balance_power cut the
+    #     average clock by about 30% and raised busy CPU to near the 90% alert.
+    #     A boot-time oneshot applies it — no persistent sysfs.
     # ---------------------------------------------------------------
     - name: Remove legacy schedutil-only governor unit
       ansible.builtin.systemd:
@@ -82,7 +87,7 @@
                 echo schedutil > "$p/scaling_governor" 2>/dev/null ;;
               *)
                 echo powersave > "$p/scaling_governor" 2>/dev/null
-                [ -w "$p/energy_performance_preference" ] && echo balance_power > "$p/energy_performance_preference" 2>/dev/null ;;
+                [ -w "$p/energy_performance_preference" ] && echo {{ cpu_energy_performance_preference }} > "$p/energy_performance_preference" 2>/dev/null ;;
             esac
             if [ -r "$p/cpuinfo_min_freq" ] && [ -w "$p/scaling_min_freq" ]; then
               cat "$p/cpuinfo_min_freq" > "$p/scaling_min_freq" 2>/dev/null || true
