@@ -43,7 +43,10 @@ locals {
   # 8da107f1 (main pipeline 22656): W3C trace context to sources, GenAI/MCP
   # semconv tool spans, the run from the issuer's `run` claim, and
   # meridian_feedback.
-  meridian_release = "020439c73b30d466d8574d6c64fcf5b8a02ed995"
+  # a3e22e85 (main pipeline 27589): propagate caller-scoped budgeted upstream
+  # server instructions on server/discover and initialize alongside 300s
+  # private cache TTL and readOnlyHint annotations.
+  meridian_release = "a3e22e85688f31b77e06f2fe11110fd8eb9120f5"
   meridian_labels = {
     "app.kubernetes.io/name"       = "meridian"
     "app.kubernetes.io/managed-by" = "opentofu"

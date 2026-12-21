@@ -541,7 +541,10 @@ locals {
   # f33c0e39 (pipeline 27136) adds HarnessKind::Agy (self-authenticated personal agy harness) and RoleSpec.agents failover with quota cooldown.
   # 512d878d (job 104248) preserves the strongest context policy until the next runTurn.
   # 1756ec41 (pipeline 27390) records swarm origins and workflow ownership transfers (0143).
-  daimyo_server_tag = "sha256:be54ea92dc4118a4b7349853b853cad74fcf51bace359b444bba96962ee53906"
+  # 003fa7ee (pipeline 27590, job 105177): map inline A2A ArtifactUpdate frames
+  # (e.g. capabilities_snapshot) to AgentEvent::Artifact with inline data and
+  # best-effort TaskArchive persistence (/v1/tasks/{id}/artifacts/{name}.json).
+  daimyo_server_tag = "sha256:d35fe3c7ce8fb97a9f8a687bc442e60d5edc8ece2616fe82cb6c3eaee905261e"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -1412,8 +1415,11 @@ locals {
   # 4d0d9284 (main pipeline 27580, build:daimyo-molecule job 105128, molecule pin bb5364f):
   # MCP server instructions, canonical typed discovery, concurrent Promise.all Code Mode,
   # local arg validation, capabilities_snapshot artifact, and immutable prefix-bound thinking.
-  daimyo_molecule_tag             = "sha256:9e5215041e821de2009b60a5b173e3fd9ff0c17fa4728181100e0ec0dd11a382"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:87a899856e3d3e21e21e7c03ed7bba0c0bad6003959b0c094bd61f27b19240db"
+  # 003fa7ee (main pipeline 27590, build:daimyo-molecule job 105178, molecule pin 345c9b4):
+  # deduplicates identical MCP server instructions across multiple server aliases
+  # (e.g. Meridian grants) alongside MCP v2, concurrent Code Mode, and prefix-bound thinking.
+  daimyo_molecule_tag             = "sha256:44cbf55834830608196e34777ec24726f563564970465c012ca6f022db686755"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:d3b43320889493d2747526cfbd94c18881983ecb0fbc67a75e149582f229f7af"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
