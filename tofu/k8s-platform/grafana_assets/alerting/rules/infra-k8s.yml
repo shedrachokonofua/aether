@@ -83,7 +83,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT node, toFloat64(1) AS value FROM (SELECT Attributes['node'] AS node, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='kube_node_status_condition' AND Attributes['condition']='Ready' AND Attributes['status']='true' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY node) WHERE v = 0
+                SELECT node, toFloat64(1) AS value FROM (SELECT Attributes['node'] AS node, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='kube_node_status_condition' AND Attributes['condition']='Ready' AND Attributes['status']='true' AND bitAnd(Flags, 1) = 0 AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY node) WHERE v = 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -131,7 +131,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT value FROM (SELECT toFloat64(countIf(v = 1)) AS value FROM (SELECT Attributes['node'] AS node, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='kube_node_status_condition' AND Attributes['condition']='Ready' AND Attributes['status']='true' AND Attributes['node'] IN ('talos-trinity','talos-neo','talos-niobe') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY node) HAVING count() > 0) WHERE value < 3
+                SELECT value FROM (SELECT toFloat64(countIf(v = 1)) AS value FROM (SELECT Attributes['node'] AS node, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName='kube_node_status_condition' AND Attributes['condition']='Ready' AND Attributes['status']='true' AND Attributes['node'] IN ('talos-trinity','talos-neo','talos-niobe') AND bitAnd(Flags, 1) = 0 AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY node) HAVING count() > 0) WHERE value < 3
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -181,8 +181,8 @@ groups:
               rawSql: |
                 SELECT node, toFloat64(transitions) AS value FROM (
                   SELECT node, sum(is_change) AS transitions FROM (
-                    SELECT Attributes['node'] AS node, if(lagInFrame(toInt64(Value)) OVER (PARTITION BY Attributes['node'] ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) IS NULL, 0, if(toInt64(Value) != lagInFrame(toInt64(Value)) OVER (PARTITION BY Attributes['node'] ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING), 1, 0)) AS is_change
-                    FROM otel.otel_metrics_gauge WHERE MetricName='kube_node_status_condition' AND Attributes['condition']='Ready' AND Attributes['status']='true' AND TimeUnix > now() - INTERVAL 1 HOUR
+                    SELECT Attributes['node'] AS node, if(lagInFrame(toNullable(toInt64(Value))) OVER (PARTITION BY Attributes['node'] ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) IS NULL, 0, if(toInt64(Value) != lagInFrame(toNullable(toInt64(Value))) OVER (PARTITION BY Attributes['node'] ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING), 1, 0)) AS is_change
+                    FROM otel.otel_metrics_gauge WHERE MetricName='kube_node_status_condition' AND Attributes['condition']='Ready' AND Attributes['status']='true' AND bitAnd(Flags, 1) = 0 AND TimeUnix > now() - INTERVAL 1 HOUR
                   ) GROUP BY node
                 ) WHERE transitions > 2
               refId: A
