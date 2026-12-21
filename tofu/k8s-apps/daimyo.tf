@@ -1419,8 +1419,12 @@ locals {
   # 003fa7ee (main pipeline 27590, build:daimyo-molecule job 105178, molecule pin 345c9b4):
   # deduplicates identical MCP server instructions across multiple server aliases
   # (e.g. Meridian grants) alongside MCP v2, concurrent Code Mode, and prefix-bound thinking.
-  daimyo_molecule_tag             = "sha256:44cbf55834830608196e34777ec24726f563564970465c012ca6f022db686755"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:d3b43320889493d2747526cfbd94c18881983ecb0fbc67a75e149582f229f7af"
+  # 828b3e15 (main pipeline 27705, build:daimyo-molecule job 105671, molecule pin 0e73af53):
+  # @cloudflare/codemode-derived optimizations — water-filling structural JSON truncation
+  # paired with lossless offload, acorn AST eval normalization, compact returns (>1 KB),
+  # lightweight ranked tools.search(), dot-notation tools.describe(), and budget spec.
+  daimyo_molecule_tag             = "sha256:6fb43ffe02692d86131f87afa027748dfabbdd28093b5230e936ea70cdfcc296"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:7e05b767099f7ebdc48ab21d16a380e539b70e1a7e91a9d4a31058a652099f48"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
