@@ -633,6 +633,11 @@ resource "helm_release" "cicada_daimyo" {
     cicada = {
       baseUrl = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}"
     }
+    agyBuilder = {
+      resources = {
+        cpu = "2"
+      }
+    }
     sandboxes = {
       design = {
         image = "${local.cicada_registry_host}/so/cicada/design@sha256:6c5340e5b0b94b5ca1c8ffecd80d564d25fb351d2160766efce85229ca52632b"
