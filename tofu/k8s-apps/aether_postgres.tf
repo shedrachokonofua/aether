@@ -15,7 +15,7 @@ variable "aether_postgres_digests" {
     turmeric = "sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
     cicada   = "sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
     helios   = "sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
-    pop      = "sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
+    pop      = "sha256:463163295c92309964379a2928d2f188d72ca6401306e153b05b775602f46735"
     x-bridge = "sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
     moira    = "sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
     metatron = "sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
