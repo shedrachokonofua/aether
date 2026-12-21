@@ -255,6 +255,15 @@ let
         send_batch_size = 2048;
         send_batch_max_size = 4096;
       };
+      # Dedicated metrics-only batching: decouples ~10k+ pts/s metric ingest
+      # from logs/traces so the 8 clickhouse/otel consumers (2s async-insert
+      # flush) pack ~6-8x more points per RPC without raising concurrency or
+      # queue_size.
+      "batch/metrics" = {
+        timeout = "5s";
+        send_batch_size = 16384;
+        send_batch_max_size = 32768;
+      };
       "batch/vyos_observations" = {
         timeout = "5s";
         send_batch_size = 10000;
@@ -598,12 +607,12 @@ let
       pipelines = {
         metrics = {
           receivers = [ "otlp" ];
-          processors = [ "memory_limiter" "transform/metrics" "batch" ];
+          processors = [ "memory_limiter" "transform/metrics" "batch/metrics" ];
           exporters = [ "clickhouse/otel" ];
         };
         "metrics/scrape" = {
           receivers = [ "prometheus" ];
-          processors = [ "memory_limiter" "metric_start_time" "transform/scrape_host_identity" "batch" ];
+          processors = [ "memory_limiter" "metric_start_time" "transform/scrape_host_identity" "batch/metrics" ];
           exporters = [ "clickhouse/otel" ];
         };
         logs = {
