@@ -13,7 +13,9 @@ resource "random_password" "tuliprox_rewrite_secret" {
 }
 
 locals {
-  tuliprox_image          = "ghcr.io/euzu/tuliprox:latest"
+  # Pinned: on 2026-12-21 a pod move pulled :latest, which jumped 3.3.0 -> 3.4.0
+  # and crash-looped on the data volume. 3.3.0 cannot read migrated 3.4 data.
+  tuliprox_image          = "ghcr.io/euzu/tuliprox:3.4.2@sha256:d3915d615c404c42f18c606750d9c4ff27f1797033d9a7f9bdcc4383c5bf78a5"
   tuliprox_host           = "tuliprox.home.shdr.ch"
   tuliprox_port           = 8901
   tuliprox_labels         = { app = "tuliprox" }
@@ -200,6 +202,35 @@ resource "kubernetes_deployment_v1" "tuliprox" {
           volume_mount {
             name       = "config"
             mount_path = "/app/config"
+          }
+        }
+
+        # 3.4 only migrates database files whose names it knows, and exits on the
+        # guide file 3.3 called epg_m3u.db. Give it its new name; no-op afterwards.
+        init_container {
+          name  = "rename-epg-db"
+          image = "busybox:latest"
+          command = ["sh", "-c", <<-EOT
+            cd /app/data/all_channels/m3u 2>/dev/null || exit 0
+            [ -f epg_m3u.db ] || exit 0
+            if [ -e epg.db ]; then mv epg_m3u.db epg_m3u.db.old; else mv epg_m3u.db epg.db; fi
+          EOT
+          ]
+
+          resources {
+            requests = {
+              cpu    = "10m"
+              memory = "16Mi"
+            }
+            limits = {
+              cpu    = "100m"
+              memory = "64Mi"
+            }
+          }
+
+          volume_mount {
+            name       = "data"
+            mount_path = "/app/data"
           }
         }
 

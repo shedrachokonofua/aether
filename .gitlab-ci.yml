@@ -31,15 +31,17 @@ yuba-validate:
         done
       '
 
-# Blocks merge on MRs that touch components NOT auto-deployed by `yuba-apply`
-# on `main` (core local stack, NixOS hosts/flake.lock, and Dockerfiles).
+# Blocks merge on MRs targeting main that touch components NOT auto-deployed
+# by `yuba-apply` on `main` (core local stack, NixOS hosts/flake.lock, and
+# Dockerfiles). Internal task MRs targeting `cicada/intent-*` stay unblocked
+# so review and verification run before the human Play/merge gate on `main`.
 # Click Play on this job to acknowledge the manual follow-up command before merging.
 manual-deploy-required:
   stage: test
   image: alpine:3.21
   allow_failure: false
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH'
       changes:
         - flake.nix
         - flake.lock
