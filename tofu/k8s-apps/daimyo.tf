@@ -1407,8 +1407,8 @@ locals {
   # for swarm sandboxes. Component pin updated to `0b1e4b34` (verified in job 100708 precompile log).
   # 3d1a9436 pairs the runner with the agent compiled in job 101181.
   # ee728b14 (job 102210) includes MCP connection retries with the same agent digest.
-  daimyo_molecule_tag             = "sha256:6b773126c740ef0ba99bdcccf897dc293629ff87f5232b1c3ca6236e2b2af345"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:62e2fd2ec6d7748e0846fb6dcc6c7caeae5b6262b52baa7dcc70eba5afd7984d"
+  daimyo_molecule_tag             = "sha256:5612900e1b8af895a7a9a5f7b49a8f387d1423bd9b9b9212e34e71acd96e78b3"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:a94838c43712b52e7bc9165b080b779881ab60994d818adf090dc961c7d2c9a8"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
