@@ -197,6 +197,8 @@ locals {
   meridian_acta_skills_commit = "45cb5756e79beb55e00dc3c1dc511eedcfe2cb96"
   # so/augur commit whose Agent Skill (skills/augur-ops) is served.
   meridian_augur_skills_commit = "2e97f324c7258122bf4fd3c6f117384b9d9b80ca"
+  # cathrynlavery/diagram-design commit whose editorial diagramming skill is served.
+  meridian_diagram_design_commit = "95425ddeaa260935288e498ac36f1a8a7cbd90e6"
 
   meridian_sources = merge(
     {
@@ -336,6 +338,10 @@ locals {
         skills = "https://gitlab.home.shdr.ch/so/augur.git#${local.meridian_augur_skills_commit}"
         path   = "skills"
       }
+      diagram-design = {
+        skills = "https://github.com/cathrynlavery/diagram-design.git#${local.meridian_diagram_design_commit}"
+        path   = "skills"
+      }
     },
     {
       for server, about in local.meridian_mcp_servers : server => merge(
@@ -415,14 +421,14 @@ locals {
       "daimyo/inquest-lead"      = ["clickstack", "sourcegull"]
       "daimyo/inquest-telemetry" = ["clickstack", "turmeric", "metatron", "k8s-ro"]
       "daimyo/inquest-code"      = ["sourcegull"]
-      # so/cicada: Molecule Swarm roles — remote so/skills + scoped read-only telemetry/code.
+      # so/cicada: Molecule Swarm roles — remote so/skills + diagram-design + scoped read-only telemetry/code.
       "daimyo/builder"      = ["so-skills", "sourcegull"]
       "daimyo/builder-agy"  = ["so-skills", "sourcegull"]
-      "daimyo/reviewer"     = ["so-skills", "sourcegull"]
-      "daimyo/triage"       = ["so-skills", "augur-skills", "clickstack", "turmeric", "augur", "metatron"]
-      "daimyo/designer"     = ["so-skills", "sourcegull", "clickstack", "turmeric"]
-      "daimyo/lead"         = ["so-skills", "sourcegull", "clickstack", "turmeric"]
-      "daimyo/investigator" = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi"]
+      "daimyo/reviewer"     = ["so-skills", "diagram-design", "sourcegull"]
+      "daimyo/triage"       = ["so-skills", "augur-skills", "diagram-design", "clickstack", "turmeric", "augur", "metatron"]
+      "daimyo/designer"     = ["so-skills", "diagram-design", "sourcegull", "clickstack", "turmeric"]
+      "daimyo/lead"         = ["so-skills", "diagram-design", "sourcegull", "clickstack", "turmeric"]
+      "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-design", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi"]
       "daimyo/verifier"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi"]
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
       "daimyo/metatron-recon"    = ["sourcegull"]
