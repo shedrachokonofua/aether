@@ -507,18 +507,56 @@ class MoiraRouter(CustomLogger):
         # Opus at medium, or Kimi at default/None); deployment_adapter applies
         # each attempt's own value.
         efforts = decision.get("efforts")
-        if isinstance(efforts, dict) and efforts:
+        lease_id = decision.get("lease_id")
+        if (isinstance(efforts, dict) and efforts) or (isinstance(lease_id, str) and lease_id):
             # /v1/responses and /v1/messages keep LiteLLM's metadata in
             # `litellm_metadata`; their `metadata` is the provider-facing field.
             # Writing there hid moira_efforts from the failure reporter, so 429s
             # on those routes never cooled the provider (2026-10-09).
             bucket = "litellm_metadata" if isinstance(data.get("litellm_metadata"), dict) else "metadata"
             metadata = data.get(bucket)
-            meta_update: dict[str, Any] = {"moira_efforts": efforts}
-            if is_tier:
-                meta_update["moira_fixed_effort"] = True
+            meta_update: dict[str, Any] = {}
+            if isinstance(efforts, dict) and efforts:
+                meta_update["moira_efforts"] = efforts
+                if is_tier:
+                    meta_update["moira_fixed_effort"] = True
+            if isinstance(lease_id, str) and lease_id:
+                meta_update["moira_lease_id"] = lease_id
             data[bucket] = {**(metadata if isinstance(metadata, dict) else {}), **meta_update}
         return None
+
+    @staticmethod
+    def _extract_lease_id(kwargs: dict[str, Any]) -> str | None:
+        params = kwargs.get("litellm_params")
+        for bucket_name in ("metadata", "litellm_metadata"):
+            bucket = params.get(bucket_name) if isinstance(params, dict) else None
+            if isinstance(bucket, dict):
+                lease = bucket.get("moira_lease_id")
+                if isinstance(lease, str) and lease:
+                    return lease
+        slo = kwargs.get("standard_logging_object")
+        if isinstance(slo, dict):
+            meta = slo.get("metadata")
+            if isinstance(meta, dict):
+                lease = meta.get("moira_lease_id")
+                if isinstance(lease, str) and lease:
+                    return lease
+        return None
+
+    @staticmethod
+    async def _release_lease(lease_id: str) -> None:
+        base = (os.environ.get("MOIRA_DECIDE_URL") or "").removesuffix("/decide")
+        if not base:
+            return
+        token = os.environ.get("MOIRA_DECIDE_TOKEN")
+        try:
+            await _moira_client.post(
+                f"{base}/release",
+                json={"lease_id": lease_id},
+                headers={"Authorization": f"Bearer {token}"} if token else {},
+            )
+        except Exception as exc:  # best effort; lease also expires via TTL
+            logger.warning("Moira lease release failed (%s: %s)", type(exc).__name__, exc)
 
     async def async_log_failure_event(self, kwargs: dict[str, Any], response_obj: Any, start_time: Any, end_time: Any) -> None:
         """Report a 402/403/429 or upstream timeout from a Moira-routed attempt to Moira's /report.
@@ -527,13 +565,17 @@ class MoiraRouter(CustomLogger):
         Moira cools the refusing or stalling provider right away instead of
         routing into it until the next quota poll. Only attempts Moira routed
         (their metadata carries moira_efforts) are reported; any error is swallowed.
+        Also releases any Moira in-flight lease attached to the attempt.
         """
+        lease_id = self._extract_lease_id(kwargs)
         exc = kwargs.get("exception")
         status = getattr(exc, "status_code", None)
         if status not in (402, 403, 429, 408, 504):
             if _is_timeout_error(exc):
                 status = 504
             else:
+                if lease_id is not None:
+                    await self._release_lease(lease_id)
                 return
         # /v1/responses calls carry request metadata under litellm_metadata.
         params = kwargs.get("litellm_params")
@@ -544,34 +586,35 @@ class MoiraRouter(CustomLogger):
                 efforts = efforts or (bucket.get("moira_efforts") if isinstance(bucket.get("moira_efforts"), dict) else None)
                 model = model or bucket.get("model_group")
         if efforts is None or not isinstance(model, str) or model not in efforts:
+            if lease_id is not None:
+                await self._release_lease(lease_id)
             return
         url = (os.environ.get("MOIRA_DECIDE_URL") or "").removesuffix("/decide") + "/report"
         token = os.environ.get("MOIRA_DECIDE_TOKEN")
+        payload: dict[str, Any] = {"model": model, "status": status}
+        if lease_id is not None:
+            payload["lease_id"] = lease_id
         try:
             await _moira_client.post(
                 url,
-                json={"model": model, "status": status},
+                json=payload,
                 headers={"Authorization": f"Bearer {token}"} if token else {},
             )
         except Exception as exc:  # reporting is best effort
             logger.warning("Moira report failed (%s: %s)", type(exc).__name__, exc)
 
     async def async_log_success_event(self, kwargs: dict[str, Any], response_obj: Any, start_time: Any, end_time: Any) -> None:
-        """Report each successful call's tokens to Moira's /usage.
-
-        Moira learns how many tokens one percent of each quota window holds
-        from these (moira capacity.ts), so it ranks providers by absolute
-        capacity left. Provider usage reports are unreliable: Meta's stream
-        omits usage on large prompts (logged as 0 input) and LiteLLM's
-        Responses bridge drops reasoning from completion_tokens. So input
-        falls back to request size (~4 chars/token) and output is
-        completion + reasoning when reasoning exceeds completion. Best effort.
-        """
+        """Report each successful call's tokens to Moira's /usage and release any in-flight lease."""
+        lease_id = self._extract_lease_id(kwargs)
         slo = kwargs.get("standard_logging_object")
         if not isinstance(slo, dict):
+            if lease_id is not None:
+                await self._release_lease(lease_id)
             return
         model = slo.get("model_group")
         if not isinstance(model, str) or not model:
+            if lease_id is not None:
+                await self._release_lease(lease_id)
             return
         prompt = slo.get("prompt_tokens") if isinstance(slo.get("prompt_tokens"), int) else 0
         completion = slo.get("completion_tokens") if isinstance(slo.get("completion_tokens"), int) else 0
@@ -594,13 +637,18 @@ class MoiraRouter(CustomLogger):
         output = completion + reasoning if reasoning > completion else completion
         tokens = prompt + output
         if tokens <= 0:
+            if lease_id is not None:
+                await self._release_lease(lease_id)
             return
         url = (os.environ.get("MOIRA_DECIDE_URL") or "").removesuffix("/decide") + "/usage"
         token = os.environ.get("MOIRA_DECIDE_TOKEN")
+        payload: dict[str, Any] = {"model": model, "tokens": tokens}
+        if lease_id is not None:
+            payload["lease_id"] = lease_id
         try:
             await _moira_client.post(
                 url,
-                json={"model": model, "tokens": tokens},
+                json=payload,
                 headers={"Authorization": f"Bearer {token}"} if token else {},
             )
         except Exception as exc:  # reporting is best effort

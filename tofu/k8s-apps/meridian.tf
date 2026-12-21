@@ -417,6 +417,7 @@ locals {
       "daimyo/inquest-code"      = ["sourcegull"]
       # so/cicada: Molecule Swarm roles — remote so/skills + scoped read-only telemetry/code.
       "daimyo/builder"      = ["so-skills", "sourcegull"]
+      "daimyo/builder-agy"  = ["so-skills", "sourcegull"]
       "daimyo/reviewer"     = ["so-skills", "sourcegull"]
       "daimyo/triage"       = ["so-skills", "augur-skills", "clickstack", "turmeric", "augur", "metatron"]
       "daimyo/designer"     = ["so-skills", "sourcegull", "clickstack", "turmeric"]

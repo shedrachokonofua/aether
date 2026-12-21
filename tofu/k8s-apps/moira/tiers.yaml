@@ -6,6 +6,14 @@ effort_caps:
   mimo-v2.6-flash: high
   grok-4.7: xhigh
 
+# Cluster-wide per-provider concurrency caps across all models sharing each
+# subscription. When a provider hits its cap, Moira overflows to the next
+# candidate in the tier (or returns 429 capacity_exceeded so agents fall back
+# to the next tier). Direct non-Moira interactive calls remain unaffected.
+max_in_flight:
+  claude: 4
+  chatgpt: 4
+
 # Moira tiers / providers / plans / groups.
 #
 # Local-count plans (xiaomi, qwen-cloud, codebuddy) need the operator's

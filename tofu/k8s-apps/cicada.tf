@@ -616,10 +616,20 @@ resource "helm_release" "cicada_daimyo" {
     git = {
       repos = each.key == "seven30" ? ["seven30/*"] : ["so/*"]
     }
-    harness = {
-      kind           = "molecule"
-      modelBudgetUsd = 5
-    }
+    harness = merge(
+      {
+        kind           = "molecule"
+        modelBudgetUsd = 5
+      },
+      each.key == "seven30" ? {
+        # seven30 LiteLLM team excludes Claude/ChatGPT (moira/frontier has 0 team members),
+        # so reviewer and designer run on moira/strong (muse-wonder-full -> moira/balanced).
+        roles = {
+          reviewer = { model = "moira/strong", fallbackModels = ["moira/balanced"] }
+          designer = { model = "moira/strong", fallbackModels = ["moira/balanced"] }
+        }
+      } : {},
+    )
     cicada = {
       baseUrl = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}"
     }

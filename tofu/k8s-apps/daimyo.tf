@@ -539,7 +539,7 @@ locals {
   # 0a894058 (pipeline 27026) adds purpose-bound taskToken auth on workflow/machine calls, YAML 1.1 CRD fix, and call attempt fences.
   # 1d746c4d (pipeline 27035) adds owned swarm steps and workflow chain leases (0142).
   # f33c0e39 (pipeline 27136) adds HarnessKind::Agy (self-authenticated personal agy harness) and RoleSpec.agents failover with quota cooldown.
-  daimyo_server_tag = "sha256:ead8064268ad619354760958ca602406fc5aac7a5f68edb374290c893392f48d"
+  daimyo_server_tag = "sha256:8b6a24e3cacbbbcd881363d4606986f5a4486ed167b5b0a01152d4519d6bce9c"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -812,7 +812,7 @@ locals {
   daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:4cac9652754d41bc5e7ff8ffba8c77155e2317db4c29d61f2819fcf22bcd78db"
   # agy f33c0e39 (main pipeline 27136 build:harness-agy job 103250): unmodified
   # Google Antigravity CLI 1.6.1 driving stream-json headless, personal org only.
-  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:8106d27fe6a3f5c7383e3b4677a87e7285b038d7d0acac753a4ab4293392a415"
+  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:b1e6124b5717467dfbbd65613e7044887f19defab4822a69d0e99e855a1fac92"
   # d7e6ec1 echo (pipeline 6422): org personal's echo, attested there.
   daimyo_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@sha256:fcc3058613f355cefa107d20b1df31f1198fe266d121ebc342190cb47b4a4ca3"
   # 7eaeb9c echo (pipeline 6741, current Python SDK: prompt cancel, no null
