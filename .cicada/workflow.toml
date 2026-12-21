@@ -1,0 +1,4 @@
+[authority]
+allow = ["read", "observe", "produce", "exercise", "review", "write_branch", "merge"]
+auto_land = true
+auto_land_max_risk = "medium"
