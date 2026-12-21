@@ -418,11 +418,11 @@ locals {
       # so/cicada: Molecule Swarm roles — remote so/skills + scoped read-only telemetry/code.
       "daimyo/builder"      = ["so-skills", "sourcegull"]
       "daimyo/reviewer"     = ["so-skills", "sourcegull"]
-      "daimyo/triage"       = ["so-skills", "clickstack", "turmeric"]
+      "daimyo/triage"       = ["so-skills", "augur-skills", "clickstack", "turmeric", "augur", "metatron"]
       "daimyo/designer"     = ["so-skills", "sourcegull", "clickstack", "turmeric"]
       "daimyo/lead"         = ["so-skills", "sourcegull", "clickstack", "turmeric"]
-      "daimyo/investigator" = ["so-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur"]
-      "daimyo/verifier"     = ["so-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur"]
+      "daimyo/investigator" = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi"]
+      "daimyo/verifier"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi"]
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
       "daimyo/metatron-recon"    = ["sourcegull"]
       "daimyo/metatron-appsec"   = ["sourcegull", "deskplane"]

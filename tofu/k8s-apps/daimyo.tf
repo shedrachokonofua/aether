@@ -2892,12 +2892,12 @@ resource "kubectl_manifest" "daimyo_org" {
               allowedRepos = ["so/*", "seven30/*"]
             }
             kubernetes = { serviceAccounts = ["dev"] }
-            # Meridian (meridian.tf) calls Deskplane, pop, Turmeric, Acta and Augur as
-            # the agent that called it (including `dev` and `inquest-planner`):
-            # it exchanges the agent's `meridian` token here, at the org's token
-            # endpoint, for one addressed to the target server. No other
-            # audience is exchanged.
-            tokenExchange = [{ from = "meridian", to = ["deskplane", "pop", "turmeric", "acta", "augur"] }]
+            # Meridian (meridian.tf) calls Deskplane, pop, Turmeric, Acta, Augur and
+            # Delphi as the agent that called it (including `dev`, `investigator`, and
+            # `verifier`): it exchanges the agent's `meridian` token here, at the org's
+            # token endpoint, for one addressed to the target server. No other audience
+            # is exchanged.
+            tokenExchange = [{ from = "meridian", to = ["deskplane", "pop", "turmeric", "acta", "augur", "delphi"] }]
             # Rogue keeps external trust: public web tools through Deskplane and
             # its qbittorrent grant through Meridian (orion.tf). LiteLLM stays
             # for its models.
