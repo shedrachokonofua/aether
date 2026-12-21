@@ -38,12 +38,18 @@
 --     infra-security.yml  home-gateway-logs-stale (6 h)
 --
 -- The views run on every insert into the raw tables and use only
--- non-throwing functions (map lookups, mapFilter, comparisons, min/max/count,
--- toStartOfMinute): a failing view would fail the ingest insert. They see
--- only rows inserted after they exist; the one-time backfill is at the end
--- of this file. Daily partitions, as in 36, so an insert block spreading
--- over many days cannot hit max_partitions_per_insert_block; with
--- ttl_only_drop_parts a day's parts go once all their rows pass the TTL.
+-- non-throwing functions (map lookups, mapFilter, bitAnd, comparisons,
+-- min/max/count, toStartOfMinute): a failing view would fail the ingest
+-- insert. In alert_counters_sum_mv, bitAnd(Flags, 1) = 0 drops OTLP
+-- NoRecordedValue staleness markers (Flags bit 1, Value=0) that the collector
+-- writes when a scrape omits a series, because the rules treat any drop as a
+-- counter reset. This file drops and recreates alert_counters_sum_mv on each
+-- apply, so a definition change takes effect on redeploy. The views see only
+-- rows inserted after they exist. Rows inserted before creation or during the
+-- DROP/CREATE gap are covered by the backfill at the end of this file. Daily
+-- partitions, as in 36, so an insert block spreading over many days cannot hit
+-- max_partitions_per_insert_block; with ttl_only_drop_parts a day's parts go
+-- once all their rows pass the TTL.
 CREATE DATABASE IF NOT EXISTS aether;
 
 -- Longest window reading this table: 12 h (tetragon-untrusted-activity).
@@ -67,8 +73,15 @@ SETTINGS ttl_only_drop_parts = 1, index_granularity = 1024;
 -- talos-clocksource-regression, idle from proxmox-hosts-node for
 -- host-high-cpu), hubble_drop_total keeps the POLICY_DENIED rows every
 -- netpol-denials branch filters on, from every ServiceName (that rule has no
--- ServiceName filter). Every other metric keeps all of its rows.
-CREATE MATERIALIZED VIEW IF NOT EXISTS aether.alert_counters_sum_mv
+-- ServiceName filter). Every other metric keeps all of its real rows.
+-- bitAnd(Flags, 1) = 0 drops OTLP NoRecordedValue staleness markers (Flags bit
+-- 1, Value=0) across all branches because the rules treat any drop as a
+-- counter reset. This file drops and recreates the view on each apply so a
+-- definition change takes effect on redeploy. Rows inserted during the
+-- DROP/CREATE gap are covered by the backfill at the end of this file.
+DROP VIEW IF EXISTS aether.alert_counters_sum_mv;
+
+CREATE MATERIALIZED VIEW aether.alert_counters_sum_mv
 TO aether.alert_counters_sum AS
 SELECT
     ServiceName,
@@ -79,15 +92,18 @@ SELECT
     TimeUnix,
     Value
 FROM otel.otel_metrics_sum
-WHERE (ServiceName = 'kubelet-cadvisor' AND MetricName = 'container_oom_events_total')
-   OR (ServiceName = 'kube-state-metrics' AND MetricName = 'kube_pod_container_status_restarts_total')
-   OR (ServiceName = 'node-exporter' AND MetricName = 'node_cpu_seconds_total' AND Attributes['mode'] IN ('system', 'user'))
-   OR (ServiceName = 'proxmox-hosts-node' AND MetricName = 'node_cpu_seconds_total' AND Attributes['mode'] = 'idle')
-   OR (ServiceName = 'node-exporter' AND MetricName = 'node_pressure_memory_stalled_seconds_total')
-   OR (ServiceName = 'cnpg' AND MetricName = 'cnpg_pg_stat_archiver_failed_count')
-   OR (MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED')
-   OR (ServiceName = 'tetragon' AND MetricName = 'tetragon_policy_events_total')
-   OR (ServiceName = 'rotating-proxy' AND MetricName IN ('haproxy_backend_sessions_total', 'haproxy_backend_bytes_out_total'));
+WHERE (
+       (ServiceName = 'kubelet-cadvisor' AND MetricName = 'container_oom_events_total')
+    OR (ServiceName = 'kube-state-metrics' AND MetricName = 'kube_pod_container_status_restarts_total')
+    OR (ServiceName = 'node-exporter' AND MetricName = 'node_cpu_seconds_total' AND Attributes['mode'] IN ('system', 'user'))
+    OR (ServiceName = 'proxmox-hosts-node' AND MetricName = 'node_cpu_seconds_total' AND Attributes['mode'] = 'idle')
+    OR (ServiceName = 'node-exporter' AND MetricName = 'node_pressure_memory_stalled_seconds_total')
+    OR (ServiceName = 'cnpg' AND MetricName = 'cnpg_pg_stat_archiver_failed_count')
+    OR (MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED')
+    OR (ServiceName = 'tetragon' AND MetricName = 'tetragon_policy_events_total')
+    OR (ServiceName = 'rotating-proxy' AND MetricName IN ('haproxy_backend_sessions_total', 'haproxy_backend_bytes_out_total'))
+)
+  AND bitAnd(Flags, 1) = 0;
 
 -- qss-exporter exposes its port error counters as gauges
 -- (network-switch-port-errors). Longest window: 15 min.
@@ -214,15 +230,18 @@ GROUP BY ServiceName, Minute;
 --     TimeUnix,
 --     Value
 -- FROM otel.otel_metrics_sum
--- WHERE (ServiceName = 'kubelet-cadvisor' AND MetricName = 'container_oom_events_total')
---    OR (ServiceName = 'kube-state-metrics' AND MetricName = 'kube_pod_container_status_restarts_total')
---    OR (ServiceName = 'node-exporter' AND MetricName = 'node_cpu_seconds_total' AND Attributes['mode'] IN ('system', 'user'))
---    OR (ServiceName = 'proxmox-hosts-node' AND MetricName = 'node_cpu_seconds_total' AND Attributes['mode'] = 'idle')
---    OR (ServiceName = 'node-exporter' AND MetricName = 'node_pressure_memory_stalled_seconds_total')
---    OR (ServiceName = 'cnpg' AND MetricName = 'cnpg_pg_stat_archiver_failed_count')
---    OR (MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED')
---    OR (ServiceName = 'tetragon' AND MetricName = 'tetragon_policy_events_total')
---    OR (ServiceName = 'rotating-proxy' AND MetricName IN ('haproxy_backend_sessions_total', 'haproxy_backend_bytes_out_total'))
+-- WHERE (
+--        (ServiceName = 'kubelet-cadvisor' AND MetricName = 'container_oom_events_total')
+--     OR (ServiceName = 'kube-state-metrics' AND MetricName = 'kube_pod_container_status_restarts_total')
+--     OR (ServiceName = 'node-exporter' AND MetricName = 'node_cpu_seconds_total' AND Attributes['mode'] IN ('system', 'user'))
+--     OR (ServiceName = 'proxmox-hosts-node' AND MetricName = 'node_cpu_seconds_total' AND Attributes['mode'] = 'idle')
+--     OR (ServiceName = 'node-exporter' AND MetricName = 'node_pressure_memory_stalled_seconds_total')
+--     OR (ServiceName = 'cnpg' AND MetricName = 'cnpg_pg_stat_archiver_failed_count')
+--     OR (MetricName = 'hubble_drop_total' AND Attributes['reason'] = 'POLICY_DENIED')
+--     OR (ServiceName = 'tetragon' AND MetricName = 'tetragon_policy_events_total')
+--     OR (ServiceName = 'rotating-proxy' AND MetricName IN ('haproxy_backend_sessions_total', 'haproxy_backend_bytes_out_total'))
+-- )
+--   AND bitAnd(Flags, 1) = 0
 -- )
 -- WHERE TimeUnix > now() - INTERVAL 13 HOUR
 --   AND (MetricName = 'tetragon_policy_events_total'
