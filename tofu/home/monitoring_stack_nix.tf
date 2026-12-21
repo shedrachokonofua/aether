@@ -135,6 +135,7 @@ resource "proxmox_virtual_environment_vm" "monitoring_stack_nix" {
     size         = local.vm.monitoring_stack.disk_gb
     interface    = "virtio0"
     iothread     = true
+    aio          = "native"
     discard      = "on"
   }
 
@@ -142,6 +143,12 @@ resource "proxmox_virtual_environment_vm" "monitoring_stack_nix" {
   # rename) at the switch on 2026-12-05. bpg 0.71 plans this block as a new
   # disk instead of reading the attached one, so `disk` is in ignore_changes
   # below: tofu records the layout and never touches either disk.
+  #
+  # aio = native on both disks: QEMU's io_uring backend leaks host kernel
+  # memory on vectored reads through host-local disks (see talos_cluster.tf).
+  # On 2026-12-18 niobe reached 14 GiB of unreclaimable slab and the host
+  # OOM-killed talos-niobe twice. Because `disk` is ignored, a change here must
+  # also be made with `qm set 1044` and a full stop/start of the VM.
   disk {
     datastore_id      = "local-fast"
     path_in_datastore = "vm-1044-disk-0"
@@ -149,6 +156,7 @@ resource "proxmox_virtual_environment_vm" "monitoring_stack_nix" {
     size              = local.vm.monitoring_stack.telemetry_archive_disk_gb
     file_format       = "raw"
     iothread          = true
+    aio               = "native"
     discard           = "on"
   }
 

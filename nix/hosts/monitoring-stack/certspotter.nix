@@ -369,7 +369,10 @@ in
         "/run/secrets/certspotter-clickhouse.pw"
       ];
       CapabilityBoundingSet = "";
-      MemoryMax = "256M";
+      # 256M OOM-killed it 280-960 times a day from 2026-12-10, and the file
+      # refaults near the cap read up to ~10 TB/day from the root disk. 1G is a
+      # starting point: no run had lived long enough to show its real peak.
+      MemoryMax = "1G";
       CPUQuota = "25%";
     };
   };
