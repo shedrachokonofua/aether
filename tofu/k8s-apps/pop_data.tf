@@ -18,7 +18,7 @@
 # Projects opt in with `[db] version = 2`. Jobs, files and search stay off.
 
 locals {
-  pop_data_stage   = "template" # off, template, enabled
+  pop_data_stage   = "enabled" # off, template, enabled
   pop_data_created = local.pop_data_stage != "off"
 }
 
