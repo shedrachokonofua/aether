@@ -277,7 +277,8 @@
         (println "CPU triage unavailable. Check Grafana access and node telemetry."))
       (System/exit 1))
     (let [coverage (->> rows
-                        (map #(select-keys % [:node :baseline_minutes :first_minutes :second_minutes :covered]))
+                        (map #(select-keys % [:node :baseline_minutes :first_minutes :second_minutes :covered
+                                              :node_cpu_wait_pct :node_cpu_wait_baseline_pct :node_cpu_wait_threshold_pct]))
                         distinct
                         (sort-by :node)
                         (mapv (fn [c]
@@ -308,10 +309,13 @@
             (do
               (println "Sampled CPU in millicores    15 min baseline → 5 min → 5 min")
               (doseq [{:keys [node namespace workload baseline_status baseline_mcpu
-                              w1_mcpu w2_mcpu node_cpu_wait_pct dashboard_url incident_url]} findings]
-                (println (format "  %s/%s on %s    %.1f → %.1f → %.1f    node CPU wait %s    %s"
+                              w1_mcpu w2_mcpu node_cpu_wait_pct node_cpu_wait_baseline_pct
+                              node_cpu_wait_threshold_pct dashboard_url incident_url]} findings]
+                (println (format "  %s/%s on %s    %.1f → %.1f → %.1f    node CPU wait %s (normal %s, gate %s)    %s"
                                  namespace workload node (double baseline_mcpu) (double w1_mcpu) (double w2_mcpu)
-                                 (if (nil? node_cpu_wait_pct) "unknown" (str node_cpu_wait_pct "%"))
+                                 (if (nil? node_cpu_wait_pct) "unknown" (format "%.1f%%" (double node_cpu_wait_pct)))
+                                 (if (nil? node_cpu_wait_baseline_pct) "no baseline" (format "%.1f%%" (double node_cpu_wait_baseline_pct)))
+                                 (if (nil? node_cpu_wait_threshold_pct) "unknown" (format "%.1f%%" (double node_cpu_wait_threshold_pct)))
                                  (case baseline_status
                                    "known_baseline" "sustained increase"
                                    "newly_observed" "newly observed on this node"

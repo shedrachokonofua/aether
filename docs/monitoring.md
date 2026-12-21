@@ -316,11 +316,15 @@ nonzero if no node is covered or the query fails.
 
 Grafana evaluates the same query every minute. The warning
 **Sustained Workload CPU Increase Under Node Pressure** requires a known
-baseline, at least 250 additional millicores in both windows and at least
-10% node CPU wait over ten minutes. It must persist for five evaluations
-after the first match (five minutes). The warning identifies the node,
-namespace, workload and smaller increase. It uses the standard notification
-route. Missing data does not trigger this warning. Check coverage separately.
+baseline, at least 250 additional millicores in both windows, and node CPU
+wait over the last ten minutes that reaches at least twice the node's
+24-hour median baseline and at least the 10% floor. The baseline excludes
+the current ten-minute window and requires at least 72 valid ten-minute
+buckets (12 hours). When no baseline exists, the gate falls back to the
+10% floor. The condition must persist for five evaluations after the first
+match (five minutes). The warning identifies the node, namespace, workload
+and smaller increase. It uses the standard notification route. Missing data
+does not trigger this warning. Check coverage separately.
 
 Inspect a sustained change against deployments, backups and batch jobs.
 Check service errors and latency before escalating. CPU wait measures

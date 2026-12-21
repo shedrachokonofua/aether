@@ -36,7 +36,7 @@ groups:
                     AND ifNull(position, 0) > 0
                     AND workload != ''
                     AND baseline_status = 'known_baseline'
-                    AND ifNull(node_cpu_wait_pct, 0) >= 10
+                    AND ifNull(node_cpu_wait_pct, 0) >= node_cpu_wait_threshold_pct
                     AND delta_w1_mcpu >= 250
                     AND delta_w2_mcpu >= 250
                 ORDER BY value DESC, node, namespace, workload
@@ -69,8 +69,8 @@ groups:
           evidence_cmd: 'task ctl -- cpu && task ctl -- triage --node {{ $labels.node }} --namespace {{ $labels.namespace }}'
           __dashboardUid__: talos-kubelet-cpu
           __panelId__: "16"
-          summary: '{{ $labels.namespace }}/{{ $labels.workload }} gained at least {{ $values.B.Value | printf "%.0f" }} mCPU on {{ $labels.node }} while CPU wait reached 10% or more'
-          description: 'Both five-minute windows exceeded the prior 15-minute baseline by at least 250 mCPU and reached 1.5 times baseline. Run task ctl -- cpu or open https://grafana.home.shdr.ch/d/incident-landing/incident-landing?var-node={{ $labels.node }}&var-namespace={{ $labels.namespace }} to correlate with deployments, batch jobs, request latency and errors before intervening. Node pressure alone cannot identify the cause.'
+          summary: '{{ $labels.namespace }}/{{ $labels.workload }} gained at least {{ $values.B.Value | printf "%.0f" }} mCPU on {{ $labels.node }} while CPU wait rose to at least 2x the 24h normal level and at least 10%'
+          description: 'Both five-minute windows exceeded the prior 15-minute baseline by at least 250 mCPU and reached 1.5 times baseline. Node CPU wait over the last ten minutes reached at least 2x the node median baseline over the prior 24 hours (excluding the current ten-minute window) and at least the 10% floor. If a node lacks 12 hours of valid baseline buckets, the gate falls back to the 10% floor. Run task ctl -- cpu or open https://grafana.home.shdr.ch/d/incident-landing/incident-landing?var-node={{ $labels.node }}&var-namespace={{ $labels.namespace }} to correlate with deployments, batch jobs, request latency and errors before intervening. Node pressure alone cannot identify the cause.'
 
       # nix-builder powers itself off after one idle hour (nix/hosts/nix-builder/default.nix
       # nix-builder-idle-shutdown); suppress it only while pve_up for qemu/1033 is 0 on >=3
