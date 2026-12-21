@@ -36,7 +36,7 @@ locals {
   # git proxy on its own `git` port 8082, lease push fence, requestApproval
   # machine action; SandboxClass CRD gains runtimeClassName + swarm; migrations 0129-0133.
   daimyo_chart_release = "adfc9da31418700eacdbf789febad6db46021c8d"
-  daimyo_crd_release   = "1d746c4d158365669caa538af53ac483be7fca48"
+  daimyo_crd_release   = "f33c0e39a3d2deb8ccdff45f9106697afcdfd3e0"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -538,7 +538,8 @@ locals {
   # 7c139ad6 (pipeline 27008) adds operation selection, CEL bindings, action groups and launch retries (0141).
   # 0a894058 (pipeline 27026) adds purpose-bound taskToken auth on workflow/machine calls, YAML 1.1 CRD fix, and call attempt fences.
   # 1d746c4d (pipeline 27035) adds owned swarm steps and workflow chain leases (0142).
-  daimyo_server_tag = "sha256:2e33a48df61a4e9416e971f2d83c50e3802e4000542bf487e5f7f17e5f46e852"
+  # f33c0e39 (pipeline 27136) adds HarnessKind::Agy (self-authenticated personal agy harness) and RoleSpec.agents failover with quota cooldown.
+  daimyo_server_tag = "sha256:ead8064268ad619354760958ca602406fc5aac7a5f68edb374290c893392f48d"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -809,6 +810,9 @@ locals {
   # omp harness (SDK harness changes from Cicada v2 foundations, MR !44).
   # bdfa92ea disables the npm smoke check compile cache.
   daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:4cac9652754d41bc5e7ff8ffba8c77155e2317db4c29d61f2819fcf22bcd78db"
+  # agy f33c0e39 (main pipeline 27136 build:harness-agy job 103250): unmodified
+  # Google Antigravity CLI 1.6.1 driving stream-json headless, personal org only.
+  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:8106d27fe6a3f5c7383e3b4677a87e7285b038d7d0acac753a4ab4293392a415"
   # d7e6ec1 echo (pipeline 6422): org personal's echo, attested there.
   daimyo_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@sha256:fcc3058613f355cefa107d20b1df31f1198fe266d121ebc342190cb47b4a4ca3"
   # 7eaeb9c echo (pipeline 6741, current Python SDK: prompt cancel, no null
@@ -935,6 +939,16 @@ locals {
   daimyo_personal_youtube_fqdns = [
     "www.youtube.com",
   ]
+  # Google Antigravity CLI endpoints (operator-only orgs: personal + seven30;
+  # operator is the sole developer in both orgs).
+  daimyo_agy_orgs = ["personal", "seven30"]
+  daimyo_personal_agy_fqdns = [
+    "daily-cloudcode-pa.googleapis.com",
+    "cloudcode-pa.googleapis.com",
+    "oauth2.googleapis.com",
+    "accounts.google.com",
+    "www.googleapis.com",
+  ]
   daimyo_tasks_fqdns = {
     for org in local.daimyo_orgs : org => distinct(concat(
       local.daimyo_tasks_fqdns_common,
@@ -945,6 +959,7 @@ locals {
       org == "personal" ? local.daimyo_personal_build_fqdns : [],
       org == "personal" ? local.daimyo_personal_polymarket_fqdns : [],
       org == "personal" ? local.daimyo_personal_youtube_fqdns : [],
+      contains(local.daimyo_agy_orgs, org) ? local.daimyo_personal_agy_fqdns : [],
       org == "seven30" ? ["meridian.mars.seven30.xyz", "pop.home.shdr.ch", "s3.home.shdr.ch"] : [],
     ))
   }
@@ -1749,6 +1764,7 @@ resource "helm_release" "daimyo" {
           "claude-code"     = local.daimyo_harness_claude_code_image
           "omp"             = local.daimyo_harness_omp_image
           "strands"         = local.daimyo_harness_strands_image
+          "agy"             = local.daimyo_harness_agy_image
           "workflow-runner" = local.daimyo_harness_workflow_runner_image
         }
       }
@@ -2174,6 +2190,12 @@ resource "kubernetes_manifest" "daimyo_tasks_egress" {
           toFQDNs = [for host in local.daimyo_personal_youtube_fqdns : { matchName = host }]
           toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
         } if org == "personal"
+        ], [
+        # Google Antigravity CLI endpoints (operator-only orgs: personal + seven30).
+        for org in [each.key] : {
+          toFQDNs = [for host in local.daimyo_personal_agy_fqdns : { matchName = host }]
+          toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
+        } if contains(local.daimyo_agy_orgs, org)
         ], [
         # Deskplane's MCP server (`web`/`browser` MCP grants for orgs in
         # local.daimyo_deskplane_orgs; no client auth on older callers, so
@@ -3716,6 +3738,135 @@ resource "kubectl_manifest" "daimyo_frontend_agent" {
       memory    = local.daimyo_personal_memory_read
       sessions  = { enabled = true }
       endpoints = { stable = { revision = "latest" } }
+    }
+  })
+}
+
+# Personal Google Antigravity CLI credential store (ReadWriteMany CephFS PVC,
+# personal-tasks namespace ONLY). Populated once via `agy login --no-browser`
+# and mounted read-only at `/mnt/agy-auth` by personal-org `agy` agents.
+resource "kubernetes_persistent_volume_claim_v1" "daimyo_personal_agy_auth" {
+  depends_on = [helm_release.daimyo]
+
+  metadata {
+    name      = "agy-auth"
+    namespace = local.namespaces["personal-tasks"]
+    labels    = local.daimyo_labels
+  }
+
+  spec {
+    access_modes       = ["ReadWriteMany"]
+    storage_class_name = "cephfs"
+    resources {
+      requests = {
+        storage = "1Gi"
+      }
+    }
+  }
+}
+
+# Personal-org Antigravity CLI builder agent (`gemini-helium-high`, personal
+# subscription only; never routed through LiteLLM or shared with seven30).
+resource "kubectl_manifest" "daimyo_agy_builder_agent" {
+  depends_on = [
+    kubectl_manifest.daimyo_project,
+    kubectl_manifest.daimyo_agent_crd,
+    kubernetes_persistent_volume_claim_v1.daimyo_personal_agy_auth,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "daimyo.shdr.ch/v1alpha1"
+    kind       = "Agent"
+    metadata = {
+      name      = "agy-builder"
+      namespace = "org-personal"
+      labels    = local.daimyo_cr_labels
+    }
+    spec = {
+      project     = "personal"
+      description = "Personal Antigravity CLI builder running Gemini Helium."
+      harness = {
+        kind            = "agy"
+        model           = "gemini-helium-high"
+        reasoningEffort = "high"
+        tools           = { bash = true, files = true, web = false }
+        maxTurns        = 200
+      }
+      resources = { cpu = "2", memory = "4Gi", workspace = "8Gi" }
+      mounts = [
+        {
+          name     = "agy-auth"
+          claim    = kubernetes_persistent_volume_claim_v1.daimyo_personal_agy_auth.metadata[0].name
+          readOnly = true
+        },
+      ]
+      operations = [{ name = "chat", deadline = "2h" }]
+      sessions   = { enabled = true }
+      endpoints  = { stable = { revision = "latest" } }
+    }
+  })
+}
+
+# Operator Google Antigravity CLI credential store for org-seven30
+# (ReadWriteMany CephFS PVC in seven30-tasks; operator is the sole developer).
+resource "kubernetes_persistent_volume_claim_v1" "daimyo_seven30_agy_auth" {
+  depends_on = [helm_release.daimyo]
+
+  metadata {
+    name      = "agy-auth"
+    namespace = local.namespaces["seven30-tasks"]
+    labels    = local.daimyo_labels
+  }
+
+  spec {
+    access_modes       = ["ReadWriteMany"]
+    storage_class_name = "cephfs"
+    resources {
+      requests = {
+        storage = "1Gi"
+      }
+    }
+  }
+}
+
+# Seven30-org Antigravity CLI builder agent (`gemini-helium-high`, operator's
+# personal subscription; never routed through LiteLLM).
+resource "kubectl_manifest" "daimyo_seven30_agy_builder_agent" {
+  depends_on = [
+    kubectl_manifest.daimyo_project,
+    kubectl_manifest.daimyo_agent_crd,
+    kubernetes_persistent_volume_claim_v1.daimyo_seven30_agy_auth,
+  ]
+
+  yaml_body = yamlencode({
+    apiVersion = "daimyo.shdr.ch/v1alpha1"
+    kind       = "Agent"
+    metadata = {
+      name      = "agy-builder"
+      namespace = "org-seven30"
+      labels    = local.daimyo_cr_labels
+    }
+    spec = {
+      project     = "seven30"
+      description = "Seven30 Antigravity CLI builder running Gemini Helium."
+      harness = {
+        kind            = "agy"
+        model           = "gemini-helium-high"
+        reasoningEffort = "high"
+        tools           = { bash = true, files = true, web = false }
+        maxTurns        = 200
+      }
+      resources = { cpu = "2", memory = "4Gi", workspace = "8Gi" }
+      mounts = [
+        {
+          name     = "agy-auth"
+          claim    = kubernetes_persistent_volume_claim_v1.daimyo_seven30_agy_auth.metadata[0].name
+          readOnly = true
+        },
+      ]
+      operations = [{ name = "chat", deadline = "2h" }]
+      sessions   = { enabled = true }
+      endpoints  = { stable = { revision = "latest" } }
     }
   })
 }
