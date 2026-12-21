@@ -4,6 +4,12 @@ variable "database" {
   type = string
 }
 
+variable "defer_telemetry" {
+  description = "Hold existing clusters at their previous settings until their scheduled restart."
+  type        = bool
+  default     = false
+}
+
 variable "stage" {
   type    = string
   default = "ready"
@@ -42,7 +48,7 @@ locals {
     local.bound ? ["pg_jetstream"] : []
   ))
   parameters = merge(
-    { for k, v in local.profile.parameters : k => v if var.stage != "legacy" },
+    { for k, v in local.profile.parameters : k => v if var.stage != "legacy" && !(var.defer_telemetry && contains(["otel.export_traces", "otel.otlp_endpoint", "pgsentinel_pgssh.enable"], k)) },
     { for k in local.profile.database_parameters : k => var.database if var.stage != "legacy" },
     local.bound ? {
       output_plugin_libraries           = "pgoutput, pg_jetstream"

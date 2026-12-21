@@ -8,6 +8,9 @@ run "fresh_cluster" {
     condition = (output.postgresql.parameters["pg_jetstream.enabled"] == "off" &&
       !contains(keys(output.postgresql.parameters), "pg_jetstream.nats_urls") &&
       output.postgresql.parameters["cron.database_name"] == "notes" &&
+      output.postgresql.parameters["otel.export_traces"] == "on" &&
+      output.postgresql.parameters["pgsentinel_pgssh.enable"] == "on" &&
+      output.postgresql.parameters["pgsentinel.db_name"] == "notes" &&
       output.postgresql.parameters["lattice.worker_database"] == "notes" &&
       index(output.extensions[*].name, "pg_jetstream") < index(output.extensions[*].name, "pg_delphi") &&
       index(output.postgresql.shared_preload_libraries, "pg_stat_statements") < index(output.postgresql.shared_preload_libraries, "pg_stat_kcache") &&
@@ -41,5 +44,19 @@ run "roll_preloads" {
       output.postgresql.parameters["pg_jetstream.failover_slot"] == "on" &&
     length([for l in output.postgresql.shared_preload_libraries : l if l == "pg_jetstream"]) == 1)
     error_message = "Keep delivery online and defer new installations until after restart."
+  }
+}
+
+run "deferred_telemetry" {
+  command = plan
+  variables {
+    defer_telemetry = true
+  }
+  assert {
+    condition = (output.postgresql.parameters["pgsentinel.db_name"] == "notes" &&
+      !contains(keys(output.postgresql.parameters), "pgsentinel_pgssh.enable") &&
+      !contains(keys(output.postgresql.parameters), "otel.export_traces") &&
+    !contains(keys(output.postgresql.parameters), "otel.otlp_endpoint"))
+    error_message = "Deferred clusters must retain their previous telemetry settings."
   }
 }

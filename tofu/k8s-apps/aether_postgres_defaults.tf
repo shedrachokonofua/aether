@@ -19,7 +19,12 @@ locals {
     x-bridge = { name = local.x_bridge_database, owner = "app" }
   }
 
-  # Temporary rollout state. Remove an entry after verifying the preload restart.
+  # pgSentinel history requires a postmaster restart. Remove one existing cluster per rollout.
+  pg19_telemetry_deferred = toset([
+    "acta", "assay", "augur", "daimyo", "delphi", "helios", "metatron",
+    "mnemo", "moira", "orion", "pharos", "pop", "turmeric", "x-bridge",
+  ])
+
   # CNPG requires separate image and configuration changes.
   pg19_rollout = {
   }
@@ -45,12 +50,13 @@ locals {
 }
 
 module "pg19" {
-  source         = "./modules/postgres_defaults"
-  for_each       = local.pg19_databases
-  database       = each.value.name
-  stage          = contains(keys(local.aether_postgres_images), each.key) ? lookup(local.pg19_rollout, each.key, "ready") : "legacy"
-  delivery       = lookup(local.pg19_delivery, each.key, null)
-  extra_preloads = lookup(local.pg19_extra_preloads, each.key, [])
+  source          = "./modules/postgres_defaults"
+  for_each        = local.pg19_databases
+  database        = each.value.name
+  defer_telemetry = contains(local.pg19_telemetry_deferred, each.key)
+  stage           = contains(keys(local.aether_postgres_images), each.key) ? lookup(local.pg19_rollout, each.key, "ready") : "legacy"
+  delivery        = lookup(local.pg19_delivery, each.key, null)
+  extra_preloads  = lookup(local.pg19_extra_preloads, each.key, [])
 }
 
 # These bootstrap DBs have no existing Database object. Adopt with retain.

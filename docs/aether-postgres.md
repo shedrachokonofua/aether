@@ -10,6 +10,8 @@ A database without a broker binding has JetStream disabled. Adding a binding req
 
 TTL policies need a persistent runner. The native dynamic worker stops at restart. After a database administrator registers the first policy, schedule `SELECT cron.schedule('aether-ttl', '* * * * *', 'SELECT public.ttl_runner()');` under the authorized maintenance identity in that database. Unschedule it when removing the last policy. Keep the policy table restricted and avoid a second dynamic worker.
 
+The managed profile sends PostgreSQL traces to the internal OTLP collector and enables pgSentinel statement history. Existing clusters in `pg19_telemetry_deferred` retain the previous settings until scheduled. Remove one entry per rollout, verify trace delivery and check `pg_stat_statements_history` after representative traffic. Restrict trace access because spans can include SQL.
+
 For existing databases, roll one cluster at a time. A single-instance cluster has downtime during a restart.
 
 1. Keep its entry in `pg19_rollout` at `legacy` while changing its immutable image digest. Verify readiness, backups, archiving, current primary, expected replicas and available extension versions.
