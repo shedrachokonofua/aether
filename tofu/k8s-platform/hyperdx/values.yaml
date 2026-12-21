@@ -4,10 +4,11 @@ clickhouse:
 otel-collector:
   enabled: false
 hyperdx:
-  # Chart 3.4.0 uses config rather than the older otelExporterEndpoint alias.
+  # Chart 3.9.1 (HyperDX 2.48.0): HDX_EXPORTER_ENABLED keeps hdx-oss-api spans flowing.
   config:
     FRONTEND_URL: https://hyperdx.home.shdr.ch
     OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318
+    HDX_EXPORTER_ENABLED: "true"
     HYPERDX_OTEL_EXPORTER_CLICKHOUSE_DATABASE: otel
     USAGE_STATS_ENABLED: "false"
   deployment:

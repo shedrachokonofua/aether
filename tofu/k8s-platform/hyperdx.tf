@@ -2,7 +2,7 @@
 # OSS has local accounts, not OIDC. Internal exposure is deliberate; bootstrap
 # the local team with administrators only and do not invite tenant accounts.
 locals {
-  hyperdx_chart_version           = "3.4.0"
+  hyperdx_chart_version           = "3.9.1"
   hyperdx_operators_chart_version = "1.1.0"
   hyperdx_namespace               = module.namespace["hyperdx"].name
 }
