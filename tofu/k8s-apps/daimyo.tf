@@ -1958,6 +1958,7 @@ resource "helm_release" "daimyo" {
         # Daimyo had no primary meanwhile. Promote the replica first instead.
         primaryUpdateMethod   = "switchover"
         primaryUpdateStrategy = "unsupervised"
+        smartShutdownTimeout  = local.cnpg_smart_shutdown_timeout
         # 2Gi limit, 768Mi request (2026-11-28; were 1Gi/384Mi): daimyo-pg-1
         # had restarted 78 times in 22 days, and a parallel scan of the 4 GB
         # audit table killed the postmaster, failing over to the replica.

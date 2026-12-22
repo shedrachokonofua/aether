@@ -711,6 +711,14 @@ model_list:
       additional_drop_params: ["dimensions"]
     model_info: {mode: embedding}
 
+  # High-throughput dense text embeddings via HuggingFace TEI (Blackwell sm_120)
+  # inside llama-swap. Native 1024-d output (no MRL truncation needed).
+  - model_name: "aether/qwen3-embedding-0.6b"
+    litellm_params:
+      model: "openai/qwen3-embedding-0.6b"
+      litellm_credential_name: llama_swap_credential
+    model_info: {mode: embedding}
+
   # Image generation via llama-swap + sd-server (K8s)
   - model_name: "aether/flux-3-klein"
     litellm_params:

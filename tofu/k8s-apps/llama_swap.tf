@@ -23,7 +23,11 @@ locals {
   # ghcr tag full-cuda13-20261215-43a0bee.
   audiocpp_image_tag = "full-cuda13-20261215-43a0bee"
   audiocpp_image     = "ghcr.io/0xshug0/audio.cpp@sha256:5ea4f147a6a11c1c46cb5401112fd60dc27b29522db0be43ebff7c2e7ad53a3a"
-  llama_swap_labels  = { app = "llama-swap" }
+  # HuggingFace Text Embeddings Inference (Blackwell sm_120 build) for fast
+  # dense text embeddings (Qwen3-Embedding-0.6B, native 1024-d, ~2-3 GiB VRAM).
+  tei_image_tag     = "120-1.10"
+  tei_image         = "ghcr.io/huggingface/text-embeddings-inference:120-1.10@sha256:c5336282ecbe204387cdc9f869caf9484f7949efb10ba17671ee80abc7022f0c"
+  llama_swap_labels = { app = "llama-swap" }
 }
 
 # =============================================================================
@@ -44,13 +48,14 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
       globalTTL: 300
 
       # Warm the always-on models at boot; all are members of the llm matrix
-      # set (nano & emb & qrr & asr), so they co-reside
+      # set (nano & emb & emb06 & qrr & asr), so they co-reside
       # instead of swapping each other out.
       hooks:
         on_startup:
           preload:
             - "mistral-5-nano"
             - "wemm-embedding-omni-9b"
+            - "qwen3-embedding-0.6b"
             - "qwen3-vl-reranker-8b"
             - "qwen3-asr-1.7b"
 
@@ -155,10 +160,27 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
             -ngl 99
             --embeddings
             --pooling last
+            --flash-attn on
             --ctx-size 32768
             --parallel 4
-            --batch-size 4096
-            --ubatch-size 2048"
+            --batch-size 8192
+            --ubatch-size 4096"
+          ttl: 0
+
+        # Qwen3-Embedding-0.6B via HuggingFace TEI (Blackwell sm_120, Rust
+        # dynamic batching + FlashAttention, native 1024-d, ~2-3 GiB VRAM).
+        # Used for high-throughput bulk text collections like osprey.docs while
+        # wemm-embedding-omni-9b handles multimodal/personal collections.
+        "qwen3-embedding-0.6b":
+          cmd: >-
+            sh -c "LD_LIBRARY_PATH=/models/tei/lib HF_HOME=/models/tei/hf
+            exec /models/tei/bin/text-embeddings-router
+            --model-id Qwen/Qwen3-Embedding-0.6B
+            --hostname 127.0.0.1
+            --port $${PORT}
+            --max-batch-tokens 32768
+            --max-concurrent-requests 512
+            --auto-truncate"
           ttl: 0
 
         # Qwen3-VL-Reranker-8B: official convert_hf_to_gguf.py conversion
@@ -252,6 +274,7 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
           nano: "mistral-5-nano"
           q4: "qwen4-35b-a3b"
           emb: "wemm-embedding-omni-9b"
+          emb06: "qwen3-embedding-0.6b"
           qrr: "qwen3-vl-reranker-8b"
           asr: "qwen3-asr-1.7b"
           tts: "qwen3-tts-1.7b"
@@ -263,6 +286,7 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
           nano: 20
           q4: 25
           emb: 8
+          emb06: 2
           qrr: 8
           asr: 3
           tts: 3
@@ -273,10 +297,10 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
         sets:
           # Always-on chat + omni embedding + VL reranker + ASR, with on-demand
           # TTS and diarization co-resident so RAG/speech calls never evict the chat model.
-          llm: "(q4 | nano) & emb & qrr & asr & tts & diar"
+          llm: "(q4 | nano) & emb & emb06 & qrr & asr & tts & diar"
           # One image model instead of the active chat model, keeping embedding, reranker, and
           # speech resident (~74 GiB free for the active image model).
-          img: "(f3k | qi21 | mmh3) & emb & qrr & asr & tts & diar"
+          img: "(f3k | qi21 | mmh3) & emb & emb06 & qrr & asr & tts & diar"
     YAML
 
     "audiocpp-asr.json" = jsonencode({
@@ -412,6 +436,48 @@ resource "kubernetes_deployment_v1" "llama_swap" {
           resources {
             requests = { cpu = "50m", memory = "64Mi" }
             limits   = { cpu = "500m", memory = "256Mi" }
+          }
+
+          volume_mount {
+            name       = "models"
+            mount_path = "/gpu-storage"
+          }
+        }
+
+        init_container {
+          name  = "install-tei"
+          image = local.tei_image
+          # Copies text-embeddings-router + its non-driver shared libs onto the
+          # PV so llama-swap can spawn it inside the same nvidia.com/gpu=1 pod.
+          # Marker-guarded: re-copies only when tei_image_tag changes.
+          command = ["sh", "-c", <<-EOT
+            set -e
+            D=/gpu-storage/${local.llama_swap_subpath}/tei
+            if [ "$(cat "$D/.image-marker" 2>/dev/null)" != "${local.tei_image_tag}" ]; then
+              rm -rf "$D/bin.tmp" "$D/lib.tmp" "$D/bin" "$D/lib"
+              mkdir -p "$D/bin.tmp" "$D/lib.tmp" "$D/hf"
+              BIN="$(command -v text-embeddings-router)"
+              cp "$BIN" "$D/bin.tmp/text-embeddings-router"
+              chmod 755 "$D/bin.tmp/text-embeddings-router"
+              # Copy CUDA runtime libs first with -a so symlinks aren't duplicated on PV.
+              find /usr/local/cuda/lib64 -maxdepth 1 \( -type f -o -type l \) -name 'lib*.so*' 2>/dev/null | grep -vE 'libcuda|libnvidia|stubs' | while read -r lib; do
+                cp -af "$lib" "$D/lib.tmp/" || true
+              done
+              # Copy remaining non-driver runtime libs referenced by ldd (never libcuda/nvidia stubs).
+              ldd "$BIN" | awk '/=> \// {print $3}' | grep -vE '/(libcuda|libnvidia|libc\.so|libm\.so|libpthread|libdl|librt|ld-linux)' | while read -r lib; do
+                base="$(basename "$lib")"
+                [ -f "$lib" ] && [ ! -e "$D/lib.tmp/$base" ] && cp -L "$lib" "$D/lib.tmp/$base" || true
+              done
+              mv "$D/bin.tmp" "$D/bin"
+              mv "$D/lib.tmp" "$D/lib"
+              echo "${local.tei_image_tag}" > "$D/.image-marker"
+            fi
+          EOT
+          ]
+
+          resources {
+            requests = { cpu = "100m", memory = "128Mi" }
+            limits   = { cpu = "1000m", memory = "1Gi" }
           }
 
           volume_mount {
