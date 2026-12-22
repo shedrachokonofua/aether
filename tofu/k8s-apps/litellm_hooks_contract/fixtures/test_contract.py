@@ -955,6 +955,101 @@ def scenario_anthropic_cache_policy():
     check(kept is None or kept["messages"][1].get("thinking_blocks") == tb,
           f"anthropic guard: thinking_blocks preserved, got {kept}")
 
+    # 9. Explicit `<!-- cache_boundary -->`: Anthropic splits user text into blocks
+    # and places 1h cache_control on the shared prefix block(s) within the 4-slot cap;
+    # non-cache-policy OpenAI/ChatGPT routes strip the marker cleanly and derive a
+    # shared prefix prompt_cache_key when the prefix >= 2000 chars.
+    shared_l1 = "L1 " + ("A" * 1200)
+    shared_l2 = "L2 " + ("B" * 1200)
+    boundary_prompt = (
+        f"{shared_l1}\n\n<!-- cache_boundary -->\n\n"
+        f"{shared_l2}\n\n<!-- cache_boundary -->\n\n"
+        "Verify lane use"
+    )
+    orig_cb = {
+        "model": "anthropic/claude-sonnet-5-6",
+        "messages": [
+            {"role": "system", "content": "shared system"},
+            {"role": "user", "content": boundary_prompt},
+        ],
+        "metadata": {
+            "model_info": {"cache_policy": {"format": "anthropic", "ttl": "1h"}},
+            "deployment_model_name": "claude/sonnet-5-6",
+        },
+    }
+    cb_anth = asyncio.run(aether_hooks.deployment_adapter.async_pre_call_deployment_hook(orig_cb, "acompletion"))
+    check(cb_anth is not None, "cache_boundary anthropic: hook returned adapted dict")
+    if cb_anth is not None:
+        u_parts = cb_anth["messages"][1]["content"]
+        check(
+            isinstance(u_parts, list) and len(u_parts) == 3
+            and "cache_boundary" not in json.dumps(u_parts)
+            and u_parts[0].get("cache_control") == one_h
+            and u_parts[1].get("cache_control") == one_h
+            and u_parts[2].get("cache_control") == one_h
+            and "".join(p["text"] for p in u_parts) == f"{shared_l1}\n\n{shared_l2}\n\nVerify lane use",
+            f"cache_boundary anthropic: split into 3 blocks with 1h breakpoints and exact text, got {u_parts}",
+        )
+    check("<!-- cache_boundary -->" in orig_cb["messages"][1]["content"],
+          "cache_boundary anthropic: original kwargs never mutated")
+
+    # Wire check through live LiteLLM proxy to Anthropic backend:
+    fake_post("/reset")
+    status, _, text = post("/v1/chat/completions", {
+        "model": "test/claude-cache",
+        "max_tokens": 256,
+        "messages": [
+            {"role": "system", "content": "marrow critic"},
+            {"role": "user", "content": "shared kit\n\n<!-- cache_boundary -->\n\nverify lens use"},
+        ],
+    })
+    check(status == 200, f"cache_boundary wire: succeeded, got {status}: {text[:300]}")
+    calls = [c for c in backend_calls() if c["path"].endswith("/messages")]
+    if calls:
+        u_parts = calls[0]["body"]["messages"][-1]["content"]
+        check(
+            isinstance(u_parts, list) and len(u_parts) == 2
+            and "cache_boundary" not in json.dumps(u_parts)
+            and u_parts[0].get("cache_control") == one_h
+            and u_parts[1].get("cache_control") == one_h,
+            f"cache_boundary wire: Anthropic received 2 blocks with 1h cache_control, got {u_parts}",
+        )
+
+    # Non-cache-policy OpenAI/ChatGPT route: marker stripped, identical prefix yields
+    # identical prompt_cache_key across distinct sibling tails.
+    cb_oai_1 = asyncio.run(aether_hooks.deployment_adapter.async_pre_call_deployment_hook({
+        "model": "chatgpt/gpt-6.3-astra",
+        "prompt_cache_key": "daimyo-session:task-1",
+        "messages": [
+            {"role": "system", "content": "shared system"},
+            {"role": "user", "content": boundary_prompt},
+        ],
+        "metadata": {
+            "model_info": {"supported_openai_params": ["prompt_cache_key"]},
+            "deployment_model_name": "chatgpt/gpt-6.3-astra",
+        },
+    }, "acompletion"))
+    cb_oai_2 = asyncio.run(aether_hooks.deployment_adapter.async_pre_call_deployment_hook({
+        "model": "chatgpt/gpt-6.3-astra",
+        "prompt_cache_key": "daimyo-session:task-2",
+        "messages": [
+            {"role": "system", "content": "shared system"},
+            {"role": "user", "content": boundary_prompt.replace("Verify lane use", "Verify lane honesty")},
+        ],
+        "metadata": {
+            "model_info": {"supported_openai_params": ["prompt_cache_key"]},
+            "deployment_model_name": "chatgpt/gpt-6.3-astra",
+        },
+    }, "acompletion"))
+    check(
+        cb_oai_1 is not None and cb_oai_2 is not None
+        and "cache_boundary" not in cb_oai_1["messages"][1]["content"]
+        and cb_oai_1["messages"][1]["content"] == f"{shared_l1}\n\n{shared_l2}\n\nVerify lane use"
+        and str(cb_oai_1.get("prompt_cache_key", "")).startswith("pfx-")
+        and cb_oai_1.get("prompt_cache_key") == cb_oai_2.get("prompt_cache_key"),
+        f"cache_boundary openai: stripped cleanly and derived matching prefix prompt_cache_key, got {cb_oai_1 and cb_oai_1.get('prompt_cache_key')} vs {cb_oai_2 and cb_oai_2.get('prompt_cache_key')}",
+    )
+
 
 def scenario_alibaba_cache_policy():
     print("cache policy (alibaba): system + tail ephemeral (no ttl), tools untouched")

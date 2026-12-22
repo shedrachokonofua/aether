@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 from collections import OrderedDict
 from typing import Any
@@ -911,7 +912,9 @@ class DeploymentAdapter(CustomLogger):
                 deployment = bucket.get("deployment_model_name")
                 break
         if info is None:
-            return None
+            out = dict(kwargs)
+            stripped, _ = _strip_cache_boundaries(out)
+            return out if stripped else None
         deployment = (
             deployment
             or info.get("litellm_model_name")
@@ -1033,13 +1036,34 @@ class DeploymentAdapter(CustomLogger):
         policy = _parse_cache_policy(info.get("cache_policy"))
         if policy is not None:
             fmt, marker = policy
-            injected = _apply_cache_policy(out, fmt, marker)
-            if injected > 0:
+            injected, stripped = _apply_cache_policy(out, fmt, marker)
+            if injected > 0 or stripped:
                 changed = True
-                logger.info(
-                    "deployment_adapter: %s injected %d %s cache breakpoint(s)",
-                    deployment, injected, fmt,
-                )
+                if injected > 0:
+                    logger.info(
+                        "deployment_adapter: %s injected %d %s cache breakpoint(s)",
+                        deployment, injected, fmt,
+                    )
+        else:
+            stripped, boundary_prefix = _strip_cache_boundaries(out)
+            if stripped:
+                changed = True
+                supported_params = info.get("supported_openai_params")
+                supports_cache_key = (
+                    isinstance(supported_params, list) and "prompt_cache_key" in supported_params
+                ) or bool(_nonempty_str(info.get("session_header")))
+                if (
+                    supports_cache_key
+                    and boundary_prefix is not None
+                    and len(boundary_prefix) >= _CACHE_BOUNDARY_PREFIX_KEY_MIN_CHARS
+                ):
+                    sys_text = _extract_system_text(out)
+                    digest = hashlib.sha256(f"{sys_text}\0{boundary_prefix}".encode()).hexdigest()[:32]
+                    out["prompt_cache_key"] = f"pfx-{digest}"
+                    logger.info(
+                        "deployment_adapter: %s derived prefix prompt_cache_key from cache_boundary (%d chars)",
+                        deployment, len(boundary_prefix),
+                    )
 
         session_header = _nonempty_str(info.get("session_header"))
         if session_header is not None:
@@ -1067,8 +1091,223 @@ deployment_adapter = DeploymentAdapter()
 
 
 _CACHE_BREAKPOINT_CAP = 4
+_CACHE_BOUNDARY_RE = re.compile(r"\n*[ \t]*<!--\s*cache_boundary\s*-->[ \t]*\n*")
+_CACHE_BOUNDARY_PREFIX_KEY_MIN_CHARS = 2000
 _UNCACHEABLE_BLOCK_TYPES = frozenset({"thinking", "redacted_thinking"})
 _UNCACHEABLE_TOOL_TYPES = frozenset({"tool_search_tool_regex_20251119", "tool_search_tool_bm25_20251119"})
+
+
+def _split_cache_boundary_text(text: str) -> tuple[list[str], list[int], bool]:
+    """Split text at `<!-- cache_boundary -->` markers.
+
+    Returns `(parts, boundary_indices, found)` where `boundary_indices` names
+    each part index immediately followed by a boundary marker. Adjacent
+    non-empty parts retain a `\\n\\n` separator so concatenating the blocks
+    matches single-string stripping byte-for-byte.
+    """
+    if "cache_boundary" not in text:
+        return [text], [], False
+    raw_parts = _CACHE_BOUNDARY_RE.split(text)
+    if len(raw_parts) == 1:
+        return [text], [], False
+    parts: list[str] = []
+    boundary_indices: list[int] = []
+    for idx, seg in enumerate(raw_parts):
+        if seg.strip():
+            parts.append(seg)
+        if idx < len(raw_parts) - 1 and parts:
+            b_idx = len(parts) - 1
+            if not boundary_indices or boundary_indices[-1] != b_idx:
+                boundary_indices.append(b_idx)
+    for i in range(len(parts) - 1):
+        parts[i] = parts[i].rstrip("\n") + "\n\n"
+    return parts, boundary_indices, True
+
+
+def _strip_cache_boundary_text(text: str) -> tuple[str, str | None, bool]:
+    """Strip `<!-- cache_boundary -->` markers from text without altering layout.
+
+    Returns `(cleaned_text, prefix_before_last_boundary, found)`.
+    """
+    parts, boundary_indices, found = _split_cache_boundary_text(text)
+    if not found:
+        return text, None, False
+    cleaned = "".join(parts)
+    prefix = (
+        "".join(parts[: boundary_indices[-1] + 1]).rstrip("\n")
+        if boundary_indices
+        else None
+    )
+    return cleaned, prefix, True
+
+
+def _strip_content_boundaries(content: Any) -> tuple[Any, str | None, bool]:
+    """Strip boundary markers from a string or content-block list without mutating inputs."""
+    if isinstance(content, str):
+        return _strip_cache_boundary_text(content)
+    if isinstance(content, list):
+        changed = False
+        new_parts: list[Any] = []
+        prefix_chunks: list[str] = []
+        last_prefix: str | None = None
+        for part in content:
+            if (
+                isinstance(part, dict)
+                and part.get("type") in ("text", "input_text")
+                and isinstance(part.get("text"), str)
+            ):
+                cleaned, pfx, found = _strip_cache_boundary_text(part["text"])
+                if found:
+                    changed = True
+                    if pfx is not None:
+                        last_prefix = "".join(prefix_chunks) + pfx
+                    new_parts.append({**part, "text": cleaned})
+                    prefix_chunks.append(cleaned)
+                else:
+                    new_parts.append(part)
+                    prefix_chunks.append(part["text"])
+            else:
+                new_parts.append(part)
+        return (new_parts if changed else content), last_prefix, changed
+    return content, None, False
+
+
+def _strip_cache_boundaries(out: dict[str, Any]) -> tuple[bool, str | None]:
+    """Remove `<!-- cache_boundary -->` markers across system/messages/input in `out`.
+
+    Returns `(changed, first_message_prefix)` where `first_message_prefix` is
+    the text preceding the last boundary in the first message/input item that
+    contained a boundary (stable across turns and sibling tasks).
+    """
+    changed = False
+    first_prefix: str | None = None
+
+    for field in ("system", "instructions"):
+        val = out.get(field)
+        if val is not None:
+            cleaned, _, found = _strip_content_boundaries(val)
+            if found:
+                out[field] = cleaned
+                changed = True
+
+    messages = out.get("messages")
+    if isinstance(messages, list):
+        new_messages: list[Any] | None = None
+        for idx, msg in enumerate(messages):
+            if not isinstance(msg, dict) or "content" not in msg:
+                continue
+            cleaned, pfx, found = _strip_content_boundaries(msg["content"])
+            if found:
+                if new_messages is None:
+                    new_messages = list(messages)
+                new_messages[idx] = {**msg, "content": cleaned}
+                changed = True
+                if (
+                    first_prefix is None
+                    and pfx is not None
+                    and msg.get("role") not in ("system", "developer")
+                ):
+                    first_prefix = pfx
+        if new_messages is not None:
+            out["messages"] = new_messages
+
+    inp = out.get("input")
+    if isinstance(inp, str):
+        cleaned, pfx, found = _strip_cache_boundary_text(inp)
+        if found:
+            out["input"] = cleaned
+            changed = True
+            if first_prefix is None and pfx is not None:
+                first_prefix = pfx
+    elif isinstance(inp, list):
+        new_inp: list[Any] | None = None
+        for idx, item in enumerate(inp):
+            if not isinstance(item, dict) or "content" not in item:
+                continue
+            cleaned, pfx, found = _strip_content_boundaries(item["content"])
+            if found:
+                if new_inp is None:
+                    new_inp = list(inp)
+                new_inp[idx] = {**item, "content": cleaned}
+                changed = True
+                if (
+                    first_prefix is None
+                    and pfx is not None
+                    and item.get("role") not in ("system", "developer")
+                ):
+                    first_prefix = pfx
+        if new_inp is not None:
+            out["input"] = new_inp
+
+    return changed, first_prefix
+
+
+def _extract_system_text(out: dict[str, Any]) -> str:
+    """Concatenate stable system/instructions text from `out` for prefix-key hashing."""
+    chunks: list[str] = []
+    for field in ("instructions", "system"):
+        val = out.get(field)
+        if isinstance(val, str):
+            chunks.append(val)
+        elif isinstance(val, list):
+            for part in val:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    chunks.append(part["text"])
+    messages = out.get("messages")
+    if isinstance(messages, list):
+        for msg in messages:
+            if not isinstance(msg, dict) or msg.get("role") not in ("system", "developer"):
+                continue
+            content = msg.get("content")
+            if isinstance(content, str):
+                chunks.append(content)
+            elif isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and isinstance(part.get("text"), str):
+                        chunks.append(part["text"])
+    return "\n\n".join(chunks)
+
+
+def _expand_content_boundaries(content: Any) -> tuple[Any, list[int], bool]:
+    """Expand `<!-- cache_boundary -->` markers in text content into block lists.
+
+    Returns `(expanded_content, boundary_part_indices, found)`. Caller dicts
+    and lists are never mutated.
+    """
+    if isinstance(content, str):
+        parts, b_indices, found = _split_cache_boundary_text(content)
+        if not found:
+            return content, [], False
+        if not parts:
+            return "", [], True
+        return [{"type": "text", "text": p} for p in parts], b_indices, True
+    if isinstance(content, list):
+        changed = False
+        new_parts: list[Any] = []
+        b_indices: list[int] = []
+        for part in content:
+            if (
+                isinstance(part, dict)
+                and part.get("type") == "text"
+                and isinstance(part.get("text"), str)
+            ):
+                segs, local_b, found = _split_cache_boundary_text(part["text"])
+                if found:
+                    changed = True
+                    base_idx = len(new_parts)
+                    extra_keys = {k: v for k, v in part.items() if k not in ("type", "text")}
+                    for s_idx, seg in enumerate(segs):
+                        block: dict[str, Any] = {"type": "text", "text": seg}
+                        # Preserve any caller cache_control on the last segment.
+                        if s_idx == len(segs) - 1 and extra_keys:
+                            block.update(extra_keys)
+                        new_parts.append(block)
+                    for lb in local_b:
+                        b_indices.append(base_idx + lb)
+                    continue
+            new_parts.append(part)
+        return (new_parts if changed else content), b_indices, changed
+    return content, [], False
 
 
 def _parse_cache_policy(raw: Any) -> tuple[str, dict[str, str]] | None:
@@ -1138,16 +1377,62 @@ def _count_cache_controls(out: dict[str, Any]) -> int:
     return count
 
 
-def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -> int:
+def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -> tuple[int, bool]:
     """Inject up to 4 total cache breakpoints into shallow-copied containers of `out`.
 
+    Expands explicit `<!-- cache_boundary -->` markers into separate text blocks
+    and prioritizes placing breakpoints on those caller-declared prefix
+    boundaries before falling back to automatic tail/first-system splits.
     Preserves all caller-supplied `cache_control` markers verbatim and never
     mutates nested lists or dicts from the caller's original request kwargs.
-    Returns the number of breakpoints newly injected.
+    Returns `(injected_count, boundaries_stripped)`.
     """
+    boundaries_stripped = False
+    msg_boundaries: list[tuple[int, int]] = []
+    sys_boundaries: list[tuple[str, int, int | None]] = []
+
+    # 0. Expand explicit `<!-- cache_boundary -->` markers in system & messages
+    # even if breakpoint slots are full, so raw HTML markers never reach upstream.
+    system = out.get("system")
+    if system is not None:
+        exp_sys, b_idx, found = _expand_content_boundaries(system)
+        if found:
+            out["system"] = exp_sys
+            boundaries_stripped = True
+            for bi in b_idx:
+                sys_boundaries.append(("top", bi, None))
+
+    messages = out.get("messages")
+    new_messages: list[Any] | None = None
+
+    def ensure_messages_copy() -> list[Any]:
+        nonlocal new_messages
+        if new_messages is None:
+            new_messages = list(messages)
+        return new_messages
+
+    if isinstance(messages, list):
+        for m_idx, msg in enumerate(messages):
+            if not isinstance(msg, dict) or "content" not in msg:
+                continue
+            exp_content, b_idx, found = _expand_content_boundaries(msg["content"])
+            if found:
+                copied = ensure_messages_copy()
+                copied[m_idx] = {**msg, "content": exp_content}
+                boundaries_stripped = True
+                if isinstance(exp_content, list):
+                    if msg.get("role") in ("system", "developer"):
+                        for bi in b_idx:
+                            sys_boundaries.append(("msg", m_idx, bi))
+                    else:
+                        for bi in b_idx:
+                            msg_boundaries.append((m_idx, bi))
+
     remaining = _CACHE_BREAKPOINT_CAP - _count_cache_controls(out)
     if remaining <= 0:
-        return 0
+        if new_messages is not None:
+            out["messages"] = new_messages
+        return 0, boundaries_stripped
     injected = 0
 
     # 1. Last tool definition (Anthropic only; DashScope ignores tool breakpoints).
@@ -1168,19 +1453,12 @@ def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -
 
     # 2. Last system block first (caches tools + full system prefix). When
     # multiple system blocks exist, the first system block is deferred to step 4
-    # so dual conversation-tail breakpoints (for ephemeral trailing user meters)
-    # take priority over redundant system-prefix splits within the 4-slot cap.
-    messages = out.get("messages")
-    new_messages: list[Any] | None = None
+    # so explicit caller boundaries and dual conversation-tail breakpoints take
+    # priority over redundant system-prefix splits within the 4-slot cap.
     deferred_first_system: tuple[str, int, int | None] | None = None
 
-    def ensure_messages_copy() -> list[Any]:
-        nonlocal new_messages
-        if new_messages is None:
-            new_messages = list(messages)
-        return new_messages
-
     system = out.get("system")
+    cur_messages = new_messages if new_messages is not None else messages
     if remaining > 0 and system is not None:
         if isinstance(system, str):
             if system.strip():
@@ -1199,9 +1477,9 @@ def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -
                     injected += 1
                 if len(cacheable) > 1 and not system[cacheable[0]].get("cache_control"):
                     deferred_first_system = ("top", cacheable[0], None)
-    elif remaining > 0 and isinstance(messages, list):
+    elif remaining > 0 and isinstance(cur_messages, list):
         sys_slots: list[tuple[int, int | None]] = []
-        for m_idx, msg in enumerate(messages):
+        for m_idx, msg in enumerate(cur_messages):
             if not isinstance(msg, dict) or msg.get("role") not in ("system", "developer"):
                 continue
             content = msg.get("content")
@@ -1245,6 +1523,64 @@ def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -
                 )
                 if not already:
                     deferred_first_system = ("msg", first_m, first_p)
+
+    # 2.5 Explicit caller `<!-- cache_boundary -->` breakpoints, deepest/largest
+    # shared prefix first so caller-declared boundaries win over automatic tail
+    # splits when breakpoint slots are scarce.
+    if remaining > 0 and msg_boundaries and isinstance(messages, list):
+        for m_idx, p_idx in reversed(msg_boundaries):
+            if remaining <= 0:
+                break
+            cur_list = new_messages if new_messages is not None else messages
+            msg = cur_list[m_idx]
+            parts = msg.get("content")
+            if (
+                not isinstance(parts, list)
+                or p_idx >= len(parts)
+                or not _is_cacheable_block(parts[p_idx])
+                or parts[p_idx].get("cache_control")
+            ):
+                continue
+            copied = ensure_messages_copy()
+            new_parts = list(parts)
+            new_parts[p_idx] = {**new_parts[p_idx], "cache_control": dict(marker)}
+            copied[m_idx] = {**msg, "content": new_parts}
+            remaining -= 1
+            injected += 1
+
+    if remaining > 0 and sys_boundaries:
+        for kind, idx, p_idx in reversed(sys_boundaries):
+            if remaining <= 0:
+                break
+            if kind == "top":
+                cur_sys = out.get("system")
+                if (
+                    isinstance(cur_sys, list)
+                    and idx < len(cur_sys)
+                    and _is_cacheable_block(cur_sys[idx])
+                    and not cur_sys[idx].get("cache_control")
+                ):
+                    new_sys = list(cur_sys)
+                    new_sys[idx] = {**new_sys[idx], "cache_control": dict(marker)}
+                    out["system"] = new_sys
+                    remaining -= 1
+                    injected += 1
+            elif p_idx is not None and isinstance(messages, list):
+                cur_list = new_messages if new_messages is not None else messages
+                fmsg = cur_list[idx]
+                parts = fmsg.get("content")
+                if (
+                    isinstance(parts, list)
+                    and p_idx < len(parts)
+                    and _is_cacheable_block(parts[p_idx])
+                    and not parts[p_idx].get("cache_control")
+                ):
+                    copied = ensure_messages_copy()
+                    new_parts = list(parts)
+                    new_parts[p_idx] = {**new_parts[p_idx], "cache_control": dict(marker)}
+                    copied[idx] = {**fmsg, "content": new_parts}
+                    remaining -= 1
+                    injected += 1
 
     # 3. Conversation tail: mark the last cacheable non-system message. On
     # Anthropic, when that tail is a `user` message immediately preceded by a
@@ -1356,7 +1692,7 @@ def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -
 
     if new_messages is not None:
         out["messages"] = new_messages
-    return injected
+    return injected, boundaries_stripped
 
 
 def _clear_effort(out: dict[str, Any]) -> bool:
