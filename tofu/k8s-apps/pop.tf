@@ -245,7 +245,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
           "host sameuser /^fn_[a-z0-9_]+$ all scram-sha-256",
           "host all /^fn_[a-z0-9_]+$ all reject",
           # pop `[db]` visitors (pop_data.tf) never reach the shared databases.
-          "host postgres,${local.pop_database},${local.pop_apps_database},pop_template /^pv_[a-z0-9_]+$ all reject",
+          "host postgres,${local.pop_database},pop_template /^pv_[a-z0-9_]+$ all reject",
         ]
         parameters = merge(local.pg19_configs["pop"].parameters, {
           "gnomon.otel_endpoint"            = local.pop_otel_endpoint
@@ -262,15 +262,13 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
           configMapRefs = [{ name = kubernetes_config_map_v1.pop_cnpg_init_sql.metadata[0].name, key = "init.sql" }]
         }
       } }
-      # pop_apps_* serve pop `[db]` (pop_apps.tf). Memberships are declared
-      # here because CNPG revokes any it does not list: the authenticator is
-      # a member of pop_apps_web and of nothing else.
+      # pop_apps_* served the retired shared database (pop_apps.tf).
       managed = { roles = [
         { name = "pop_origin", login = true, passwordSecret = { name = kubernetes_secret_v1.pop_cnpg_origin.metadata[0].name } },
-        { name = local.pop_apps_roles.admin, login = true, passwordSecret = { name = kubernetes_secret_v1.pop_apps_cnpg["admin"].metadata[0].name } },
-        { name = "pop_apps_web", login = false },
-        { name = local.pop_apps_roles.authenticator, login = true, inherit = false, inRoles = ["pop_apps_web"], passwordSecret = { name = kubernetes_secret_v1.pop_apps_cnpg["authenticator"].metadata[0].name } },
-        { name = local.pop_apps_roles.listener, login = true, passwordSecret = { name = kubernetes_secret_v1.pop_apps_cnpg["listener"].metadata[0].name } },
+        { name = local.pop_apps_roles.admin, ensure = "absent" },
+        { name = "pop_apps_web", ensure = "absent" },
+        { name = local.pop_apps_roles.authenticator, ensure = "absent" },
+        { name = local.pop_apps_roles.listener, ensure = "absent" },
         # Creates the unmanaged pop_fn_admin once (pop_fn_data.tf) and is then
         # unused: CNPG would revoke a managed role's memberships in the fn_*
         # roles it creates, so the role that creates them cannot be managed.

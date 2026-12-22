@@ -64,6 +64,7 @@ resource "kubectl_manifest" "pop_apps_database" {
     metadata   = { name = "pop-apps", namespace = local.pop_namespace }
     spec = {
       name                  = local.pop_apps_database
+      ensure                = "absent"
       owner                 = local.pop_apps_roles.admin
       cluster               = { name = local.pop_database_cluster }
       databaseReclaimPolicy = "retain"
