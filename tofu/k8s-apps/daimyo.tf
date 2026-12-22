@@ -1427,7 +1427,11 @@ locals {
   # f28aa9ce (main pipeline 27807, build:daimyo-molecule job 105984, molecule pin ad814afe):
   # peel <untrusted_tool_result> fence before structural JSON truncation so external MCP and
   # code_mode JSON responses shrink structurally instead of falling back to head/tail slicing.
-  daimyo_molecule_tag             = "sha256:341badae0639ee04bf38fd56b69a3ec38898d656a54c168e9161acbc33c207bd"
+  # 3b63c50d (main pipeline 28651, build:daimyo-molecule job 108588, molecule pin 7715bd7e):
+  # upgrade local search_tools to BM25F and delegate to generic MCP
+  # io.modelcontextprotocol/tools-search (`tools/search`) with RRF fusion, strict local
+  # grant intersection, and automatic BM25F fallback. Same cached molecule-agent component pin.
+  daimyo_molecule_tag             = "sha256:74c0dea4e602c8029b9660a343c231edc7c4d548058416fd950fefbcbd671f33"
   daimyo_molecule_agent_component = "molecule-agent@sha256:b8587db2dc5e0303e56d465da13937c58a3be0b69adf7579a9ee2ce08813a426"
 }
 
@@ -3599,6 +3603,29 @@ resource "kubectl_manifest" "daimyo_seven30_approval_policy" {
     }
     spec = {
       text = "permit (principal is User, action in [Action::\"approval::read\", Action::\"approval::resolve\"], resource is Approval) when { resource.org == \"seven30\" && (resource.assignees.isEmpty() || resource.assignees.contains(principal.name) || principal.groups.containsAny(resource.assignees)) };"
+    }
+  })
+}
+
+# Orgs Cicada works in (daimyo_cicada_orgs): allow the operator (`user:shdrch`)
+# to read, use (which Daimyo also checks on `task::cancel` for session turn
+# tasks), and close sessions in the org so wedged service-owned sessions (such
+# as Cicada swarm builders owned by `svc:cicada`) can be inspected or unstuck
+# via `daimyoctl`.
+resource "kubectl_manifest" "daimyo_operator_session_policy" {
+  for_each   = toset(local.daimyo_cicada_orgs)
+  depends_on = [kubectl_manifest.daimyo_org]
+
+  yaml_body = yamlencode({
+    apiVersion = "daimyo.shdr.ch/v1alpha1"
+    kind       = "Policy"
+    metadata = {
+      name      = "operator-sessions"
+      namespace = "org-${each.key}"
+      labels    = local.daimyo_cr_labels
+    }
+    spec = {
+      text = "permit (principal == User::\"user:shdrch\", action in [Action::\"session::read\", Action::\"session::use\", Action::\"session::close\"], resource is Session) when { resource.org == \"${each.key}\" };"
     }
   })
 }
