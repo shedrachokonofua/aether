@@ -49,16 +49,19 @@ locals {
       delegation = org == "personal"
     }],
     [{
-      # A person who comes through Meridian, which exchanged their token at
-      # Keycloak (keycloak.tf meridian_exchange, meridian.tf `exchange`): they
-      # hold the user:<preferred_username> principal they hold when signed in,
-      # so they see the sessions agents opened on their behalf. Only that
-      # client's tokens are taken here; Orion's exchanged tokens keep to the
-      # narrower accessTokens path below.
+      # Keycloak tokens addressed to Deskplane:
+      # - `meridian-exchange`: a person coming through Meridian, holding their
+      #   user:<preferred_username> principal.
+      # - `cicada`: Cicada's control-plane service account
+      #   (`service-account-cicada`) opening ephemeral headless-chromium
+      #   sessions for independent design-check without static API tokens.
+      # Deskplane requires unique issuer URLs across workloadIssuers, so both
+      # clients share the aether realm entry; Orion's exchanged tokens keep to
+      # the narrower accessTokens path below.
       issuer         = local.oidc_issuer_url
       audience       = "deskplane"
       principalClaim = "preferred_username"
-      clients        = ["meridian-exchange"]
+      clients        = ["meridian-exchange", "cicada"]
     }],
   )
   # CI rebuilds a session image only when images/<name>/** changes and tags
@@ -697,6 +700,7 @@ resource "helm_release" "deskplane" {
       env = {
         DESKPLANE_API_URL               = "http://deskplane.deskplane.svc.cluster.local"
         DESKPLANE_PUBLIC_URL            = local.deskplane_public_url
+        DESKPLANE_POP_DOMAIN            = "pop.home.shdr.ch"
         DESKPLANE_MCP_IMAGE_REF         = "cua-ubuntu"
         DESKPLANE_MCP_BROWSER_IMAGE_REF = "headless-chromium"
         # Opt-in watchable browsers (open_session kind=browser watch=true,
@@ -966,6 +970,44 @@ resource "kubernetes_manifest" "deskplane_serve_session_control" {
           }
         }]
         ports = [{ protocol = "TCP", port = 9222 }]
+      }]
+    }
+  }
+}
+
+# Restricted browser session pods (headless-chromium, chrome-cdp) exclude
+# private CIDRs in deskplane-session-egress, which blocks *.pop.home.shdr.ch
+# behind the home Caddy front (10.0.2.2:443). This additive Cilium policy
+# opens 10.0.2.2:443 strictly for TLS SNI `*.pop.home.shdr.ch` so Cicada's
+# design-check and agent browser tools can load private Pop previews without
+# exposing any other LAN vhost.
+resource "kubernetes_manifest" "deskplane_session_pop_egress" {
+  depends_on = [helm_release.deskplane]
+  field_manager { force_conflicts = true }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "deskplane-session-pop-egress"
+      namespace = local.deskplane_namespace
+    }
+    spec = {
+      endpointSelector = {
+        matchLabels = {
+          "k8s:deskplane.io/egress" = "restricted"
+        }
+      }
+      enableDefaultDeny = {
+        ingress = false
+        egress  = false
+      }
+      egress = [{
+        toCIDR = ["${local.deskplane_gateway_vm_ip}/32"]
+        toPorts = [{
+          serverNames = ["*.pop.home.shdr.ch"]
+          ports       = [{ port = "443", protocol = "TCP" }]
+        }]
       }]
     }
   }

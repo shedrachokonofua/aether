@@ -2917,7 +2917,10 @@ resource "kubectl_manifest" "daimyo_org" {
             # `verifier`): it exchanges the agent's `meridian` token here, at the org's
             # token endpoint, for one addressed to the target server. No other audience
             # is exchanged.
-            tokenExchange = [{ from = "meridian", to = ["deskplane", "pop", "turmeric", "acta", "augur", "delphi"] }]
+            tokenExchange = [
+              { from = "meridian", to = ["deskplane", "pop", "turmeric", "acta", "augur", "delphi"] },
+              { from = "deskplane", to = ["pop"] },
+            ]
             # Rogue keeps external trust: public web tools through Deskplane and
             # its qbittorrent grant through Meridian (orion.tf). LiteLLM stays
             # for its models.
@@ -2970,7 +2973,10 @@ resource "kubectl_manifest" "daimyo_org" {
             identity     = "perAgent"
             allowedRepos = ["seven30/*"]
           }
-          tokenExchange = [{ from = "meridian", to = ["foundry-web", "pop", "deskplane"] }]
+          tokenExchange = [
+            { from = "meridian", to = ["foundry-web", "pop", "deskplane"] },
+            { from = "deskplane", to = ["pop"] },
+          ]
         }
       } : name => extra if name == each.key })...
     )

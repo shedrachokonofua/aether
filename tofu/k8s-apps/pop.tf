@@ -43,8 +43,10 @@ locals {
   # visitor identity for functions, function data (held off by pop_fn_data_enabled).
   # The precondition on helm_release.pop keeps refusing to apply if either tag
   # is ever reset to null.
-  pop_api_image_tag    = "sha256:861d8eaa8f9839e03ebc2990e0626a7adadd763f6dbc3c4d084baedaaf2e8b6d"
-  pop_origin_image_tag = "sha256:64feae2d96e1bb58cb7e668af94660b71e52afeed36969bf2f5875392e928bad"
+  # pop-api and pop-origin: so/pop main 7350d10 (pipeline #28054): bearer OIDC
+  # authentication on SSO sites via POST /internal/session/bearer.
+  pop_api_image_tag    = "sha256:86cd106371070fdc6a305434b7fc25fb1d32c3de437aba7b05c4f3985e088068"
+  pop_origin_image_tag = "sha256:9a167b018d6ca4f82a51358eb0c21711fd81e62f3ab9b8318495d30fd688cc1f"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.

@@ -2113,6 +2113,53 @@ resource "keycloak_openid_audience_protocol_mapper" "cicada_audience" {
   add_to_access_token      = true
 }
 
+# Lets Cicada's control-plane design-check open ephemeral Deskplane headless
+# browser sessions and load private Pop previews with its own OIDC token (no
+# static API keys).
+resource "keycloak_openid_audience_protocol_mapper" "cicada_deskplane_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.cicada.id
+  name      = "deskplane-audience"
+
+  included_client_audience = keycloak_openid_client.deskplane.client_id
+  add_to_access_token      = true
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "cicada_pop_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.cicada.id
+  name      = "pop-audience"
+
+  included_client_audience = keycloak_openid_client.pop.client_id
+  add_to_access_token      = true
+}
+
+resource "keycloak_openid_user_realm_role_protocol_mapper" "cicada_pop_roles" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.cicada.id
+  name      = "pop-roles"
+
+  claim_name          = "roles"
+  multivalued         = true
+  add_to_id_token     = false
+  add_to_access_token = true
+  add_to_userinfo     = false
+}
+
+# `cicada` has full_scope_allowed = false, so pop:admin must be mapped onto
+# both the client scope and the service account to appear in `roles`.
+resource "keycloak_generic_role_mapper" "cicada_pop_admin_scope" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.cicada.id
+  role_id   = keycloak_role.pop_admin["aether"].id
+}
+
+resource "keycloak_openid_client_service_account_realm_role" "cicada_pop_admin" {
+  realm_id                = keycloak_realm.aether.id
+  service_account_user_id = keycloak_openid_client.cicada.service_account_user_id
+  role                    = keycloak_role.pop_admin["aether"].name
+}
+
 # The operator's sign-in to Cicada: the web UI (authorization code + PKCE)
 # and the CLI (`cicada login`, device grant). Public client; its access
 # tokens carry aud=cicada so Cicada's API verifier accepts them, and

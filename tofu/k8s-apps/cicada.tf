@@ -16,9 +16,9 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  cicada_release      = "885af193f4d88bc1c8b706539aa8278fadbf55d5"
+  cicada_release      = "24fd8c120a09da759224a783124f59a7d11fd3c9"
   cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest = "sha256:0d46d0a885a0dcade5ff21d5d37d3e220bb45a11ff60d8535353675c8518f00b"
+  cicada_image_digest = "sha256:8374b284c3e2710e509e5e80d1707c13c0ae06f8b9b3d67e5a8b1608df19083a"
   cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -502,6 +502,8 @@ resource "kubernetes_secret_v1" "cicada_secrets" {
     CICADA_DAIMYO_CLIENT_SECRET   = data.vault_kv_secret_v2.cicada_gitlab.data["client_secret"]
     CICADA_OPERATOR_ISSUER        = "https://auth.shdr.ch/realms/aether"
     CICADA_OPERATOR_CLIENT_ID     = "cicada-operator"
+    CICADA_POP_DOMAIN             = "pop.home.shdr.ch"
+    CICADA_DESIGN_DESKPLANE_URL   = "http://deskplane.deskplane.svc.cluster.local"
     CICADA_GRAFANA_WEBHOOK_SECRET = local.cicada_grafana_webhook_secret
     CICADA_AUGUR_MODE             = "shadow"
     CICADA_NATS_URL               = local.events_nats_url
@@ -634,10 +636,10 @@ resource "helm_release" "cicada_daimyo" {
       }
       sandboxes = {
         builder = {
-          image = "${local.cicada_registry_host}/so/cicada/design@sha256:6c5340e5b0b94b5ca1c8ffecd80d564d25fb351d2160766efce85229ca52632b"
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:8f073ace64e1e5685ad134b169a316253f91aa8799dc98375cb42ce09dfbc59c"
         }
         design = {
-          image = "${local.cicada_registry_host}/so/cicada/design@sha256:6c5340e5b0b94b5ca1c8ffecd80d564d25fb351d2160766efce85229ca52632b"
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:8f073ace64e1e5685ad134b169a316253f91aa8799dc98375cb42ce09dfbc59c"
         }
       }
       cedarPolicies = {
