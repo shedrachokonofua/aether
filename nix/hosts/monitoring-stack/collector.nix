@@ -439,6 +439,16 @@ let
         very_slow_threshold = 4.0;
         churn_warning_ratio = 0.5;
       };
+      # Drop high-volume SELinux permissive AVC chatter (auditd, ~10k rows/min)
+      # and kernel messages (already shipped on :5140 via talos-kmsg) from the
+      # Talos system service stream.
+      "filter/talos_service" = {
+        error_mode = "ignore";
+        logs.log_record = [
+          ''resource.attributes["talos.service"] == "auditd"''
+          ''resource.attributes["talos.service"] == "kernel"''
+        ];
+      };
     } // lib.optionalAttrs cfg.spanMetrics.enable {
       # Restrict the derived RED branch to SERVER/CONSUMER spans only. Raw
       # traces are exported directly from the primary traces pipeline intact.
@@ -694,7 +704,7 @@ let
         };
         "logs/talos_service" = {
           receivers = [ "tcp_log/talos_service" ];
-          processors = [ "memory_limiter" "batch" ];
+          processors = [ "memory_limiter" "filter/talos_service" "batch" ];
           exporters = [ "clickhouse/otel" ];
         };
         traces = {

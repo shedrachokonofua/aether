@@ -58,12 +58,13 @@ locals {
   ]
 
   trivy_scan_job_config_sha = sha256(jsonencode({
-    containerSecurityContext  = local.trivy_scan_job_container_security_context
-    nodeCollectorVolumeMounts = local.trivy_node_collector_volume_mounts
-    nodeCollectorVolumes      = local.trivy_node_collector_volumes
-    trivyMode                 = "ClientServer"
-    trivyScanPodTmpSubpaths   = true
-    trivyScannerResourceHints = "25m-640Mi"
+    containerSecurityContext    = local.trivy_scan_job_container_security_context
+    nodeCollectorVolumeMounts   = local.trivy_node_collector_volume_mounts
+    nodeCollectorVolumes        = local.trivy_node_collector_volumes
+    scanJobPodPriorityClassName = local.aether_priority_classes.batch
+    trivyMode                   = "ClientServer"
+    trivyScanPodTmpSubpaths     = true
+    trivyScannerResourceHints   = "25m-640Mi"
   }))
 }
 
@@ -158,7 +159,10 @@ resource "helm_release" "tetragon" {
 
 
 resource "helm_release" "trivy_operator" {
-  depends_on = [module.namespace["trivy-system"]]
+  depends_on = [
+    module.namespace["trivy-system"],
+    kubernetes_priority_class_v1.aether_batch,
+  ]
 
   name       = "trivy-operator"
   repository = "https://aquasecurity.github.io/helm-charts/"
@@ -203,6 +207,13 @@ resource "helm_release" "trivy_operator" {
     }
 
     trivyOperator = {
+      # Background vulnerability/audit scan Jobs must not inherit trivy-system's
+      # `aether-platform` (100000, PreemptLowerPriority) default from Kyverno —
+      # on 2026-12-22 a Trivy scan Job preempted live Daimyo swarm sandboxes on
+      # talos-neo and talos-trinity, wiping in-flight agent workspaces.
+      # `aether-batch` (100, preemptionPolicy: Never) lets scan Jobs queue
+      # without ever evicting live pods.
+      scanJobPodPriorityClassName                = local.aether_priority_classes.batch
       scanJobPodTemplateContainerSecurityContext = local.trivy_scan_job_container_security_context
     }
 
