@@ -385,13 +385,13 @@ resource "helm_release" "otel_collector_daemonset" {
           start_at          = "end"
           include_file_path = false
         }
-        # Explicit kubelet receiver config so container/node CPU usage metrics are always collected.
+        # Explicit kubelet receiver config so container/node/volume usage metrics are always collected.
         kubeletstats = {
           collection_interval  = "20s"
           auth_type            = "serviceAccount"
           endpoint             = "https://$${env:K8S_NODE_IP}:10250"
           insecure_skip_verify = true
-          metric_groups        = ["node", "pod", "container"]
+          metric_groups        = ["node", "pod", "container", "volume"]
         }
       }
       # The central collector routes on log.source (nix/hosts/niobe/monitoring-stack/collector.nix).
@@ -1135,6 +1135,35 @@ resource "helm_release" "otel_collector_deployment" {
                   {
                     source_labels = ["__meta_kubernetes_namespace"]
                     target_label  = "namespace"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_name"]
+                    target_label  = "pod"
+                  },
+                ]
+              },
+              {
+                # Kyverno admission/background/cleanup/reports controller metrics on :8000.
+                job_name        = "kyverno"
+                scrape_interval = "30s"
+                kubernetes_sd_configs = [{
+                  role       = "pod"
+                  namespaces = { names = [module.namespace["kyverno"].name] }
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_part_of"]
+                    action        = "keep"
+                    regex         = "kyverno"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_container_port_name"]
+                    action        = "keep"
+                    regex         = "metrics-port"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_component"]
+                    target_label  = "component"
                   },
                   {
                     source_labels = ["__meta_kubernetes_pod_name"]

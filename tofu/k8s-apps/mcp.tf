@@ -2289,7 +2289,7 @@ resource "kubernetes_cluster_role_v1" "mcp_k8s_ro" {
 
   rule {
     api_groups = ["networking.k8s.io"]
-    resources  = ["ingresses"]
+    resources  = ["ingresses", "networkpolicies"]
     verbs      = ["get", "list", "watch"]
   }
 
@@ -2301,7 +2301,7 @@ resource "kubernetes_cluster_role_v1" "mcp_k8s_ro" {
 
   rule {
     api_groups = ["cilium.io"]
-    resources  = ["ciliumnetworkpolicies"]
+    resources  = ["ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies"]
     verbs      = ["get", "list", "watch"]
   }
 
@@ -2313,7 +2313,13 @@ resource "kubernetes_cluster_role_v1" "mcp_k8s_ro" {
 
   rule {
     api_groups = ["storage.k8s.io"]
-    resources  = ["storageclasses", "volumeattachments"]
+    resources  = ["storageclasses", "volumeattachments", "csinodes"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["coordination.k8s.io"]
+    resources  = ["leases"]
     verbs      = ["get", "list", "watch"]
   }
 
@@ -2332,6 +2338,48 @@ resource "kubernetes_cluster_role_v1" "mcp_k8s_ro" {
   rule {
     api_groups = ["postgresql.cnpg.io"]
     resources  = ["clusters", "backups", "scheduledbackups"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["barmancloud.cnpg.io"]
+    resources  = ["objectstores"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["aquasecurity.github.io"]
+    resources  = ["vulnerabilityreports", "clustervulnerabilityreports", "configauditreports"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["cert-manager.io"]
+    resources  = ["certificates", "certificaterequests", "issuers", "clusterissuers"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["snapshot.storage.k8s.io"]
+    resources  = ["volumesnapshots", "volumesnapshotcontents", "volumesnapshotclasses"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["wgpolicyk8s.io"]
+    resources  = ["policyreports", "clusterpolicyreports"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["reports.kyverno.io"]
+    resources  = ["ephemeralreports", "clusterephemeralreports"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["remediation.medik8s.io"]
+    resources  = ["nodehealthchecks"]
     verbs      = ["get", "list", "watch"]
   }
 
