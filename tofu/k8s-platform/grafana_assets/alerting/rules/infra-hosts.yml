@@ -96,6 +96,11 @@ groups:
           summary: "High CPU usage on {{ $labels.instance }}"
           description: 'CPU usage is {{ $values.B.Value | printf "%.1f" }}%'
 
+      # When nix-builder (qemu/1033) is on (>=3 distinct proxmox-cluster sources
+      # report pve_up = 1 in the 10-minute window), suppress neo (192.168.2.205:9100)
+      # only while mean available memory is at least 4,000,000,000 bytes.
+      # The 4 GB floor is a chosen policy and not a measured harm point.
+      # Missing or incomplete builder data keeps the 90% rule.
       - uid: host-high-memory
         title: Host High Memory
         condition: C
@@ -113,7 +118,32 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT a.instance AS instance, round((1 - a.avail / nullIf(t.total, 0)) * 100, 2) AS value FROM (SELECT ResourceAttributes['service.instance.id'] AS instance, avg(Value) AS avail FROM aether.alert_metrics_gauge WHERE MetricName = 'node_memory_MemAvailable_bytes' AND ServiceName = 'proxmox-hosts-node' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance) AS a INNER JOIN (SELECT ResourceAttributes['service.instance.id'] AS instance, avg(Value) AS total FROM aether.alert_metrics_gauge WHERE MetricName = 'node_memory_MemTotal_bytes' AND ServiceName = 'proxmox-hosts-node' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance) AS t ON a.instance = t.instance
+                WITH (
+                  SELECT toUInt8(uniqExactIf(ResourceAttributes['service.instance.id'], Value = 1 AND ResourceAttributes['service.instance.id'] != '') >= 3)
+                  FROM aether.alert_metrics_gauge
+                  WHERE ServiceName = 'proxmox-cluster'
+                    AND MetricName = 'pve_up'
+                    AND Attributes['id'] = 'qemu/1033'
+                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                ) AS builder_on
+                SELECT a.instance AS instance, round((1 - a.avail / nullIf(t.total, 0)) * 100, 2) AS value
+                FROM (
+                  SELECT ResourceAttributes['service.instance.id'] AS instance, avg(Value) AS avail
+                  FROM aether.alert_metrics_gauge
+                  WHERE MetricName = 'node_memory_MemAvailable_bytes'
+                    AND ServiceName = 'proxmox-hosts-node'
+                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                  GROUP BY instance
+                ) AS a
+                INNER JOIN (
+                  SELECT ResourceAttributes['service.instance.id'] AS instance, avg(Value) AS total
+                  FROM aether.alert_metrics_gauge
+                  WHERE MetricName = 'node_memory_MemTotal_bytes'
+                    AND ServiceName = 'proxmox-hosts-node'
+                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                  GROUP BY instance
+                ) AS t ON a.instance = t.instance
+                WHERE NOT (a.instance = '192.168.2.205:9100' AND builder_on = 1 AND a.avail >= 4000000000)
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -140,6 +170,121 @@ groups:
         annotations:
           summary: "High memory usage on {{ $labels.instance }}"
           description: 'Memory usage is {{ $values.B.Value | printf "%.1f" }}%'
+
+      - uid: proxmox-host-oom-kill
+        title: Proxmox Host OOM Kill
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT
+                  ResourceAttributes['service.instance.id'] AS instance,
+                  arraySum(arrayMap(d -> if(d > 0, d, 0), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))))) AS value
+                FROM otel.otel_metrics_gauge
+                WHERE ServiceName = 'proxmox-hosts-node'
+                  AND MetricName = 'node_vmstat_oom_kill'
+                  AND bitAnd(Flags, 1) = 0
+                  AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                GROUP BY instance
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kernel OOM kill on Proxmox host {{ $labels.instance }}"
+          description: 'node_vmstat_oom_kill increased by {{ $values.B.Value | printf "%.0f" }} in the last 15 minutes'
+
+      # PSI full memory stall time as a percentage of elapsed time across all
+      # Proxmox hosts. The 1% threshold is a chosen starting limit.
+      - uid: proxmox-host-memory-stall
+        title: Proxmox Host Memory Stall
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT
+                  instance,
+                  100 * increase / elapsed_s AS value
+                FROM (
+                  SELECT
+                    ResourceAttributes['service.instance.id'] AS instance,
+                    arraySum(arrayMap(d -> if(d > 0, d, 0), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))))) AS increase,
+                    (toUnixTimestamp64Nano(max(TimeUnix)) - toUnixTimestamp64Nano(min(TimeUnix))) / 1e9 AS elapsed_s
+                  FROM otel.otel_metrics_sum
+                  WHERE ServiceName = 'proxmox-hosts-node'
+                    AND MetricName = 'node_pressure_memory_stalled_seconds_total'
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                  GROUP BY instance
+                  HAVING count() >= 2 AND elapsed_s > 0
+                )
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [1]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sustained memory stall on Proxmox host {{ $labels.instance }}"
+          description: 'Full memory PSI stall time is {{ $values.B.Value | printf "%.2f" }}% of elapsed time (1% starting limit)'
 
       # VM Alerts
       - uid: vm-high-cpu

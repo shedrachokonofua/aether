@@ -575,7 +575,9 @@ always-firing Uptime Kuma heartbeat; it is not an incident source.
 | Disk SMART Unhealthy   | critical | SMART status failure             |
 | GPU Thermal Throttling | critical | Hardware thermal slowdown active |
 | Host High CPU          | warning  | >90% CPU for 5m                  |
-| Host High Memory       | warning  | >90% memory for 5m               |
+| Host High Memory       | warning  | >90% memory for 5m. While `nix-builder` (VM 1033) is on (at least three distinct `proxmox-cluster` sources report `pve_up = 1` in the 10-minute window), suppress `neo` (`192.168.2.205:9100`) only when mean available memory is at least 4,000,000,000 bytes. The 4 GB floor is a chosen policy and not a measured harm point. Missing or incomplete builder data keeps the 90% rule. |
+| Proxmox Host OOM Kill  | warning  | Any positive increase in `node_vmstat_oom_kill` (`otel.otel_metrics_gauge`) over 15m (`for: 0s`) across all Proxmox hosts. Ignores `NoRecordedValue` markers (`Flags` bit 1) and counts counter resets and reboots as 0. |
+| Proxmox Host Memory Stall | warning | Full memory PSI stall (`node_pressure_memory_stalled_seconds_total` in `otel.otel_metrics_sum`) above 1% of elapsed time over 2m for 5m across all Proxmox hosts. Requires at least two samples, ignores `Flags` bit 1, and counts drops as 0. The 1% threshold is a chosen starting limit. |
 | VM High CPU            | warning  | >90% CPU for 5m                  |
 | VM High Memory         | warning  | >90% memory for 5m               |
 | Backup Stale           | warning  | Last backup >24h ago             |

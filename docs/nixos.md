@@ -116,6 +116,35 @@ An internal timer powers it off after one hour without an active Nix build.
 Use `task nix:builder:start` and `task nix:builder:stop` for manual lifecycle
 control.
 
+Before running `qm start` on a stopped builder, `task nix:builder:start` reads
+`MemAvailable` from `/proc/meminfo` on `neo` over SSH (converted from kB to
+bytes by multiplying by 1024) and requires at least `12589934592` bytes
+(8 GiB builder RAM plus the 4,000,000,000-byte host floor). It skips the read
+when `qm status` already reports `running`. On low, empty, non-numeric, or
+failed reads, the task exits non-zero without starting the VM and prints the
+required value, the value read (or that it is unreadable), and the override.
+Set `NIX_BUILDER_SKIP_MEMORY_CHECK=1` in the environment to skip the check and
+print a warning. Nested `task` calls inherit the variable.
+
+Tasks that call `nix:builder:start` and stop when it refuses:
+
+- Direct callers: `morpheus:image:build-and-upload`, `configure:nix-builder`,
+  and `_nixos-deploy` (when `BUILD_IP` is set and `REUSE_RUNNING_BUILDER` is
+  not `1`).
+- Indirect callers through `_nixos-deploy` with `BUILD_IP`:
+  `configure:keycloak`, `configure:step-ca`, `configure:network-file-server`,
+  `configure:seaweedfs`, `configure:adguard`, `configure:adguard-secondary`,
+  `configure:bastion`, `configure:estate-scanner`, `configure:ids-stack`,
+  `configure:notifications-stack`, `configure:iot-management-stack`,
+  `configure:home-gateway-stack`, `configure:monitoring-stack`,
+  `configure:management-stack`, and `configure:openbao`.
+- Indirect `deploy:*` callers: `deploy:nix-builder`, `deploy:adguard`,
+  `deploy:adguard-secondary`, `deploy:bastion`, `deploy:estate-scanner`, and
+  `deploy:ids-stack`.
+
+`_nixos-deploy` with `REUSE_RUNNING_BUILDER=1` does not start the builder and
+skips the memory check.
+
 ```bash
 task login:status
 task deploy:nix-builder

@@ -686,6 +686,29 @@ tasks:
         SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
         STATUS=$(ssh $SSH_OPTS root@{{.NODE_IP}} "qm status {{.BUILDER_ID}}" | awk '{print $2}')
         if [ "$STATUS" != "running" ]; then
+          REQUIRED_BYTES=12589934592
+          if [ "${NIX_BUILDER_SKIP_MEMORY_CHECK:-0}" = "1" ]; then
+            echo "WARNING: NIX_BUILDER_SKIP_MEMORY_CHECK=1 is set. Skipping neo memory check (requires ${REQUIRED_BYTES} bytes available)." >&2
+          else
+            MEM_KB=""
+            if MEM_LINE=$(ssh $SSH_OPTS root@{{.NODE_IP}} "grep '^MemAvailable:' /proc/meminfo"); then
+              MEM_KB=$(printf '%s\n' "$MEM_LINE" | awk '
+                $1 == "MemAvailable:" { count++; if (NF == 3 && $2 ~ /^[0-9]+$/ && $3 == "kB") val = $2; else bad = 1 }
+                END { if (count == 1 && !bad) print val }
+              ')
+            fi
+            if [ -z "$MEM_KB" ]; then
+              echo "ERROR: refusing to start nix-builder (VM {{.BUILDER_ID}}) on neo: MemAvailable from /proc/meminfo is unreadable." >&2
+              echo "Required: ${REQUIRED_BYTES} bytes. Override with NIX_BUILDER_SKIP_MEMORY_CHECK=1." >&2
+              exit 1
+            fi
+            AVAIL_BYTES=$((MEM_KB * 1024))
+            if [ "$AVAIL_BYTES" -lt "$REQUIRED_BYTES" ]; then
+              echo "ERROR: refusing to start nix-builder (VM {{.BUILDER_ID}}) on neo: available memory is ${AVAIL_BYTES} bytes (${MEM_KB} kB)." >&2
+              echo "Required: ${REQUIRED_BYTES} bytes. Override with NIX_BUILDER_SKIP_MEMORY_CHECK=1." >&2
+              exit 1
+            fi
+          fi
           ssh $SSH_OPTS root@{{.NODE_IP}} "qm start {{.BUILDER_ID}}"
         fi
         for attempt in $(seq 1 30); do
