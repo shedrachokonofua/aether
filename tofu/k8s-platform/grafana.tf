@@ -212,6 +212,16 @@ resource "helm_release" "grafana" {
         role_attribute_path        = "contains(realm_access.roles[*], 'admin') && 'GrafanaAdmin' || contains(realm_access.roles[*], 'grafana-editor') && 'Editor' || 'Viewer'"
         org_mapping                = join(" ", concat(["admin:1:Admin"], [for tenant in values(local.grafana_tenants) : "${tenant.keycloak_role}:${tenant.name}:${try(tenant.grafana_role, "Editor")} admin:${tenant.name}:Admin"]))
       }
+      # Mirror every alert instance transition to ClickHouse (`otel.grafana_alert_state_history`)
+      # through monitoring-stack's Loki push-API receiver while keeping Postgres
+      # annotations as the primary read backend for Grafana's UI.
+      "unified_alerting.state_history" = {
+        enabled         = true
+        backend         = "multiple"
+        primary         = "annotations"
+        secondaries     = "loki"
+        loki_remote_url = "https://otel.home.shdr.ch"
+      }
     }
     dashboardProviders = { "providers.yml" = {
       apiVersion = 1

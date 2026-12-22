@@ -451,7 +451,18 @@ feeds.home.shdr.ch {
 # OTel ingest vhosts: intentionally NO access_logs and NO tracing to prevent
 # telemetry self-ingestion loops (home-gateway's own otel-agent exports here).
 otel.home.shdr.ch {
-  reverse_proxy {{ vm.monitoring_stack.ip }}:{{ vm.monitoring_stack.ports.otel_http }}
+  # Grafana unified alerting state_history pushes via Loki Push API
+  # (/loki/api/v1/push) and pings GET /loki/api/v1/labels on startup.
+  handle /loki/api/v1/push {
+    reverse_proxy {{ vm.monitoring_stack.ip }}:{{ vm.monitoring_stack.ports.loki_push }}
+  }
+  handle /loki/api/v1/labels {
+    header Content-Type application/json
+    respond `{"status":"success","data":[]}` 200
+  }
+  handle {
+    reverse_proxy {{ vm.monitoring_stack.ip }}:{{ vm.monitoring_stack.ports.otel_http }}
+  }
 }
 
 otel-grpc.home.shdr.ch {
