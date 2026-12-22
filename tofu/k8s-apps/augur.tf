@@ -389,8 +389,8 @@ resource "helm_release" "augur" {
       image = {
         repository = "${local.gitlab_registry_host}/so/augur/augur"
         tag        = "main"
-        digest     = "sha256:ca161a791b8c7d132b7760983273abfe2e188d6d61338e85b11b1e4820f85f4f"
-        pullPolicy = "IfNotPresent"
+        digest     = ""
+        pullPolicy = "Always"
       }
       auth = { mode = "proxy", proxyHeader = "X-Forwarded-User" }
       mcp = {
