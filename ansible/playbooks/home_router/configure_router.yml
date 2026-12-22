@@ -971,14 +971,14 @@
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 26 destination address {{ vm.estate_scanner.ip }}
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 26 source group address-group TALOS-NODES
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 26 description 'Allow Kestra SSH dispatch to estate-scanner'
-          # Talos kernel logs (KmsgLogConfig) -> monitoring-stack tcp_log receiver.
-          # Source = TALOS-NODES: kmsg is sent by the node itself, never a pod.
+          # Talos kernel logs (KmsgLogConfig) + service/OOM logs (machine.logging) ->
+          # monitoring-stack tcp_log receivers. Source = TALOS-NODES only.
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 action accept
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 protocol tcp
-          - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 destination port {{ vm.monitoring_stack.ports.talos_kmsg }}
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 destination port {{ vm.monitoring_stack.ports.talos_kmsg }},{{ vm.monitoring_stack.ports.talos_service }}
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 destination address {{ vm.monitoring_stack.ip }}
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 source group address-group TALOS-NODES
-          - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 description 'Allow Talos kernel logs to Monitoring Stack'
+          - set firewall ipv4 name SERVICES-to-TRUSTED rule 27 description 'Allow Talos kernel and service logs to Monitoring Stack'
           # Talos Metatron Core -> internal LAN active vantage daemon (`metatron-vantage` on 10.0.2.13:8090).
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 28 action accept
           - set firewall ipv4 name SERVICES-to-TRUSTED rule 28 protocol tcp

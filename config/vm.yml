@@ -73,6 +73,7 @@ monitoring_stack:
     otel_edge_traces: 14321
     loki_push: 3500
     talos_kmsg: 5140 # collector tcplog receiver for Talos kernel logs (KmsgLogConfig)
+    talos_service: 5141 # collector tcplog receiver for Talos service/controller/OOM logs (machine.logging.destinations)
     otel_metrics: 8888
     otel_prometheus: 8889
     clickhouse: 8123

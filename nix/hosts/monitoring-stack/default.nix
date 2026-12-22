@@ -174,6 +174,7 @@ in
       p.otel_http # 4318 OTLP HTTP (Caddy otel.home.shdr.ch, the router direct)
       p.loki_push # 3500 Loki push (unpoller on home-gateway-stack)
       p.talos_kmsg # 5140 Talos kernel logs (router rule SERVICES-to-TRUSTED 27)
+      p.talos_service # 5141 Talos service/controller/OOM logs (router rule SERVICES-to-TRUSTED 27)
       p.clickhouse # 8123 (Caddy clickhouse.home.shdr.ch, estate-scanner, Uptime Kuma)
       p.fleet # 8084 (Caddy fleet.home.shdr.ch)
     ];

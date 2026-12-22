@@ -144,6 +144,38 @@ let
         ];
       };
 
+      # Talos system service & controller logs (machine.logging.destinations,
+      # tofu/home/talos_cluster.tf): json_lines over TCP for controller-runtime
+      # (including runtime.OOMController kills), etcd, kubelet, containerd, cri,
+      # and machined. Reachable only from TALOS-NODES (router rule 27).
+      "tcp_log/talos_service" = {
+        listen_address = "0.0.0.0:${toString ports.talos_service}";
+        add_attributes = true;
+        operators = [
+          {
+            type = "json_parser";
+            timestamp = {
+              parse_from = ''attributes["talos-time"]'';
+              layout_type = "gotime";
+              layout = "2006-01-02T15:04:05.999999999Z07:00";
+            };
+            severity.parse_from = ''attributes["talos-level"]'';
+          }
+          { type = "move"; "if" = ''attributes["msg"] != nil''; from = "attributes.msg"; to = "body"; }
+        ] ++ lib.mapAttrsToList (_: node: {
+          type = "add";
+          "if" = ''attributes["net.peer.ip"] == "${node.ip}"'';
+          field = ''resource["host.name"]'';
+          value = node.name;
+        }) talosNodes ++ [
+          { type = "add"; "if" = ''resource["host.name"] == nil''; field = ''resource["host.name"]''; value = ''EXPR(attributes["net.peer.ip"])''; }
+          { type = "copy"; from = ''resource["host.name"]''; to = ''resource["service.name"]''; }
+          { type = "copy"; from = ''resource["host.name"]''; to = ''resource["k8s.node.name"]''; }
+          { type = "copy"; "if" = ''attributes["talos-service"] != nil''; from = ''attributes["talos-service"]''; to = ''resource["talos.service"]''; }
+          { type = "add"; field = ''resource["log.stream"]''; value = "talos-service"; }
+        ];
+      };
+
       prometheus.config = {
         global.scrape_interval = "30s";
         scrape_configs = [
@@ -657,6 +689,11 @@ let
         };
         "logs/talos_kmsg" = {
           receivers = [ "tcp_log/talos_kmsg" ];
+          processors = [ "memory_limiter" "batch" ];
+          exporters = [ "clickhouse/otel" ];
+        };
+        "logs/talos_service" = {
+          receivers = [ "tcp_log/talos_service" ];
           processors = [ "memory_limiter" "batch" ];
           exporters = [ "clickhouse/otel" ];
         };

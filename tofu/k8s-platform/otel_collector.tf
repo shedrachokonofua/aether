@@ -564,6 +564,10 @@ resource "helm_release" "otel_collector_deployment" {
           resources = ["endpointslices"]
           verbs     = ["get", "list", "watch"]
         },
+        {
+          nonResourceURLs = ["/metrics"]
+          verbs           = ["get"]
+        },
       ]
     }
 
@@ -578,6 +582,87 @@ resource "helm_release" "otel_collector_deployment" {
         prometheus = {
           config = {
             scrape_configs = [
+              {
+                # Per-control-plane kube-apiserver /metrics (request rates,
+                # latency histograms, inflight/APF saturation, etcd-via-apiserver
+                # latency, workqueues, and Go heap/GC). Discovered via
+                # control-plane nodes rather than the ClusterIP Service so every
+                # apiserver is scraped individually with a stable `node` label
+                # and `up` drops to 0 if an apiserver goes down.
+                job_name          = "kube-apiserver"
+                scrape_interval   = "30s"
+                scrape_timeout    = "15s"
+                scheme            = "https"
+                bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+                tls_config = {
+                  ca_file              = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+                  insecure_skip_verify = false
+                }
+                kubernetes_sd_configs = [{
+                  role = "node"
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_node_labelpresent_node_role_kubernetes_io_control_plane"]
+                    action        = "keep"
+                    regex         = "true"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_node_address_InternalIP"]
+                    action        = "replace"
+                    regex         = "(.+)"
+                    replacement   = "$$1:6443"
+                    target_label  = "__address__"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_node_name"]
+                    target_label  = "node"
+                  },
+                ]
+                # Bounded allowlist: raw kube-apiserver /metrics emits 15k+ series
+                # (multiple redundant latency/size histograms and per-CRD buckets).
+                metric_relabel_configs = [{
+                  source_labels = ["__name__"]
+                  action        = "keep"
+                  regex         = "apiserver_request_total|apiserver_request_duration_seconds_(bucket|sum|count)|apiserver_request_terminations_total|apiserver_current_inflight_requests|apiserver_longrunning_requests|apiserver_dropped_requests_total|apiserver_flowcontrol_rejected_requests_total|apiserver_flowcontrol_current_inqueue_requests|apiserver_flowcontrol_current_executing_requests|apiserver_flowcontrol_dispatched_requests_total|apiserver_storage_objects|apiserver_storage_size_bytes|etcd_request_duration_seconds_(bucket|sum|count)|etcd_requests_total|etcd_db_total_size_in_bytes|workqueue_depth|workqueue_adds_total|workqueue_queue_duration_seconds_(bucket|sum|count)|workqueue_unfinished_work_seconds|process_resident_memory_bytes|process_cpu_seconds_total|process_open_fds|go_goroutines|go_gc_duration_seconds(_sum|_count)?|go_memstats_heap_inuse_bytes|go_memstats_heap_alloc_bytes|go_memstats_gc_sys_bytes"
+                }]
+              },
+              {
+                # Per-control-plane etcd metrics on :2381 (WAL fsync, BoltDB
+                # backend commit, Raft leader changes/proposals, MVCC DB size,
+                # peer RTT). Activated once `core` applies
+                # cluster.etcd.extraArgs.listen-metrics-urls on control-plane
+                # nodes (tofu/home/talos_cluster.tf).
+                job_name        = "etcd"
+                scrape_interval = "30s"
+                scrape_timeout  = "10s"
+                kubernetes_sd_configs = [{
+                  role = "node"
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_node_labelpresent_node_role_kubernetes_io_control_plane"]
+                    action        = "keep"
+                    regex         = "true"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_node_address_InternalIP"]
+                    action        = "replace"
+                    regex         = "(.+)"
+                    replacement   = "$$1:2381"
+                    target_label  = "__address__"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_node_name"]
+                    target_label  = "node"
+                  },
+                ]
+                metric_relabel_configs = [{
+                  source_labels = ["__name__"]
+                  action        = "keep"
+                  regex         = "etcd_server_has_leader|etcd_server_is_leader|etcd_server_leader_changes_seen_total|etcd_server_proposals_committed_total|etcd_server_proposals_applied_total|etcd_server_proposals_pending|etcd_server_proposals_failed_total|etcd_server_slow_apply_total|etcd_server_slow_read_indexes_total|etcd_server_read_indexes_failed_total|etcd_server_quota_backend_bytes|etcd_server_health_failures|etcd_disk_wal_fsync_duration_seconds_(bucket|sum|count)|etcd_disk_backend_commit_duration_seconds_(bucket|sum|count)|etcd_disk_backend_snapshot_duration_seconds_(bucket|sum|count)|etcd_disk_wal_write_bytes_total|etcd_mvcc_db_total_size_in_bytes|etcd_mvcc_db_total_size_in_use_in_bytes|etcd_mvcc_put_total|etcd_mvcc_range_total|etcd_mvcc_delete_total|etcd_mvcc_txn_total|etcd_mvcc_watcher_total|etcd_mvcc_slow_watcher_total|etcd_mvcc_db_compaction_duration_milliseconds_(bucket|sum|count)|etcd_mvcc_db_compaction_keys_total|etcd_network_peer_round_trip_time_seconds_(bucket|sum|count)|etcd_network_peer_sent_failures_total|etcd_network_active_peers|etcd_network_client_grpc_received_bytes_total|etcd_network_client_grpc_sent_bytes_total|etcd_network_snapshot_send_failures_total|grpc_server_handled_total|grpc_server_started_total|process_resident_memory_bytes|process_cpu_seconds_total|process_open_fds|go_goroutines"
+                }]
+              },
               {
                 job_name        = "istiod"
                 scrape_interval = "30s"

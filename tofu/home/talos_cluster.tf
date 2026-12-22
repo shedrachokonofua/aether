@@ -408,6 +408,16 @@ resource "talos_machine_configuration_apply" "this" {
               }
             }
           }
+          etcd = {
+            extraArgs = {
+              # Bind loopback + this node's static VLAN 3 IP (never the shared
+              # API VIP) so otel-cluster can scrape per-member etcd /metrics
+              # (WAL fsync, backend commit, Raft leader changes, MVCC size).
+              # Port 2381 serves /metrics and /health only; client RPC stays
+              # mTLS-only on :2379.
+              "listen-metrics-urls" = "http://127.0.0.1:2381,http://${each.value.ip}:2381"
+            }
+          }
         }
         }) : yamlencode({
         cluster = {
@@ -453,6 +463,16 @@ resource "talos_machine_configuration_apply" "this" {
               nameservers = try(each.value.nameservers, ["10.0.0.1"])
             }
             time = { servers = ["time.cloudflare.com"] }
+            # Stream Talos system service & controller logs (controller-runtime /
+            # OOMController, etcd, kubelet, containerd, cri, machined, apid) off-node
+            # as json_lines over TCP to monitoring-stack; Talos only keeps an
+            # in-memory ring buffer that is lost on reboot.
+            logging = {
+              destinations = [{
+                endpoint = "tcp://${local.vm.monitoring_stack.ip}:${local.vm.monitoring_stack.ports.talos_service}/"
+                format   = "json_lines"
+              }]
+            }
             sysctls = merge({
               "net.core.bpf_jit_enable"         = "1"
               "net.ipv4.conf.all.forwarding"    = "1"
