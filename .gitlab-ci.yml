@@ -58,6 +58,23 @@ grafana-notification-bodies-test:
   script:
     - sh scripts/ci-nix-run.sh python3 opentofu prometheus-alertmanager yq-go -- python3 scripts/test-grafana-notification-bodies.py
 
+# Measures Matrix HTTP requests sent by apprise-api 2.2.0 (Apprise 2.3.0)
+# against a TLS-only localhost fake Matrix server with the pinned 404/0B
+# discovery response. Uses the same image digest as notifications-stack.
+apprise-matrix-requests-measure:
+  stage: test
+  image:
+    name: docker.io/caronc/apprise:2.2.0@sha256:8a7654c329ce3821848b8052ba915bcf5a3e02dd3ce817c8fa1427fb60bdeae7
+    entrypoint: [""]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - nix/hosts/notifications-stack/default.nix
+        - scripts/measure-apprise-matrix-requests.py
+        - .gitlab-ci.yml
+  script:
+    - python3 scripts/measure-apprise-matrix-requests.py
+
 # Blocks merge on MRs targeting main that touch components NOT auto-deployed
 # by `yuba-apply` on `main` (core local stack, NixOS hosts/flake.lock, and
 # Dockerfiles). Internal task MRs targeting `cicada/intent-*` stay unblocked

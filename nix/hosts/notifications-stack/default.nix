@@ -59,16 +59,16 @@ in
         version: 1
 
         urls:
-          - "ntfy://${ntfySecret "ntfy_apprise_token"}@127.0.0.1:${toString ports.ntfy}/alerts?auth=token":
+          - "ntfy://${ntfySecret "ntfy_apprise_token"}@127.0.0.1:${toString ports.ntfy}/alerts?auth=token&rto=10":
               tag: alerts
 
-          - "ntfy://${ntfySecret "ntfy_apprise_token"}@127.0.0.1:${toString ports.ntfy}/system?auth=token":
+          - "ntfy://${ntfySecret "ntfy_apprise_token"}@127.0.0.1:${toString ports.ntfy}/system?auth=token&rto=10":
               tag: system
 
-          - "ntfy://${ntfySecret "ntfy_apprise_token"}@127.0.0.1:${toString ports.ntfy}/security?auth=token":
+          - "ntfy://${ntfySecret "ntfy_apprise_token"}@127.0.0.1:${toString ports.ntfy}/security?auth=token&rto=10":
               tag: security-feed
 
-          - "matrixs://${secret "matrix_bot_user"}:${secret "matrix_bot_password"}@matrix.home.shdr.ch/#alerts":
+          - "matrixs://${secret "matrix_bot_user"}:${secret "matrix_bot_password"}@matrix.home.shdr.ch/%23alerts?rto=10":
               tag: chat
 
           - "mailto://127.0.0.1:${toString ports.smtp}?from=notifications@shdr.ch&to=${secret "notification_email"}":
