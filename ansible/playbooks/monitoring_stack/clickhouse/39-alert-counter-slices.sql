@@ -40,11 +40,11 @@
 -- The views run on every insert into the raw tables and use only
 -- non-throwing functions (map lookups, mapFilter, bitAnd, comparisons,
 -- min/max/count, toStartOfMinute): a failing view would fail the ingest
--- insert. In alert_counters_sum_mv, bitAnd(Flags, 1) = 0 drops OTLP
+-- insert. In both counter views, bitAnd(Flags, 1) = 0 drops OTLP
 -- NoRecordedValue staleness markers (Flags bit 1, Value=0) that the collector
 -- writes when a scrape omits a series, because the rules treat any drop as a
--- counter reset. This file drops and recreates alert_counters_sum_mv on each
--- apply, so a definition change takes effect on redeploy. The views see only
+-- counter reset. This file drops and recreates both counter views on each
+-- apply, so definition changes take effect on redeploy. The views see only
 -- rows inserted after they exist. Rows inserted before creation or during the
 -- DROP/CREATE gap are covered by the backfill at the end of this file. Daily
 -- partitions, as in 36, so an insert block spreading over many days cannot hit
@@ -122,7 +122,10 @@ ORDER BY (MetricName, TimeUnix)
 TTL toDateTime(TimeUnix) + INTERVAL 1 HOUR
 SETTINGS ttl_only_drop_parts = 1, index_granularity = 1024;
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS aether.alert_counters_gauge_mv
+-- Replaced on each apply and drops missing samples (see header).
+DROP VIEW IF EXISTS aether.alert_counters_gauge_mv;
+
+CREATE MATERIALIZED VIEW aether.alert_counters_gauge_mv
 TO aether.alert_counters_gauge AS
 SELECT
     ServiceName,
@@ -133,7 +136,8 @@ SELECT
     TimeUnix,
     Value
 FROM otel.otel_metrics_gauge
-WHERE ServiceName = 'qss-exporter' AND MetricName IN ('qss_port_fcs_errors', 'qss_port_receive_errors');
+WHERE ServiceName = 'qss-exporter' AND MetricName IN ('qss_port_fcs_errors', 'qss_port_receive_errors')
+  AND bitAnd(Flags, 1) = 0;
 
 -- "Has this metric gone quiet" rules only need the newest sample time in
 -- their window. Each insert block adds one row per (source table,
@@ -263,6 +267,7 @@ GROUP BY ServiceName, Minute;
 --     Value
 -- FROM otel.otel_metrics_gauge
 -- WHERE ServiceName = 'qss-exporter' AND MetricName IN ('qss_port_fcs_errors', 'qss_port_receive_errors')
+--   AND bitAnd(Flags, 1) = 0
 -- )
 -- WHERE TimeUnix > now() - INTERVAL 1 HOUR
 --   AND TimeUnix < (SELECT metadata_modification_time FROM system.tables WHERE database = 'aether' AND name = 'alert_counters_gauge_mv');
