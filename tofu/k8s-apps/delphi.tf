@@ -16,7 +16,7 @@
 # Model access flows strictly through in-cluster LiteLLM using one scoped
 # virtual key (`litellm.virtual_keys.delphi`, registered by
 # `ansible/playbooks/register_litellm_virtual_keys.yml --tags delphi-models`):
-#   - local embeddings:  aether/wemm-embedding-omni-9b
+#   - local embeddings:  aether/wemm-embedding-omni-9b, aether/qwen3-embedding-0.6b (TEI direct bypass)
 #   - local reranker:    aether/qwen3-vl-reranker-8b
 #   - local vision:      aether/qwen4-35b-a3b
 #   - opt-in decision:   gemini/gemini-decision-2 (POST /v1/decisions; admin
@@ -390,21 +390,26 @@ resource "helm_release" "delphi" {
       mountPath  = "/var/run/delphi-nats"
     }
     env = {
-      DELPHI_LISTEN_ADDR      = ":8080"
-      DELPHI_DB_MAX_CONNS     = "8"
-      DELPHI_LITELLM_BASE_URL = local.delphi_litellm_base_url
-      DELPHI_EMBED_MODEL      = "aether/wemm-embedding-omni-9b"
-      DELPHI_EMBED_MODEL_ID   = "wemm-omni-9b-q8-1024d-v1"
-      DELPHI_RERANK_MODEL     = "aether/qwen3-vl-reranker-8b"
-      DELPHI_VISION_MODEL     = "aether/qwen4-35b-a3b"
-      DELPHI_DECISION_MODEL   = "gemini/gemini-decision-2"
-      DELPHI_OIDC_ISSUERS     = "${local.delphi_oidc_issuer}|delphi,${local.delphi_k8s_oidc_issuer}|delphi"
-      DELPHI_ADMIN_PRINCIPALS = "${local.delphi_oidc_issuer}|${local.operator_oidc_subject},${local.delphi_oidc_issuer}|${local.id_cfg.delphi_admin_sa_sub}"
-      DELPHI_CORS_ORIGINS     = "https://delphi.home.shdr.ch,https://orion.home.shdr.ch,https://mnemo.home.shdr.ch"
-      DELPHI_NATS_URL         = local.events_nats_url
-      DELPHI_NATS_TLS_CERT    = "/var/run/delphi-nats/tls.crt"
-      DELPHI_NATS_TLS_KEY     = "/var/run/delphi-nats/tls.key"
-      DELPHI_NATS_TLS_CA      = "/var/run/delphi-nats/ca.crt"
+      DELPHI_LISTEN_ADDR             = ":8080"
+      DELPHI_DB_MAX_CONNS            = "8"
+      DELPHI_LITELLM_BASE_URL        = local.delphi_litellm_base_url
+      DELPHI_EMBED_MODEL             = "aether/wemm-embedding-omni-9b"
+      DELPHI_EMBED_MODEL_ID          = "wemm-omni-9b-q8-1024d-v1"
+      DELPHI_EMBED_DIRECT_BASE_URL   = "http://llama-swap.ai-serving.svc.cluster.local:8080"
+      DELPHI_EMBED_DIRECT_MODELS     = "aether/qwen3-embedding-0.6b=qwen3-embedding-0.6b"
+      DELPHI_EMBED_ENCODING_FORMAT   = "base64"
+      DELPHI_WORKER_CONCURRENCY      = "4"
+      DELPHI_WORKER_EMBED_BATCH_JOBS = "32"
+      DELPHI_RERANK_MODEL            = "aether/qwen3-vl-reranker-8b"
+      DELPHI_VISION_MODEL            = "aether/qwen4-35b-a3b"
+      DELPHI_DECISION_MODEL          = "gemini/gemini-decision-2"
+      DELPHI_OIDC_ISSUERS            = "${local.delphi_oidc_issuer}|delphi,${local.delphi_k8s_oidc_issuer}|delphi"
+      DELPHI_ADMIN_PRINCIPALS        = "${local.delphi_oidc_issuer}|${local.operator_oidc_subject},${local.delphi_oidc_issuer}|${local.id_cfg.delphi_admin_sa_sub}"
+      DELPHI_CORS_ORIGINS            = "https://delphi.home.shdr.ch,https://orion.home.shdr.ch,https://mnemo.home.shdr.ch"
+      DELPHI_NATS_URL                = local.events_nats_url
+      DELPHI_NATS_TLS_CERT           = "/var/run/delphi-nats/tls.crt"
+      DELPHI_NATS_TLS_KEY            = "/var/run/delphi-nats/tls.key"
+      DELPHI_NATS_TLS_CA             = "/var/run/delphi-nats/ca.crt"
       # pg_delphi sources: collection control + fenced reconcile on DELPHI_CONTROL.
       DELPHI_NATS_CONTROL_ENABLED = "true"
       DELPHI_WORKER_ENABLED       = "true"

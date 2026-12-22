@@ -155,6 +155,7 @@
       # opt-in decision models (gemini-decision-2 / gemini-decision-1, gated per-collection by admin egress_allowed).
       delphi:
         - aether/wemm-embedding-omni-9b
+        - aether/qwen3-embedding-0.6b
         - aether/qwen3-vl-reranker-8b
         - aether/qwen4-35b-a3b
         - gemini/gemini-decision-1
