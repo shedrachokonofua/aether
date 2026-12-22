@@ -1483,6 +1483,20 @@ locals {
         "goldilocks.fairwinds.com/enabled" = "true"
       }
     }
+    "osprey" = {
+      tier                    = "app"
+      owner                   = "aether"
+      backup                  = "none"
+      exposure                = "none"
+      create_s3_backup_secret = false
+      description             = "Upstream package intelligence & version-pinned docs MCP server (Go + aether-postgres:19.0 + Delphi)"
+      source_file             = "tofu/k8s-apps/osprey.tf"
+      egress                  = "allowlist"
+      registry_access         = "gitlab"
+      extra_labels = {
+        "goldilocks.fairwinds.com/enabled" = "true"
+      }
+    }
     "x-bridge" = {
       tier                    = "app",
       owner                   = "aether",

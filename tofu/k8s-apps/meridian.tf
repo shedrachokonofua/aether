@@ -236,6 +236,11 @@ locals {
         tools    = { "delphi_*" = { name = "*" } }
         only     = ["list_collections", "search", "get_record", "get_context", "sql_schema", "sql_query"]
       }
+      osprey = {
+        about = "Upstream package intelligence & version-pinned documentation MCP server (OCI, Helm, GitHub, Cargo, npm, PyPI, Go, OpenTofu, Maven, Ansible, OSV advisories, Delphi hybrid docs search)."
+        mcp   = "http://osprey.${local.osprey_ns}.svc.cluster.local:${local.osprey_port}/mcp"
+        only  = ["resolve_package", "list_versions", "inspect_artifact", "changelog", "package_advisories", "search_docs", "list_files", "read_file"]
+      }
       seshi = {
         about = "Coding-agent session history (Claude Code, Codex, Cursor, Antigravity, omp, pi, OpenCode): list, search, and read past coding sessions' transcripts. Read only."
         mcp   = "http://seshi-mcp.${local.seshi_namespace}.svc.cluster.local:${local.seshi_mcp_port}/mcp"
@@ -430,19 +435,19 @@ locals {
       # so/topaz: CI job records and runner placement via clickstack_sql.
       "daimyo/topaz" = ["clickstack"]
       # so/inquest v3: incident triage Molecule swarm specialists.
-      "daimyo/inquest-lead"      = ["clickstack", "sourcegull"]
+      "daimyo/inquest-lead"      = ["clickstack", "sourcegull", "osprey"]
       "daimyo/inquest-telemetry" = ["clickstack", "turmeric", "metatron", "k8s-ro"]
-      "daimyo/inquest-code"      = ["sourcegull"]
+      "daimyo/inquest-code"      = ["sourcegull", "osprey"]
       # so/cicada: Molecule Swarm roles — remote so/skills + diagram-design + scoped read-only telemetry/code.
-      "daimyo/builder"      = ["so-skills", "sourcegull", "trivy"]
-      "daimyo/builder-agy"  = ["so-skills", "sourcegull", "trivy"]
-      "daimyo/reviewer"     = ["so-skills", "diagram-skills", "sourcegull"]
+      "daimyo/builder"      = ["so-skills", "sourcegull", "trivy", "osprey"]
+      "daimyo/builder-agy"  = ["so-skills", "sourcegull", "trivy", "osprey"]
+      "daimyo/reviewer"     = ["so-skills", "diagram-skills", "sourcegull", "osprey"]
       "daimyo/triage"       = ["so-skills", "augur-skills", "diagram-skills", "clickstack", "turmeric", "augur", "metatron"]
-      "daimyo/decision"     = ["so-skills", "sourcegull", "clickstack", "turmeric", "trivy"]
-      "daimyo/designer"     = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric"]
-      "daimyo/lead"         = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro"]
-      "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy"]
-      "daimyo/verifier"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy"]
+      "daimyo/decision"     = ["so-skills", "sourcegull", "clickstack", "turmeric", "trivy", "osprey"]
+      "daimyo/designer"     = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "osprey"]
+      "daimyo/lead"         = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "osprey"]
+      "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy", "osprey"]
+      "daimyo/verifier"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy", "osprey"]
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
       "daimyo/metatron-recon"    = ["sourcegull"]
       "daimyo/metatron-appsec"   = ["sourcegull", "deskplane"]
@@ -459,7 +464,7 @@ locals {
     roles = {
       "keycloak/openwebui-user" = [
         "time", "tmdb", "espn", "finviz", "ticketmaster",
-        "openalex", "pubmed", "openfda", "google-maps",
+        "openalex", "pubmed", "openfda", "google-maps", "osprey",
       ]
     }
   }

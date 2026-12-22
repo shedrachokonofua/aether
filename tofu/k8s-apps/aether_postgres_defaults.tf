@@ -13,6 +13,7 @@ locals {
     mnemo    = { name = local.mnemo_db, owner = local.mnemo_db_user }
     moira    = { name = "moira", owner = "moira" }
     orion    = { name = local.orion_database, owner = local.orion_database_user }
+    osprey   = { name = local.osprey_database, owner = local.osprey_database_user }
     pharos   = { name = local.pharos_database, owner = local.pharos_database_user }
     pop      = { name = local.pop_database, owner = local.pop_database_user }
     turmeric = { name = local.turmeric_database, owner = local.turmeric_database_user }
@@ -31,7 +32,8 @@ locals {
 
   # Only provisioned identities may send data. No automatic stream creation.
   pg19_delivery = {
-    orion = { cluster = local.orion_cnpg, urls = local.events_nats_url, stream = "DELPHI_INGEST" }
+    orion  = { cluster = local.orion_cnpg, urls = local.events_nats_url, stream = "DELPHI_INGEST" }
+    osprey = { cluster = local.osprey_cnpg, urls = local.events_nats_url, stream = "DELPHI_INGEST" }
   }
   pg19_extra_preloads = {
     delphi = ["pg_textsearch"]

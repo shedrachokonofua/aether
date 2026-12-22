@@ -64,9 +64,10 @@ locals {
   events_nats_delphi_server_uri         = "spiffe://aether.shdr.ch/nats/delphi/server"
   # pg_jetstream worker inside orion-cnpg (pg_delphi syncs `vault_file` into
   # `orion-notes`). Same literal in k8s-apps/orion.tf (its Certificate).
-  events_nats_delphi_source_orion_uri = "spiffe://aether.shdr.ch/nats/delphi/source/orion"
-  events_nats_daimyo_dev_client_uri   = "spiffe://aether.shdr.ch/nats/daimyo-dev/client"
-  events_nats_cicada_events_uri       = "spiffe://aether.shdr.ch/nats/events/cicada"
+  events_nats_delphi_source_orion_uri  = "spiffe://aether.shdr.ch/nats/delphi/source/orion"
+  events_nats_delphi_source_osprey_uri = "spiffe://aether.shdr.ch/nats/delphi/source/osprey"
+  events_nats_daimyo_dev_client_uri    = "spiffe://aether.shdr.ch/nats/daimyo-dev/client"
+  events_nats_cicada_events_uri        = "spiffe://aether.shdr.ch/nats/events/cicada"
   events_nats_cicada_org_uris = {
     for org in ["personal", "seven30"] : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}/cicada"
   }
@@ -633,6 +634,23 @@ resource "helm_release" "aether_nats" {
                     }
                   }
                 },
+                {
+                  # pg_jetstream worker inside osprey-cnpg (pg_delphi syncs
+                  # osprey_sources & osprey_doc_chunks into osprey.*).
+                  user = local.events_nats_delphi_source_osprey_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "delphi.ingest.osprey.>",
+                        "delphi.control.osprey.>",
+                        "$JS.API.STREAM.INFO.DELPHI_INGEST",
+                      ]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX.>"]
+                    }
+                  }
+                },
               ]
             }
             WASMCLOUD = {
@@ -1111,6 +1129,21 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
             matchLabels = {
               "io.kubernetes.pod.namespace" = module.namespace["orion"].name
               "cnpg.io/cluster"             = "orion-cnpg"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Osprey CNPG: pg_jetstream publishes osprey_sources/osprey_doc_chunks
+          # changes to DELPHI_INGEST as spiffe://aether.shdr.ch/nats/delphi/source/osprey.
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = module.namespace["osprey"].name
+              "cnpg.io/cluster"             = "osprey-cnpg"
             }
           }]
           toPorts = [{

@@ -261,6 +261,11 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
           database = local.delphi_database
           owner    = local.delphi_database_user
           secret   = { name = kubernetes_secret_v1.delphi_cnpg_app.metadata[0].name }
+          # pg_delphi creates a postgres-owned schema named "delphi"; keep the
+          # delphi app role resolving unqualified DDL to public instead of $user.
+          postInitApplicationSQL = [
+            "ALTER ROLE ${local.delphi_database_user} SET search_path = public",
+          ]
         }
       }
       managed = {
@@ -516,6 +521,60 @@ resource "terraform_data" "delphi_cicada_read_grants" {
           exit 1
         fi
       done
+    EOT
+    environment = {
+      TOKEN_URL     = "${local.delphi_oidc_issuer}/protocol/openid-connect/token"
+      CLIENT_SECRET = local.delphi_oauth_client_secret
+      DELPHI_URL    = local.delphi_base_url
+    }
+  }
+}
+
+# Declarative delegated namespace prefix grant for Osprey (`osprey.*`):
+# allows Osprey's projected K8s ServiceAccount JWT to manage `osprey.docs` &
+# `osprey.sources` without touching any other Delphi collection.
+resource "terraform_data" "delphi_osprey_namespace_grant" {
+  depends_on = [
+    helm_release.delphi,
+    kubernetes_manifest.delphi_route,
+  ]
+
+  triggers_replace = [
+    local.delphi_base_url,
+    local.delphi_k8s_oidc_issuer,
+    "osprey.|system:serviceaccount:osprey:osprey|admin|egress=true|v1",
+  ]
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      set -eu
+      cfg="$(mktemp "$${TMPDIR:-/tmp}/delphi-osprey-grant.XXXXXX")"
+      trap 'rm -f "$cfg"' EXIT INT TERM
+      chmod 600 "$cfg"
+
+      tok_resp="$(curl -fsS -X POST "$TOKEN_URL" \
+        -d "grant_type=client_credentials" \
+        -d "client_id=delphi" \
+        --data-urlencode "client_secret=$CLIENT_SECRET")"
+      access_token="$(printf '%s' "$tok_resp" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
+      if [ -z "$access_token" ]; then
+        echo "failed to mint Keycloak client_credentials token for delphi" >&2
+        exit 1
+      fi
+      printf 'header = "Authorization: Bearer %s"\n' "$access_token" > "$cfg"
+
+      payload='{"prefix":"osprey.","issuer":"https://oidc.k8s.home.shdr.ch","principal_type":"subject","principal_value":"system:serviceaccount:osprey:osprey","permission":"admin","max_egress_allowed":true}'
+      attempt=1
+      while [ "$attempt" -le 5 ]; do
+        if curl -fsS -X PUT -K "$cfg" -H 'Content-Type: application/json' \
+          -d "$payload" "$DELPHI_URL/v1/namespace-grants" >/dev/null; then
+          exit 0
+        fi
+        sleep 3
+        attempt=$((attempt + 1))
+      done
+      echo "failed to upsert Delphi namespace grant for osprey." >&2
+      exit 1
     EOT
     environment = {
       TOKEN_URL     = "${local.delphi_oidc_issuer}/protocol/openid-connect/token"
