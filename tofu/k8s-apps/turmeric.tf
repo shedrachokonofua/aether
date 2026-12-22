@@ -368,10 +368,17 @@ resource "kubectl_manifest" "turmeric_cnpg_cluster" {
       labels    = merge(local.turmeric_labels, { "aether.sh/arm-ok" = "true" })
     }
     spec = merge({
-      instances            = 1
+      instances            = 2
+      primaryUpdateMethod  = "switchover"
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
       imageName            = lookup(local.aether_postgres_images, "turmeric", "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5")
+      affinity = {
+        enablePodAntiAffinity = true
+        podAntiAffinityType   = "required"
+        topologyKey           = "kubernetes.io/hostname"
+        nodeSelector          = { "kubernetes.io/arch" = "amd64" }
+      }
       resources = {
         requests = { cpu = "100m", memory = "256Mi" }
         limits   = { cpu = "1000m", memory = "1Gi" }
@@ -380,6 +387,14 @@ resource "kubectl_manifest" "turmeric_cnpg_cluster" {
         size         = "12Gi"
         storageClass = local.cnpg_storage_class
       }
+      # Merge here instead of passing pg19_cluster_overrides["turmeric"] as a
+      # later spec merge argument, which would drop max_slot_wal_keep_size.
+      # Cap replication-slot WAL at 4GB on the 12Gi PVC, matching postgres_defaults.
+      postgresql = merge(try(local.pg19_cluster_overrides["turmeric"].postgresql, {}), {
+        parameters = merge(try(local.pg19_cluster_overrides["turmeric"].postgresql.parameters, {}), {
+          max_slot_wal_keep_size = "4GB"
+        })
+      })
       plugins = local.cnpg_plugin_specs["turmeric"]
       bootstrap = {
         initdb = {
@@ -388,7 +403,7 @@ resource "kubectl_manifest" "turmeric_cnpg_cluster" {
           secret   = { name = kubernetes_secret_v1.turmeric_cnpg_app.metadata[0].name }
         }
       }
-      }, local.pg19_cluster_overrides["turmeric"], contains(keys(local.aether_postgres_images), "turmeric") ? {
+      }, contains(keys(local.aether_postgres_images), "turmeric") ? {
       imagePullSecrets = [{ name = kubernetes_secret_v1.turmeric_registry.metadata[0].name }]
     } : {})
   })

@@ -116,13 +116,17 @@ that pin:
 
 Talos OS upgrades reboot every node, one at a time:
 
-1. Set `cnpg_node_maintenance = true` in `tofu/home/kubernetes/cnpg.tf` and
-   apply the CNPG Clusters. Every app Cluster is single-instance, and its
-   primary PDB allows 0 disruptions, which makes `talosctl upgrade`'s drain time
-   out and abort without rebooting. With the PDBs dropped, a drained primary
-   restarts on another node (ceph-rbd PVCs reattach). `smartShutdownTimeout`
-   is 15s, so each move takes well under a minute, not the 2-6 min seen at the
-   180s default.
+1. Set `cnpg_node_maintenance = true` in `tofu/k8s-platform/cnpg.tf` and
+   apply the CNPG Clusters. Single-instance app Clusters have a primary PDB
+   that allows 0 disruptions, so `talosctl upgrade`'s drain times out and
+   aborts without rebooting. Setting `cnpg_node_maintenance = true` sets
+   `enablePDB = false` on every CNPG Cluster, including two-instance Clusters
+   such as `turmeric-cnpg`. For single-instance Clusters, a drained primary
+   restarts on another node (`ceph-rbd` PVCs reattach), and
+   `smartShutdownTimeout` is 15s so each move takes well under a minute. For a
+   two-instance Cluster, removing the PDB lets a drain evict the active
+   primary without a disruption-budget block, so follow the switchover steps
+   below instead of letting the drain evict the primary.
 2. Per node: `talosctl -n <ip> upgrade --image
    factory.talos.dev/metal-installer/<schematic>:<version> --drain-timeout 10m`.
    Talos 1.14 stopped publishing `ghcr.io/siderolabs/installer`. Wait for
@@ -134,11 +138,35 @@ Talos OS upgrades reboot every node, one at a time:
    nodes. `talos_iso_version` (VM boot media) moves separately.
 4. Set `cnpg_node_maintenance = false` and apply.
 
+#### Planned node reboot steps for Turmeric
+
+`turmeric-cnpg` runs two instances on distinct `amd64` nodes. Before you
+reboot a node that runs Turmeric or CNPG control components:
+
+1. Confirm `turmeric-cnpg` has a healthy, current streaming standby.
+2. Confirm the CNPG operator and the `plugin-barman-cloud` backup plugin are
+   healthy.
+3. If the `plugin-barman-cloud` backup plugin runs on the target node, move it
+   to another `amd64` node first.
+4. If the `turmeric-cnpg` primary runs on the target node, switch the primary
+   to the standby first.
+5. Reboot one node at a time. Wait for the node to return Ready and for the
+   `turmeric-cnpg` standby to catch up before you reboot the next node.
+
+Effect of `cnpg_node_maintenance`: setting `cnpg_node_maintenance = true`
+removes the disruption budget (`enablePDB = false`) on `turmeric-cnpg` as well
+as single-instance Clusters. It does not skip the need for a healthy standby
+or manual switchover before draining the primary's node.
+
+API availability: the Turmeric API still has one pod. A reboot of the node
+that hosts the API pod still stops the API until the pod restarts on another
+node.
+
 Upgrade side effects observed:
 
 - Bumping `plugin-barman-cloud` changes the init-container image injected into
-  every CNPG pod, which restarts every single-instance primary even with
-  in-place instance-manager updates enabled.
+  every CNPG pod, which restarts single-instance primaries and rolls pods on
+  multi-instance Clusters even with in-place instance-manager updates enabled.
 - CephFS uses the ceph-fuse mounter, so a `ceph-csi-cephfs` nodeplugin rollout
   kills existing mounts; recreate consumer pods (dawarich) afterwards.
 - The Gateway API v1.6.1 bundle installs the `safe-upgrades` admission policy,
