@@ -429,6 +429,7 @@ locals {
       "daimyo/builder-agy"  = ["so-skills", "sourcegull"]
       "daimyo/reviewer"     = ["so-skills", "diagram-skills", "sourcegull"]
       "daimyo/triage"       = ["so-skills", "augur-skills", "diagram-skills", "clickstack", "turmeric", "augur", "metatron"]
+      "daimyo/decision"     = ["so-skills", "sourcegull", "clickstack", "turmeric"]
       "daimyo/designer"     = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric"]
       "daimyo/lead"         = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro"]
       "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi"]
