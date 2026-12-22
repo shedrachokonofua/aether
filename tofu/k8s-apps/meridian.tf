@@ -77,6 +77,7 @@ locals {
     ticketmaster  = "Live events, venues and tickets."
     time          = "The current time, and conversion between time zones."
     tmdb          = "Films and shows: details, cast, trending."
+    trivy         = "Read-only container image vulnerability scanning against public registries (scan_image, findings_list, findings_get, trivy_version)."
     yourspotify   = "Spotify listening history and statistics."
   }
   # Of such a server's tools, the ones served, where that is not all of them.
@@ -128,6 +129,14 @@ locals {
       "article_search",
       "book_download",
       "article_download",
+    ]
+    # Remote container image scanning and findings lookup only. Not served:
+    # scan_filesystem (would probe the MCP pod's filesystem) and scan_repository.
+    trivy = [
+      "scan_image",
+      "findings_list",
+      "findings_get",
+      "trivy_version",
     ]
     # The read tools. Not served: the account writes (update_user_settings,
     # rename_account, generate_public_share_link, revoke_public_access) and
@@ -425,15 +434,15 @@ locals {
       "daimyo/inquest-telemetry" = ["clickstack", "turmeric", "metatron", "k8s-ro"]
       "daimyo/inquest-code"      = ["sourcegull"]
       # so/cicada: Molecule Swarm roles — remote so/skills + diagram-design + scoped read-only telemetry/code.
-      "daimyo/builder"      = ["so-skills", "sourcegull"]
-      "daimyo/builder-agy"  = ["so-skills", "sourcegull"]
+      "daimyo/builder"      = ["so-skills", "sourcegull", "trivy"]
+      "daimyo/builder-agy"  = ["so-skills", "sourcegull", "trivy"]
       "daimyo/reviewer"     = ["so-skills", "diagram-skills", "sourcegull"]
       "daimyo/triage"       = ["so-skills", "augur-skills", "diagram-skills", "clickstack", "turmeric", "augur", "metatron"]
-      "daimyo/decision"     = ["so-skills", "sourcegull", "clickstack", "turmeric"]
+      "daimyo/decision"     = ["so-skills", "sourcegull", "clickstack", "turmeric", "trivy"]
       "daimyo/designer"     = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric"]
       "daimyo/lead"         = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro"]
-      "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi"]
-      "daimyo/verifier"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi"]
+      "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy"]
+      "daimyo/verifier"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy"]
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
       "daimyo/metatron-recon"    = ["sourcegull"]
       "daimyo/metatron-appsec"   = ["sourcegull", "deskplane"]

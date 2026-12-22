@@ -44,6 +44,7 @@ locals {
       ticketmaster  = 8012
       time          = 8003
       tmdb          = 8006
+      trivy         = 8019
       yourspotify   = 8015
     },
     local.mcp_google_maps ? { google-maps = 8004 } : {},
@@ -167,6 +168,17 @@ locals {
   # v1/Secret denied in TOML, enforced at the API boundary by a dedicated
   # get/list/watch-only ClusterRole (k8s-ro-mcp).
   mcp_k8s_ro_image = "quay.io/containers/kubernetes_mcp_server:v0.2.0@sha256:2435ffc744a763df4df29369b222ff4dac98a23ac10493ecf464b7ececd483e0"
+  # aquasecurity/trivy 0.77.0 (multi-arch OCI index digest: amd64 + arm64) paired
+  # with static aquasecurity/trivy-mcp v0.0.20 binary (SHA256-verified per arch).
+  # Read-only remote image vulnerability scanner; Meridian exposes only
+  # scan_image, findings_list, findings_get, and trivy_version (no filesystem or
+  # repository scans), and Cilium restricts egress to public HTTPS + kube-dns.
+  mcp_trivy_image       = "ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
+  mcp_trivy_mcp_version = "0.0.20"
+  mcp_trivy_mcp_sha256 = {
+    amd64 = "5168a3da88af9f39b12096e2686416f09f306b7320559b757fe5fca0d5d8e468"
+    arm64 = "9a1e548f071eebad6404fbf9bec867bd2be3f378234cd9fbbaac563b99d31a58"
+  }
 }
 
 resource "kubernetes_secret_v1" "mcp" {
@@ -2560,6 +2572,421 @@ resource "kubernetes_deployment_v1" "mcp_k8s_ro" {
           name = "tmp"
           empty_dir {
             size_limit = "32Mi"
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      # Kyverno sets priorityClassName from the namespace's tier.
+      spec[0].template[0].spec[0].priority_class_name,
+    ]
+  }
+}
+
+# =============================================================================
+# trivy — read-only container image vulnerability scanner (aquasecurity/trivy-mcp)
+# =============================================================================
+# Gives authorized Meridian callers (Investigator, Builder, Verifier, Decision)
+# live container-image CVE scanning without opening registry egress on Builder
+# sandboxes. Defense-in-depth across three layers:
+#   1. Meridian `only` allowlist: scan_image, findings_list, findings_get,
+#      trivy_version (blocks scan_filesystem and scan_repository).
+#   2. Hardened non-root pod (65532:65532), readOnlyRootFilesystem, zero
+#      Secrets, automountServiceAccountToken = false.
+#   3. Pod-scoped CiliumNetworkPolicy: ingress ONLY from Meridian, egress ONLY
+#      to kube-dns + public internet TCP/443 (RFC1918, Tailscale, link-local,
+#      and all cluster endpoints denied).
+
+resource "kubernetes_manifest" "mcp_trivy_cilium_network" {
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "trivy"
+      namespace = local.mcp_namespace
+      labels    = { app = "trivy" }
+    }
+    spec = {
+      endpointSelector = { matchLabels = { app = "trivy" } }
+      enableDefaultDeny = {
+        ingress = true
+        egress  = true
+      }
+      ingress = [{
+        fromEndpoints = [{
+          matchLabels = {
+            "io.kubernetes.pod.namespace" = local.meridian_namespace
+            "app.kubernetes.io/name"      = "meridian"
+          }
+        }]
+        toPorts = [{
+          ports = [{ port = tostring(local.mcp_port["trivy"]), protocol = "TCP" }]
+        }]
+      }]
+      egress = [
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = "kube-system"
+              "k8s-app"                     = "kube-dns"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "UDP" },
+              { port = "53", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          toCIDRSet = [{
+            cidr = "0.0.0.0/0"
+            except = [
+              "10.0.0.0/8",
+              "100.64.0.0/10",
+              "169.254.0.0/16",
+              "172.16.0.0/12",
+              "192.168.0.0/16",
+            ]
+          }]
+          toPorts = [{
+            ports = [{ port = "443", protocol = "TCP" }]
+          }]
+        },
+      ]
+    }
+  }
+}
+
+resource "kubernetes_deployment_v1" "mcp_trivy" {
+  depends_on = [
+    kubernetes_manifest.mcp_trivy_cilium_network,
+  ]
+
+  metadata {
+    name      = "trivy"
+    namespace = local.mcp_namespace
+    labels    = { app = "trivy" }
+  }
+
+  spec {
+    replicas = 1
+
+    selector {
+      match_labels = { app = "trivy" }
+    }
+
+    template {
+      metadata {
+        labels = { app = "trivy" }
+      }
+
+      spec {
+        automount_service_account_token = false
+        enable_service_links            = false
+
+        security_context {
+          run_as_non_root = true
+          run_as_user     = 65532
+          run_as_group    = 65532
+          fs_group        = 65532
+          seccomp_profile {
+            type = "RuntimeDefault"
+          }
+        }
+
+        init_container {
+          name  = "fetch-trivy-mcp"
+          image = local.mcp_ticketmaster_image
+          command = ["python", "-c", <<-EOT
+            import hashlib, io, os, platform, tarfile, urllib.request
+            arch = {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
+            expected = ${jsonencode(local.mcp_trivy_mcp_sha256)}
+            url = "https://github.com/aquasecurity/trivy-mcp/releases/download/v${local.mcp_trivy_mcp_version}/trivy-mcp-linux-" + arch + ".tar.gz"
+            with urllib.request.urlopen(url, timeout=60) as response:
+                data = response.read()
+            if hashlib.sha256(data).hexdigest() != expected[arch]:
+                raise RuntimeError("trivy-mcp release checksum mismatch")
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+                with archive.extractfile("trivy-mcp") as source, open("/opt/bin/trivy-mcp", "wb") as target:
+                    target.write(source.read())
+            os.chmod("/opt/bin/trivy-mcp", 0o755)
+          EOT
+          ]
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            run_as_non_root            = true
+            run_as_user                = 65532
+            run_as_group               = 65532
+            capabilities { drop = ["ALL"] }
+          }
+
+          env {
+            name  = "TMPDIR"
+            value = "/tmp"
+          }
+
+          volume_mount {
+            name       = "bin"
+            mount_path = "/opt/bin"
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+
+          resources {
+            requests = {
+              cpu    = "50m"
+              memory = "64Mi"
+            }
+            limits = {
+              cpu    = "500m"
+              memory = "256Mi"
+            }
+          }
+        }
+
+        # trivy-mcp passes --skip-update on scan_image; pre-populate the shared
+        # cache so the very first scan succeeds immediately.
+        init_container {
+          name    = "init-trivy-db"
+          image   = local.mcp_trivy_image
+          command = ["/usr/local/bin/trivy"]
+          args    = ["image", "--download-db-only", "--cache-dir", "/cache"]
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            run_as_non_root            = true
+            run_as_user                = 65532
+            run_as_group               = 65532
+            capabilities { drop = ["ALL"] }
+          }
+
+          env {
+            name  = "HOME"
+            value = "/tmp"
+          }
+
+          env {
+            name  = "TMPDIR"
+            value = "/tmp"
+          }
+
+          env {
+            name  = "TRIVY_CACHE_DIR"
+            value = "/cache"
+          }
+
+          env {
+            name  = "TRIVY_NO_PROGRESS"
+            value = "true"
+          }
+
+          volume_mount {
+            name       = "cache"
+            mount_path = "/cache"
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+
+          resources {
+            requests = {
+              cpu    = "50m"
+              memory = "128Mi"
+            }
+            limits = {
+              cpu    = "500m"
+              memory = "512Mi"
+            }
+          }
+        }
+
+        container {
+          name    = "trivy"
+          image   = local.mcp_trivy_image
+          command = ["/opt/bin/trivy-mcp"]
+          args = [
+            "--transport", "streamable-http",
+            "--host", "0.0.0.0",
+            "--port", tostring(local.mcp_port["trivy"]),
+            "--trivy-binary", "/usr/local/bin/trivy",
+          ]
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            run_as_non_root            = true
+            run_as_user                = 65532
+            run_as_group               = 65532
+            capabilities { drop = ["ALL"] }
+          }
+
+          port {
+            container_port = local.mcp_port["trivy"]
+            name           = "trivy-mcp"
+          }
+
+          env {
+            name  = "HOME"
+            value = "/tmp"
+          }
+
+          env {
+            name  = "TMPDIR"
+            value = "/tmp"
+          }
+
+          env {
+            name  = "TRIVY_CACHE_DIR"
+            value = "/cache"
+          }
+
+          env {
+            name  = "TRIVY_NO_PROGRESS"
+            value = "true"
+          }
+
+          env {
+            name  = "TRIVY_TIMEOUT"
+            value = "5m"
+          }
+
+          volume_mount {
+            name       = "bin"
+            mount_path = "/opt/bin"
+            read_only  = true
+          }
+
+          volume_mount {
+            name       = "cache"
+            mount_path = "/cache"
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+
+          readiness_probe {
+            tcp_socket {
+              port = local.mcp_port["trivy"]
+            }
+            initial_delay_seconds = 3
+            period_seconds        = 10
+            failure_threshold     = 6
+          }
+
+          liveness_probe {
+            tcp_socket {
+              port = local.mcp_port["trivy"]
+            }
+            initial_delay_seconds = 10
+            period_seconds        = 30
+            failure_threshold     = 5
+          }
+
+          resources {
+            requests = {
+              cpu    = "50m"
+              memory = "128Mi"
+            }
+            limits = {
+              cpu    = "1000m"
+              memory = "1Gi"
+            }
+          }
+        }
+
+        # Refresh the shared vulnerability DB every 6h so --skip-update scans stay current.
+        container {
+          name    = "db-refresh"
+          image   = local.mcp_trivy_image
+          command = ["/bin/sh", "-c", "while true; do sleep 21600; /usr/local/bin/trivy image --download-db-only --cache-dir /cache || true; done"]
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            run_as_non_root            = true
+            run_as_user                = 65532
+            run_as_group               = 65532
+            capabilities { drop = ["ALL"] }
+          }
+
+          env {
+            name  = "HOME"
+            value = "/tmp"
+          }
+
+          env {
+            name  = "TMPDIR"
+            value = "/tmp"
+          }
+
+          env {
+            name  = "TRIVY_CACHE_DIR"
+            value = "/cache"
+          }
+
+          env {
+            name  = "TRIVY_NO_PROGRESS"
+            value = "true"
+          }
+
+          volume_mount {
+            name       = "cache"
+            mount_path = "/cache"
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+
+          resources {
+            requests = {
+              cpu    = "10m"
+              memory = "32Mi"
+            }
+            limits = {
+              cpu    = "500m"
+              memory = "512Mi"
+            }
+          }
+        }
+
+        volume {
+          name = "bin"
+          empty_dir {
+            size_limit = "64Mi"
+          }
+        }
+
+        volume {
+          name = "cache"
+          empty_dir {
+            size_limit = "2Gi"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "1Gi"
           }
         }
       }
