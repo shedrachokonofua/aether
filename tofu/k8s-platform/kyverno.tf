@@ -94,7 +94,7 @@ resource "helm_release" "kyverno" {
       }
       resources = {
         requests = { cpu = "50m", memory = "128Mi" }
-        limits   = { cpu = "250m", memory = "256Mi" }
+        limits   = { cpu = "1", memory = "256Mi" }
       }
     }
   })]
