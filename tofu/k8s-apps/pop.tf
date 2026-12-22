@@ -45,7 +45,7 @@ locals {
   # is ever reset to null.
   # pop-api and pop-origin: so/pop main 7350d10 (pipeline #28054): bearer OIDC
   # authentication on SSO sites via POST /internal/session/bearer.
-  pop_api_image_tag    = "sha256:86cd106371070fdc6a305434b7fc25fb1d32c3de437aba7b05c4f3985e088068"
+  pop_api_image_tag    = "sha256:0a36bff109fd64d33bc68aaf198ba8c470d4103c78a6c999309f8b309fec42bf"
   pop_origin_image_tag = "sha256:9a167b018d6ca4f82a51358eb0c21711fd81e62f3ab9b8318495d30fd688cc1f"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
@@ -220,7 +220,7 @@ resource "kubernetes_config_map_v1" "pop_cnpg_init_sql" {
 }
 
 resource "kubectl_manifest" "pop_cnpg_cluster" {
-  depends_on = [kubernetes_secret_v1.pop_cnpg_app, kubernetes_secret_v1.pop_cnpg_origin, kubernetes_config_map_v1.pop_cnpg_init_sql, kubernetes_secret_v1.pop_apps_cnpg, kubernetes_secret_v1.pop_fn_bootstrap_cnpg, kubernetes_secret_v1.pop_gitlab_registry]
+  depends_on = [kubernetes_secret_v1.pop_cnpg_app, kubernetes_secret_v1.pop_cnpg_origin, kubernetes_config_map_v1.pop_cnpg_init_sql, kubernetes_secret_v1.pop_fn_bootstrap_cnpg, kubernetes_secret_v1.pop_gitlab_registry]
   yaml_body = yamlencode({
     apiVersion = "postgresql.cnpg.io/v1"
     kind       = "Cluster"
@@ -264,13 +264,8 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
           configMapRefs = [{ name = kubernetes_config_map_v1.pop_cnpg_init_sql.metadata[0].name, key = "init.sql" }]
         }
       } }
-      # pop_apps_* served the retired shared database (pop_apps.tf).
       managed = { roles = [
         { name = "pop_origin", login = true, passwordSecret = { name = kubernetes_secret_v1.pop_cnpg_origin.metadata[0].name } },
-        { name = local.pop_apps_roles.admin, ensure = "absent" },
-        { name = "pop_apps_web", ensure = "absent" },
-        { name = local.pop_apps_roles.authenticator, ensure = "absent" },
-        { name = local.pop_apps_roles.listener, ensure = "absent" },
         # Creates the unmanaged pop_fn_admin once (pop_fn_data.tf) and is then
         # unused: CNPG would revoke a managed role's memberships in the fn_*
         # roles it creates, so the role that creates them cannot be managed.
@@ -287,7 +282,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "a3a88f869d694c57d4b48573d947c8e6317e4060"
+  pop_chart_release = "2639476b5c28fceb9373c1e0477c73c97d8b6fb9"
 }
 
 resource "terraform_data" "pop_chart" {
@@ -335,6 +330,26 @@ resource "kubectl_manifest" "pop_nats_personal_cert" {
   })
 }
 
+# Platform Events NATS mTLS client cert for `pop-api` (`POP` stream:
+# `pop.<org>.feedback.submitted` -> Cicada `daimyo.<org>.ext.barnacle`).
+resource "kubectl_manifest" "pop_nats_events_cert" {
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata   = { name = "pop-nats-events-tls", namespace = local.pop_namespace }
+    spec = {
+      secretName  = "pop-nats-events-tls"
+      duration    = "24h"
+      renewBefore = "8h"
+      privateKey  = { algorithm = "ECDSA", size = 256 }
+      usages      = ["client auth"]
+      commonName  = "pop-api-events"
+      uris        = ["spiffe://aether.shdr.ch/nats/events/pop-api"]
+      issuerRef   = { name = "step-ca", kind = "StepIssuer", group = "certmanager.step.sm" }
+    }
+  })
+}
+
 resource "kubernetes_config_map_v1" "pop_orgs" {
   metadata {
     name      = "pop-orgs"
@@ -344,7 +359,7 @@ resource "kubernetes_config_map_v1" "pop_orgs" {
 }
 
 resource "helm_release" "pop" {
-  depends_on = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubectl_manifest.pop_apps_database, kubernetes_secret_v1.pop_apps_uri, kubectl_manifest.pop_apps_jwt_key, kubectl_manifest.pop_turmeric_key, kubectl_manifest.pop_turmeric_token, kubectl_manifest.pop_nats_personal_cert, kubernetes_secret_v1.pop_fn_db_admin, kubernetes_job_v1.pop_fn_admin, kubectl_manifest.pop_data_template]
+  depends_on = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubectl_manifest.pop_turmeric_key, kubectl_manifest.pop_turmeric_token, kubectl_manifest.pop_nats_personal_cert, kubectl_manifest.pop_nats_events_cert, kubernetes_secret_v1.pop_fn_db_admin, kubernetes_job_v1.pop_fn_admin, kubectl_manifest.pop_data_template]
   name       = "pop"
   repository = "oci://${local.gitlab_registry_host}/so/pop/charts"
   chart      = "pop"
@@ -442,6 +457,14 @@ resource "helm_release" "pop" {
       ca             = { configMap = kubernetes_config_map_v1.pop_nats_ca.metadata[0].name, mountPath = "/var/run/pop/nats-ca" }
       credsMountPath = "/var/run/pop/nats"
       accounts       = { personal = "pop-nats-personal-tls" }
+    }
+    # pop-api platform Events NATS publisher (`POP` stream: `pop.<org>.feedback.submitted`).
+    eventsBus = {
+      enabled       = true
+      url           = local.events_nats_url
+      ca            = { configMap = kubernetes_config_map_v1.pop_nats_ca.metadata[0].name, mountPath = "/var/run/pop/events-nats-ca" }
+      certSecret    = "pop-nats-events-tls"
+      certMountPath = "/var/run/pop/events-nats"
     }
     # turmeric analytics + replay with pop as its edge (pop_turmeric.tf).
     turmeric = {

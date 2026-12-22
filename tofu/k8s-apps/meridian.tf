@@ -46,7 +46,10 @@ locals {
   # a3e22e85 (main pipeline 27589): propagate caller-scoped budgeted upstream
   # server instructions on server/discover and initialize alongside 300s
   # private cache TTL and readOnlyHint annotations.
-  meridian_release = "a3e22e85688f31b77e06f2fe11110fd8eb9120f5"
+  # 2fe97104 (main pipeline 28629): advertise and handle generic MCP
+  # io.modelcontextprotocol/tools-search extension (`tools/search`) reusing
+  # BM25F + embeddings + reranker with per-caller authz and zero token exchange.
+  meridian_release = "2fe97104d1864f0263041395655df9c59f46c8ea"
   meridian_labels = {
     "app.kubernetes.io/name"       = "meridian"
     "app.kubernetes.io/managed-by" = "opentofu"

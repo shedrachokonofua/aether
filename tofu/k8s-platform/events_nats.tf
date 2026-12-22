@@ -76,6 +76,8 @@ locals {
   # pop-origin live streams (pop decisions §40): read-only browser feeds of
   # Daimyo session logs granted to Pop projects in pop.tf `project_grants`.
   events_nats_pop_live_personal_uri = "spiffe://aether.shdr.ch/nats/daimyo/org/personal/pop-live"
+  # pop-api platform event publisher (`POP` stream: `pop.<org>.feedback.submitted`).
+  events_nats_pop_api_uri = "spiffe://aether.shdr.ch/nats/events/pop-api"
   events_nats_daimyo_org_uris = {
     for org in local.daimyo_orgs : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}"
   }
@@ -326,7 +328,8 @@ resource "helm_release" "aether_nats" {
       jetstream = {
         enabled = true
         memoryStore = {
-          enabled = false
+          enabled = true
+          maxSize = "64Mi"
         }
         fileStore = {
           enabled = true
@@ -428,6 +431,24 @@ resource "helm_release" "aether_nats" {
                         "$JS.API.STREAM.INFO.GITLAB",
                         "$JS.API.STREAM.CREATE.GITLAB",
                         "$JS.API.STREAM.UPDATE.GITLAB",
+                      ]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX.>"]
+                    }
+                  }
+                },
+                # Least-privilege Pop control-plane event publisher (`pop-api`: `pop.<org>.feedback.submitted`).
+                {
+                  user = local.events_nats_pop_api_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "pop.>",
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.INFO.POP",
+                        "$JS.API.STREAM.CREATE.POP",
+                        "$JS.API.STREAM.UPDATE.POP",
                       ]
                     }
                     subscribe = {
@@ -562,6 +583,14 @@ resource "helm_release" "aether_nats" {
                         "$JS.API.CONSUMER.DURABLE.CREATE.GITLAB.cicada-v3-gitlab.>",
                         "$JS.API.CONSUMER.MSG.NEXT.GITLAB.cicada-v3-gitlab",
                         "$JS.ACK.GITLAB.cicada-v3-gitlab.>",
+                        "$JS.API.STREAM.INFO.POP",
+                        "$JS.API.CONSUMER.INFO.POP.cicada-v3-pop",
+                        "$JS.API.CONSUMER.CREATE.POP.cicada-v3-pop",
+                        "$JS.API.CONSUMER.CREATE.POP.cicada-v3-pop.>",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.POP.cicada-v3-pop",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.POP.cicada-v3-pop.>",
+                        "$JS.API.CONSUMER.MSG.NEXT.POP.cicada-v3-pop",
+                        "$JS.ACK.POP.cicada-v3-pop.>",
                       ]
                     }
                     subscribe = {
@@ -593,7 +622,10 @@ resource "helm_release" "aether_nats" {
             }
             DELPHI = {
               jetstream = {
-                max_mem = 0
+                # 32 MiB: L2 JetStream KV caches reserve delphi_embed_cache (16 MiB) +
+                # delphi_route_cache (4 MiB) = 20 MiB at R1 with headroom. Delphi pins this
+                # value in internal/search/cache_nats.go (DelphiAccountMemoryQuota).
+                max_mem = 32 * local.events_nats_mib
                 # 1.5 GiB: Delphi reserves MaxBytes x R3 for DELPHI_INGEST (256 MiB),
                 # DELPHI_CONTROL (64 MiB) and DELPHI_INGEST_DLQ (64 MiB) = 1152 MiB.
                 # Ingest/control are interest + DiscardNew work queues, so a full stream
@@ -718,6 +750,7 @@ resource "helm_release" "aether_nats" {
                           "$JS.API.CONSUMER.MSG.NEXT.TASKS-${org}.cicada-*",
                           "$JS.ACK.TASKS-${org}.cicada-*",
                           "daimyo.${org}.ext.gitlab",
+                          "daimyo.${org}.ext.barnacle",
                         ]
                       }
                       subscribe = {
@@ -1095,13 +1128,22 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
           }]
         },
         {
-          # pop-origin live streams (ephemeral push consumers on `SESSIONLOG-personal`).
-          fromEndpoints = [{
-            matchLabels = {
-              "io.kubernetes.pod.namespace" = local.pop_namespace
-              "app.kubernetes.io/component" = "origin"
-            }
-          }]
+          # pop-origin live streams (ephemeral push consumers on `SESSIONLOG-personal`)
+          # and pop-api platform event publisher (`POP` stream: `pop.<org>.feedback.submitted`).
+          fromEndpoints = [
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace" = local.pop_namespace
+                "app.kubernetes.io/component" = "origin"
+              }
+            },
+            {
+              matchLabels = {
+                "io.kubernetes.pod.namespace" = local.pop_namespace
+                "app.kubernetes.io/component" = "api"
+              }
+            },
+          ]
           toPorts = [{
             ports = [
               { port = "4222", protocol = "TCP" },

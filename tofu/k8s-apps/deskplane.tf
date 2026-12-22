@@ -975,12 +975,13 @@ resource "kubernetes_manifest" "deskplane_serve_session_control" {
   }
 }
 
-# Restricted browser session pods (headless-chromium, chrome-cdp) exclude
-# private CIDRs in deskplane-session-egress, which blocks *.pop.home.shdr.ch
-# behind the home Caddy front (10.0.2.2:443). This additive Cilium policy
-# opens 10.0.2.2:443 strictly for TLS SNI `*.pop.home.shdr.ch` so Cicada's
-# design-check and agent browser tools can load private Pop previews without
-# exposing any other LAN vhost.
+# Restricted and tunnel browser session pods (headless-chromium,
+# headless-chromium-tunnel, chrome-cdp) exclude private CIDRs or all direct
+# egress in deskplane-session-egress / deskplane-session-tunnel-egress, which
+# blocks *.pop.home.shdr.ch behind the home Caddy front (10.0.2.2:443). This
+# additive Cilium policy opens 10.0.2.2:443 strictly for TLS SNI
+# `*.pop.home.shdr.ch` so Cicada's design-check and agent browser tools can
+# load private Pop previews without exposing any other LAN vhost.
 resource "kubernetes_manifest" "deskplane_session_pop_egress" {
   depends_on = [helm_release.deskplane]
   field_manager { force_conflicts = true }
@@ -994,9 +995,11 @@ resource "kubernetes_manifest" "deskplane_session_pop_egress" {
     }
     spec = {
       endpointSelector = {
-        matchLabels = {
-          "k8s:deskplane.io/egress" = "restricted"
-        }
+        matchExpressions = [{
+          key      = "k8s:deskplane.io/egress"
+          operator = "In"
+          values   = ["restricted", "tunnel"]
+        }]
       }
       enableDefaultDeny = {
         ingress = false

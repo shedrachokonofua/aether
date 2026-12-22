@@ -175,7 +175,6 @@ locals {
     "karakeep-meilisearch",
     "nextcloud-redis",
     "pop-clamd",
-    "pop-postgrest",
     "ups-management",
     "wp-db",
     "yourspotify-mongo",
