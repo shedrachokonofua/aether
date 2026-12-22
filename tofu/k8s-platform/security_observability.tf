@@ -117,6 +117,17 @@ resource "helm_release" "tetragon" {
       enableProcessCred = true
       enableProcessNs   = true
       exportRateLimit   = 1200
+      # Tetragon masks each captured group before it writes a record.
+      # This list covers known credential formats only.
+      redactionFilters = jsonencode({
+        redact = [
+          "((?:glpat|glrt|glcbt|gldt|glptt|glsoat|glft)-[0-9A-Za-z_.\\-]{8,})",
+          "(gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,})",
+          "[a-zA-Z][a-zA-Z0-9+.\\-]*://[^/\\s:@]*:([^/\\s@]+)@",
+          "(?:--password|--token|--api-key|--secret)(?:=|\\s+)(\\S+)",
+          "(?i)(?:authorization:\\s*(?:bearer|basic|token)\\s+|(?:private|job)-token:\\s*)([^\\s\"']+)",
+        ]
+      })
       # 30d: ARM-pool p95 268Mi, fleet max 563Mi, ARM-pool CPU p50 18m.
       resources = {
         requests = { cpu = "20m", memory = "272Mi" }
