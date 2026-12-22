@@ -1,5 +1,5 @@
 # =============================================================================
-# pop data v2: one Postgres database per app environment (so/pop plan 12)
+# pop `[db]`: one Postgres database per app environment (so/pop docs/db.md)
 # =============================================================================
 # pop-api clones each placement from `pop_template`. The pop_platform extension
 # (so/aether-postgres) carries the grants, so pop-api needs no superuser.
@@ -13,9 +13,9 @@
 # Apply one step at a time and check it before the next:
 #   1. aether_postgres_digests["pop"]: an image with pop_platform (restarts pop)
 #   2. pop_data_stage = "template": role, then template database
-#   3. pop_api_image_tag, pop_origin_image_tag, pop_chart_release: a data v2 build
+#   3. pop_api_image_tag, pop_origin_image_tag, pop_chart_release: a build with per-app databases
 #   4. pop_data_stage = "enabled": pop-api and pop-origin use it
-# Projects opt in with `[db] version = 2`. Jobs, files and search stay off.
+# Projects opt in with `[db] enabled = true`. Jobs, files and search stay off.
 
 locals {
   pop_data_stage   = "enabled" # off, template, enabled

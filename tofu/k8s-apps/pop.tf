@@ -43,8 +43,8 @@ locals {
   # visitor identity for functions, function data (held off by pop_fn_data_enabled).
   # The precondition on helm_release.pop keeps refusing to apply if either tag
   # is ever reset to null.
-  pop_api_image_tag    = "sha256:022bbc68f3c161da8996d31e5e47e41ab53a2eb7cd206987709c3693214b2b85"
-  pop_origin_image_tag = "sha256:c91264900385fb815830f765e7e747bbeffa4ddb000b68f8d71294ac3070ee50"
+  pop_api_image_tag    = "sha256:861d8eaa8f9839e03ebc2990e0626a7adadd763f6dbc3c4d084baedaaf2e8b6d"
+  pop_origin_image_tag = "sha256:64feae2d96e1bb58cb7e668af94660b71e52afeed36969bf2f5875392e928bad"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
@@ -244,7 +244,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
         pg_hba = [
           "host sameuser /^fn_[a-z0-9_]+$ all scram-sha-256",
           "host all /^fn_[a-z0-9_]+$ all reject",
-          # pop data v2 visitors (pop_data.tf) never reach the shared databases.
+          # pop `[db]` visitors (pop_data.tf) never reach the shared databases.
           "host postgres,${local.pop_database},${local.pop_apps_database},pop_template /^pv_[a-z0-9_]+$ all reject",
         ]
         parameters = merge(local.pg19_configs["pop"].parameters, {
@@ -287,7 +287,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "af02ed625965479c4fcb92690c5a93b56a30ae14"
+  pop_chart_release = "a3a88f869d694c57d4b48573d947c8e6317e4060"
 }
 
 resource "terraform_data" "pop_chart" {
@@ -419,8 +419,6 @@ resource "helm_release" "pop" {
     # public and pull anonymously. pop-api alone holds the so/pop-functions
     # token (pop-registry-token below) to push components and delete tags.
     podDisruptionBudget = { minAvailable = 1 }
-    # pop `[db]` (pop_apps.tf): PostgREST + pop-api provisioning + origin
-    # gateway. Secret names match pop_apps.tf.
     # Functions' own Postgres + NATS (pop_fn_data.tf, so/pop decisions §42–§45).
     fnData = {
       enabled    = local.pop_fn_data_enabled
@@ -428,19 +426,12 @@ resource "helm_release" "pop" {
       key        = { secretName = "pop-fn-db-key", mountPath = "/var/run/pop/fn-db.key" }
       natsGrants = { configMap = "pop-fn-nats-grants", mountPath = "/etc/pop/fn-nats-grants" }
     }
-    dataV2 = {
+    # pop `[db]`: one database per app environment (pop_data.tf).
+    db = {
       enabled  = local.pop_data_stage == "enabled"
       template = "pop_template"
       api      = kubernetes_secret_v1.pop_data_admin.metadata[0].name
       origin   = kubernetes_secret_v1.pop_data_visitor.metadata[0].name
-    }
-    apps = {
-      enabled       = true
-      admin         = { secretName = kubernetes_secret_v1.pop_apps_uri["admin"].metadata[0].name, key = "uri" }
-      authenticator = { secretName = kubernetes_secret_v1.pop_apps_uri["authenticator"].metadata[0].name, key = "uri" }
-      listener      = { secretName = kubernetes_secret_v1.pop_apps_uri["listener"].metadata[0].name, key = "uri" }
-      jwt           = { secretName = "pop-apps-jwt", key = "key", mountPath = "/var/run/pop/apps-jwt.key" }
-      postgrest     = { image = { repository = "postgrest/postgrest", tag = "v13.0.6" }, replicas = 2 }
     }
     # pop-origin live streams (decisions §40): NATS over mTLS, one client cert
     # per granted account (pop_nats_personal_cert below). Off until
