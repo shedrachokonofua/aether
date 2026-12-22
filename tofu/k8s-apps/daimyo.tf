@@ -1423,8 +1423,11 @@ locals {
   # @cloudflare/codemode-derived optimizations — water-filling structural JSON truncation
   # paired with lossless offload, acorn AST eval normalization, compact returns (>1 KB),
   # lightweight ranked tools.search(), dot-notation tools.describe(), and budget spec.
-  daimyo_molecule_tag             = "sha256:6fb43ffe02692d86131f87afa027748dfabbdd28093b5230e936ea70cdfcc296"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:7e05b767099f7ebdc48ab21d16a380e539b70e1a7e91a9d4a31058a652099f48"
+  # f28aa9ce (main pipeline 27807, build:daimyo-molecule job 105984, molecule pin ad814afe):
+  # peel <untrusted_tool_result> fence before structural JSON truncation so external MCP and
+  # code_mode JSON responses shrink structurally instead of falling back to head/tail slicing.
+  daimyo_molecule_tag             = "sha256:341badae0639ee04bf38fd56b69a3ec38898d656a54c168e9161acbc33c207bd"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:b8587db2dc5e0303e56d465da13937c58a3be0b69adf7579a9ee2ce08813a426"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
