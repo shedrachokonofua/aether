@@ -246,6 +246,29 @@ def _effective_allowed_models(user_api_key_dict: Any) -> list[str] | None:
     return key_models or None
 
 
+def _auxiliary_models() -> frozenset[str]:
+    """Non-tier auxiliary models (decision/routing, embedding, rerank).
+
+    Agents frequently receive an auxiliary model alongside a `moira/*` tier
+    (e.g. `cicada-daimyo` grants `gemini/gemini-decision-2` next to
+    `moira/strong`, or Foundry keys carry an embedding model). Such models are
+    never candidates for Moira chat tiers and must not narrow a team key's
+    chat pool down to empty or non-chat models.
+    """
+    from litellm.proxy.proxy_server import llm_router
+
+    aux: set[str] = set()
+    if llm_router is not None:
+        for deployment in llm_router.model_list:
+            info = deployment.get("model_info") or {}
+            name = deployment.get("model_name")
+            if not isinstance(name, str):
+                continue
+            if info.get("moira_auxiliary") or info.get("mode") in ("embedding", "rerank"):
+                aux.add(name)
+    return frozenset(aux)
+
+
 def _team_bound(user_api_key_dict: Any, groups: set[str]) -> frozenset[str] | None:
     """The concrete models a team key may be routed to; None when unbounded.
 
@@ -253,9 +276,10 @@ def _team_bound(user_api_key_dict: Any, groups: set[str]) -> frozenset[str] | No
     mints each org's keys in the org's team, Org spec.litellm.team; tofu
     teams: register_litellm_virtual_keys.yml litellm_teams). Tier and group
     names on the list (moira/*, router/*) only admit the request; Moira picks
-    among the team's concrete names, and concrete names on the key itself
-    narrow them further. Keys without a team, or in an unrestricted team, keep
-    the pre-team behaviour.
+    among the team's concrete names, and concrete chat names on the key itself
+    narrow them further. Non-tier auxiliary models (decision/embedding/rerank)
+    are ignored when computing the chat bound. Keys without a team, or in an
+    unrestricted team, keep the pre-team behaviour.
     """
     if not getattr(user_api_key_dict, "team_id", None):
         return None
@@ -263,11 +287,15 @@ def _team_bound(user_api_key_dict: Any, groups: set[str]) -> frozenset[str] | No
     if not team_models or "all-proxy-models" in team_models:
         return None
     placeholders = {"all-team-models", "all-proxy-models", "no-default-models"}
+    auxiliary = _auxiliary_models()
 
     def concrete(names: list[str]) -> set[str]:
         return {
             n for n in names
-            if not n.startswith(("moira/", "router/")) and n not in groups and n not in placeholders
+            if not n.startswith(("moira/", "router/", "gemini/gemini-decision-"))
+            and n not in groups
+            and n not in placeholders
+            and n not in auxiliary
         }
 
     bound = concrete(team_models)

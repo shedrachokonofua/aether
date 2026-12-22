@@ -674,10 +674,12 @@ model_list:
     litellm_params:
       model: "gemini/gemini-decision-1"
       api_key: "os.environ/GEMINI_DECISION_API_KEY"
+    model_info: {moira_auxiliary: true}
   - model_name: "gemini/gemini-decision-2"
     litellm_params:
       model: "gemini/gemini-decision-2"
       api_key: "os.environ/GEMINI_DECISION_API_KEY"
+    model_info: {moira_auxiliary: true}
 
   # Omni multimodal embeddings via llama-swap (WeMM-Embedding-Omni-9B, native
   # 4096-d MRL). `llama_mm/` keeps text-only batches on `/v1/embeddings` and

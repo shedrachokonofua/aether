@@ -391,8 +391,13 @@ def scenario_team_bound():
     proxy_server.llm_router = litellm.Router(model_list=[
         {"model_name": name, "litellm_params": {"model": "openai/x", "api_base": FAKE + "/v1", "api_key": "k"},
          # test/owned: one team's own deployment (model_info.team_id).
-         "model_info": {"team_id": "seven30"} if name == "test/owned" else {}}
-        for name in ("moira/frontier", "router/pool", "test/claude-opus", "test/gpt", "test/kimi", "test/owned")
+         "model_info": (
+             {"team_id": "seven30"} if name == "test/owned"
+             else {"moira_auxiliary": True} if name == "gemini/gemini-decision-2"
+             else {"mode": "embedding"} if name == "test/embed"
+             else {}
+         )}
+        for name in ("moira/frontier", "router/pool", "test/claude-opus", "test/gpt", "test/kimi", "test/owned", "gemini/gemini-decision-2", "test/embed")
     ])
 
     class Moira:
@@ -430,6 +435,11 @@ def scenario_team_bound():
     _, payloads, _ = call(route, key_models=("moira/frontier", "test/kimi"), **team)
     check(payloads and payloads[0]["allowed_models"] == ["test/kimi"],
           f"team bound: concrete names on the key narrow the team, got {payloads}")
+
+    # Auxiliary models (decision/routing, embeddings) alongside a tier never narrow chat tiers.
+    _, payloads, _ = call(route, key_models=("moira/frontier", "gemini/gemini-decision-2", "test/embed"), **team)
+    check(payloads and payloads[0]["allowed_models"] == ["test/gpt", "test/kimi"],
+          f"team bound: auxiliary models on the key do not narrow moira tiers, got {payloads}")
 
     outcome, payloads, data = call(route)
     check(payloads and payloads[0]["allowed_models"] == ["test/claude-opus", "test/gpt", "test/kimi"],

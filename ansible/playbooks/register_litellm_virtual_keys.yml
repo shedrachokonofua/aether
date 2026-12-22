@@ -256,9 +256,10 @@
       - ollama-cloud/deepseek-v4-pro
       - ollama-cloud/glm-5.3
       - ollama-cloud/glm-5.3-flash
-      # Local GPU backstop for moira/flash + Foundry's retrieval embeddings.
+      # Local GPU backstop for moira/flash + Foundry's retrieval embeddings + Cicada routing model.
       - aether/mistral-5-nano:think
       - aether/wemm-embedding-omni-9b
+      - gemini/gemini-decision-2
     litellm_teams:
       seven30: *litellm_team_models
     # Long-lived keys that join a team (key alias -> team id).
