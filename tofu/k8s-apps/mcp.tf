@@ -2706,18 +2706,23 @@ resource "kubernetes_deployment_v1" "mcp_trivy" {
           name  = "fetch-trivy-mcp"
           image = local.mcp_ticketmaster_image
           command = ["python", "-c", <<-EOT
-            import hashlib, io, os, platform, tarfile, urllib.request
+            import hashlib, os, platform, shutil, tarfile, urllib.request
             arch = {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
             expected = ${jsonencode(local.mcp_trivy_mcp_sha256)}
             url = "https://github.com/aquasecurity/trivy-mcp/releases/download/v${local.mcp_trivy_mcp_version}/trivy-mcp-linux-" + arch + ".tar.gz"
-            with urllib.request.urlopen(url, timeout=60) as response:
-                data = response.read()
-            if hashlib.sha256(data).hexdigest() != expected[arch]:
+            archive_path = "/tmp/trivy-mcp.tar.gz"
+            digest = hashlib.sha256()
+            with urllib.request.urlopen(url, timeout=60) as response, open(archive_path, "wb") as out:
+                while chunk := response.read(1024 * 1024):
+                    digest.update(chunk)
+                    out.write(chunk)
+            if digest.hexdigest() != expected[arch]:
                 raise RuntimeError("trivy-mcp release checksum mismatch")
-            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            with tarfile.open(archive_path, mode="r:gz") as archive:
                 with archive.extractfile("trivy-mcp") as source, open("/opt/bin/trivy-mcp", "wb") as target:
-                    target.write(source.read())
+                    shutil.copyfileobj(source, target, 1024 * 1024)
             os.chmod("/opt/bin/trivy-mcp", 0o755)
+            os.remove(archive_path)
           EOT
           ]
 
@@ -2752,7 +2757,7 @@ resource "kubernetes_deployment_v1" "mcp_trivy" {
             }
             limits = {
               cpu    = "500m"
-              memory = "256Mi"
+              memory = "512Mi"
             }
           }
         }
@@ -2811,7 +2816,7 @@ resource "kubernetes_deployment_v1" "mcp_trivy" {
             }
             limits = {
               cpu    = "500m"
-              memory = "512Mi"
+              memory = "1Gi"
             }
           }
         }
@@ -2907,7 +2912,7 @@ resource "kubernetes_deployment_v1" "mcp_trivy" {
             }
             limits = {
               cpu    = "1000m"
-              memory = "1Gi"
+              memory = "2Gi"
             }
           }
         }
@@ -2964,7 +2969,7 @@ resource "kubernetes_deployment_v1" "mcp_trivy" {
             }
             limits = {
               cpu    = "500m"
-              memory = "512Mi"
+              memory = "1Gi"
             }
           }
         }
@@ -2972,7 +2977,7 @@ resource "kubernetes_deployment_v1" "mcp_trivy" {
         volume {
           name = "bin"
           empty_dir {
-            size_limit = "64Mi"
+            size_limit = "512Mi"
           }
         }
 
