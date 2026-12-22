@@ -3581,6 +3581,27 @@ resource "kubectl_manifest" "daimyo_personal_approval_policy" {
   })
 }
 
+# Org `seven30`: allow org users to read and resolve approvals assigned to
+# them (or unassigned Cicada swarm-machine approvals such as design_pause /
+# design_review). Baseline forbid still blocks resolving another user's
+# explicitly assigned approval.
+resource "kubectl_manifest" "daimyo_seven30_approval_policy" {
+  depends_on = [kubectl_manifest.daimyo_org]
+
+  yaml_body = yamlencode({
+    apiVersion = "daimyo.shdr.ch/v1alpha1"
+    kind       = "Policy"
+    metadata = {
+      name      = "approval-assignee"
+      namespace = "org-seven30"
+      labels    = local.daimyo_cr_labels
+    }
+    spec = {
+      text = "permit (principal is User, action in [Action::\"approval::read\", Action::\"approval::resolve\"], resource is Approval) when { resource.org == \"seven30\" && (resource.assignees.isEmpty() || resource.assignees.contains(principal.name) || principal.groups.containsAny(resource.assignees)) };"
+    }
+  })
+}
+
 # Org `personal`: Orion's service identity (Service `svc:orion`) manages its
 # own `orion-*` schedules, invokes only its runner and feed card operations,
 # and reads and lists those agents' tasks (listing needs agent::read on the
