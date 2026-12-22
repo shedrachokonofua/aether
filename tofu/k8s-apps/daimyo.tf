@@ -544,7 +544,8 @@ locals {
   # 003fa7ee (pipeline 27590, job 105177): map inline A2A ArtifactUpdate frames
   # (e.g. capabilities_snapshot) to AgentEvent::Artifact with inline data and
   # best-effort TaskArchive persistence (/v1/tasks/{id}/artifacts/{name}.json).
-  daimyo_server_tag = "sha256:d35fe3c7ce8fb97a9f8a687bc442e60d5edc8ece2616fe82cb6c3eaee905261e"
+  # d610d9d4 (pipeline 27921) settles refused machine calls and preserves ambiguous writes for reconciliation.
+  daimyo_server_tag = "sha256:d148518b851c9b5571304d498439bc9aae8f907ea971d5d373b65e4d4ecb1a63"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
