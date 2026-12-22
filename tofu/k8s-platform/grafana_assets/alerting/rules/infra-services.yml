@@ -401,7 +401,7 @@ groups:
               maxDataPoints: 43200
               queryType: sql
               rawSql: |
-                SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu, argMax(Value, TimeUnix) AS value
+                SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu, avg(Value) AS value
                 FROM otel.otel_metrics_gauge
                 WHERE ServiceName = 'dcgm-exporter' AND MetricName = 'DCGM_FI_DEV_GPU_TEMP'
                   AND TimeUnix > now() - INTERVAL 5 MINUTE
@@ -432,7 +432,7 @@ groups:
           severity: warning
         annotations:
           summary: "High GPU temperature on {{ $labels.Hostname }} GPU {{ $labels.gpu }}"
-          description: 'GPU temperature is {{ $values.B.Value | printf "%.0f" }}°C'
+          description: 'GPU temperature 5-minute average is {{ $values.B.Value | printf "%.0f" }}°C'
 
       - uid: gpu-high-memory
         title: GPU High Memory

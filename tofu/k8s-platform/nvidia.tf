@@ -216,6 +216,111 @@ resource "kubectl_manifest" "kyverno_nvidia_dp_disable_healthcheck_geforce_cel" 
 # =============================================================================
 # DaemonSet on GPU nodes, exposes Prometheus metrics on port 9400.
 # Scraped by the OTEL Deployment collector.
+#
+# Chart 4.8.1 (image tag 4.5.2-4.8.1-distroless, DCGM 4.5.2) passes
+# arguments: ["-f", "/etc/dcgm-exporter/default-counters.csv"] (values.yaml:24,
+# daemonset.yaml:120-123) and mounts ConfigMap exporter-metrics-config-map
+# key "metrics" at /etc/dcgm-exporter/default-counters.csv via subPath
+# (values.yaml:163-174, daemonset.yaml:97-99,180-181). customMetrics replaces
+# the full list (metrics-configmap.yaml:9-11), so this starts from the chart
+# 4.8.1 default list (metrics-configmap.yaml:14-95) verbatim and adds four
+# thermal slowdown fields verified in DCGM v4.5.2 dcgm_fields.h (and vendored
+# go-dcgm@6cbb0463ce9f pkg/dcgm/const_fields.go):
+#   - DCGM_FI_DEV_GPU_MAX_OP_TEMP (152): dcgm_fields.h:629 (unit C, gauge)
+#   - DCGM_FI_DEV_SLOWDOWN_TEMP (158): dcgm_fields.h:654 (unit C, gauge)
+#   - DCGM_FI_DEV_CLOCKS_EVENT_REASONS (112): dcgm_fields.h:579 (bitmask, gauge;
+#     SW thermal 0x20 at line 139, HW thermal 0x40 at line 145)
+#   - DCGM_FI_DEV_THERMAL_VIOLATION (241): dcgm_fields.h:823-825 (unit ns, counter)
+
+locals {
+  dcgm_exporter_custom_metrics = <<-EOT
+    # Format
+    # If line starts with a '#' it is considered a comment
+    # DCGM FIELD, Prometheus metric type, help message
+
+    # Clocks
+    DCGM_FI_DEV_SM_CLOCK,  gauge, SM clock frequency (in MHz).
+    DCGM_FI_DEV_MEM_CLOCK, gauge, Memory clock frequency (in MHz).
+
+    # Temperature
+    DCGM_FI_DEV_MEMORY_TEMP,     gauge, Memory temperature (in C).
+    DCGM_FI_DEV_GPU_TEMP,        gauge, GPU temperature (in C).
+    DCGM_FI_DEV_GPU_MAX_OP_TEMP, gauge, GPU maximum operating temperature (DCGM gauge in C).
+    DCGM_FI_DEV_SLOWDOWN_TEMP,   gauge, GPU slowdown temperature threshold (DCGM gauge in C).
+
+    # Power
+    DCGM_FI_DEV_POWER_USAGE,              gauge, Power draw (in W).
+    DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION, counter, Total energy consumption since boot (in mJ).
+
+    # PCIE
+    # DCGM_FI_PROF_PCIE_TX_BYTES,  counter, Total number of bytes transmitted through PCIe TX via NVML.
+    # DCGM_FI_PROF_PCIE_RX_BYTES,  counter, Total number of bytes received through PCIe RX via NVML.
+    DCGM_FI_DEV_PCIE_REPLAY_COUNTER, counter, Total number of PCIe retries.
+
+    # Utilization (the sample period varies depending on the product)
+    DCGM_FI_DEV_GPU_UTIL,      gauge, GPU utilization (in %).
+    DCGM_FI_DEV_MEM_COPY_UTIL, gauge, Memory utilization (in %).
+    DCGM_FI_DEV_ENC_UTIL,      gauge, Encoder utilization (in %).
+    DCGM_FI_DEV_DEC_UTIL ,     gauge, Decoder utilization (in %).
+
+    # Errors and violations
+    DCGM_FI_DEV_XID_ERRORS,            gauge,   Value of the last XID error encountered.
+    DCGM_FI_DEV_CLOCKS_EVENT_REASONS,  gauge,   Current clock event reasons bitmask (DCGM gauge unitless bitmask with 0x20 SW thermal and 0x40 HW thermal).
+    # DCGM_FI_DEV_POWER_VIOLATION,       counter, Throttling duration due to power constraints (in ns).
+    DCGM_FI_DEV_THERMAL_VIOLATION,     counter, Throttling duration due to thermal constraints (DCGM counter in ns).
+    # DCGM_FI_DEV_SYNC_BOOST_VIOLATION,  counter, Throttling duration due to sync-boost constraints (in ns).
+    # DCGM_FI_DEV_BOARD_LIMIT_VIOLATION, counter, Throttling duration due to board limit constraints (in ns).
+    # DCGM_FI_DEV_LOW_UTIL_VIOLATION,    counter, Throttling duration due to low utilization (in ns).
+    # DCGM_FI_DEV_RELIABILITY_VIOLATION, counter, Throttling duration due to reliability constraints (in ns).
+
+    # Memory usage
+    DCGM_FI_DEV_FB_FREE, gauge, Framebuffer memory free (in MiB).
+    DCGM_FI_DEV_FB_USED, gauge, Framebuffer memory used (in MiB).
+    DCGM_FI_DEV_FB_RESERVED, gauge, Framebuffer memory reserved (in MiB).
+
+    # ECC
+    # DCGM_FI_DEV_ECC_SBE_VOL_TOTAL, counter, Total number of single-bit volatile ECC errors.
+    # DCGM_FI_DEV_ECC_DBE_VOL_TOTAL, counter, Total number of double-bit volatile ECC errors.
+    # DCGM_FI_DEV_ECC_SBE_AGG_TOTAL, counter, Total number of single-bit persistent ECC errors.
+    # DCGM_FI_DEV_ECC_DBE_AGG_TOTAL, counter, Total number of double-bit persistent ECC errors.
+
+    # Retired pages
+    # DCGM_FI_DEV_RETIRED_SBE,     counter, Total number of retired pages due to single-bit errors.
+    # DCGM_FI_DEV_RETIRED_DBE,     counter, Total number of retired pages due to double-bit errors.
+    # DCGM_FI_DEV_RETIRED_PENDING, counter, Total number of pages pending retirement.
+
+    # NVLink
+    # DCGM_FI_DEV_NVLINK_CRC_FLIT_ERROR_COUNT_TOTAL, counter, Total number of NVLink flow-control CRC errors.
+    # DCGM_FI_DEV_NVLINK_CRC_DATA_ERROR_COUNT_TOTAL, counter, Total number of NVLink data CRC errors.
+    # DCGM_FI_DEV_NVLINK_REPLAY_ERROR_COUNT_TOTAL,   counter, Total number of NVLink retries.
+    # DCGM_FI_DEV_NVLINK_RECOVERY_ERROR_COUNT_TOTAL, counter, Total number of NVLink recovery errors.
+    DCGM_FI_DEV_NVLINK_BANDWIDTH_TOTAL,            counter, Total number of NVLink bandwidth counters for all lanes.
+    # DCGM_FI_DEV_NVLINK_BANDWIDTH_L0,               counter, The number of bytes of active NVLink rx or tx data including both header and payload.
+
+    # VGPU License status
+    DCGM_FI_DEV_VGPU_LICENSE_STATUS, gauge, vGPU License status
+
+    # Remapped rows
+    DCGM_FI_DEV_UNCORRECTABLE_REMAPPED_ROWS, counter, Number of remapped rows for uncorrectable errors
+    DCGM_FI_DEV_CORRECTABLE_REMAPPED_ROWS,   counter, Number of remapped rows for correctable errors
+    DCGM_FI_DEV_ROW_REMAP_FAILURE,           gauge,   Whether remapping of rows has failed
+
+    # Static configuration information. These appear as labels on the other metrics
+    DCGM_FI_DRIVER_VERSION,        label, Driver Version
+
+    # DCP metrics
+    DCGM_FI_PROF_GR_ENGINE_ACTIVE,   gauge, Ratio of time the graphics engine is active.
+    # DCGM_FI_PROF_SM_ACTIVE,          gauge, The ratio of cycles an SM has at least 1 warp assigned.
+    # DCGM_FI_PROF_SM_OCCUPANCY,       gauge, The ratio of number of warps resident on an SM.
+    DCGM_FI_PROF_PIPE_TENSOR_ACTIVE, gauge, Ratio of cycles the tensor (HMMA) pipe is active.
+    DCGM_FI_PROF_DRAM_ACTIVE,        gauge, Ratio of cycles the device memory interface is active sending or receiving data.
+    # DCGM_FI_PROF_PIPE_FP64_ACTIVE,   gauge, Ratio of cycles the fp64 pipes are active.
+    # DCGM_FI_PROF_PIPE_FP32_ACTIVE,   gauge, Ratio of cycles the fp32 pipes are active.
+    # DCGM_FI_PROF_PIPE_FP16_ACTIVE,   gauge, Ratio of cycles the fp16 pipes are active.
+    DCGM_FI_PROF_PCIE_TX_BYTES,      gauge, The rate of data transmitted over the PCIe bus - including both protocol headers and data payloads - in bytes per second.
+    DCGM_FI_PROF_PCIE_RX_BYTES,      gauge, The rate of data received over the PCIe bus - including both protocol headers and data payloads - in bytes per second.
+  EOT
+}
 
 resource "helm_release" "dcgm_exporter" {
   depends_on = [helm_release.nvidia_device_plugin]
@@ -230,6 +335,15 @@ resource "helm_release" "dcgm_exporter" {
 
   values = [yamlencode({
     runtimeClassName = "nvidia"
+
+    # Restart DaemonSet pods when the custom counters CSV changes: kubelet
+    # does not hot-reload subPath ConfigMap mounts, and chart 4.8.1 has no
+    # built-in checksum annotation (daemonset.yaml:40-43).
+    podAnnotations = {
+      "checksum/metrics" = sha256(local.dcgm_exporter_custom_metrics)
+    }
+
+    customMetrics = local.dcgm_exporter_custom_metrics
 
     affinity = {
       nodeAffinity = {
