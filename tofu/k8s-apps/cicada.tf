@@ -16,9 +16,9 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  cicada_release      = "b44eab6eeb1a88313335dfdaa912f14eac122f98"
+  cicada_release      = "55628bff1dc8be96ae0f8275d1f85dd1e259f137"
   cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest = "sha256:4057285c0d3c88fd4d910411755077ee9c91a849ba238460011f669c59d02a4b"
+  cicada_image_digest = "sha256:228a09a28f63fe76b19f06592bee639bfa28f2ba4ad948b393196f26837962b8"
   cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -389,10 +389,10 @@ resource "kubectl_manifest" "cicada_org_personal" {
 
 # Delegate GitLab group `so` (74) to `personal` with zero per-repo onboarding:
 # agents can read, plan, branch, test, open MRs, and review any `so/*` repo.
-# `merge` is granted in the delegation ceiling so repos that opt in via
-# `.cicada/workflow.toml` (`auto_land = true`) can auto-merge verified MRs;
-# repos without `auto_land = true` remain fail-closed (`needs_approval`), and
-# `deploy` remains gated.
+# `merge` is granted in the delegation ceiling, so Cicada merges verified low-
+# and medium-risk releases by itself and asks the owner about the rest. A repo
+# opts out with `auto_land = false` in `.cicada/workflow.toml`. `deploy` remains
+# gated.
 resource "kubectl_manifest" "cicada_delegation_personal_so" {
   depends_on = [
     kubectl_manifest.cicada_delegation_crd,
