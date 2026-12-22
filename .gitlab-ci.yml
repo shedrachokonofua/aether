@@ -47,6 +47,17 @@ neo-memory-guard-test:
         python3 scripts/test-nix-builder-start.py
       '
 
+# Renders the Apprise notification messages with OpenTofu and amtool.
+grafana-notification-bodies-test:
+  stage: test
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - sh scripts/ci-nix-run.sh python3 opentofu prometheus-alertmanager yq-go -- python3 scripts/test-grafana-notification-bodies.py
+
 # Blocks merge on MRs targeting main that touch components NOT auto-deployed
 # by `yuba-apply` on `main` (core local stack, NixOS hosts/flake.lock, and
 # Dockerfiles). Internal task MRs targeting `cicada/intent-*` stay unblocked

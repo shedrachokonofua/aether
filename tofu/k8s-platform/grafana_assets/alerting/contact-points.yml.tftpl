@@ -15,6 +15,25 @@ contactPoints:
         settings:
           url: "https://apprise.home.shdr.ch/notify/aether?tags=standard&:message=body"
           httpMethod: POST
+          # One body for all Apprise receivers. Matrix and phone push reject long
+          # messages, so keep the worst case (4-byte characters) under 4096 bytes.
+          message: &apprise_message |-
+            {{ define "compact_line" }}
+            - [{{ .Status }}] {{ printf "%.40s" .Labels.alertname }}{{ with .Annotations.summary }}: {{ printf "%.70s" . }}{{ end }}
+            {{- end -}}
+            {{ len .Alerts.Firing }} firing, {{ len .Alerts.Resolved }} resolved
+            {{- if gt (len .Alerts.Firing) 6 }}
+            {{- range slice .Alerts.Firing 0 6 }}{{ template "compact_line" . }}{{ end }}
+            +{{ len (slice .Alerts.Firing 6) }} more firing
+            {{- else }}
+            {{- range .Alerts.Firing }}{{ template "compact_line" . }}{{ end }}
+            {{- end }}
+            {{- if gt (len .Alerts.Resolved) 2 }}
+            {{- range slice .Alerts.Resolved 0 2 }}{{ template "compact_line" . }}{{ end }}
+            +{{ len (slice .Alerts.Resolved 2) }} more resolved
+            {{- else }}
+            {{- range .Alerts.Resolved }}{{ template "compact_line" . }}{{ end }}
+            {{- end }}
         disableResolveMessage: false
 
   - orgId: 1
@@ -45,6 +64,7 @@ contactPoints:
         settings:
           url: "https://apprise.home.shdr.ch/notify/aether?tags=critical&:message=body"
           httpMethod: POST
+          message: *apprise_message
         disableResolveMessage: false
 
   - orgId: 1
@@ -75,13 +95,7 @@ contactPoints:
         settings:
           url: "https://apprise.home.shdr.ch/notify/aether?tags=quiet&:message=body"
           httpMethod: POST
-          # Compact body. The default lists every label and annotation of every
-          # alert; a 100-alert group exceeded the Matrix event size (error 413)
-          # and the whole digest was dropped, twice a day.
-          message: |-
-            {{ len .Alerts.Firing }} firing, {{ len .Alerts.Resolved }} resolved
-            {{ range .Alerts }}- [{{ .Status }}] {{ .Labels.alertname }}{{ if .Annotations.summary }}: {{ .Annotations.summary }}{{ end }}
-            {{ end }}
+          message: *apprise_message
         disableResolveMessage: false
 
   - orgId: 1
@@ -112,13 +126,7 @@ contactPoints:
         settings:
           url: "https://apprise.home.shdr.ch/notify/aether?tags=security&:message=body"
           httpMethod: POST
-          # Compact body. The default lists every label and annotation of every
-          # alert; a 100-alert group exceeded the Matrix event size (error 413)
-          # and the whole digest was dropped, twice a day.
-          message: |-
-            {{ len .Alerts.Firing }} firing, {{ len .Alerts.Resolved }} resolved
-            {{ range .Alerts }}- [{{ .Status }}] {{ .Labels.alertname }}{{ if .Annotations.summary }}: {{ .Annotations.summary }}{{ end }}
-            {{ end }}
+          message: *apprise_message
         disableResolveMessage: false
 
   - orgId: 1
