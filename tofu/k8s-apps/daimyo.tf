@@ -816,10 +816,11 @@ locals {
   # omp harness (SDK harness changes from Cicada v2 foundations, MR !44).
   # bdfa92ea disables the npm smoke check compile cache.
   daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:4cac9652754d41bc5e7ff8ffba8c77155e2317db4c29d61f2819fcf22bcd78db"
-  # agy 2873adee (main pipeline 27644 build:harness-agy job 105393): unmodified
+  # agy 93ee10ee (main pipeline 28779 build:harness-agy job 108894): unmodified
   # Google Antigravity CLI driving stream-json headless, with schemaInPrompt=false
-  # + schemaRepair=true so output schemas are passed only via --json-schema.
-  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:09549d8370ad90d080cdeaeeb88c0a2fbea886f5164259caa4b9d592446ec747"
+  # + schemaRepair=true so output schemas are passed only via --json-schema. A
+  # silent output stream is stopped and resumed once, then fails the turn.
+  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:6ca977a4dba4bf6dc5bdbf63d48ab4037482638cd29af2e14414b190ca3fbcbd"
   # d7e6ec1 echo (pipeline 6422): org personal's echo, attested there.
   daimyo_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@sha256:fcc3058613f355cefa107d20b1df31f1198fe266d121ebc342190cb47b4a4ca3"
   # 7eaeb9c echo (pipeline 6741, current Python SDK: prompt cancel, no null
