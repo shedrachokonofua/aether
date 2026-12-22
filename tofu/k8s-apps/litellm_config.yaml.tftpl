@@ -138,6 +138,15 @@ model_list:
       litellm_credential_name: kimi_credential
       allowed_openai_params: ["reasoning_effort"]
     model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, temperature_override: 1, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
+  # Kimi K3.2 Flash, same coding subscription. /models advertises 1M context,
+  # text+image+video, supports_thinking_type "only", valid efforts low/high/max
+  # (default high). Live-verified ~180 tok/s (4-9x faster than k3.1-pro) 2026-12-22.
+  - model_name: "kimi/k3.2-flash"
+    litellm_params:
+      model: "openai/k3.2-flash"
+      litellm_credential_name: kimi_credential
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {mode: chat, max_input_tokens: 1048576, max_output_tokens: 131072, supports_forced_tool_choice: false, temperature_override: 1, supports_function_calling: true, supports_reasoning: true, supports_vision: true, supported_openai_params: *openai_reasoning_params}
 
   # Qwen Cloud models (https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1)
   # Limits: models.dev `alibaba-token-plan`.

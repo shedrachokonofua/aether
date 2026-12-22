@@ -41,7 +41,7 @@ tiers:
     min: 33
     max: 43
     members:
-      kimi/k3.1-pro: default                 # AA 43, TB4.1 68.2%
+      kimi/k3.2-flash: default               # AA 43, ~180 tok/s (4-9x faster than k3.1-pro), FrontierCode 30.3%
       qwen-cloud/qwen4-max: default          # AA 39
       commandcode/deepseek-v4.1-flash: max   # AA 38 (1214), 14x GOAT subsidy
       opencode-go/deepseek-v4.1-flash: max   # AA 38 (1214), 10x Go subsidy
