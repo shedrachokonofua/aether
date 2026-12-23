@@ -36,7 +36,7 @@ locals {
   # git proxy on its own `git` port 8082, lease push fence, requestApproval
   # machine action; SandboxClass CRD gains runtimeClassName + swarm; migrations 0129-0133.
   daimyo_chart_release = "adfc9da31418700eacdbf789febad6db46021c8d"
-  daimyo_crd_release   = "f33c0e39a3d2deb8ccdff45f9106697afcdfd3e0"
+  daimyo_crd_release   = "387400b73765f73d70182e8f099f9d6db69bcfaf"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -545,7 +545,11 @@ locals {
   # (e.g. capabilities_snapshot) to AgentEvent::Artifact with inline data and
   # best-effort TaskArchive persistence (/v1/tasks/{id}/artifacts/{name}.json).
   # d610d9d4 (pipeline 27921) settles refused machine calls and preserves ambiguous writes for reconciliation.
-  daimyo_server_tag = "sha256:d148518b851c9b5571304d498439bc9aae8f907ea971d5d373b65e4d4ecb1a63"
+  # 387400b7 (pipeline 28899; server built from 3b63c50d in pipeline 28651, job 108587) adds supervised
+  # v2 machines, member /work in the journal and board settlements for workflow members (0144-0147).
+  # grantEgress stays off. To go back, pin d610d9d4 with migrate.enabled=false: its migrate hook
+  # does not know 0144-0147.
+  daimyo_server_tag = "sha256:5d3788d48b2eaafba4f6b6b0a979c61e9330271ff88ad71e2fddeff35032b9d2"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
