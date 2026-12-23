@@ -1643,8 +1643,9 @@ resource "helm_release" "daimyo" {
 
   values = [yamlencode({
     fullnameOverride = "daimyo"
-    # One replica while the new image rolls: a third server would pass the database's connection limit.
-    replicaCount     = 1
+    # An update starts a third server, and three pass the database's limit of 100 connections.
+    # Until that limit is higher, set this to 1 with a new image, then back to 2.
+    replicaCount     = 2
     imagePullSecrets = [{ name = kubernetes_secret_v1.daimyo_registry.metadata[0].name }]
     image = {
       repository = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-server"
