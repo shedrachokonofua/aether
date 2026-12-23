@@ -522,6 +522,13 @@ resource "helm_release" "wasmcloud" {
     }
 
     operator = {
+      # The informer cache grows with the cluster. At about 530 pods and 1,200
+      # secrets the chart's 192Mi limit OOM-killed the operator 20 s after each
+      # start, so workloads stopped starting.
+      resources = {
+        requests = { cpu = "100m", memory = "192Mi" }
+        limits   = { memory = "512Mi" }
+      }
       hostNamespaces   = ["wasmcloud-system", "pop"]
       allowSharedHosts = false
     }
