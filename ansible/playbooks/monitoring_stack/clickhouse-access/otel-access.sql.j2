@@ -22,12 +22,17 @@ GRANT SHOW COLUMNS ON {{ database }}.* TO hyperdx_reader_role;
 GRANT dictGet ON network.identity TO hyperdx_reader_role;
 GRANT dictGet ON metatron.* TO hyperdx_reader_role;
 GRANT SELECT ON system.data_skipping_indices TO hyperdx_reader_role;
+-- One query may read at most 5 GB (uncompressed, as read_bytes counts it).
+-- Agents reach this user through ClickStack's MCP; in the day to
+-- 2026-12-23 19:00Z 3.5% of its queries read more and made up 68% of its
+-- bytes, on the disk that host shares with etcd. No Grafana rule uses it.
 CREATE SETTINGS PROFILE OR REPLACE hyperdx_reader_profile SETTINGS
     readonly = 2 READONLY,
     max_execution_time = 60 MIN 1 MAX 120,
     max_memory_usage = 4000000000 READONLY,
     max_threads = 4 READONLY,
-    max_concurrent_queries_for_user = 8 READONLY
+    max_concurrent_queries_for_user = 8 READONLY,
+    max_bytes_to_read = 5000000000 READONLY
 TO hyperdx_reader_role;
 
 -- Password rotation without a login gap: put the new value under the usual

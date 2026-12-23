@@ -30,7 +30,9 @@ The shared runner for builds and tests is declared in `tofu/k8s-platform/gitlab_
   overlap with a helper and two services each (496 GiB). Memory and CPU
   quotas still apply. A job that needs more disk can explicitly set
   `KUBERNETES_EPHEMERAL_STORAGE_LIMIT` up to `64Gi`.
-- The managers and jobs use trinity, neo, niobe and smith. Job pods prefer
+- The managers can run on trinity, neo, niobe and smith. Jobs run on trinity,
+  neo and smith only: niobe's CI disk is on the same SSD as its etcd. Its
+  BuildKit pod still writes there. Job pods prefer
   hosts with fewer pods labelled `aether.sh/ci-job=true`. This is a preference.
   The scheduler still checks resource requests, device availability and taints.
 - Image jobs use the rootless BuildKit service over mutual TLS. BuildKit has

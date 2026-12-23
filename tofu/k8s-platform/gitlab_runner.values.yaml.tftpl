@@ -178,6 +178,8 @@ runners:
           ip = "10.0.2.2"
           hostnames = ["gitlab.home.shdr.ch", "registry.gitlab.home.shdr.ch"]
 
+        # Not talos-niobe: its CI disk is on the same SSD as its etcd, so job
+        # writes slow etcd down.
         [runners.kubernetes.affinity]
           [runners.kubernetes.affinity.node_affinity]
             [runners.kubernetes.affinity.node_affinity.required_during_scheduling_ignored_during_execution]
@@ -185,7 +187,7 @@ runners:
                 [[runners.kubernetes.affinity.node_affinity.required_during_scheduling_ignored_during_execution.node_selector_terms.match_expressions]]
                   key = "kubernetes.io/hostname"
                   operator = "In"
-                  values = ["talos-trinity", "talos-neo", "talos-niobe", "talos-smith"]
+                  values = ["talos-trinity", "talos-neo", "talos-smith"]
 
         # The runner ignored topology_spread_constraints in the job TOML.
         # Prefer hosts with fewer CI jobs while preserving all eight slots
