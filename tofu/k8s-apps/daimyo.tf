@@ -2824,10 +2824,13 @@ resource "kubectl_manifest" "daimyo_org" {
           each.key == "seven30" ? { concurrentSessions = 10, concurrentTasks = 16 } : {},
           each.key == "personal" ? { concurrentSessions = 30, concurrentTasks = 26 } : {},
         )
-        budget  = { monthlyUsd = 500 }
         storage = { bucket = "daimyo-${each.key}" }
         secrets = { openbaoPath = "orgs/${each.key}" }
       },
+      # personal has no monthly cap. Admission reserves a thread's whole
+      # budgetUsd ($200 for Orion), so a $500 cap refused every Orion send once
+      # the month's spend passed $300. The per-agent budgetUsd caps still apply.
+      each.key == "personal" ? {} : { budget = { monthlyUsd = 500 } },
       contains(local.daimyo_litellm_team_orgs, each.key) ? { litellm = { team = each.key } } : {},
       each.key == "seven30" ? {
         issuers = concat([
