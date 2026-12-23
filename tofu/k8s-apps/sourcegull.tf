@@ -21,7 +21,7 @@
 locals {
   sourcegull_namespace     = local.namespaces["sourcegull"]
   sourcegull_host          = "sourcegull.home.shdr.ch"
-  sourcegull_chart_version = "0.2.13" # Sourcegull 0.10.0
+  sourcegull_chart_version = "0.2.21" # Sourcegull 0.16.0
   sourcegull_cnpg          = "sourcegull-cnpg"
   sourcegull_database      = "sourcegull"
   sourcegull_db_user       = "sourcegull"
