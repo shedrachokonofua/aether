@@ -116,6 +116,17 @@ resource "keycloak_openid_user_realm_role_protocol_mapper" "metatron_operator_gr
   add_to_userinfo     = false
 }
 
+# Meridian's token exchange (keycloak.tf) addresses a person's token to
+# Metatron.
+resource "keycloak_openid_audience_protocol_mapper" "meridian_exchange_metatron_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.meridian_exchange.id
+  name      = "metatron-audience"
+
+  included_client_audience = keycloak_openid_client.metatron.client_id
+  add_to_access_token      = true
+}
+
 # =============================================================================
 # Metatron Recording Proxy — Synthetic Low-Priv Test Accounts (user-a, user-b)
 # =============================================================================
