@@ -51,7 +51,9 @@ locals {
   # database writes keep the page's pin; a first deploy with jobs no longer deadlocks.
   # pop-api, pop-origin and chart: so/pop main cdb3478 (pipeline #29376): schedules
   # in the form NATS accepts; production functions with data run apart from preview.
-  pop_api_image_tag    = "sha256:873bf1ca4357b67cd410db494fe26cb1b6f6f8224a4c50e4d3febe1fa1524ce0"
+  # pop-api and chart: so/pop main b99b681 (pipeline #29451): a deploy no longer
+  # delays the jobs queued right after it.
+  pop_api_image_tag    = "sha256:f6493b242d5b1ed1a3e6ec533654e76d2418c225cab5fe76663d814f6b1cb43f"
   pop_origin_image_tag = "sha256:1292416a80d4255ff8b23f589748107ca6d79869b042a9a1ed7225594e611140"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
@@ -310,7 +312,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "cdb34782098ec899a6db4b17c6ff404951c856e2"
+  pop_chart_release = "b99b68171af2e2735b218311dfc4345b0759765a"
 }
 
 resource "terraform_data" "pop_chart" {
