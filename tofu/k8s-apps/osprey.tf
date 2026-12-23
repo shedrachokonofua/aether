@@ -366,6 +366,10 @@ resource "kubernetes_deployment_v1" "osprey" {
             value = "osprey"
           }
           env {
+            name  = "OTEL_RESOURCE_ATTRIBUTES"
+            value = "deployment.environment.name=home"
+          }
+          env {
             name  = "GOMEMLIMIT"
             value = "800MiB"
           }

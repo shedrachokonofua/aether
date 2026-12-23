@@ -416,6 +416,9 @@ resource "helm_release" "delphi" {
       # Scanned images uploaded to Pop apps (pop_messaging.tf).
       DELPHI_MEDIA_ALLOWED_PREFIXES = "${local.pop_delphi_media_base}/"
       GOMEMLIMIT                    = "190MiB"
+      # Traces. otel_obi.tf excludes Delphi, whose OBI spans included the idle time of kept-alive connections.
+      OTEL_EXPORTER_OTLP_ENDPOINT = "http://otel-daemonset-opentelemetry-collector.${local.namespaces["observability"]}.svc.cluster.local:4318"
+      OTEL_RESOURCE_ATTRIBUTES    = "deployment.environment.name=home"
     }
   })]
 }
