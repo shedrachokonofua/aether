@@ -126,7 +126,7 @@ locals {
     "free_prompt_picker=1",
     "text_to_image_picker=0",
     "speech_to_text_picker=0",
-    "context_chat=2",
+    "context_chat=2", # no longer installed; kept so this edit does not replace the finished Job
   ])), 0, 12))
 
   # The nextcloud-mcp sidecar in the LiteLLM pod (litellm.tf) signs in as
@@ -1454,7 +1454,6 @@ resource "kubernetes_job_v1" "nextcloud_ai_bootstrap" {
     kubernetes_deployment_v1.nextcloud_server,
     kubernetes_service_v1.nextcloud_server,
     kubernetes_secret_v1.nextcloud_ai,
-    kubernetes_service_v1.nextcloud_context_chat_backend,
   ]
 
   metadata {
@@ -1553,29 +1552,6 @@ resource "kubernetes_job_v1" "nextcloud_ai_bootstrap" {
             runuser -u www-data -- php occ config:app:set integration_openai stt_provider_enabled --value=0 --type=string --lazy
             runuser -u www-data -- php occ config:app:set integration_openai tts_provider_enabled --value=0 --type=string --lazy
             runuser -u www-data -- php occ config:app:set integration_openai analyze_image_provider_enabled --value=0 --type=string --lazy
-
-            # AppAPI / Context Chat setup
-            echo "Waiting for Context Chat backend to accept connections..."
-            for i in $(seq 1 30); do
-              if curl -s http://nextcloud-context-chat-backend.${local.nextcloud_namespace}.svc.cluster.local:10034/ >/dev/null; then
-                break
-              fi
-              sleep 2
-            done
-
-            runuser -u www-data -- php occ app_api:daemon:list | grep -q manual_install || \
-              runuser -u www-data -- php occ app_api:daemon:register \
-                manual_install "Manual Install" manual-install http \
-                nextcloud-context-chat-backend.${local.nextcloud_namespace}.svc.cluster.local \
-                http://nextcloud-server.${local.nextcloud_namespace}.svc.cluster.local
-
-            runuser -u www-data -- php occ app:install context_chat || runuser -u www-data -- php occ app:enable context_chat
-
-            runuser -u www-data -- php occ app_api:app:list | grep -q context_chat_backend || \
-              runuser -u www-data -- php occ app_api:app:register \
-                context_chat_backend manual_install \
-                --json-info "{\"appid\":\"context_chat_backend\",\"name\":\"Context Chat Backend\",\"daemon_config_name\":\"manual_install\",\"version\":\"1.0.0\",\"secret\":\"$${CONTEXT_CHAT_BACKEND_SECRET}\",\"port\":10034}" \
-                --wait-finish
           EOT
           ]
 
@@ -1600,16 +1576,6 @@ resource "kubernetes_job_v1" "nextcloud_ai_bootstrap" {
               secret_key_ref {
                 name = kubernetes_secret_v1.nextcloud_ai.metadata[0].name
                 key  = "LITELLM_API_KEY"
-              }
-            }
-          }
-
-          env {
-            name = "CONTEXT_CHAT_BACKEND_SECRET"
-            value_from {
-              secret_key_ref {
-                name = kubernetes_secret_v1.nextcloud_context_chat_backend.metadata[0].name
-                key  = "APP_SECRET"
               }
             }
           }
@@ -1682,6 +1648,194 @@ resource "kubernetes_job_v1" "nextcloud_ai_bootstrap" {
 
   # Re-running tofu shouldn't try to mutate a completed Job in place.
   # Assistant config changes force a new Job via the hashed name above.
+  lifecycle {
+    ignore_changes = [spec[0].template]
+  }
+}
+
+# =============================================================================
+# Context Chat removal (2026-12-23)
+# =============================================================================
+# One-off Job: turns the context_chat app off and unregisters its backend and
+# the AppAPI daemon entry that pointed at it, so Nextcloud stops calling it.
+# Runs before the backend itself is stopped. Safe to run again.
+
+resource "kubernetes_job_v1" "nextcloud_context_chat_removal" {
+  # A failure here must not hold up other changes to this stack.
+  wait_for_completion = false
+
+  depends_on = [
+    kubernetes_deployment_v1.nextcloud_server,
+    kubernetes_service_v1.nextcloud_server,
+  ]
+
+  metadata {
+    name      = "nextcloud-context-chat-removal"
+    namespace = local.namespaces["nextcloud"]
+  }
+
+  spec {
+    backoff_limit = 6
+
+    template {
+      metadata {
+        labels = { app = "nextcloud-context-chat-removal" }
+      }
+
+      spec {
+        restart_policy = "OnFailure"
+
+        # Co-locate with the server pod for RWO custom-apps PVC sharing.
+        affinity {
+          pod_affinity {
+            required_during_scheduling_ignored_during_execution {
+              label_selector {
+                match_expressions {
+                  key      = "app"
+                  operator = "In"
+                  values   = [local.nextcloud_server_labels.app]
+                }
+              }
+              topology_key = "kubernetes.io/hostname"
+            }
+          }
+        }
+
+        container {
+          name  = "occ"
+          image = local.nextcloud_server_image
+
+          resources {
+            requests = {
+              cpu    = "50m"
+              memory = "128Mi"
+            }
+            limits = {
+              cpu    = "1"
+              memory = "1Gi"
+            }
+          }
+
+          command = ["/bin/sh", "-c", <<-EOT
+            set -eu
+            # Excludes match the mount points; /config is NOT excluded because
+            # the image-stock config dir (CAN_INSTALL, .htaccess, .sample.php)
+            # ensures /var/www/html/config is www-data-writable. Our secret
+            # subPath mount of nextcloud-k8s.config.php overlays cleanly.
+            rsync -rlDog --chown=www-data:www-data \
+              --exclude=/data/ \
+              --exclude=/custom_apps/ --exclude=/themes/ \
+              /usr/src/nextcloud/ /var/www/html/
+            install -d -o www-data -g www-data /var/www/html/themes
+            echo "Waiting for Nextcloud server to be installed..."
+            for i in $(seq 1 60); do
+              code=$(curl -s -o /tmp/status.json -w '%%{http_code}' \
+                -H "Host: $${HOST}" \
+                http://nextcloud-server.${local.nextcloud_namespace}.svc.cluster.local/status.php || true)
+              if [ "$code" = "200" ] && grep -q '"installed":true' /tmp/status.json; then
+                break
+              fi
+              sleep 5
+            done
+
+            cd /var/www/html
+            runuser -u www-data -- php occ status
+            if runuser -u www-data -- php occ app:list --enabled | grep -q ' - context_chat:'; then
+              runuser -u www-data -- php occ app:disable context_chat
+            fi
+            if runuser -u www-data -- php occ app_api:app:list | grep -q context_chat_backend; then
+              # Without --rm-data: the backend's index stays on its volume.
+              runuser -u www-data -- php occ app_api:app:unregister context_chat_backend
+            fi
+            # Refuses by itself if another external app uses this daemon.
+            if runuser -u www-data -- php occ app_api:daemon:list | grep -q manual_install; then
+              runuser -u www-data -- php occ app_api:daemon:unregister manual_install
+            fi
+
+            echo "What is left:"
+            runuser -u www-data -- php occ app:list --enabled >/tmp/enabled
+            runuser -u www-data -- php occ app_api:app:list >/tmp/external
+            cat /tmp/external
+            if grep -q ' - context_chat:' /tmp/enabled || grep -q context_chat_backend /tmp/external; then
+              echo "Context Chat is still registered." >&2
+              exit 1
+            fi
+            echo "Context Chat is disabled and its backend is unregistered."
+          EOT
+          ]
+
+          env {
+            name  = "HOST"
+            value = local.nextcloud_host
+          }
+
+          volume_mount {
+            name       = "custom-apps"
+            mount_path = "/var/www/html/custom_apps"
+          }
+
+          volume_mount {
+            name       = "data"
+            mount_path = "/var/www/html/data"
+          }
+
+          volume_mount {
+            name       = "config"
+            mount_path = "/var/www/html/config/nextcloud-k8s.config.php"
+            sub_path   = "nextcloud-k8s.config.php"
+          }
+
+          # Hand-managed Secret with the pre-existing install state
+          # (passwordsalt, secret, instanceid, dbpassword) recovered from
+          # the legacy app PVC. TODO codify into tofu (see task #9).
+          volume_mount {
+            name       = "install-state"
+            mount_path = "/var/www/html/config/install-state.config.php"
+            sub_path   = "install-state.config.php"
+            read_only  = true
+          }
+        }
+
+        volume {
+          name = "custom-apps"
+          persistent_volume_claim {
+            claim_name = kubernetes_persistent_volume_claim_v1.nextcloud_custom_apps.metadata[0].name
+          }
+        }
+
+        volume {
+          name = "data"
+          persistent_volume_claim {
+            claim_name = kubernetes_persistent_volume_claim_v1.nextcloud_data.metadata[0].name
+          }
+        }
+
+        volume {
+          name = "config"
+          secret {
+            secret_name = kubernetes_secret_v1.nextcloud_config.metadata[0].name
+            items {
+              key  = "nextcloud-k8s.config.php"
+              path = "nextcloud-k8s.config.php"
+            }
+          }
+        }
+
+        volume {
+          name = "install-state"
+          secret {
+            secret_name = kubernetes_secret_v1.nextcloud_install_state.metadata[0].name
+            items {
+              key  = "install-state.config.php"
+              path = "install-state.config.php"
+            }
+          }
+        }
+      }
+    }
+  }
+
+  # Re-running tofu shouldn't try to mutate a completed Job in place.
   lifecycle {
     ignore_changes = [spec[0].template]
   }
@@ -2223,7 +2377,9 @@ resource "kubernetes_deployment_v1" "nextcloud_context_chat_backend" {
   }
 
   spec {
-    replicas = 1
+    # Stopped on 2026-12-23: the owner is retiring this app. Its data stays until
+    # they say otherwise. Set this back to 1 to bring the app back.
+    replicas = 0
 
     strategy {
       type = "Recreate"

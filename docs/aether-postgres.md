@@ -2,7 +2,7 @@
 
 ## Shared PG19 defaults
 
-The [release manifest](../tofu/k8s-apps/modules/postgres_defaults/defaults.json) is vendored from `so/aether-postgres/build/defaults.json`. Update it from the same release as the image. The [shared module](../tofu/k8s-apps/modules/postgres_defaults/main.tf) supplies versioned SQL objects, ordered preloads and database-specific worker settings. The image build checks the manifest against the installed control files. Run `tofu -chdir=tofu/k8s-apps/modules/postgres_defaults test` for the isolated rendering tests.
+The [release manifest](../tofu/k8s-apps/modules/postgres_defaults/defaults.json) is vendored from `so/aether-postgres/build/defaults.json`. Update it from the same release as the image. The one exception now is `otel.trace_min_duration`, added ahead of the image because older images ignore it. Keep `pg_jetstream` at 0.2.3 until every cluster runs an image that ships 0.2.4. The [shared module](../tofu/k8s-apps/modules/postgres_defaults/main.tf) supplies versioned SQL objects, ordered preloads and database-specific worker settings. The image build checks the manifest against the installed control files. Run `tofu -chdir=tofu/k8s-apps/modules/postgres_defaults test` for the isolated rendering tests.
 
 The scope is one application database per PG19 cluster. Cicada targets `cicada_v3`. Pop tenant and function databases, historical databases and recovery clones are outside the profile. Cluster hooks and shared memory still affect the whole instance. Existing search removals stay in effect. Delphi retains BM25. The Daimyo chart accepts extension names only, so it installs image defaults and needs explicit verification of existing extension versions.
 
@@ -10,7 +10,9 @@ A database without a broker binding has JetStream disabled. Adding a binding req
 
 TTL policies need a persistent runner. The native dynamic worker stops at restart. After a database administrator registers the first policy, schedule `SELECT cron.schedule('aether-ttl', '* * * * *', 'SELECT public.ttl_runner()');` under the authorized maintenance identity in that database. Unschedule it when removing the last policy. Keep the policy table restricted and avoid a second dynamic worker.
 
-The managed profile sends PostgreSQL traces to the internal OTLP collector and enables pgSentinel statement history. Existing clusters in `pg19_telemetry_deferred` retain the previous settings until scheduled. Remove one entry per rollout, verify trace delivery and check `pg_stat_statements_history` after representative traffic. Restrict trace access because spans can include SQL.
+The managed profile sends PostgreSQL traces to the internal OTLP collector and enables pgSentinel statement history. PostgreSQL exports a span only for a sampled application trace, or when it lasts 20 ms. Images built before 2026-12-23 ignore that limit and export everything, so roll the image before enabling traces. Spans use the service name `<app>-postgres`.
+
+Two temporary lists hold existing clusters back. `pg19_traces_deferred` needs a reload to change and `pg19_history_deferred` restarts Postgres. Remove one entry per rollout. Verify trace delivery, or check `pg_stat_statements_history` after representative traffic. Spans carry the operation name, query ID and plan ID, never SQL text or parameters.
 
 For existing databases, roll one cluster at a time. A single-instance cluster has downtime during a restart.
 

@@ -45,7 +45,12 @@ locals {
   # `pop:postgres` host plugin. null keeps the stock host image: pop-api
   # (fnData.enabled in pop.tf) must stay off until this is set, because a
   # workload importing pop:postgres cannot bind on the stock host.
-  pop_host_image = null # e.g. { registry = "registry.gitlab.home.shdr.ch", repository = "so/pop/pop-host", tag = "<sha>@sha256:<digest>" }
+  # so/pop main a302698 (pipeline #29281).
+  pop_host_image = {
+    registry   = "registry.gitlab.home.shdr.ch"
+    repository = "so/pop/pop-host"
+    tag        = "a3026982914e0f377bec9c5a9e367393b846f0e0@sha256:787f535da1460405f212a45f8bf387e4708da5a37368a98f9452d077028baa30"
+  }
   # Extra NATS grants for pop apps, beyond each app's own `pop.<org>.<project>.>`.
   # Keyed "<org>/<project>"; production deploys only. Every subject here must
   # also be imported into the POP_DATA account (events_nats.tf), read-only

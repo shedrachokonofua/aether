@@ -4,8 +4,19 @@ variable "database" {
   type = string
 }
 
-variable "defer_telemetry" {
-  description = "Hold existing clusters at their previous settings until their scheduled restart."
+variable "service_name" {
+  description = "Service name on exported spans, so clusters can be told apart."
+  type        = string
+}
+
+variable "defer_traces" {
+  description = "Hold trace export off. Changing it needs a reload only."
+  type        = bool
+  default     = false
+}
+
+variable "defer_history" {
+  description = "Hold pgSentinel statement history off until the cluster's scheduled restart."
   type        = bool
   default     = false
 }
@@ -48,7 +59,11 @@ locals {
     local.bound ? ["pg_jetstream"] : []
   ))
   parameters = merge(
-    { for k, v in local.profile.parameters : k => v if var.stage != "legacy" && !(var.defer_telemetry && contains(["otel.export_traces", "otel.otlp_endpoint", "pgsentinel_pgssh.enable"], k)) },
+    { for k, v in local.profile.parameters : k => v if var.stage != "legacy" &&
+      !(var.defer_traces && startswith(k, "otel.")) &&
+      !(var.defer_history && k == "pgsentinel_pgssh.enable")
+    },
+    var.stage == "legacy" || var.defer_traces ? {} : { "otel.service_name" = var.service_name },
     { for k in local.profile.database_parameters : k => var.database if var.stage != "legacy" },
     local.bound ? {
       output_plugin_libraries           = "pgoutput, pg_jetstream"

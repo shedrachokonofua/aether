@@ -310,10 +310,12 @@ resource "kubernetes_deployment_v1" "snapotter" {
             mount_path = "/data"
           }
 
+          # Exits at once when the marker file exists. A full package install can
+          # use more than this request; the 6Gi limit covers it.
           resources {
             requests = {
               cpu              = "100m"
-              memory           = "2Gi"
+              memory           = "512Mi"
               "nvidia.com/gpu" = "1"
             }
             limits = {
@@ -349,12 +351,12 @@ resource "kubernetes_deployment_v1" "snapotter" {
             mount_path = "/tmp/workspace"
           }
 
-          # 2026-11-24: 30-day peak working set 1,032Mi (Goldilocks upper bound
-          # 1,018Mi); the request was 3.5Gi. The 12Gi limit covers spikes.
+          # 2026-12-23: reserve for idle use (about 0.4Gi), not the 30-day peak
+          # (1,032Mi in November). The 12Gi limit covers jobs and spikes.
           resources {
             requests = {
               cpu                 = "50m"
-              memory              = "1280Mi"
+              memory              = "512Mi"
               "ephemeral-storage" = "2Gi"
               "nvidia.com/gpu"    = "1"
             }

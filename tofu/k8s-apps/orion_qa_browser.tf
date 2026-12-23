@@ -27,7 +27,9 @@ resource "kubernetes_deployment_v1" "orion_qa_browser" {
   }
 
   spec {
-    replicas = 1
+    # Stopped on 2026-12-23: the owner is retiring this app. Its data stays until
+    # they say otherwise. Set this back to 1 to bring the app back.
+    replicas = 0
     selector {
       match_labels = local.orion_qa_browser_labels
     }

@@ -604,6 +604,9 @@ groups:
           summary: "Public app probe failed for {{ $labels.probe_hostname }}"
           description: "blackbox http_2xx probe to {{ $labels.instance }} (namespace {{ $labels.probe_namespace }}) has been failing for 5 minutes"
 
+      # remux, open-design and files (nextExplorer) were stopped on purpose on
+      # 2026-12-23. Drop them from the query once their hostnames leave
+      # namespace_contracts.tf and the monitoring stack's probes are re-rendered.
       - uid: probe-failed-internal
         title: Probe Failed Internal
         condition: C
@@ -629,6 +632,7 @@ groups:
                   AND TimeUnix > now() - INTERVAL 5 MINUTE
                   AND ServiceName = 'blackbox-http-apps'
                   AND Attributes['probe_exposure'] IN ('internal', 'tunnel')
+                  AND Attributes['probe_hostname'] NOT IN ('remux.home.shdr.ch', 'open-design.home.shdr.ch', 'files.home.shdr.ch')
                 GROUP BY instance, probe_hostname, probe_namespace, probe_exposure
               refId: A
           - refId: B

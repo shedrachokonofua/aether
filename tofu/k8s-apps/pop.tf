@@ -47,8 +47,10 @@ locals {
   # authentication on SSO sites via POST /internal/session/bearer.
   # pop-api, pop-origin and chart: so/pop main c0b70c3 (pipeline #29068): jobs,
   # schedules, NATS KV, uploads and search (pop_messaging.tf).
-  pop_api_image_tag    = "sha256:3306e737dd4daa086ac28edc9e5d7060589eee9396de921ef0152e4d845a0830"
-  pop_origin_image_tag = "sha256:66433604c90dea05b85e70dd567e6893f3e4250ae55fe36e9f0277fa9d6906c3"
+  # pop-api, pop-origin and chart: so/pop main a302698 (pipeline #29281): function
+  # database writes keep the page's pin; a first deploy with jobs no longer deadlocks.
+  pop_api_image_tag    = "sha256:5c6115d850c342bca612f1d3ba96512cb8d01351cd99ca4bd86e411c83057039"
+  pop_origin_image_tag = "sha256:d11ca3eae9bdc862334b000218f3c913b734da94dc6545ad6d641b3eac7fcf96"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
@@ -306,7 +308,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "c0b70c39070329f24ff8878e8010608b45219392"
+  pop_chart_release = "a3026982914e0f377bec9c5a9e367393b846f0e0"
 }
 
 resource "terraform_data" "pop_chart" {

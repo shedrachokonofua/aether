@@ -1012,13 +1012,18 @@ resource "helm_release" "aether_nats" {
     }
 
     container = {
+      env = {
+        # Go does not read the container limit by itself. Without this the garbage
+        # collector lets the heap grow into the limit and the kernel kills the server.
+        GOMEMLIMIT = "1800MiB"
+      }
       resources = {
         requests = {
           cpu    = "50m"
           memory = "128Mi"
         }
         limits = {
-          memory = "512Mi"
+          memory = "2Gi"
         }
       }
       merge = {

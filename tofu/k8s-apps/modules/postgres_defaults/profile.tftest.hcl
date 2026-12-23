@@ -1,5 +1,6 @@
 variables {
-  database = "notes"
+  database     = "notes"
+  service_name = "notes-postgres"
 }
 
 run "fresh_cluster" {
@@ -9,6 +10,8 @@ run "fresh_cluster" {
       !contains(keys(output.postgresql.parameters), "pg_jetstream.nats_urls") &&
       output.postgresql.parameters["cron.database_name"] == "notes" &&
       output.postgresql.parameters["otel.export_traces"] == "on" &&
+      output.postgresql.parameters["otel.trace_min_duration"] == "20ms" &&
+      output.postgresql.parameters["otel.service_name"] == "notes-postgres" &&
       output.postgresql.parameters["pgsentinel_pgssh.enable"] == "on" &&
       output.postgresql.parameters["pgsentinel.db_name"] == "notes" &&
       output.postgresql.parameters["lattice.worker_database"] == "notes" &&
@@ -47,16 +50,27 @@ run "roll_preloads" {
   }
 }
 
-run "deferred_telemetry" {
+run "deferred_traces" {
   command = plan
   variables {
-    defer_telemetry = true
+    defer_traces = true
   }
   assert {
-    condition = (output.postgresql.parameters["pgsentinel.db_name"] == "notes" &&
-      !contains(keys(output.postgresql.parameters), "pgsentinel_pgssh.enable") &&
-      !contains(keys(output.postgresql.parameters), "otel.export_traces") &&
-    !contains(keys(output.postgresql.parameters), "otel.otlp_endpoint"))
-    error_message = "Deferred clusters must retain their previous telemetry settings."
+    condition = (output.postgresql.parameters["pgsentinel_pgssh.enable"] == "on" &&
+    length([for k in keys(output.postgresql.parameters) : k if startswith(k, "otel.")]) == 0)
+    error_message = "Holding traces must leave history on and set no trace parameter."
+  }
+}
+
+run "deferred_history" {
+  command = plan
+  variables {
+    defer_history = true
+  }
+  assert {
+    condition = (output.postgresql.parameters["otel.export_traces"] == "on" &&
+      output.postgresql.parameters["pgsentinel.db_name"] == "notes" &&
+    !contains(keys(output.postgresql.parameters), "pgsentinel_pgssh.enable"))
+    error_message = "Holding history must leave traces on and avoid a restart."
   }
 }

@@ -27,6 +27,7 @@
     "pg_jetstream.enabled": "off",
     "compute_query_id": "on",
     "otel.export_traces": "on",
+    "otel.trace_min_duration": "20ms",
     "otel.otlp_endpoint": "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318",
     "pgsentinel_pgssh.enable": "on",
     "pgaudit.log": "ddl,role",

@@ -20,9 +20,15 @@ locals {
     x-bridge = { name = local.x_bridge_database, owner = "app" }
   }
 
-  # pgSentinel history requires a postmaster restart. Remove one existing cluster per rollout.
-  pg19_telemetry_deferred = toset([
+  # Temporary holds on the shared telemetry defaults. Empty both lists, then
+  # delete them. Traces change by reload, and wait for an image that bounds
+  # their volume. pgSentinel history restarts Postgres, one cluster per rollout.
+  pg19_traces_deferred = toset([
     "acta", "assay", "augur", "daimyo", "delphi", "helios", "metatron",
+    "mnemo", "moira", "orion", "pharos", "pop", "turmeric", "x-bridge",
+  ])
+  pg19_history_deferred = toset([
+    "acta", "assay", "augur", "delphi", "helios", "metatron",
     "mnemo", "moira", "orion", "pharos", "pop", "turmeric", "x-bridge",
   ])
 
@@ -53,13 +59,15 @@ locals {
 }
 
 module "pg19" {
-  source          = "./modules/postgres_defaults"
-  for_each        = local.pg19_databases
-  database        = each.value.name
-  defer_telemetry = contains(local.pg19_telemetry_deferred, each.key)
-  stage           = contains(keys(local.aether_postgres_images), each.key) ? lookup(local.pg19_rollout, each.key, "ready") : "legacy"
-  delivery        = lookup(local.pg19_delivery, each.key, null)
-  extra_preloads  = lookup(local.pg19_extra_preloads, each.key, [])
+  source         = "./modules/postgres_defaults"
+  for_each       = local.pg19_databases
+  database       = each.value.name
+  service_name   = "${each.key}-postgres"
+  defer_traces   = contains(local.pg19_traces_deferred, each.key)
+  defer_history  = contains(local.pg19_history_deferred, each.key)
+  stage          = contains(keys(local.aether_postgres_images), each.key) ? lookup(local.pg19_rollout, each.key, "ready") : "legacy"
+  delivery       = lookup(local.pg19_delivery, each.key, null)
+  extra_preloads = lookup(local.pg19_extra_preloads, each.key, [])
 }
 
 # These bootstrap DBs have no existing Database object. Adopt with retain.

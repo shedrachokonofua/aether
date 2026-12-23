@@ -27,6 +27,13 @@ resource "helm_release" "kube_state_metrics" {
 
     # Placement is left to the arch-labeler plus Kyverno.
 
+    # kube-state-metrics lists every object of each collected type, in full, on
+    # start and on every relist. Secrets were 148 MB of that on 2026-12-23
+    # (Helm release history: 593 Secrets, 146 MB) against ~27 MB for the other
+    # large types, so a relist filled the 256Mi limit, stalled the process and
+    # the liveness probe killed it in a loop. Nothing reads kube_secret_*.
+    collectorsExclude = ["secrets"]
+
     resources = {
       requests = { cpu = "20m", memory = "64Mi" }
       limits   = { cpu = "200m", memory = "256Mi" }

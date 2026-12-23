@@ -25,7 +25,7 @@
 # image that has fn_data.
 
 locals {
-  pop_fn_data_enabled = false
+  pop_fn_data_enabled = true
 }
 
 resource "random_password" "pop_fn_bootstrap" {

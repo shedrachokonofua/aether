@@ -1975,6 +1975,22 @@ resource "helm_release" "daimyo" {
         primaryUpdateMethod   = "switchover"
         primaryUpdateStrategy = "unsupervised"
         smartShutdownTimeout  = local.cnpg_smart_shutdown_timeout
+        # Database pods are bare pods, so Kyverno's per-namespace default never
+        # reaches them and they ran at priority 0, below every app and CI job.
+        # game-server pushed out delphi-cnpg-2 that way (2026-12-23 14:31 UTC).
+        priorityClassName = "aether-platform"
+        # One copy per machine (2026-12-23). The operator's default only
+        # prefers this, and both copies sat on talos-neo. A primary counts as
+        # dead when it reaches neither the API server nor any other copy, so
+        # each stall there got a healthy primary killed (11:01, 12:27, 12:51,
+        # 13:08, 13:57 UTC). If no second machine has room, the standby stays
+        # Pending and the primary keeps running.
+        affinity = {
+          enablePodAntiAffinity = true
+          podAntiAffinityType   = "required"
+          topologyKey           = "kubernetes.io/hostname"
+          nodeSelector          = { "kubernetes.io/arch" = "amd64" }
+        }
         # 2Gi limit, 768Mi request (2026-11-28; were 1Gi/384Mi): daimyo-pg-1
         # had restarted 78 times in 22 days, and a parallel scan of the 4 GB
         # audit table killed the postmaster, failing over to the replica.
