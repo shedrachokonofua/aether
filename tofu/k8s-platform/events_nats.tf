@@ -78,6 +78,11 @@ locals {
   events_nats_pop_live_personal_uri = "spiffe://aether.shdr.ch/nats/daimyo/org/personal/pop-live"
   # pop-api platform event publisher (`POP` stream: `pop.<org>.feedback.submitted`).
   events_nats_pop_api_uri = "spiffe://aether.shdr.ch/nats/events/pop-api"
+  # Pop app data in `POP_DATA`, one user per client. Same literals in
+  # k8s-apps/pop_messaging.tf (their Certificates).
+  events_nats_pop_data_api_uri      = "spiffe://aether.shdr.ch/nats/pop-data/api"
+  events_nats_pop_data_origin_uri   = "spiffe://aether.shdr.ch/nats/pop-data/origin"
+  events_nats_pop_data_postgres_uri = "spiffe://aether.shdr.ch/nats/pop-data/postgres"
   events_nats_daimyo_org_uris = {
     for org in local.daimyo_orgs : org => "spiffe://aether.shdr.ch/nats/daimyo/org/${org}"
   }
@@ -645,6 +650,16 @@ resource "helm_release" "aether_nats" {
                   service  = "delphi.ingest.orion-threads.>"
                   accounts = ["personal"]
                 },
+                # pop-api indexes files uploaded to Pop apps, one collection
+                # `pop.<org>.<project>._files` per app.
+                {
+                  service  = "delphi.ingest.pop.>"
+                  accounts = ["POP_DATA"]
+                },
+                {
+                  service  = "delphi.control.pop.>"
+                  accounts = ["POP_DATA"]
+                },
               ]
               users = [
                 { user = local.events_nats_delphi_server_uri },
@@ -697,22 +712,111 @@ resource "helm_release" "aether_nats" {
                 { user = local.events_nats_wasmcloud_pop_runtime_uri },
               ]
             }
-            # Untrusted `pop` user functions get an isolated data-plane account
-            # separate from `WASMCLOUD`, while `pop`'s scheduler identity shares
-            # `WASMCLOUD` with `runtime-operator` for workload placement only.
-            # Streams POP (`pop.>`) and POP_PREVIEW (`pop-preview.>`) hold every
-            # app's messages; the host plugin confines each app to its own
+            # Pop app data (so/pop docs/db.md) and Pop functions' messages. The
+            # pop scheduler identity shares `WASMCLOUD` with `runtime-operator`
+            # for workload placement only. Streams POP (`pop.>`) and POP_PREVIEW
+            # (`pop-preview.>`) hold every app's messages, and pop-api creates
+            # one `KV_pop_*` stream per app environment (256 MiB, R1).
+            # The host plugin confines functions to their own
             # `pop.<org>.<project>.>`. An extra grant in wasmcloud.tf
             # `pop_fn_nats_grants` needs its subjects imported here, read-only
             # (a stream export from the source account), e.g.
             #   imports = [{ stream = { account = "DAIMYO", subject = "daimyo.personal.sessionlog.>" } }]
             POP_DATA = {
               jetstream = {
-                max_mem  = 0
-                max_file = 128 * local.events_nats_mib
+                max_mem = 0
+                # A ceiling, not a reservation. Limits count every replica:
+                # POP 256 MiB x 3, POP_PREVIEW 64 MiB and 256 MiB per app
+                # environment. Pop keeps ten previews per project.
+                max_file = 64 * local.events_nats_gib
               }
+              imports = [
+                { service = { account = "DELPHI", subject = "delphi.ingest.pop.>" } },
+                { service = { account = "DELPHI", subject = "delphi.control.pop.>" } },
+              ]
               users = [
-                { user = local.events_nats_wasmcloud_pop_data_uri },
+                {
+                  # Host group running user functions, and the job that creates
+                  # POP and POP_PREVIEW. App KV, presence and search belong to
+                  # pop-api and pop-origin.
+                  user = local.events_nats_wasmcloud_pop_data_uri
+                  permissions = {
+                    publish = {
+                      deny = [
+                        "$KV.>",
+                        "presence.>",
+                        "delphi.>",
+                        "$JS.API.STREAM.DELETE.>",
+                        "$JS.API.STREAM.PURGE.>",
+                      ]
+                    }
+                    subscribe = {
+                      deny = ["$KV.>", "presence.>"]
+                    }
+                  }
+                },
+                {
+                  # Creates and deletes the KV streams, runs job consumers on
+                  # POP, announces files and indexes them in Delphi.
+                  user = local.events_nats_pop_data_api_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "$JS.API.STREAM.INFO.*",
+                        "$JS.API.STREAM.CREATE.*",
+                        "$JS.API.STREAM.DELETE.*",
+                        "$JS.API.CONSUMER.INFO.POP.*",
+                        "$JS.API.CONSUMER.CREATE.POP.>",
+                        "$JS.API.CONSUMER.DURABLE.CREATE.POP.*",
+                        "$JS.API.CONSUMER.MSG.NEXT.POP.*",
+                        "$JS.ACK.POP.>",
+                        "pop.*.*.files.*",
+                        "pop-preview.*.*.*.files.*",
+                        "delphi.ingest.pop.>",
+                        "delphi.control.pop.>",
+                      ]
+                      deny = [
+                        "$JS.API.STREAM.CREATE.POP",
+                        "$JS.API.STREAM.CREATE.POP_PREVIEW",
+                        "$JS.API.STREAM.DELETE.POP",
+                        "$JS.API.STREAM.DELETE.POP_PREVIEW",
+                      ]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX.>"]
+                    }
+                  }
+                },
+                {
+                  # Reads and writes visitors' KV entries and relays presence.
+                  user = local.events_nats_pop_data_origin_uri
+                  permissions = {
+                    publish = {
+                      allow = ["$KV.>", "$JS.API.STREAM.MSG.GET.*", "presence.>"]
+                      deny  = ["$JS.API.STREAM.MSG.GET.POP", "$JS.API.STREAM.MSG.GET.POP_PREVIEW"]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX_poplive.>", "presence.>"]
+                    }
+                  }
+                },
+                {
+                  # pg_jetstream workers inside Pop's CNPG cluster. They wake
+                  # jobs, store schedules and purge cancelled ones.
+                  user = local.events_nats_pop_data_postgres_uri
+                  permissions = {
+                    publish = {
+                      allow = [
+                        "pop.*.*.jobs.>",
+                        "$JS.API.STREAM.INFO.POP",
+                        "$JS.API.STREAM.PURGE.POP",
+                      ]
+                    }
+                    subscribe = {
+                      allow = ["_INBOX.>"]
+                    }
+                  }
+                },
               ]
             }
             DAIMYO_DEV = {
@@ -1128,8 +1232,9 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
           }]
         },
         {
-          # pop-origin live streams (ephemeral push consumers on `SESSIONLOG-personal`)
-          # and pop-api platform event publisher (`POP` stream: `pop.<org>.feedback.submitted`).
+          # pop-origin live streams (ephemeral push consumers on `SESSIONLOG-personal`),
+          # pop-api platform event publisher (`POP` stream: `pop.<org>.feedback.submitted`)
+          # and both services' Pop app data in `POP_DATA`.
           fromEndpoints = [
             {
               matchLabels = {
@@ -1186,6 +1291,21 @@ resource "kubernetes_manifest" "events_nats_network_policy" {
             matchLabels = {
               "io.kubernetes.pod.namespace" = module.namespace["osprey"].name
               "cnpg.io/cluster"             = "osprey-cnpg"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "4222", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Pop CNPG: pg_jetstream wakes jobs and stores schedules on `POP`
+          # as spiffe://aether.shdr.ch/nats/pop-data/postgres.
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.pop_namespace
+              "cnpg.io/cluster"             = "pop"
             }
           }]
           toPorts = [{
