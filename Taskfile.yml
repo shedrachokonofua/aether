@@ -402,30 +402,20 @@ tasks:
   # ===========================================================================
   nix:build-vm-image:
     desc: Build NixOS VM base image (qcow2 for Proxmox + Terraform)
-    vars:
-      STEP_CA_IP:
-        sh: yq '.step_ca.ip' config/vm.yml
     cmds:
       - |
-        echo "Fetching SSH CA public key from step-ca..."
-        SSH_CA_PUBKEY=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.STEP_CA_IP}} cat /etc/step-ca/certs/ssh_user_ca_key.pub)
         echo "Building VM base image (qcow2)..."
         rm -rf .nix-vm-image
-        SSH_CA_PUBKEY="$SSH_CA_PUBKEY" nix build .#vm-base-image --impure -o .nix-vm-image
+        nix build .#vm-base-image -o .nix-vm-image
         echo "✅ Image built: $(ls .nix-vm-image/*.qcow2)"
 
   nix:build-lxc-image:
     desc: Build NixOS LXC base image (tar.xz for Proxmox)
-    vars:
-      STEP_CA_IP:
-        sh: yq '.step_ca.ip' config/vm.yml
     cmds:
       - |
-        echo "Fetching SSH CA public key from step-ca..."
-        SSH_CA_PUBKEY=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.STEP_CA_IP}} cat /etc/step-ca/certs/ssh_user_ca_key.pub)
         echo "Building LXC base image..."
         rm -rf .nix-lxc-image
-        SSH_CA_PUBKEY="$SSH_CA_PUBKEY" nix build .#lxc-base-image --impure -o .nix-lxc-image
+        nix build .#lxc-base-image -o .nix-lxc-image
         echo "✅ Image built: $(ls .nix-lxc-image/tarball/*.tar.xz)"
 
   nix:upload-vm-image:
@@ -769,15 +759,12 @@ tasks:
       then runs nixos-rebuild on the target so the (x86_64-linux) IFD inputs
       build natively — supports running deploys from non-Linux laptops.
     vars:
-      STEP_CA_IP:
-        sh: yq '.step_ca.ip' config/vm.yml
       REMOTE_PATH: '{{.REMOTE_PATH | default "/root/aether"}}'
       BUILD_IP: '{{.BUILD_IP | default ""}}'
       REMOTE_BUILD_PATH: '{{.REMOTE_BUILD_PATH | default "/root/aether-build"}}'
     cmds:
       - |
         set -euo pipefail
-        SSH_CA_PUBKEY=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.STEP_CA_IP}} cat /etc/step-ca/certs/ssh_user_ca_key.pub)
         if [ -n "{{.BUILD_IP}}" ]; then
           # A shared builder may already be serving another deployment. In reuse
           # mode check its identity and renewal services without reissuing its cert.
@@ -807,7 +794,7 @@ tasks:
             --exclude=/ansible/playbooks/public_gateway_stack/caddy/aether-link-caddy \
             ./ root@{{.BUILD_IP}}:{{.REMOTE_BUILD_PATH}}/
           SYSTEM_PATH=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.BUILD_IP}} \
-            "cd {{.REMOTE_BUILD_PATH}} && SSH_CA_PUBKEY=\"$SSH_CA_PUBKEY\" nix --extra-experimental-features 'nix-command flakes' build --print-out-paths .#nixosConfigurations.\"{{.FLAKE_TARGET}}\".config.system.build.toplevel --no-link --impure")
+            "cd {{.REMOTE_BUILD_PATH}} && nix --extra-experimental-features 'nix-command flakes' build --print-out-paths .#nixosConfigurations.\"{{.FLAKE_TARGET}}\".config.system.build.toplevel --no-link")
           export NIX_SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
           nix copy --no-check-sigs \
             --from ssh-ng://root@{{.BUILD_IP}} \
@@ -836,7 +823,7 @@ tasks:
             --exclude=/ansible/playbooks/public_gateway_stack/caddy/aether-link-caddy \
             ./ root@{{.TARGET_IP}}:{{.REMOTE_PATH}}/
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{{.TARGET_IP}} \
-            "cd {{.REMOTE_PATH}} && SSH_CA_PUBKEY=\"$SSH_CA_PUBKEY\" nix --extra-experimental-features 'nix-command flakes' run nixpkgs#nixos-rebuild -- switch --flake .#{{.FLAKE_TARGET}} --impure"
+            "cd {{.REMOTE_PATH}} && nix --extra-experimental-features 'nix-command flakes' run nixpkgs#nixos-rebuild -- switch --flake .#{{.FLAKE_TARGET}}"
         fi
 
   provision:step-ca:

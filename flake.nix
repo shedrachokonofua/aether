@@ -62,14 +62,13 @@
         };
       };
 
-      # SSH CA key module - reads from environment variable at build time
-      # Build with: SSH_CA_PUBKEY="ecdsa-sha2..." nix build .#vm-base-image --impure
+      # The SSH user CA every host trusts: the public key step-ca itself serves,
+      # reviewed in this repo. Builds are pure; a new CA key is a commit here.
       sshCaModule = { lib, ... }: {
-        aether.base.sshCaPubKey = builtins.getEnv "SSH_CA_PUBKEY";
+        aether.base.sshCaPubKey = lib.trim (builtins.readFile ./nix/hosts/step-ca/certs/ssh_user_ca_key.pub);
       };
 
       # System-agnostic outputs (NixOS configurations)
-      # Build with: SSH_CA_PUBKEY="$(ssh root@step-ca cat /etc/step-ca/certs/ssh_user_ca_key.pub)" nixos-rebuild ... --impure
       nixosConfigurations = {
         adguard = nixos.lib.nixosSystem {
           inherit system;
@@ -406,7 +405,7 @@
       inherit nixosConfigurations; 
       
       # Base images for VMs and LXCs
-      # Build with: SSH_CA_PUBKEY="$(ssh root@step-ca cat /etc/step-ca/certs/ssh_user_ca_key.pub)" nix build .#vm-base-image --impure
+      # Build with: nix build .#vm-base-image
       packages.${system} = {
         # qcow2 image for Terraform + cloud-init workflow
         vm-base-image = nixos-generators.nixosGenerate {

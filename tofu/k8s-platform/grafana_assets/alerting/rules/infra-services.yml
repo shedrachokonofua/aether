@@ -1096,7 +1096,8 @@ groups:
                 INNER JOIN (
                   SELECT Attributes['namespace'] AS namespace, Attributes['name'] AS name, Attributes['issuer_group'] AS issuer_group, Attributes['issuer_kind'] AS issuer_kind, Attributes['issuer_name'] AS issuer_name, argMax(Value, TimeUnix) AS ready FROM otel.otel_metrics_gauge WHERE MetricName = 'certmanager_certificate_ready_status' AND TimeUnix > now() - INTERVAL 5 MINUTE AND Attributes['condition'] = 'True' GROUP BY namespace, name, issuer_group, issuer_kind, issuer_name
                 ) AS r ON t.namespace = r.namespace AND t.name = r.name AND t.issuer_group = r.issuer_group AND t.issuer_kind = r.issuer_kind AND t.issuer_name = r.issuer_name
-                WHERE t.ts - toUnixTimestamp(now()) < 0 AND r.ready = 0
+                -- Ready stays True until the old certificate expires, so it cannot tell that a renewal is late.
+                WHERE t.ts < toUnixTimestamp(now()) AND (t.ts > 0 OR r.ready = 0)
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -1123,7 +1124,7 @@ groups:
           channel: digest
         annotations:
           summary: "Kubernetes certificate {{ $labels.namespace }}/{{ $labels.name }} renewal is overdue"
-          description: "cert-manager has passed its renewal timestamp without a Ready certificate."
+          description: "cert-manager should have renewed it more than 10 minutes ago and has not. The current certificate may still be valid."
 
       - uid: k8s-cert-expiring-critical
         title: Kubernetes certificate near expiry
@@ -1149,9 +1150,10 @@ groups:
                   SELECT Attributes['namespace'] AS namespace, Attributes['name'] AS name, Attributes['issuer_group'] AS issuer_group, Attributes['issuer_kind'] AS issuer_kind, Attributes['issuer_name'] AS issuer_name, argMax(Value, TimeUnix) AS ts FROM otel.otel_metrics_gauge WHERE MetricName = 'certmanager_certificate_expiration_timestamp_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, name, issuer_group, issuer_kind, issuer_name
                 ) AS t
                 INNER JOIN (
-                  SELECT Attributes['namespace'] AS namespace, Attributes['name'] AS name, Attributes['issuer_group'] AS issuer_group, Attributes['issuer_kind'] AS issuer_kind, Attributes['issuer_name'] AS issuer_name, argMax(Value, TimeUnix) AS ready FROM otel.otel_metrics_gauge WHERE MetricName = 'certmanager_certificate_ready_status' AND TimeUnix > now() - INTERVAL 5 MINUTE AND Attributes['condition'] = 'True' GROUP BY namespace, name, issuer_group, issuer_kind, issuer_name
+                  SELECT Attributes['namespace'] AS namespace, Attributes['name'] AS name, Attributes['issuer_group'] AS issuer_group, Attributes['issuer_kind'] AS issuer_kind, Attributes['issuer_name'] AS issuer_name, argMaxIf(Value, TimeUnix, MetricName = 'certmanager_certificate_ready_status' AND Attributes['condition'] = 'True') AS ready, argMaxIf(Value, TimeUnix, MetricName = 'certmanager_certificate_renewal_timestamp_seconds') AS renewal FROM otel.otel_metrics_gauge WHERE MetricName IN ('certmanager_certificate_ready_status', 'certmanager_certificate_renewal_timestamp_seconds') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, name, issuer_group, issuer_kind, issuer_name HAVING countIf(MetricName = 'certmanager_certificate_ready_status' AND Attributes['condition'] = 'True') > 0
                 ) AS r ON t.namespace = r.namespace AND t.name = r.name AND t.issuer_group = r.issuer_group AND t.issuer_kind = r.issuer_kind AND t.issuer_name = r.issuer_name
-                WHERE t.ts - toUnixTimestamp(now()) < 3600 AND r.ready = 0
+                WHERE t.ts - toUnixTimestamp(now()) < 3600
+                  AND (r.ready = 0 OR (r.renewal > 0 AND r.renewal < toUnixTimestamp(now())))
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -1178,7 +1180,7 @@ groups:
           channel: page
         annotations:
           summary: "Kubernetes certificate {{ $labels.namespace }}/{{ $labels.name }} expires within one hour"
-          description: "cert-manager has not produced a Ready replacement before the certificate's NotAfter."
+          description: "cert-manager has not replaced it, and services using it fail when it expires."
       # =====================================================================
       # Jellyfin — UX / auth / debrid-link observability
       # =====================================================================

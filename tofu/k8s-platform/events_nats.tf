@@ -35,10 +35,12 @@ locals {
   events_nats_mib = 1048576
   events_nats_gib = 1073741824
   events_nats_daimyo_org_max_file = {
-    # 24 GiB counts all three replicas, so 8 GiB of each server's 90 GiB. The four
-    # history streams keep 30 days with no size limit of their own and grew by about
-    # 0.8 GiB (2.4 GiB at R3) on 2026-12-23. At 6 GiB the account was full from about
-    # 20:05Z that day, and NATS refused every new Daimyo and Cicada event.
+    # 24 GiB counts all three replicas, so 8 GiB of each server's 90 GiB. No stream
+    # has a size limit of its own. TASKS, SESSIONLOG and AUDIT keep 24 hours and
+    # WORKFLOWS keeps 30 days (`streams` in tofu/k8s-apps/daimyo.tf), so the first
+    # three follow how busy a day is: they doubled on 2026-12-23. At 6 GiB the account
+    # was full from about 20:05Z that day, and NATS refused every new Daimyo and
+    # Cicada event.
     personal = 24 * 1073741824
     seven30  = 2 * 1073741824
     qa       = 512 * 1048576
@@ -618,8 +620,12 @@ resource "helm_release" "aether_nats" {
             }
             TURMERIC = {
               jetstream = {
-                max_mem  = 0
-                max_file = 3 * local.events_nats_gib
+                max_mem = 0
+                # TURMERIC_INGEST keeps three days at R3 and has no size limit of its
+                # own. At 3 GiB the account was full from 16:20Z on 2026-12-21 to 09:23Z
+                # the next day, and NATS refused what browsers and Pop sent. The busiest
+                # hours that day ran at about 2.4 GiB a day, or 7.2 GiB over three days.
+                max_file = 12 * local.events_nats_gib
               }
               users = [
                 { user = local.events_nats_turmeric_ingest_uri },

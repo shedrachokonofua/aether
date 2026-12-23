@@ -1,0 +1,108 @@
+apiVersion: 1
+
+# Daimyo publishes its events from a PostgreSQL outbox to JetStream. On
+# 2026-12-23 the `personal` account was full from about 20:05 UTC, NATS refused
+# every event and nobody was told. The first rule says that events are not
+# getting through, the second that the store is about to fill up.
+groups:
+  - orgId: 1
+    name: Daimyo Events
+    folder: Alerts
+    interval: 1m
+    rules:
+      # The lowest count in 15 minutes, so a short burst that a retry clears stays
+      # silent. Dead rows are not counted: they never publish.
+      - uid: daimyo-outbox-failing
+        title: Daimyo events — publishing fails
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT org, min(v) AS value FROM (SELECT Attributes['org'] AS org, toStartOfMinute(TimeUnix) AS t, max(Value) AS v FROM otel.otel_metrics_gauge WHERE MetricName = 'daimyo_outbox_failing_rows' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY org, t) GROUP BY org HAVING count() >= 10
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: OK
+        for: 0s
+        labels:
+          severity: critical
+          domain: ai
+        annotations:
+          summary: "Events of org {{ $labels.org }} have failed to publish for 15 minutes"
+          description: "Nothing is lost while the rows wait in the outbox, but triggers, Orion and Metatron get them late. The metric counts the rows that were tried, not all that wait: SELECT org_id, count(*) FROM outbox WHERE dead_at IS NULL GROUP BY 1. The cause is in the rows: SELECT last_error, count(*) FROM outbox WHERE attempts > 0 AND dead_at IS NULL GROUP BY 1. If NATS says resource limits exceeded, the org's account is full: see events_nats_daimyo_org_max_file."
+
+      # On 2026-12-23 this level was passed 13 hours before the account was full.
+      # Every account on aether-nats, not only Daimyo's: a full one refuses
+      # new events whoever owns it.
+      - uid: nats-account-filling
+        title: NATS JetStream — account filling up
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT account, used / total AS value FROM (SELECT Attributes['account_name'] AS account, argMaxIf(Value, TimeUnix, MetricName = 'nats_account_storage_used') AS used, argMaxIf(Value, TimeUnix, MetricName = 'nats_account_max_storage') AS total FROM otel.otel_metrics_gauge WHERE MetricName IN ('nats_account_storage_used', 'nats_account_max_storage') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY account) WHERE total > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0.75]
+              refId: C
+        noDataState: OK
+        execErrState: OK
+        for: 0s
+        labels:
+          severity: warning
+          domain: ai
+        annotations:
+          summary: "NATS account {{ $labels.account }} is {{ $values.B.Value | humanizePercentage }} full"
+          description: "At 100% NATS refuses every new event of the account. The limit counts all replicas (max_file in tofu/k8s-platform/events_nats.tf). Find the stream that grew: nats_stream_total_bytes by stream_name."

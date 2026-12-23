@@ -575,7 +575,23 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT sum(delta) AS value FROM (SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'suricata' AND MetricName = 'suricata_capture_drops_total' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) HAVING count() > 0
+                SELECT toFloat64(
+                  100 * sumIf(delta, MetricName = 'suricata_capture_drops_total')
+                  / nullIf(sumIf(delta, MetricName = 'suricata_capture_packets_total'), 0)
+                ) AS value
+                FROM (
+                  SELECT MetricName,
+                    arraySum(arrayMap((d, x) -> if(d < 0, x, d),
+                      arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),
+                      arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
+                  FROM otel.otel_metrics_sum
+                  WHERE ServiceName = 'suricata'
+                    AND MetricName IN ('suricata_capture_drops_total', 'suricata_capture_packets_total')
+                    AND TimeUnix > now() - INTERVAL 15 MINUTE
+                  GROUP BY MetricName, ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes
+                )
+                HAVING sumIf(delta, MetricName = 'suricata_capture_packets_total') > 0
+                  AND sumIf(delta, MetricName = 'suricata_capture_drops_total') >= 1000
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -592,7 +608,7 @@ groups:
               conditions:
                 - evaluator:
                     type: gt
-                    params: [1000]
+                    params: [1]
               refId: C
         noDataState: OK
         execErrState: Error
@@ -601,8 +617,8 @@ groups:
           severity: warning
           channel: digest
         annotations:
-          summary: 'Suricata dropping capture packets ({{ $values.B.Value | printf "%.0f" }} in 15m) — IDS blind spots under load'
-          description: 'The IDS cannot keep up with traffic; alerts may be missed. Suricata runs on the IDS VM (ids-stack): check its CPU and memory.'
+          summary: 'Suricata dropping {{ $values.B.Value | printf "%.1f" }}% of packets in 15m — IDS blind spots'
+          description: 'The IDS cannot keep up with traffic; alerts may be missed. Suricata runs on ids-stack: check per-worker and receive-queue load, not only CPU and memory.'
 
       - uid: network-dns-servfail
         title: DNS SERVFAIL Elevated

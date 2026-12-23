@@ -302,6 +302,9 @@ let
     ${lib.concatMapStrings (t: ''
     GRANT SELECT ON estate_scan.${t} TO estate_scan_writer_role;
     '') [ "schema_migrations" "scan_runs" "assets" "service_observations" "findings" "stage_artifacts" "inventory_observations" "inventory_names" ]}
+    -- The view runs with the caller's rights, so it needs its base table too.
+    GRANT SELECT ON network.address_declared_current TO estate_scan_writer_role;
+    GRANT SELECT ON network.address_declared TO estate_scan_writer_role;
     CREATE USER OR REPLACE estate_scan
       IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "estate_scan_clickhouse_password"}'
       HOST IP '${vm.estate_scanner.ip}' GRANTEES NONE;

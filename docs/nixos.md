@@ -104,7 +104,7 @@ task nix:upload-lxc-image
 ## Deployment
 
 Use the target-specific Taskfile workflow, not a raw copied
-`nixos-rebuild --target-host` command. `_nixos-deploy` obtains the SSH CA key,
+`nixos-rebuild --target-host` command. `_nixos-deploy`
 rsyncs the repository without secrets/generated state, builds closures on the
 generic `nix-builder`, and copies them to the destination so deployment works
 from macOS without starving production VMs. The builder itself uses the direct

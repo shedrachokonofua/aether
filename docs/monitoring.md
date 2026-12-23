@@ -619,6 +619,8 @@ overrides. Current app rules:
 | Daimyo memory eval — no weekly result | warning, digest | no `private` suite result in eight days | ClickHouse metrics (memory-eval CronJobs) |
 | Daimyo memory eval — memory answers worse than full context | warning, digest | accuracy of the `full-context` arm minus the `memory` arm > 0.1, per suite, last run | ClickHouse metrics (memory-eval CronJobs) |
 | Daimyo memory eval — cases that never ran | warning, digest | errored share of the `memory` or `observed` arm > 15% in the private and canary suites | ClickHouse metrics (memory-eval CronJobs) |
+| Daimyo events — publishing fails | critical | lowest `daimyo_outbox_failing_rows` of an org over 15 minutes > 0 | ClickHouse metrics (daimyo-server) |
+| NATS JetStream — account filling up | warning | `nats_account_storage_used` / `nats_account_max_storage` > 0.75, per account | ClickHouse metrics (aether-nats exporter) |
 
 Author rules against datasource UID `clickhouse` with SQL; PromQL/LogQL are no
 longer dashboard or alert query languages in this deployment. Provisioning is

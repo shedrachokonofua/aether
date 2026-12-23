@@ -15,7 +15,8 @@ in
   options.aether = {
     base = {
       sshCaPubKey = lib.mkOption {
-        type = lib.types.str;
+        # An empty or malformed key would build a host nobody can log in to.
+        type = lib.types.strMatching "(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)) AAAA[A-Za-z0-9+/]+=*";
         description = "SSH user CA public key from step-ca";
         example = "ecdsa-sha2-nistp256 AAAA...";
       };

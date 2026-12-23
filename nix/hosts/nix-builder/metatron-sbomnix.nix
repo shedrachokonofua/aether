@@ -40,9 +40,6 @@ let
     PW_FILE = pathlib.Path("/run/secrets/metatron-sbomnix-clickhouse.pw")
     LAST_USE_MARKER = pathlib.Path("/var/lib/nix-builder/last-use")
     BUILDTIME_ONLY = os.environ.get("METATRON_SBOMNIX_BUILDTIME", "0") == "1"
-    PLACEHOLDER_SSH_CA = (
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMetatronSbomnixEvalPlaceholder"
-    )
 
 
     def touch_last_use():
@@ -318,7 +315,6 @@ let
         build_rev = get_build_rev(repo_dir)
 
         env = os.environ.copy()
-        env.setdefault("SSH_CA_PUBKEY", PLACEHOLDER_SSH_CA)
         env.setdefault("XDG_CACHE_HOME", "/var/cache/metatron-sbomnix")
 
         hosts = discover_x86_hosts(repo_dir, env)

@@ -860,6 +860,60 @@ groups:
           summary: Central OTel collector is refusing ingest
           description: Receiver refused counters (memory_limiter downstream) are increasing — OTLP ingest is being rejected and dashboards fed through the collector are silently gapping. Check otelcol heap/RSS on monitoring-stack.
 
+      # The metric is in otel_metrics_sum, in the same ClickHouse, but has its own
+      # exporter queue, so it still arrives when only log inserts fail. Quietest 2-3 min
+      # on 2026-12-23: about 4,000 records, during a network outage.
+      - uid: otel-log-inserts-stopped
+        title: Log Inserts Stopped
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                -- Always one row: 0 also when the collector or its metrics are gone.
+                SELECT toFloat64(sum(delta)) AS value FROM (SELECT max(Value) - min(Value) AS delta FROM otel.otel_metrics_sum WHERE ServiceName = 'otelcol-contrib' AND MetricName = 'otelcol_exporter_sent_log_records' AND Attributes['exporter'] = 'clickhouse/otel' AND TimeUnix > now() - INTERVAL 120 SECOND GROUP BY ResourceAttributes['service.instance.id'], StartTimeUnix)
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+              refId: C
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 2m
+        labels:
+          severity: critical
+          channel: page
+        annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/otel-correlation-health/otel-correlation-coverage-and-health'
+          evidence_cmd: 'task ctl -- coverage && ssh monitoring-stack "journalctl -u otel-central -n 100 --no-pager"'
+          summary: No logs are being written to ClickHouse
+          description: 'The central collector has written no log record to otel.otel_logs for about 5 minutes, or ClickHouse does not answer. It retries for 10 minutes from the first failure, then drops logs; do not restart otel-central, its queue is in memory. A failing materialized view on otel_logs stops every log insert: the collector log names it. If it is aether.process_exec_mv, undo with: ssh aether@10.0.2.3 "sudo -n podman exec clickhouse clickhouse-client --user aether --query ''DROP VIEW IF EXISTS aether.process_exec_mv SYNC''"'
+
       - uid: otel-remote-write-failing
         title: OTel ClickHouse Exporter Failing
         condition: C
@@ -879,7 +933,8 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT toFloat64(sum(delta) / 300) AS value FROM (SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE MetricName IN ('otelcol_exporter_send_failed_metric_points','otelcol_exporter_send_failed_log_records','otelcol_exporter_send_failed_spans') AND Attributes['exporter']='clickhouse/otel' AND TimeUnix > now() - INTERVAL 300 SECOND GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix) HAVING count() > 0
+                -- A failure counter first appears with its first failures: count that first value too.
+                SELECT toFloat64(sum(delta) / 300) AS value FROM (SELECT if(min(TimeUnix) = StartTimeUnix, argMin(Value, TimeUnix), 0) + arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE MetricName IN ('otelcol_exporter_send_failed_metric_points','otelcol_exporter_send_failed_log_records','otelcol_exporter_send_failed_spans','otelcol_exporter_enqueue_failed_metric_points','otelcol_exporter_enqueue_failed_log_records','otelcol_exporter_enqueue_failed_spans') AND Attributes['exporter']='clickhouse/otel' AND TimeUnix > now() - INTERVAL 300 SECOND GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix) HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -896,11 +951,11 @@ groups:
               conditions:
                 - evaluator:
                     type: gt
-                    params: [500]
+                    params: [0]
               refId: C
         noDataState: OK
         execErrState: Error
-        for: 5m
+        for: 1m
         labels:
           severity: critical
           channel: page
@@ -908,7 +963,7 @@ groups:
           runbook_url: 'https://grafana.home.shdr.ch/d/otel-correlation-health/otel-correlation-coverage-and-health'
           evidence_cmd: 'task ctl -- coverage && ssh monitoring-stack "journalctl -u otel-central -n 100 --no-pager"'
           summary: OTel ClickHouse exporter is dropping telemetry
-          description: The clickhouse/otel exporter is failing to deliver batches. Telemetry in ClickHouse is gapping. Check ClickHouse availability and the collector exporter send-failed/queue metrics.
+          description: The clickhouse/otel exporter has dropped batches in the last 5 minutes because retries ran out (10 minutes) or its queue is full. Telemetry in ClickHouse is gapping. Check ClickHouse availability and the collector exporter send-failed/queue metrics.
 
       - uid: otel-profiler-memory-refusals
         title: OTel Profiler Memory Refusals
