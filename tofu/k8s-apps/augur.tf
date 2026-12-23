@@ -1,7 +1,7 @@
 # Augur owns the chart, analytics schema and live event publisher. Aether
 # owns credentials, event permissions, storage, placement and routing.
 locals {
-  augur_release   = "d10c71ffea940265600f914ca9f28d23b3145670"
+  augur_release   = "4b421c60cf3f14b97b0fdcc14e7c4658cc714698"
   augur_namespace = lookup(local.namespaces, "augur", "augur")
   augur_cnpg      = "augur-cnpg"
   augur_db_name   = "augur"
@@ -386,6 +386,10 @@ resource "helm_release" "augur" {
     gateway          = { enabled = true, name = "main-gateway", namespace = "default" }
     pop              = { namespace = local.pop_namespace, createReferenceGrant = true }
     augur = {
+      # Paused since 2026-12-23: its closed-hour cache rebuild outlasts its own
+      # client timeout and retries forever, loading the SSD that ClickHouse
+      # shares with talos-niobe's etcd. Turn on once that rebuild is fixed.
+      enabled = false
       image = {
         repository = "${local.gitlab_registry_host}/so/augur/augur"
         tag        = "main"
