@@ -243,6 +243,11 @@ tasks:
     cmds:
       - python3 scripts/profile-kubelet.py {{.CLI_ARGS}}
 
+  talos:drain-for-reboot:
+    desc: Prepare a Talos node for a planned host reboot by checking and draining it; does not shut it down (task talos:drain-for-reboot -- talos-niobe)
+    cmds:
+      - bash scripts/talos-drain-for-reboot.sh {{.CLI_ARGS}}
+
   talos:schematics:
     desc: Generate Talos Image Factory schematic IDs for Talos VM images
     cmds:

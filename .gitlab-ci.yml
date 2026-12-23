@@ -47,6 +47,17 @@ neo-memory-guard-test:
         python3 scripts/test-nix-builder-start.py
       '
 
+# Runs `task talos:drain-for-reboot` against stub kubectl and talosctl.
+talos-drain-test:
+  stage: test
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - sh scripts/ci-nix-run.sh python3 go-task jq bash coreutils gnused -- python3 scripts/test-talos-drain-for-reboot.py
+
 # Renders the Apprise notification messages with OpenTofu and amtool.
 grafana-notification-bodies-test:
   stage: test

@@ -75,6 +75,97 @@ OpenTofu's Kubernetes providers already target the Talos API VIP
 a single control-plane node; pass `--server=https://10.0.3.20:6443` when that
 node is down (see [Networking](networking.md)).
 
+## Planned niobe reboot
+
+This procedure reboots the Proxmox host `niobe`, which runs the control-plane
+node `talos-niobe` (VM 1032). The drain task has not yet run against the live
+cluster. Do the steps in this order.
+
+1. Log in and verify the context.
+
+   ```bash
+   task login
+   task k8s:auth
+   kubectl config current-context    # expect: admin@aether-k8s
+   ```
+
+2. Run the drain task. Continue only if it exits 0.
+
+   ```bash
+   task talos:drain-for-reboot -- talos-niobe
+   ```
+
+   The task checks the control plane, etcd, the `cnpg-system` Deployments and
+   the workloads on the node. It cordons the node, moves the `cnpg-system` pods,
+   drains the node and checks that the workloads are Ready on other nodes. It
+   does not shut down the node.
+
+   - It deletes pods without eviction, so disruption budgets do not apply.
+   - Pods lose their `emptyDir` data.
+   - Single-replica services have a short outage.
+   - The drain also deletes finished pods, including pods without a controller.
+   - It checks Seven30 tenant workloads only through their host pods.
+
+3. If the task fails, do not reboot. The output shows the failed step and the
+   objects that caused it. Choose one of these actions:
+
+   - Fix the cause and run the task again. The node stays cordoned. The task
+     remembers the workloads from the earlier run in
+     `${AETHER_CACHE_DIR:-$HOME/.aether-toolbox}/drain/talos-niobe.json`.
+     If you reduce the replica count of a recorded workload on purpose, remove
+     this file before the next run.
+   - Abandon the reboot. Uncordon the node and remove the recorded state file:
+
+     ```bash
+     kubectl uncordon talos-niobe
+     rm -f "${AETHER_CACHE_DIR:-$HOME/.aether-toolbox}/drain/talos-niobe.json"
+     ```
+
+   A pod can block the run because it has no controller, is a running Job, or
+   has a kind that the script cannot verify. Wait for the pod to finish. As an
+   alternative, get approval and delete that named pod. The script does not
+   check a replacement for a pod that you delete this way.
+
+4. Shut down the Talos node. Then wait until Proxmox shows that the VM stopped.
+
+   ```bash
+   NIOBE_IP="$(kubectl get node talos-niobe -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')"
+   talosctl -n "$NIOBE_IP" shutdown
+   # on niobe, repeat until the output is "status: stopped"
+   qm status 1032
+   ```
+
+5. Reboot `niobe`. Proxmox is expected to start VM 1032 automatically, as it did
+   on 12-21.
+
+6. Wait until the node is Ready and etcd has 3 healthy members. Check that no
+   `node.kubernetes.io/out-of-service` taint remains. Then uncordon the node.
+   If your kubeconfig points at `talos-niobe`, add
+   `--server=https://10.0.3.20:6443` while the node is down.
+
+   ```bash
+   kubectl get node talos-niobe
+   talosctl -n "$NIOBE_IP" etcd status    # also check the other control-plane nodes
+   kubectl get node talos-niobe -o jsonpath='{.spec.taints}'
+   kubectl uncordon talos-niobe
+   ```
+
+7. If the node is not Ready for more than 10 minutes, the health check requests
+   remediation after 600 seconds
+   (`tofu/k8s-platform/node_remediation.tf`). If ports 10250 and 50000 both
+   fail, the node gets the `out-of-service:NoExecute` taint. Kubernetes can then
+   delete pods and release volumes. This does not reboot the VM. Restore the host
+   and confirm that VM 1032 runs. If the taint remains on a Ready node, remove
+   it manually:
+
+   ```bash
+   kubectl taint node talos-niobe node.kubernetes.io/out-of-service:NoExecute-
+   ```
+
+8. After the first live run, record the drain duration, the remaining pods, the
+   database ready times and the VM stop time. The run is a success if the drain
+   ends before the shutdown request and Proxmox does not force-stop VM 1032.
+
 ## OpenTofu & yuba
 
 ```bash
