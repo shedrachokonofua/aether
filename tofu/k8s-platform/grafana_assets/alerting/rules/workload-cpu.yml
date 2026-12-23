@@ -140,8 +140,108 @@ groups:
           domain: observability
         annotations:
           runbook_url: 'https://grafana.home.shdr.ch/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?var-target={{ $labels.node }}'
-          evidence_cmd: 'task ctl -- cpu && task ctl -- coverage && kubectl -n observability logs -l app.kubernetes.io/name=otel-profiler --field-selector spec.nodeName={{ $labels.node }} --tail=100'
+          evidence_cmd: 'task ctl -- cpu && task ctl -- coverage && kubectl -n observability logs "$(kubectl -n observability get pod -l app.kubernetes.io/name=otel-profiler --field-selector spec.nodeName={{ $labels.node }} -o name)" --tail=100'
           __dashboardUid__: talos-kubelet-cpu
           __panelId__: "16"
           summary: 'Talos eBPF profiler coverage missing on {{ $labels.node }} ({{ $values.B.Value | printf "%.0f" }}/25 minutes missing)'
           description: 'Continuous eBPF CPU profile coverage on {{ $labels.node }} dropped below the required window (12/15 baseline or 4/5 recent minutes; {{ $values.B.Value | printf "%.0f" }} of 25 minutes missing). Missing profile coverage makes workload CPU regression alerts blind on this node. Next check: run task ctl -- cpu and kubectl -n observability logs -l app.kubernetes.io/name=otel-profiler to inspect memory_limiter refusals, restarts, or mTLS ingest errors.'
+
+      - uid: talos-profiler-map-full
+        title: Talos Profiler Map Full
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT ResourceAttributes['k8s.node.name'] AS node, extract(Body, 'no more space in map ([A-Za-z0-9_]+)') AS map, toFloat64(count()) AS value FROM otel.otel_logs WHERE ServiceName = 'otel-profiler' AND Timestamp > now() - INTERVAL 30 MINUTE AND position(Body, 'no more space in map') > 0 GROUP BY node, map
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          domain: observability
+        annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?var-target={{ $labels.node }}'
+          evidence_cmd: 'kubectl -n observability logs "$(kubectl -n observability get pod -l app.kubernetes.io/name=otel-profiler --field-selector spec.nodeName={{ $labels.node }} -o name)" --since=2h --tail=-1'
+          summary: 'Talos profiler map {{ $labels.map }} is full on {{ $labels.node }}: profile detail is lost'
+          description: 'In the last 30 minutes the profiler on {{ $labels.node }} logged "no more space in map {{ $labels.map }}". It cannot add entries to that table, so samples from affected processes on {{ $labels.node }} lose the stack frames that depend on it, such as interpreter function names. More memory, CPU or samples do not enlarge the table. A restart of the profiler pod on this node only is an owner decision.'
+
+      - uid: talos-profiler-mapping-growth
+        title: Talos Profiler Mapping Table Growth
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT ResourceAttributes['k8s.node.name'] AS node, toFloat64(max(Value)) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'otelcol-ebpf-profiler' AND MetricName = 'agent.hashmap_pid_page_to_mapping_info.size' AND TimeUnix > now() - INTERVAL 10 MINUTE GROUP BY node
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [50000]
+              refId: C
+        noDataState: Alerting
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          domain: observability
+        annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/talos-kubelet-cpu/talos-kubelet-cpu-profiles?var-target={{ $labels.node }}'
+          evidence_cmd: 'kubectl -n observability logs {{ if $labels.node }}"$(kubectl -n observability get pod -l app.kubernetes.io/name=otel-profiler --field-selector spec.nodeName={{ $labels.node }} -o name)"{{ else }}-l app.kubernetes.io/name=otel-profiler{{ end }} --prefix --since=2h --tail=-1'
+          summary: '{{ if $labels.node }}Talos profiler mapping table on {{ $labels.node }} has {{ $values.B.Value | printf "%.0f" }} entries: profile detail is at risk{{ else }}Talos profiler mapping-table size is not available: this check is blind{{ end }}'
+          description: '{{ if $labels.node }}The mapping table of the profiler on {{ $labels.node }} stayed above 50000 entries for 10 minutes. Healthy nodes read below 26000. Samples from {{ $labels.node }} can lose stack detail.{{ else }}The gauge agent.hashmap_pid_page_to_mapping_info.size returned no usable data, so no node is checked for lost profile detail. Read the profiler logs and check metric ingestion.{{ end }} The gauge is an early indicator of lost detail. It does not measure JavaScript frames or v8js occupancy. More memory, CPU or samples do not enlarge the table. A restart of the profiler pod on this node only is an owner decision.'

@@ -293,6 +293,19 @@ Host processes also consume CPU. Samples without a namespace may reflect
 host work or missing container metadata. A workload match alone does not
 prove that a sample belongs to a particular request.
 
+Two warnings in `workload-cpu.yml` report a profiler that loses detail.
+**Talos Profiler Map Full** fires for each node and map when the profiler
+logged `no more space in map` in the last 30 minutes. **Talos Profiler Mapping
+Table Growth** does not depend on log wording. It fires when a node's
+`agent.hashmap_pid_page_to_mapping_info.size` gauge stays above 50,000 for
+10 minutes. Healthy nodes read below 26,000. `talos-smith` passed 50,000 at
+about 2026-12-20 19:00Z, about 90 minutes before its first error. The gauge is
+an early indicator of lost detail. It does not measure JavaScript frames or
+`v8js` occupancy. The growth warning also fires when the query returns no data
+for any node. It does not detect one node that stops reporting while others
+still report. More memory, CPU or samples do not enlarge the table. A restart
+of the affected node's profiler pod is an owner decision.
+
 ### Check workload CPU without opening Grafana
 
 Run `task ctl -- cpu` in the dev shell for a ranked list, or
