@@ -9,7 +9,7 @@
 -- table keeps one row per matching line (one per kind, if a line matched
 -- two), with the fields the rules group by, so the rules count the same rows.
 --
--- Kind and the rule it answers (tofu/home/kubernetes/grafana/alerting/rules/):
+-- Kind and the rule it answers (tofu/k8s-platform/grafana_assets/alerting/rules/):
 --   jellyfin_invalid_stream    jellyfin-gelato-stream-failures (infra-services.yml)
 --   jellyfin_sync_no_streams   jellyfin-gelato-no-streams (infra-services.yml)
 --   csi_sock_failed_mount      csi-node-plugin-unreachable (infra-k8s.yml)
@@ -18,14 +18,26 @@
 --   cloudflare_dns_or_zone     cloud-audit-cloudflare-dns-or-zone (cloud-audit.yml)
 --   openbao_audit_device_error openbao-audit-device-error (openbao.yml)
 --   keycloak_login_error       keycloak-login-failure-burst (infra-security.yml)
+--   talos_oom_kill             talos-oom-sweep-detected (infra-k8s.yml; node = ServiceName,
+--                              fed by aether.alert_log_hits_talos_mv, 5-minute window, no backfill)
 -- The predicates are the rules' own, unchanged. A rule that changes its
 -- predicate changes it here first (and backfills).
 --
--- Two days kept; the longest rule window is one hour. The view runs on every
--- insert into otel.otel_logs and uses only non-throwing functions (map
--- lookups, position, match with a constant pattern, JSONExtractString): a
--- failing view would fail the insert itself. A line matching no kind yields
--- an empty arrayJoin and no row.
+-- Also in this file:
+--   aether.talos_kmsg_last_seen     latest talos-kmsg timestamp per node (no TTL),
+--                                   fed by aether.talos_kmsg_last_seen_mv and an
+--                                   executable 7-day seed INSERT (safe to re-run
+--                                   because readers take max(last_seen) GROUP BY node).
+--                                   Read by talos-kernel-logs-missing (infra-k8s.yml).
+--
+-- A deploy does not run this file. clickhouse-reconcile.service runs it (and
+-- the seed INSERT) only when someone starts the service.
+--
+-- Two days kept in aether.alert_log_hits; the longest rule window is one hour.
+-- All views run on every insert into otel.otel_logs and use only non-throwing
+-- functions (map lookups, startsWith, position, match with a constant pattern,
+-- JSONExtractString): a failing view would fail the insert itself. In
+-- alert_log_hits_mv, a line matching no kind yields an empty arrayJoin and no row.
 CREATE DATABASE IF NOT EXISTS aether;
 
 CREATE TABLE IF NOT EXISTS aether.alert_log_hits (
@@ -120,3 +132,50 @@ FROM otel.otel_logs;
 -- )
 -- WHERE Timestamp > now() - INTERVAL 2 HOUR
 --   AND Timestamp < (SELECT metadata_modification_time FROM system.tables WHERE database = 'aether' AND name = 'alert_log_hits_mv');
+
+-- Talos kernel OOM kill lines (log.stream = 'talos-kmsg'). Separate view so
+-- alert_log_hits_mv stays unchanged. No backfill: the rule window is 5 minutes,
+-- and the rule switches only after this view is live and proven. Uses only
+-- non-throwing functions (map lookup, startsWith, position, equality).
+CREATE MATERIALIZED VIEW IF NOT EXISTS aether.alert_log_hits_talos_mv
+TO aether.alert_log_hits AS
+SELECT
+    Timestamp,
+    'talos_oom_kill' AS Kind,
+    ServiceName AS node
+FROM otel.otel_logs
+WHERE ResourceAttributes['log.stream'] = 'talos-kmsg'
+  AND startsWith(Body, '[talos] ')
+  AND position(Body, 'runtime.OOMController') > 0
+  AND position(Body, 'Sending SIGKILL to cgroup') > 0;
+
+-- Latest talos-kmsg timestamp per node, with no TTL so silent nodes remain
+-- visible to talos-kernel-logs-missing. Readers query:
+--   SELECT node, max(last_seen) FROM aether.talos_kmsg_last_seen GROUP BY node
+CREATE TABLE IF NOT EXISTS aether.talos_kmsg_last_seen (
+    node LowCardinality(String),
+    last_seen SimpleAggregateFunction(max, DateTime64(9))
+)
+ENGINE = AggregatingMergeTree
+ORDER BY node;
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS aether.talos_kmsg_last_seen_mv
+TO aether.talos_kmsg_last_seen AS
+SELECT
+    ServiceName AS node,
+    Timestamp AS last_seen
+FROM otel.otel_logs
+WHERE ResourceAttributes['log.stream'] = 'talos-kmsg';
+
+-- Executable 7-day seed. Safe to re-run because the reader computes
+-- max(last_seen). A deploy does not run this file; clickhouse-reconcile.service
+-- runs it (and this seed) only when started.
+INSERT INTO aether.talos_kmsg_last_seen
+SELECT
+    ServiceName,
+    max(Timestamp)
+FROM otel.otel_logs
+WHERE startsWith(ServiceName, 'talos-')
+  AND Timestamp > now() - INTERVAL 7 DAY
+  AND ResourceAttributes['log.stream'] = 'talos-kmsg'
+GROUP BY ServiceName;
