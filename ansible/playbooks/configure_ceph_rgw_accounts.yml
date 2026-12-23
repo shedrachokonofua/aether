@@ -847,7 +847,7 @@
     # 5. Summary
     # =======================================================================
 
-    - name: Check for the Pop bucket in the Aether account
+    - name: Check for the Pop buckets in the Aether account
       ansible.builtin.command:
         argv:
           - aws
@@ -856,10 +856,11 @@
           - s3api
           - head-bucket
           - --bucket
-          - pop
+          - "{{ item }}"
       environment:
         AWS_ACCESS_KEY_ID: "{{ secrets.ceph.aether_account_access_key }}"
         AWS_SECRET_ACCESS_KEY: "{{ secrets.ceph.aether_account_secret_key }}"
+      loop: [pop, pop-files]
       register: pop_bucket_check
       failed_when: false
       changed_when: false
@@ -868,7 +869,7 @@
       become: false
       no_log: true
 
-    - name: Create the Pop bucket in the Aether account
+    - name: Create the Pop buckets in the Aether account
       ansible.builtin.command:
         argv:
           - aws
@@ -877,14 +878,50 @@
           - s3api
           - create-bucket
           - --bucket
-          - pop
+          - "{{ item.item }}"
       environment:
         AWS_ACCESS_KEY_ID: "{{ secrets.ceph.aether_account_access_key }}"
         AWS_SECRET_ACCESS_KEY: "{{ secrets.ceph.aether_account_secret_key }}"
-      when: pop_bucket_check.rc != 0
+      loop: "{{ pop_bucket_check.results }}"
+      when: item.rc != 0
       run_once: true
       delegate_to: localhost
       become: false
+      no_log: true
+
+    # Browsers send files uploaded to Pop apps straight to pop-files with a
+    # signed URL. The signature authorizes; CORS only lets the page see the
+    # answer. Origins are Pop's own hosts and its custom domains (pop.tf).
+    - name: Let Pop pages upload to and read from pop-files
+      vars:
+        pop_files_cors:
+          CORSRules:
+            - AllowedOrigins:
+                - "https://*.pop.home.shdr.ch"
+                - "https://*.home.shdr.ch"
+                - "https://shdr.ch"
+                - "https://attain.ing"
+              AllowedMethods: [GET, HEAD, PUT]
+              AllowedHeaders: [content-type, x-amz-checksum-sha256]
+              MaxAgeSeconds: 3600
+      ansible.builtin.command:
+        argv:
+          - aws
+          - --endpoint-url
+          - "http://{{ hostvars[rgw_admin_host].ansible_host }}:7480"
+          - s3api
+          - put-bucket-cors
+          - --bucket
+          - pop-files
+          - --cors-configuration
+          - "{{ pop_files_cors | to_json }}"
+      environment:
+        AWS_ACCESS_KEY_ID: "{{ secrets.ceph.aether_account_access_key }}"
+        AWS_SECRET_ACCESS_KEY: "{{ secrets.ceph.aether_account_secret_key }}"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      changed_when: false
       no_log: true
 
     - name: Ensure Pop workload IAM roles and scoped policies
@@ -908,10 +945,10 @@
               Statement:
                 - Effect: Allow
                   Action: ["s3:ListBucket"]
-                  Resource: "arn:aws:s3:::pop"
+                  Resource: ["arn:aws:s3:::pop", "arn:aws:s3:::pop-files"]
                 - Effect: Allow
                   Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-                  Resource: "arn:aws:s3:::pop/*"
+                  Resource: ["arn:aws:s3:::pop/*", "arn:aws:s3:::pop-files/*"]
           - name: pop-origin
             service_account: pop-origin
             trust:

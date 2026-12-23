@@ -17,8 +17,8 @@
 #                     (pop.tf) admits each only to its own database
 #
 # The wasmCloud pop host group (k8s-platform wasmcloud.tf) carries the key, the
-# pop host image and the NATS ceilings; this file holds the Postgres admin and
-# the two shared JetStream streams.
+# pop host image and the NATS ceilings; this file holds the Postgres admin.
+# pop_messaging.tf creates the two shared JetStream streams.
 #
 # Rollout: set local.pop_host_image (k8s-platform) to the CI-built pop-host
 # image, apply k8s-platform, then flip pop_fn_data_enabled here with a pop-api
@@ -82,7 +82,7 @@ resource "kubernetes_job_v1" "pop_fn_admin" {
         image_pull_secrets { name = kubernetes_secret_v1.pop_gitlab_registry.metadata[0].name }
         container {
           name  = "create"
-          image = local.pop_cnpg_image
+          image = lookup(local.aether_postgres_images, "pop", local.pop_cnpg_image)
           command = ["/bin/sh", "-ec", <<-EOT
             psql -v ON_ERROR_STOP=1 -v pw="$ADMIN_PASSWORD" <<'SQL'
             SELECT format('CREATE ROLE pop_fn_admin LOGIN CREATEROLE CREATEDB PASSWORD %L', :'pw')
@@ -130,6 +130,15 @@ resource "kubernetes_job_v1" "pop_fn_admin" {
     create = "10m"
     update = "10m"
   }
+
+  lifecycle {
+    ignore_changes = [
+      # Same reasons as pop_data_role (pop_data.tf): Kyverno sets the priority
+      # class, and the role exists after one run.
+      spec[0].template[0].spec[0].priority_class_name,
+      spec[0].template[0].spec[0].container[0].image,
+    ]
+  }
 }
 
 resource "kubernetes_secret_v1" "pop_fn_admin_password" {
@@ -139,76 +148,4 @@ resource "kubernetes_secret_v1" "pop_fn_admin_password" {
   }
   type = "Opaque"
   data = { password = random_password.pop_fn_admin.result }
-}
-
-# Shared JetStream streams in the POP_DATA account, created with the pop host
-# group's own data-plane identity (wasmcloud-data-tls; the account has no
-# per-user restrictions, the host plugin enforces per-app subjects). The
-# wasmcloud:nats interface cannot create streams, so pop does not either.
-# Sizes stay inside POP_DATA's 128 MiB file budget (events_nats.tf).
-resource "kubernetes_job_v1" "pop_fn_streams" {
-  # Held until function data is switched on (see pop_fn_data_enabled).
-  count = local.pop_fn_data_enabled ? 1 : 0
-
-  metadata {
-    name      = "pop-fn-streams"
-    namespace = local.pop_namespace
-  }
-
-  spec {
-    backoff_limit = 6
-    template {
-      metadata { labels = { app = "pop-fn-streams" } }
-      spec {
-        restart_policy       = "OnFailure"
-        enable_service_links = false
-        container {
-          name  = "streams"
-          image = "natsio/nats-box:0.18.0"
-          command = ["/bin/sh", "-ec", <<-EOT
-            ensure() {
-              nats stream info "$1" >/dev/null 2>&1 && return 0
-              nats stream add "$1" --subjects "$2" --storage file --retention limits \
-                --discard old --replicas 1 --max-bytes "$3" --max-age "$4" \
-                --max-msg-size 1048576 --dupe-window 2m --defaults
-            }
-            ensure POP 'pop.>' 100663296 7d
-            ensure POP_PREVIEW 'pop-preview.>' 25165824 1d
-          EOT
-          ]
-          env {
-            name  = "NATS_URL"
-            value = "tls://aether-nats.events.svc.cluster.local:4222"
-          }
-          env {
-            name  = "NATS_CA"
-            value = "/data-cert/ca.crt"
-          }
-          env {
-            name  = "NATS_CERT"
-            value = "/data-cert/tls.crt"
-          }
-          env {
-            name  = "NATS_KEY"
-            value = "/data-cert/tls.key"
-          }
-          volume_mount {
-            name       = "data-cert"
-            mount_path = "/data-cert"
-            read_only  = true
-          }
-        }
-        volume {
-          name = "data-cert"
-          secret { secret_name = "wasmcloud-data-tls" }
-        }
-      }
-    }
-  }
-
-  wait_for_completion = true
-  timeouts {
-    create = "10m"
-    update = "10m"
-  }
 }

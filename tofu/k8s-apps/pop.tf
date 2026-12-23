@@ -45,8 +45,10 @@ locals {
   # is ever reset to null.
   # pop-api and pop-origin: so/pop main 7350d10 (pipeline #28054): bearer OIDC
   # authentication on SSO sites via POST /internal/session/bearer.
-  pop_api_image_tag    = "sha256:0a36bff109fd64d33bc68aaf198ba8c470d4103c78a6c999309f8b309fec42bf"
-  pop_origin_image_tag = "sha256:9a167b018d6ca4f82a51358eb0c21711fd81e62f3ab9b8318495d30fd688cc1f"
+  # pop-api, pop-origin and chart: so/pop main c0b70c3 (pipeline #29068): jobs,
+  # schedules, NATS KV, uploads and search (pop_messaging.tf).
+  pop_api_image_tag    = "sha256:3306e737dd4daa086ac28edc9e5d7060589eee9396de921ef0152e4d845a0830"
+  pop_origin_image_tag = "sha256:66433604c90dea05b85e70dd567e6893f3e4250ae55fe36e9f0277fa9d6906c3"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
@@ -220,7 +222,7 @@ resource "kubernetes_config_map_v1" "pop_cnpg_init_sql" {
 }
 
 resource "kubectl_manifest" "pop_cnpg_cluster" {
-  depends_on = [kubernetes_secret_v1.pop_cnpg_app, kubernetes_secret_v1.pop_cnpg_origin, kubernetes_config_map_v1.pop_cnpg_init_sql, kubernetes_secret_v1.pop_fn_bootstrap_cnpg, kubernetes_secret_v1.pop_gitlab_registry]
+  depends_on = [kubernetes_secret_v1.pop_cnpg_app, kubernetes_secret_v1.pop_cnpg_origin, kubernetes_config_map_v1.pop_cnpg_init_sql, kubernetes_secret_v1.pop_fn_bootstrap_cnpg, kubernetes_secret_v1.pop_gitlab_registry, kubectl_manifest.pop_data_nats_cert]
   yaml_body = yamlencode({
     apiVersion = "postgresql.cnpg.io/v1"
     kind       = "Cluster"
@@ -234,6 +236,20 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
       imageName        = lookup(local.aether_postgres_images, "pop", local.pop_cnpg_image)
       imagePullSecrets = [{ name = kubernetes_secret_v1.pop_gitlab_registry.metadata[0].name }]
       affinity         = { nodeSelector = { "kubernetes.io/arch" = "amd64" } }
+      # pg_jetstream's NATS client cert, re-read on every reconnect.
+      projectedVolumeTemplate = {
+        defaultMode = 288 # 0440, readable by the postgres group
+        sources = [{
+          secret = {
+            name = "pop-data-nats-postgres-tls"
+            items = [
+              { key = "tls.crt", path = "nats/tls.crt" },
+              { key = "tls.key", path = "nats/tls.key" },
+              { key = "ca.crt", path = "nats/ca.crt" },
+            ]
+          }
+        }]
+      }
       # gnomon_c's OpenTelemetry export: spans for gnomon function calls in
       # statements that carry a sampled traceparent, and the module's
       # counters, to the node's collector (pop-egress allows it). Nothing is
@@ -253,6 +269,14 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
           "gnomon.otel_endpoint"            = local.pop_otel_endpoint
           "gnomon.otel_service_name"        = "pop-postgres"
           "gnomon.otel_resource_attributes" = "k8s.namespace.name=${local.pop_namespace},db.cnpg.cluster=${local.pop_database_cluster}"
+          # pop-api registers each app database that has jobs. Each takes one
+          # slot and one worker. An undelivered backlog may hold at most 2 GB
+          # of the 10 GiB volume.
+          "pg_jetstream.databases"             = ""
+          "pg_jetstream.schedule_under_target" = "on"
+          "max_slot_wal_keep_size"             = "2GB"
+          "max_replication_slots"              = "64"
+          "max_worker_processes"               = "64"
         })
       }
       storage = { size = "10Gi", storageClass = local.cnpg_storage_class }
@@ -282,7 +306,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "2639476b5c28fceb9373c1e0477c73c97d8b6fb9"
+  pop_chart_release = "c0b70c39070329f24ff8878e8010608b45219392"
 }
 
 resource "terraform_data" "pop_chart" {
@@ -359,7 +383,7 @@ resource "kubernetes_config_map_v1" "pop_orgs" {
 }
 
 resource "helm_release" "pop" {
-  depends_on = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubectl_manifest.pop_turmeric_key, kubectl_manifest.pop_turmeric_token, kubectl_manifest.pop_nats_personal_cert, kubectl_manifest.pop_nats_events_cert, kubernetes_secret_v1.pop_fn_db_admin, kubernetes_job_v1.pop_fn_admin, kubectl_manifest.pop_data_template]
+  depends_on = [terraform_data.pop_chart, kubectl_manifest.pop_cnpg_cluster, kubernetes_config_map_v1.pop_orgs, kubectl_manifest.pop_visitor_secrets, kubectl_manifest.pop_session_key, kubectl_manifest.pop_webhook_key, kubectl_manifest.pop_registry_token, kubectl_manifest.pop_turmeric_key, kubectl_manifest.pop_turmeric_token, kubectl_manifest.pop_nats_personal_cert, kubectl_manifest.pop_nats_events_cert, kubernetes_secret_v1.pop_fn_db_admin, kubernetes_job_v1.pop_fn_admin, kubectl_manifest.pop_data_template, kubectl_manifest.pop_data_nats_cert, kubernetes_job_v1.pop_fn_streams]
   name       = "pop"
   repository = "oci://${local.gitlab_registry_host}/so/pop/charts"
   chart      = "pop"
@@ -447,6 +471,15 @@ resource "helm_release" "pop" {
       template = "pop_template"
       api      = kubernetes_secret_v1.pop_data_admin.metadata[0].name
       origin   = kubernetes_secret_v1.pop_data_visitor.metadata[0].name
+      # Jobs, NATS KV, uploads and search (pop_messaging.tf).
+      nats = {
+        url             = local.events_nats_url
+        caConfigMap     = kubernetes_config_map_v1.pop_nats_ca.metadata[0].name
+        accounts        = { for org in keys(local.pop_orgs) : org => "pop-data-nats-api-tls" }
+        delphiMediaBase = local.pop_delphi_media_base
+      }
+      files     = true
+      delphiUrl = local.pop_delphi_url
     }
     # pop-origin live streams (decisions §40): NATS over mTLS, one client cert
     # per granted account (pop_nats_personal_cert below). Off until
@@ -456,7 +489,12 @@ resource "helm_release" "pop" {
       url            = local.events_nats_url
       ca             = { configMap = kubernetes_config_map_v1.pop_nats_ca.metadata[0].name, mountPath = "/var/run/pop/nats-ca" }
       credsMountPath = "/var/run/pop/nats"
-      accounts       = { personal = "pop-nats-personal-tls" }
+      # `personal` serves session logs. An org's name serves its apps' KV and
+      # presence with the POP_DATA identity (pop_messaging.tf).
+      accounts = merge(
+        { for org in keys(local.pop_orgs) : org => "pop-data-nats-origin-tls" },
+        { personal = "pop-nats-personal-tls" },
+      )
     }
     # pop-api platform Events NATS publisher (`POP` stream: `pop.<org>.feedback.submitted`).
     eventsBus = {
@@ -804,6 +842,16 @@ resource "kubernetes_manifest" "pop_hostgroup" {
           }]
           toPorts = [{ ports = [{ port = "9191", protocol = "TCP" }] }]
         },
+        # pop-api calls the function that handles a job.
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "k8s:io.kubernetes.pod.namespace" = local.pop_namespace
+              "k8s:app.kubernetes.io/component" = "api"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "9191", protocol = "TCP" }] }]
+        },
         # Schedule CronJob pods (pop-api schedules.rs) curl the same Service
         # with X-Pop-Trigger: schedule. Their pod template carries no pop
         # labels, so the Job-controller-stamped job-name label is the only
@@ -878,7 +926,8 @@ resource "kubernetes_manifest" "pop_api_ingress" {
         matchLabels = { "k8s:app.kubernetes.io/component" = "api" }
       }
       # Review CF-VisitorE F3: the internal listener (8081) is reachable ONLY
-      # from the origin (session redeem/exchange, forms, challenge, manifests).
+      # from the origin (session redeem/exchange, forms, challenge, manifests)
+      # and, for scanned images alone, from Delphi.
       # Without this rule the pop-egress default-deny drops every such call and
       # every SSO login ends in 503 'pop-api unreachable'.
       ingress = [
@@ -898,6 +947,18 @@ resource "kubernetes_manifest" "pop_api_ingress" {
             }
           }]
           toPorts = [{ ports = [{ port = "8081", protocol = "TCP" }] }]
+        },
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "k8s:io.kubernetes.pod.namespace" = local.delphi_namespace
+              "k8s:app.kubernetes.io/instance"  = "delphi"
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = "8081", protocol = "TCP" }]
+            rules = { http = [{ method = "GET", path = "/internal/media/.*" }] }
+          }]
         },
       ]
     }

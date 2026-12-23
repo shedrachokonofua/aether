@@ -413,7 +413,9 @@ resource "helm_release" "delphi" {
       # pg_delphi sources: collection control + fenced reconcile on DELPHI_CONTROL.
       DELPHI_NATS_CONTROL_ENABLED = "true"
       DELPHI_WORKER_ENABLED       = "true"
-      GOMEMLIMIT                  = "190MiB"
+      # Scanned images uploaded to Pop apps (pop_messaging.tf).
+      DELPHI_MEDIA_ALLOWED_PREFIXES = "${local.pop_delphi_media_base}/"
+      GOMEMLIMIT                    = "190MiB"
     }
   })]
 }
@@ -579,6 +581,59 @@ resource "terraform_data" "delphi_osprey_namespace_grant" {
         attempt=$((attempt + 1))
       done
       echo "failed to upsert Delphi namespace grant for osprey." >&2
+      exit 1
+    EOT
+    environment = {
+      TOKEN_URL     = "${local.delphi_oidc_issuer}/protocol/openid-connect/token"
+      CLIENT_SECRET = local.delphi_oauth_client_secret
+      DELPHI_URL    = local.delphi_base_url
+    }
+  }
+}
+
+# pop-api may search the collections of Pop apps (`pop.*`) and nothing else. It
+# writes them through NATS, where its user is confined to the same prefix.
+resource "terraform_data" "delphi_pop_namespace_grant" {
+  depends_on = [
+    helm_release.delphi,
+    kubernetes_manifest.delphi_route,
+  ]
+
+  triggers_replace = [
+    local.delphi_base_url,
+    local.delphi_k8s_oidc_issuer,
+    "pop.|system:serviceaccount:pop:pop-api|read|egress=false|v1",
+  ]
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      set -eu
+      cfg="$(mktemp "$${TMPDIR:-/tmp}/delphi-pop-grant.XXXXXX")"
+      trap 'rm -f "$cfg"' EXIT INT TERM
+      chmod 600 "$cfg"
+
+      tok_resp="$(curl -fsS -X POST "$TOKEN_URL" \
+        -d "grant_type=client_credentials" \
+        -d "client_id=delphi" \
+        --data-urlencode "client_secret=$CLIENT_SECRET")"
+      access_token="$(printf '%s' "$tok_resp" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
+      if [ -z "$access_token" ]; then
+        echo "failed to mint Keycloak client_credentials token for delphi" >&2
+        exit 1
+      fi
+      printf 'header = "Authorization: Bearer %s"\n' "$access_token" > "$cfg"
+
+      payload='{"prefix":"pop.","issuer":"https://oidc.k8s.home.shdr.ch","principal_type":"subject","principal_value":"system:serviceaccount:pop:pop-api","permission":"read","max_egress_allowed":false}'
+      attempt=1
+      while [ "$attempt" -le 5 ]; do
+        if curl -fsS -X PUT -K "$cfg" -H 'Content-Type: application/json' \
+          -d "$payload" "$DELPHI_URL/v1/namespace-grants" >/dev/null; then
+          exit 0
+        fi
+        sleep 3
+        attempt=$((attempt + 1))
+      done
+      echo "failed to upsert Delphi namespace grant for pop." >&2
       exit 1
     EOT
     environment = {

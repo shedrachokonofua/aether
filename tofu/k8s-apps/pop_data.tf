@@ -15,7 +15,7 @@
 #   2. pop_data_stage = "template": role, then template database
 #   3. pop_api_image_tag, pop_origin_image_tag, pop_chart_release: a build with per-app databases
 #   4. pop_data_stage = "enabled": pop-api and pop-origin use it
-# Projects opt in with `[db] enabled = true`. Jobs, files and search stay off.
+# Projects opt in with `[db] enabled = true`. Jobs, KV and search: pop_messaging.tf.
 
 locals {
   pop_data_stage   = "enabled" # off, template, enabled

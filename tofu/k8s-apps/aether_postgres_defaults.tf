@@ -34,6 +34,7 @@ locals {
   pg19_delivery = {
     orion  = { cluster = local.orion_cnpg, urls = local.events_nats_url, stream = "DELPHI_INGEST" }
     osprey = { cluster = local.osprey_cnpg, urls = local.events_nats_url, stream = "DELPHI_INGEST" }
+    pop    = { cluster = local.pop_database_cluster, urls = local.events_nats_url, stream = "POP" }
   }
   pg19_extra_preloads = {
     delphi = ["pg_textsearch"]
