@@ -48,6 +48,87 @@ apprise-matrix-requests-measure:
   script:
     - python3 scripts/measure-apprise-matrix-requests.py
 
+# Formats, initializes (no backend, no lockfile changes), and validates tofu/k8s-platform.
+# Falls back to a lockfile-verified filesystem mirror if the provider registry is unreachable.
+k8s-platform-tofu-validate:
+  stage: test
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - |
+      set -eu
+      sh scripts/ci-nix-run.sh bash opentofu curl coreutils gawk -- bash -c '
+        set -euo pipefail
+        tofu -chdir=tofu/k8s-platform fmt -check -diff
+        if ! tofu -chdir=tofu/k8s-platform init -backend=false -input=false; then
+          echo "Direct tofu init failed; building lockfile-verified linux_amd64 mirror from tofu/k8s-platform/.terraform.lock.hcl"
+          tmp="$(mktemp -d)"
+          trap '\''rm -rf "$tmp"'\'' EXIT
+          mirror="$tmp/tofu-mirror"
+          mkdir -p "$mirror"
+          awk '\''
+            /^provider "registry\.opentofu\.org\// {
+              sub(/^provider "registry\.opentofu\.org\//, "")
+              sub(/"[[:space:]]*\{$/, "")
+              prov = $0
+              ver = ""
+              hashes = ""
+              next
+            }
+            prov != "" && $1 == "version" {
+              v = $3
+              gsub(/"/, "", v)
+              ver = v
+              next
+            }
+            prov != "" && /"zh:/ {
+              h = $0
+              sub(/^[[:space:]]*"/, "", h)
+              sub(/".*/, "", h)
+              hashes = (hashes == "" ? h : hashes "," h)
+              next
+            }
+            prov != "" && /^}/ {
+              print prov, ver, hashes
+              prov = ""
+            }
+          '\'' tofu/k8s-platform/.terraform.lock.hcl > "$tmp/providers.txt"
+          count=0
+          while read -r prov ver hashes; do
+            ns="${prov%%/*}"
+            type="${prov#*/}"
+            owner="$ns"
+            if [ "$ns" = "hashicorp" ]; then owner="opentofu"; fi
+            zip="terraform-provider-${type}_${ver}_linux_amd64.zip"
+            dest_dir="$mirror/registry.opentofu.org/${ns}/${type}"
+            mkdir -p "$dest_dir"
+            url="https://github.com/${owner}/terraform-provider-${type}/releases/download/v${ver}/${zip}"
+            curl -fsSL -o "${dest_dir}/${zip}" "$url"
+            got="zh:$(sha256sum "${dest_dir}/${zip}" | awk '\''{print $1}'\'')"
+            case ",${hashes}," in
+              *",${got},"*) echo "Verified ${prov} ${ver} ${got}" ;;
+              *) echo "Checksum mismatch for ${prov} ${ver}: ${got}" >&2; exit 1 ;;
+            esac
+            count=$((count + 1))
+          done < "$tmp/providers.txt"
+          test "$count" -gt 0
+          cat > "$tmp/tofu-mirror.tfrc" <<EOF
+      provider_installation {
+        filesystem_mirror {
+          path    = "$mirror"
+          include = ["registry.opentofu.org/*/*"]
+        }
+      }
+      EOF
+          export TF_CLI_CONFIG_FILE="$tmp/tofu-mirror.tfrc"
+          tofu -chdir=tofu/k8s-platform init -backend=false -input=false
+        fi
+        tofu -chdir=tofu/k8s-platform validate
+      '
+
 # Blocks merge on MRs targeting main that touch components NOT auto-deployed
 # by `yuba-apply` on `main` (core local stack, NixOS hosts/flake.lock, and
 # Dockerfiles). Internal task MRs targeting `cicada/intent-*` stay unblocked

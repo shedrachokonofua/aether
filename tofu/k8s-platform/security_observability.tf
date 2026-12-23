@@ -174,8 +174,12 @@ resource "helm_release" "trivy_operator" {
 
   values = [yamlencode({
     operator = {
-      replicas                = 1
-      scanJobTTL              = "1h"
+      replicas = 1
+      # Finished scan Jobs count toward scanJobsConcurrentLimit (4) until
+      # TTLSecondsAfterFinished deletes them. At 1h, starts stalled near ~4/hr
+      # and pod delphi-cnpg-2 waited 3h5m (2026-12-21/22); 5m frees slots sooner
+      # while keeping VulnerabilityReports (owned by the workload, not the Job).
+      scanJobTTL              = "5m"
       scanSecretTTL           = "1h"
       scanJobTimeout          = "10m"
       scanJobsConcurrentLimit = 4
