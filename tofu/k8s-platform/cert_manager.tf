@@ -52,8 +52,37 @@ resource "helm_release" "cert_manager" {
   wait             = true
   timeout          = 300
 
+  # Every container needs a memory limit. Talos's OOM controller kills pods
+  # without one first when a node is under memory pressure, whatever they use
+  # (docs/worklogs/talos-oom-sweeps-2026-08.md). From 2026-12-22 14:26 these
+  # pods ran on talos-neo with none and were killed over and over. No new pod
+  # in the mesh could get a certificate, and a WordPress rollout on 2026-12-23
+  # could not reach its database. Limits are at least three times the 3-day peak.
+  # No CPU limit: see step-issuer below.
   values = [yamlencode({
     crds = { enabled = true }
+    resources = {
+      requests = { cpu = "20m", memory = "96Mi" }
+      limits   = { memory = "512Mi" }
+    }
+    webhook = {
+      resources = {
+        requests = { cpu = "20m", memory = "64Mi" }
+        limits   = { memory = "256Mi" }
+      }
+    }
+    cainjector = {
+      resources = {
+        requests = { cpu = "20m", memory = "96Mi" }
+        limits   = { memory = "512Mi" }
+      }
+    }
+    startupapicheck = {
+      resources = {
+        requests = { cpu = "10m", memory = "32Mi" }
+        limits   = { memory = "128Mi" }
+      }
+    }
   })]
 }
 
@@ -183,6 +212,12 @@ resource "helm_release" "istio_csr" {
       tls = {
         rootCAFile = "/var/run/secrets/istio-csr/ca.pem"
       }
+    }
+    # Signs the certificate of every pod in the mesh. The limit keeps Talos's
+    # OOM controller from killing it first (see cert-manager above).
+    resources = {
+      requests = { cpu = "20m", memory = "96Mi" }
+      limits   = { memory = "512Mi" }
     }
     volumeMounts = [{
       name      = "root-ca"
