@@ -549,7 +549,10 @@ locals {
   # v2 machines, member /work in the journal and board settlements for workflow members (0144-0147).
   # grantEgress stays off. To go back, pin d610d9d4 with migrate.enabled=false: its migrate hook
   # does not know 0144-0147.
-  daimyo_server_tag = "sha256:5d3788d48b2eaafba4f6b6b0a979c61e9330271ff88ad71e2fddeff35032b9d2"
+  # 43e81c72 (main pipeline 28993, build:daimyo-server job 109632): the TASKS stream retains machine
+  # and data store events, board item paging and filters, attached data stores in pod grants. No
+  # migrations since 387400b7; to go back, pin sha256:5d3788d4.
+  daimyo_server_tag = "sha256:a5dcb7f1b3d49e44673940c9e38e5bdff74fb0ba8ba4eeee0dc41e3b3803c8c0"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -617,7 +620,9 @@ locals {
   # sidecar adfc9da3 (main pipeline 26521, job 100707): also carries the static /daimyo-exec
   # that swarm sandbox pods install (sandbox.execImage defaults to this image).
   # db63656d writes compressed, indexed journals. Keep compatible readers on rollback.
-  daimyo_sidecar_tag = "sha256:3c905807f47b09d8a43b9881023834308ccacfba629115593dbb4adba3f2e745"
+  # 43e81c72 (main pipeline 28993, build:daimyo-server job 109632): swarm_item_get, paged
+  # swarm_item_list and data store tools on /daimyo/mcp.
+  daimyo_sidecar_tag = "sha256:82034b6ff48f0e9005c41d3bf97c2455e95288167668551d94581b7b66d26aaf"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -824,7 +829,9 @@ locals {
   # Google Antigravity CLI driving stream-json headless, with schemaInPrompt=false
   # + schemaRepair=true so output schemas are passed only via --json-schema. A
   # silent output stream is stopped and resumed once, then fails the turn.
-  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:6ca977a4dba4bf6dc5bdbf63d48ab4037482638cd29af2e14414b190ca3fbcbd"
+  # 43e81c72 (main pipeline 28993, build:harness-agy job 109639): a warm agy is
+  # restarted, in the same conversation, when a turn's output schema changes.
+  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:9bfad093e559cd50e7ff4698e64100287173003dfbfdaa45d53c01f26a80d337"
   # d7e6ec1 echo (pipeline 6422): org personal's echo, attested there.
   daimyo_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@sha256:fcc3058613f355cefa107d20b1df31f1198fe266d121ebc342190cb47b4a4ca3"
   # 7eaeb9c echo (pipeline 6741, current Python SDK: prompt cancel, no null
