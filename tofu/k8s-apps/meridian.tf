@@ -451,6 +451,8 @@ locals {
       "daimyo/lead"         = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "osprey"]
       "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy", "osprey"]
       "daimyo/verifier"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy", "osprey"]
+      # Checks each release before it merges and once it is live, as verifier did.
+      "daimyo/releaser"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy", "osprey"]
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
       "daimyo/metatron-recon"    = ["sourcegull"]
       "daimyo/metatron-appsec"   = ["sourcegull", "deskplane"]

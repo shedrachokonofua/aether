@@ -486,7 +486,7 @@ resource "terraform_data" "delphi_cicada_read_grants" {
 
   triggers_replace = [
     local.delphi_base_url,
-    "augur.|https://daimyo.home.shdr.ch/orgs/personal|role:agent:investigator,agent:verifier|read|v1",
+    "augur.|https://daimyo.home.shdr.ch/orgs/personal|role:agent:investigator,agent:verifier,agent:releaser|read|v1",
   ]
 
   provisioner "local-exec" {
@@ -508,7 +508,7 @@ resource "terraform_data" "delphi_cicada_read_grants" {
       fi
       printf 'header = "Authorization: Bearer %s"\n' "$access_token" > "$cfg"
 
-      for agent in investigator verifier; do
+      for agent in investigator verifier releaser; do
         payload="{\"prefix\":\"augur.\",\"issuer\":\"https://daimyo.home.shdr.ch/orgs/personal\",\"principal_type\":\"role\",\"principal_value\":\"agent:$agent\",\"permission\":\"read\",\"max_egress_allowed\":false}"
         attempt=1
         ok=0
