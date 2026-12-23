@@ -438,8 +438,10 @@ resource "helm_release" "augur" {
       stream        = "AUGUR"
       subject       = "augur.episodes.v1"
     }
+    # Off since 2026-12-23: Augur detects drift and relationships natively, and
+    # these two held about 15 GB on talos-neo, a control plane node.
     ml = {
-      enabled       = true
+      enabled       = false
       coldStart     = true
       artifactClaim = kubernetes_persistent_volume_claim_v1.augur_models.metadata[0].name
       image = {
@@ -459,13 +461,12 @@ resource "helm_release" "augur" {
       gpu       = { enabled = true, preferredHost = "talos-neo" }
       resources = { requests = { cpu = "1", memory = "2Gi" } }
     }
-    # The persistent trainer serves automatic experiments. Leave the manual Job off.
     trainer = {
-      enabled = true
+      enabled = false
       host    = "talos-neo"
       gpu     = { enabled = true, count = 1 }
       queue = {
-        enabled       = true
+        enabled       = false
         tlsSecretName = "augur-trainer-nats-client"
       }
     }
@@ -473,12 +474,12 @@ resource "helm_release" "augur" {
   })]
 }
 
-# Opt the chart-produced Deployments into aether-k8s-roller so pushes to
-# so/augur/augur:main and so/augur/augur-ml:main roll automatically without
-# manual digest bumps. Uses server-side apply on its own field manager so
-# roller's rollout annotations never fight OpenTofu.
+# Opt the chart-produced Deployment into aether-k8s-roller so pushes to
+# so/augur/augur:main roll automatically without manual digest bumps. Uses
+# server-side apply on its own field manager so roller's rollout annotations
+# never fight OpenTofu.
 resource "kubernetes_annotations" "augur_roller" {
-  for_each = toset(["augur", "augur-ml", "augur-trainer"])
+  for_each = toset(["augur"])
 
   depends_on = [helm_release.augur]
 

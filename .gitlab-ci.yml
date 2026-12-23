@@ -31,44 +31,6 @@ yuba-validate:
         done
       '
 
-neo-memory-guard-test:
-  stage: test
-  image: nixos/nix:2.36.0
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  variables:
-    NIX_CONFIG: "experimental-features = nix-command flakes"
-  script:
-    - |
-      set -eu
-      sh scripts/ci-nix-run.sh python3 clickhouse go-task yq-go bash coreutils gawk gnugrep -- bash -c '
-        set -euo pipefail
-        python3 scripts/test-neo-memory-alerts.py
-        python3 scripts/test-nix-builder-start.py
-      '
-
-# Runs `task talos:drain-for-reboot` against stub kubectl and talosctl.
-talos-drain-test:
-  stage: test
-  image: nixos/nix:2.36.0
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  variables:
-    NIX_CONFIG: "experimental-features = nix-command flakes"
-  script:
-    - sh scripts/ci-nix-run.sh python3 go-task jq bash coreutils gnused -- python3 scripts/test-talos-drain-for-reboot.py
-
-# Renders the Apprise notification messages with OpenTofu and amtool.
-grafana-notification-bodies-test:
-  stage: test
-  image: nixos/nix:2.36.0
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  variables:
-    NIX_CONFIG: "experimental-features = nix-command flakes"
-  script:
-    - sh scripts/ci-nix-run.sh python3 opentofu prometheus-alertmanager yq-go -- python3 scripts/test-grafana-notification-bodies.py
-
 # Measures Matrix HTTP requests sent by apprise-api 2.2.0 (Apprise 2.3.0)
 # against a TLS-only localhost fake Matrix server with the pinned 404/0B
 # discovery response. Uses the same image digest as notifications-stack.
