@@ -552,7 +552,12 @@ locals {
   # 43e81c72 (main pipeline 28993, build:daimyo-server job 109632): the TASKS stream retains machine
   # and data store events, board item paging and filters, attached data stores in pod grants. No
   # migrations since 387400b7; to go back, pin sha256:5d3788d4.
-  daimyo_server_tag = "sha256:a5dcb7f1b3d49e44673940c9e38e5bdff74fb0ba8ba4eeee0dc41e3b3803c8c0"
+  # e43cc3a4 (build:daimyo-server job 111083, pipeline 29374; the same Rust code passed every check as
+  # ed4aaf4c in main pipeline 29495): workspace saves no longer hang, a
+  # workspace whose save keeps failing is archived and freed (0148), starts queue for room and a slot
+  # is held for a turn (0149), harness load is counted only when a pool recruits. To go back, pin
+  # sha256:a5dcb7f1 with migrate.enabled=false: its migrate hook does not know 0148-0149.
+  daimyo_server_tag = "sha256:a5cb9f64060e912ee1b93891f62c4f74ffb407a75a1d0e956b010573e391ae93"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -1638,7 +1643,8 @@ resource "helm_release" "daimyo" {
 
   values = [yamlencode({
     fullnameOverride = "daimyo"
-    replicaCount     = 2
+    # One replica while the new image rolls: a third server would pass the database's connection limit.
+    replicaCount     = 1
     imagePullSecrets = [{ name = kubernetes_secret_v1.daimyo_registry.metadata[0].name }]
     image = {
       repository = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-server"
