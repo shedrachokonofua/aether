@@ -3298,6 +3298,10 @@ locals {
     "service-tasks"     = "permit (principal == Service::\"svc:cicada\", action in [Action::\"task::read\", Action::\"task::cancel\"], resource is Task);"
     "service-artifacts" = "permit (principal == Service::\"svc:cicada\", action == Action::\"artifact::read\", resource is Artifact);"
     "service-projects"  = "permit (principal == Service::\"svc:cicada\", action == Action::\"project::create\", resource is Project);"
+    # Cicada's chart lets it cancel runs of the workflows in that chart. Release
+    # 0fe2f793 dropped `cicada-release`, so runs started before it could no longer
+    # be stopped when their swarm closed. Remove this once none of them is left.
+    "service-retired-workflow-runs" = "permit (principal == Service::\"svc:cicada\", action in [Action::\"workflow::read\", Action::\"workflow::cancel\"], resource is WorkflowRun) when { resource in Workflow::\"cicada-release\" };"
   }
 }
 
