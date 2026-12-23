@@ -35,9 +35,11 @@ locals {
   events_nats_mib = 1048576
   events_nats_gib = 1073741824
   events_nats_daimyo_org_max_file = {
-    # 6 GiB: SESSIONLOG-personal keeps 30 days of session events at R3 (~1.4 GiB)
-    # on top of WORKFLOWS-personal (~1.7 GiB at R3).
-    personal = 6 * 1073741824
+    # 24 GiB counts all three replicas, so 8 GiB of each server's 90 GiB. The four
+    # history streams keep 30 days with no size limit of their own and grew by about
+    # 0.8 GiB (2.4 GiB at R3) on 2026-12-23. At 6 GiB the account was full from about
+    # 20:05Z that day, and NATS refused every new Daimyo and Cicada event.
+    personal = 24 * 1073741824
     seven30  = 2 * 1073741824
     qa       = 512 * 1048576
   }
