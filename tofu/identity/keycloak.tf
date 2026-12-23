@@ -2315,7 +2315,9 @@ resource "keycloak_openid_client" "foundry_cicada" {
 resource "keycloak_openid_audience_protocol_mapper" "foundry_cicada_audience" {
   realm_id  = keycloak_realm.aether.id
   client_id = keycloak_openid_client.foundry_cicada.id
-  name      = "cicada-services-audience"
+  # Keycloak ignores a new name for an existing mapper, so a rename here comes
+  # back in every plan. The name is only a label.
+  name = "cicada-audience"
 
   included_client_audience = keycloak_openid_client.cicada_services.client_id
   add_to_access_token      = true

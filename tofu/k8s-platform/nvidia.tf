@@ -475,6 +475,11 @@ resource "kubernetes_daemon_set_v1" "nvidia_gpu_exporter" {
       }
     }
   }
+
+  lifecycle {
+    # Kyverno sets priorityClassName from the namespace's tier.
+    ignore_changes = [spec[0].template[0].spec[0].priority_class_name]
+  }
 }
 
 resource "kubernetes_service_v1" "nvidia_gpu_exporter" {

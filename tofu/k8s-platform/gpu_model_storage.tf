@@ -260,6 +260,11 @@ resource "kubernetes_deployment_v1" "gpu_model_filestat_exporter" {
       }
     }
   }
+
+  lifecycle {
+    # Kyverno sets priorityClassName from the namespace's tier.
+    ignore_changes = [spec[0].template[0].spec[0].priority_class_name]
+  }
 }
 
 resource "kubernetes_service_v1" "gpu_model_filestat_exporter" {

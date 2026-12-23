@@ -62,6 +62,11 @@ total="$(git ls-files | wc -l | tr -d ' ')"
 excludes=()
 while IFS= read -r line; do excludes+=("$line"); done < <(read_list "$exclude_file")
 [ "${#excludes[@]}" -gt 0 ] || { echo "ERROR: $exclude_file lists no paths" >&2; exit 1; }
+# An exclude that matches nothing is a moved or misspelled path, and the file it
+# was meant to hold back would be published under its new name.
+for e in "${excludes[@]}"; do
+  [ -n "$(git ls-files -- "$e")" ] || { echo "ERROR: $exclude_file: '$e' matches no file; fix or remove the line" >&2; exit 1; }
+done
 git rm -r -q --cached --ignore-unmatch -- "${excludes[@]}"
 
 kept="$(git ls-files | wc -l | tr -d ' ')"

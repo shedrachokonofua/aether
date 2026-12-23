@@ -13,7 +13,7 @@
 #   (android-emulator-kasm, augur-ml, daimyo-*) from exhausting the 511 GB disk
 #   while preserving two full weeks of rollback headroom on pinned digests.
 POLICY = {
-  enabled: true,
+  enabled: false, # Paused: the policies delete images that so/aether still pins.
   cadence: '1d',
   keep_n: 10,
   older_than: '14d',

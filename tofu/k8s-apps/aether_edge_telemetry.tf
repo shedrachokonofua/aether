@@ -289,6 +289,11 @@ resource "kubernetes_deployment_v1" "edge_telemetry" {
       }
     }
   }
+
+  lifecycle {
+    # Kyverno sets priorityClassName from the namespace's tier.
+    ignore_changes = [spec[0].template[0].spec[0].priority_class_name]
+  }
 }
 
 # Restrict outbound egress to Cloudflare HTTPS APIs + cluster-internal sinks.
