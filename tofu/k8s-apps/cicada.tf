@@ -435,8 +435,13 @@ resource "kubectl_manifest" "cicada_org_seven30" {
   })
 }
 
-# Delegate GitLab group `seven30` (79) to `seven30` with the same read/review/branch
-# baseline as `personal`.
+# Delegate GitLab group `seven30` (79) to `seven30` with zero per-repo
+# onboarding: agents can read, plan, branch, test, open merge requests, and
+# review in `seven30/*` repositories. `merge` is granted in the delegation
+# ceiling, so Cicada merges verified low- and medium-risk releases by itself
+# and asks the owner about the rest. A repository opts out with
+# `auto_land = false` in `.cicada/workflow.toml`, and `deploy` remains gated.
+# A repository needs a policy file that Cicada can read, or no policy file.
 resource "kubectl_manifest" "cicada_delegation_seven30" {
   depends_on = [
     kubectl_manifest.cicada_delegation_crd,
@@ -455,7 +460,7 @@ resource "kubectl_manifest" "cicada_delegation_seven30" {
       forge             = "gitlab"
       groupId           = 79
       groupPath         = "seven30"
-      defaultDelegation = ["read", "observe", "produce", "exercise", "review", "write_branch"]
+      defaultDelegation = ["read", "observe", "produce", "exercise", "review", "write_branch", "merge"]
     }
   })
 }
