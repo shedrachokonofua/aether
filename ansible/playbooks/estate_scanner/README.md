@@ -1,5 +1,13 @@
 # Estate scanner guest
 
+**Replaced.** This LXC has run `metatron-vantage` since 2026-12-10. The playbook
+that created the old host is gone, because it destroyed LXC 1036 first, and so
+are the tasks that provisioned and configured it. Only
+`configure_credentials.yml` is still used here. The Nuclei scanner runs beside
+the daemon as a module of that host: `task configure:metatron-vantage`. The rest
+of this page describes the old host. See
+`docs/metatron-estate-scanner-cutover.md`.
+
 Unprivileged NixOS LXC on `neo` for active estate discovery and safe Nuclei
 validation. Design: `docs/exploration/estate-scanning.md`.
 
@@ -9,18 +17,8 @@ validation. Design: `docs/exploration/estate-scanning.md`.
 | VMID | `1036` |
 | Address | `10.0.2.13` (VLAN 2) |
 | Size | 2 vCPU / 4 GiB / 1 GiB swap / 32 GiB |
-| Provision | Ansible `pct` (not OpenTofu) |
+| Provision | None; the Ansible playbook was removed |
 | Dispatcher | Babashka `aether-scan.bb` |
-
-## Commands (after approval)
-
-```bash
-task nix:upload-lxc-image   # if the NixOS LXC template is missing
-task provision:estate-scanner
-task configure:estate-scanner
-```
-
-`provision:estate-scanner` requires `-e estate_scanner_provision_approved=true`.
 
 ## CAP_NET_RAW gate
 
@@ -45,7 +43,6 @@ run and emits `services-changed.jsonl`.
 ```bash
 task configure:estate-scan-schema          # CH schema + estate_scan user/role
 task configure:estate-scanner-credentials  # password file on the guest
-task configure:estate-scanner              # NixOS (dispatcher + SSH ForceCommand)
 task configure:grafana                     # Estate Scan dashboard + stale/failed alerts
 ```
 

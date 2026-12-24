@@ -342,12 +342,6 @@ targets:
     update_class: nixos-lock
     spof: false
     is_lxc: true # C4: unprivileged LXC 1036 on neo (10.0.2.13)
-  estate-scanner:
-    platform: nixos
-    platform_target: nixos
-    update_class: nixos-lock
-    spof: false
-    is_lxc: true # C4: legacy scanner superseded by metatron-vantage on cutover
   morpheus:
     platform: nixos
     platform_target: nixos

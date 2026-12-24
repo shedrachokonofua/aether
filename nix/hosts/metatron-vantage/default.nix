@@ -23,13 +23,9 @@ let
   templatesDir = "${stateDir}/nuclei-templates";
   nucleiHomeDir = "${stateDir}/nuclei-home";
 
-  nucleiTemplatesRevision = "v10.4.5";
-  nucleiTemplates = pkgs.fetchFromGitHub {
-    owner = "projectdiscovery";
-    repo = "nuclei-templates";
-    rev = nucleiTemplatesRevision;
-    hash = "sha256-6czf84bHyvHIT9rA2HUYqQe7lgODl4uRMP/8QepV3AU=";
-  };
+  nucleiPack = import ./nuclei-templates.nix { inherit pkgs; };
+  nucleiTemplatesRevision = nucleiPack.revision;
+  nucleiTemplates = nucleiPack.src;
 
   naabuWrapped = pkgs.symlinkJoin {
     name = "naabu-metatron";
@@ -160,6 +156,8 @@ in
   imports = [
     (modulesPath + "/virtualisation/proxmox-lxc.nix")
     ../../modules/base.nix
+    # The Nuclei scanner, started by Kestra.
+    ../estate-scanner
   ];
 
   # Target NixOS 26.11 release (switched from nixpkgs to nixos input in

@@ -86,10 +86,10 @@ Restic + Backrest sync critical data to AWS S3 for offsite disaster recovery.
 ### Components
 
 - **Restic** — Deduplicating backup program with encryption
-- **rclone** — Restic S3 transport; resolves and refreshes IAM Roles Anywhere sessions through AWS `credential_process`
+- **rclone** — Uploads the nightly git bundle
 - **Backrest** — Web UI and scheduler for Restic (port 9898)
 - **Web UI** — `https://backrest.home.shdr.ch`
-- **Repository** — `rclone:offsite-s3:aether-home-offsite-backup/restic-v2`
+- **Repository** — `s3:s3.us-east-1.amazonaws.com/aether-home-offsite-backup/restic-v2` (restic's own S3 backend)
 
 ### Backup Sources
 
@@ -99,7 +99,7 @@ Restic + Backrest sync critical data to AWS S3 for offsite disaster recovery.
 | /mnt/hdd/data       | HDD pool data              | Daily @ 8AM |
 | /mnt/hdd/backups-vm | PBS VM backups             | Daily @ 8AM |
 
-The PBS datastore plan uses restic `--compression off` and `--read-concurrency 4`. PBS chunk data is already content-addressed/compressed. The rclone transport refreshes temporary IAM Roles Anywhere sessions through `credential_process`, so runs are not capped by one 12-hour session.
+The PBS datastore plan uses restic `--compression off` and `--read-concurrency 4`. PBS chunk data is already content-addressed/compressed. Restic's S3 backend refreshes temporary IAM Roles Anywhere sessions through `credential_process`, so runs are not capped by one 12-hour session.
 
 `/mnt/hdd/data` also contains backup-stack generated control-plane snapshots under
 `/mnt/hdd/data/backups/talos-etcd`, so those snapshots are swept offsite by the same Backrest plan
@@ -107,23 +107,17 @@ after the next successful `/mnt/hdd/data` run.
 
 ### Retention Policy
 
-| Type    | Keep |
-| ------- | ---- |
-| Daily   | 7    |
-| Weekly  | 4    |
-| Monthly | 6    |
+Every snapshot is kept (`policyKeepAll`): Backrest runs no `forget` after a backup.
 
-Backrest's retention field is a protobuf `oneof`: a plan keeps either last-N **or** time-bucketed
-counts, never both. The config uses `policyTimeBucketed` (daily/weekly/monthly above); with daily
-backups this subsumes the old keep-last-7. Unknown retention fields are silently discarded by
-Backrest on config load — do not reintroduce flat `policyKeepDaily`-style keys in the template.
+Backrest's retention field is a protobuf `oneof`: a plan keeps all, last-N **or** time-bucketed
+counts. Unknown retention fields are silently discarded by Backrest on config load.
 
 ### AWS Authentication
 
 Uses **IAM Roles Anywhere** with step-ca certificates — no static AWS credentials:
 
 - TLS certificate from step-ca (`backup-stack.home.shdr.ch`)
-- The Backrest restic wrapper selects the Roles Anywhere AWS profile; rclone invokes its `credential_process` and refreshes temporary credentials as needed during a restic operation
+- The Backrest restic wrapper points restic at `/root/.aws/restic-credentials`; restic invokes the `credential_process` in it and refreshes temporary credentials as needed during an operation
 - Certificate renewal uses a oneshot `backrest-cert-renew.service` on a twice-daily systemd timer. It only re-splits the renewed bundle for IAM Roles Anywhere; it must not restart Backrest because active restic backups would be interrupted.
 
 ### AWS S3 Configuration
@@ -132,6 +126,11 @@ S3 bucket for offsite backups with:
 
 - Server-side encryption (AES256)
 - Versioning enabled
+- Object Lock with a default retention of 30 days (governance mode). Every upload must carry a checksum:
+  restic's S3 backend sends `Content-MD5`. Debian's rclone 1.60 sends it for files it copies (the git
+  bundle), but not as a restic transport (`rclone serve restic`)
+- A delete by the backup role only adds a delete marker; the version stays stored. Restic's lock files and
+  `forget` work normally, but nothing removes the hidden versions
 - Restic data pack prefixes transition to Deep Archive after 1 day
 - Restic metadata (`config`, `keys`, `index`, `snapshots`, locks) stays in the active class
 - No bucket-level object expiration; retention is controlled by Restic/Backrest and explicit operator action

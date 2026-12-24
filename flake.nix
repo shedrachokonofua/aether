@@ -136,17 +136,6 @@
             sshCaModule
           ];
         };
-        estate-scanner = nixos.lib.nixosSystem {
-          inherit system;
-          specialArgs = sharedSpecialArgs;
-          modules = [
-            # nixos-26.11 ships Nuclei 3.11.1 (the unstable override for the
-            # 3.5.1 deadlock is no longer needed).
-            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
-            ./nix/hosts/estate-scanner
-            sshCaModule
-          ];
-        };
         notifications-stack = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;

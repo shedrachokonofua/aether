@@ -134,12 +134,12 @@ Tasks that call `nix:builder:start` and stop when it refuses:
 - Indirect callers through `_nixos-deploy` with `BUILD_IP`:
   `configure:keycloak`, `configure:step-ca`, `configure:network-file-server`,
   `configure:seaweedfs`, `configure:adguard`, `configure:adguard-secondary`,
-  `configure:bastion`, `configure:estate-scanner`, `configure:ids-stack`,
+  `configure:bastion`, `configure:ids-stack`,
   `configure:notifications-stack`, `configure:iot-management-stack`,
   `configure:home-gateway-stack`, `configure:monitoring-stack`,
   `configure:management-stack`, and `configure:openbao`.
 - Indirect `deploy:*` callers: `deploy:nix-builder`, `deploy:adguard`,
-  `deploy:adguard-secondary`, `deploy:bastion`, `deploy:estate-scanner`, and
+  `deploy:adguard-secondary`, `deploy:bastion`, and
   `deploy:ids-stack`.
 
 `_nixos-deploy` with `REUSE_RUNNING_BUILDER=1` does not start the builder and

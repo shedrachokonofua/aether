@@ -231,7 +231,6 @@ task configure:adguard-secondary   # Technitium DNS ns2 (legacy guest name)
 task configure:bastion
 task configure:ids-stack
 task configure:seaweedfs
-task configure:estate-scanner
 task configure:nix-builder
 ```
 

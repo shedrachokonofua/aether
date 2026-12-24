@@ -61,7 +61,7 @@
    {:subject "adguard"              :ip "192.168.2.236" :user "aether" :platform "nixos"  :is-lxc 1 :is-intermittent 0 :key-path "" :extra-meta {}}
    {:subject "adguard-secondary"    :ip "192.168.2.237" :user "aether" :platform "nixos"  :is-lxc 1 :is-intermittent 0 :key-path "" :extra-meta {}}
    {:subject "bastion"              :ip "10.0.2.10"     :user "aether" :platform "nixos"  :is-lxc 1 :is-intermittent 0 :key-path "" :extra-meta {}}
-   {:subject "estate-scanner"       :ip "10.0.2.13"     :user "aether" :platform "nixos"  :is-lxc 1 :is-intermittent 0 :key-path "" :extra-meta {}}
+   {:subject "metatron-vantage"     :ip "10.0.2.13"     :user "aether" :platform "nixos"  :is-lxc 1 :is-intermittent 0 :key-path "" :extra-meta {}}
    {:subject "home-gateway-stack"   :ip "10.0.2.2"      :user "aether" :platform "nixos"  :is-lxc 0 :is-intermittent 0 :key-path "" :extra-meta {}}
    {:subject "ids-stack"            :ip "10.0.2.7"      :user "aether" :platform "nixos"  :is-lxc 0 :is-intermittent 0 :key-path "" :extra-meta {}}
    {:subject "iot-management-stack" :ip "10.0.3.9"      :user "aether" :platform "nixos"  :is-lxc 0 :is-intermittent 0 :key-path "" :extra-meta {}}

@@ -8,12 +8,43 @@ stages:
   - publish
   - apply
 
-# MR pipelines validate yuba config, scripts, and lockfiles; publish and apply run on main.
+# GitLab and Cicada both need a passed pipeline on the exact commit they merge.
+# This one starts in seconds, so an MR that no check below applies to does not
+# repeat them each time main moves.
+mr-pipeline:
+  stage: test
+  image: alpine:3.21
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - echo "The checks that read a file this MR changes are listed beside this job."
+
+# Validates yuba config, scripts and lockfiles. `changes` lists every file the
+# job reads. An MR that touches none of them leaves the result as it is on main,
+# and main runs this itself when one of them changes there.
+# When this job, or a script it runs, starts to read another file, add that file
+# to `changes` in the same commit. Without it, a change that breaks the file
+# passes here, and the next MR that touches a listed file fails instead.
 yuba-validate:
   stage: test
   image: nixos/nix:2.36.0
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
+      changes:
+        - .gitlab-ci.yml
+        - flake.lock
+        - yuba.yml
+        - scripts/yuba-cred
+        - scripts/ci-nix-run.sh
+        - scripts/ci-yuba-env.sh
+        - scripts/ci-yuba-apply.bb
+        - scripts/check-yuba-ci.bb
+        - scripts/check-runner-cache.sh
+        - scripts/talos-drain-for-reboot.sh
+        - tofu/k8s-platform/gitlab_runner.values.yaml.tftpl
+        - tofu/**/.terraform.lock.hcl
   variables:
     NIX_CONFIG: "experimental-features = nix-command flakes"
   script:
@@ -23,6 +54,7 @@ yuba-validate:
         set -euo pipefail
         bash -n scripts/yuba-cred
         bash -n scripts/ci-yuba-env.sh
+        bash -n scripts/talos-drain-for-reboot.sh
         bb scripts/check-yuba-ci.bb
         bash scripts/check-runner-cache.sh
         yq -e ".version == 1 and .repo_id == \"aether\" and (.stacks | length == 5)" yuba.yml >/dev/null
@@ -211,6 +243,7 @@ yuba-apply:
 .on-main-push:
   stage: publish
   image: nixos/nix:2.36.0
+  needs: []
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")'
   interruptible: true

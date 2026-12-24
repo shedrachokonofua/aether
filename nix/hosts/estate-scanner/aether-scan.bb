@@ -1053,7 +1053,8 @@ abandon/reap-stale close orphan ClickHouse scan_runs rows.")
            (mapv #(json/parse-string % true))))))
 
 (defn prior-listener-keys
-  "Keys from the previous successful run's services (empty on first run)."
+  "Keys from this scanner's previous successful run (empty on first run).
+  metatron-vantage writes scan_runs too, with fewer ports."
   [cfg run-id]
   (->> (ch-query!
         cfg
@@ -1064,7 +1065,8 @@ abandon/reap-stale close orphan ClickHouse scan_runs rows.")
              "INNER JOIN (SELECT * FROM estate_scan.assets FINAL) AS a ON s.asset_id = a.asset_id "
              "WHERE s.run_id = ("
              "  SELECT run_id FROM estate_scan.scan_runs FINAL "
-             "  WHERE status = 'succeeded' AND run_id != toUUID('" run-id "') "
+             "  WHERE status = 'succeeded' AND vantage = 'estate-scanner' "
+             "  AND run_id != toUUID('" run-id "') "
              "  ORDER BY coalesce(finished_at, started_at) DESC LIMIT 1"
              ")"))
        (map (fn [{:keys [ip port protocol]}]
@@ -1357,7 +1359,8 @@ abandon/reap-stale close orphan ClickHouse scan_runs rows.")
 (defn resolve-absent-findings!
   "After a successful validate, resolve open findings for templates that were
   in scope this run but whose finding_key was not observed. Does not touch
-  findings from templates outside the allowlist/catalog used today."
+  findings from templates outside the allowlist/catalog used today, nor
+  findings of other scanners (metatron-vantage writes its own)."
   [cfg run-id seen-keys in-scope-template-ids]
   (when (and (clickhouse-enabled? cfg) (set? seen-keys) (seq in-scope-template-ids))
     (let [scope (set (map str in-scope-template-ids))
@@ -1368,7 +1371,8 @@ abandon/reap-stale close orphan ClickHouse scan_runs rows.")
                           "first_seen_at, last_seen_at, scanner_revision, "
                           "nuclei_templates_revision, exposure, owner, "
                           "suppression_reason, review_status, version "
-                          "FROM estate_scan.findings FINAL WHERE state = 'open'"))
+                          "FROM estate_scan.findings FINAL WHERE state = 'open' "
+                          "AND startsWith(scanner_revision, 'estate-scanner')"))
           missing (filterv (fn [r]
                              (and (contains? scope (str (:template_id r)))
                                   (not (contains? seen-keys (str (:finding_key r))))))
@@ -1522,7 +1526,7 @@ abandon/reap-stale close orphan ClickHouse scan_runs rows.")
         nuclei-config "/etc/estate-scanner/nuclei-config.yaml"
         nuclei-profile (str "/etc/estate-scanner/nuclei-profiles/" profile ".yml")
                 timeout-ms (long (or validate_timeout_ms 5400000))
-        fixture (or fixture_url "http://127.0.0.1:18080/")
+        fixture (or fixture_url "http://127.0.0.1:18081/")
         fixture-dir (or fixture_templates_dir "/etc/estate-scanner/nuclei-fixtures")
         started-at (now-ch)
         started-ms (System/currentTimeMillis)

@@ -23,7 +23,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     bind = os.environ.get("ESTATE_FIXTURE_BIND", "127.0.0.1")
-    port = int(os.environ.get("ESTATE_FIXTURE_PORT", "18080"))
+    port = int(os.environ.get("ESTATE_FIXTURE_PORT", "18081"))
     server = ThreadingHTTPServer((bind, port), Handler)
     print(f"estate-scan fixture listening on http://{bind}:{port}/", flush=True)
     server.serve_forever()

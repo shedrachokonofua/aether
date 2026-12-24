@@ -561,7 +561,7 @@ Informational and low findings enrich inventory. Medium findings appear in dashb
 - **Automated hostname inventory (2026-07-13):** baked from tofu
   `synthetic_probe_targets` (`*.shdr.ch` only) into
   `/etc/estate-scanner/inventory-declared.json` via
-  `task estate-scanner:inventory-declared` + `configure:estate-scanner`.
+  `task estate-scanner:inventory-declared` + `configure:metatron-vantage`.
   Guest stage `inventory-sync` merges CT (`crt.sh` `%shdr.ch`) with retries +
   last-known-good; CT-only names are **report-only** (CH + Grafana), never
   Nuclei. Validate merges declared hostname HTTPS URLs with IP fingerprint
@@ -694,7 +694,7 @@ That future work does not move the scanner back to Oracle and is not a prerequis
 ## Authoritative implementation paths
 
 - VM/LXC facts and placement: `config/vm.yml` (`estate_scanner`: `10.0.2.13`, VMID `1036`, node `neo`)
-- Guest provisioning: `ansible/playbooks/estate_scanner/` (NixOS unprivileged LXC; VM fallback only if CAP_NET_RAW gate fails)
+- Guest provisioning: removed; it destroyed LXC 1036, which now runs `metatron-vantage`
 - Guest NixOS config: `nix/hosts/neo/estate-scanner/`
 - VyOS VLANs, routes, and firewall: `ansible/playbooks/home_router/`
 - IDS stack: `tofu/home/ids_stack.tf`, `nix/hosts/oracle/ids-stack/`

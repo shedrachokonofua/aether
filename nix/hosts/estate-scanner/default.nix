@@ -1,9 +1,10 @@
-# Estate scanner LXC — active discovery / fingerprint / Nuclei validation
-# data plane on INFRA (VLAN 2, 10.0.2.13). See docs/exploration/estate-scanning.md.
+# Nuclei scanner that runs beside metatron-vantage on LXC 1036 (10.0.2.13).
+# ../metatron-vantage imports this module; it is not a host. The host's name, network and base belong to metatron-vantage.
+# See docs/metatron-estate-scanner-cutover.md and docs/exploration/estate-scanning.md.
 #
 # Unprivileged LXC. CAP_NET_RAW proven via nmap/naabu SYN. Do not privilege the
 # container; fall back to a VM only if raw sockets regress.
-{ config, lib, pkgs, modulesPath, facts, ... }:
+{ lib, pkgs, facts, ... }:
 
 let
   vm = facts.vm.estate_scanner;
@@ -13,6 +14,8 @@ let
   artifactsDir = "${stateDir}/artifacts";
   templatesDir = "${stateDir}/nuclei-templates";
   lockFile = "${stateDir}/scan.lock";
+  # metatron-vantage's own canary has 18080.
+  fixturePort = 18081;
 
   approvedProfiles = [
     "discovery-common"
@@ -114,28 +117,18 @@ let
 
   inventoryDir = "${stateDir}/inventory";
 
-  # HTTPS inventory: generated before configure from tofu synthetic_probe_targets.
-  # secrets/ is excluded from nix-builder rsync, so do not read tf-outputs here.
-  inventoryDeclaredPath = ./inventory-declared.generated.json;
-  inventoryDeclaredBody =
-    if builtins.pathExists inventoryDeclaredPath
-    then builtins.fromJSON (builtins.readFile inventoryDeclaredPath)
-    else {
-      generated_from = "missing inventory-declared.generated.json — run configure:estate-scanner";
-      inventory_revision = "missing";
-      entry_count = 0;
-      entries = [ ];
-    };
+  # HTTPS inventory, committed so every build sees the same reviewed list.
+  # `task estate-scanner:inventory-declared` rewrites it from the tofu output.
+  inventoryDeclaredBody = builtins.fromJSON (builtins.readFile ./inventory-declared.generated.json);
 
-  inventoryDeclaredJson = pkgs.writeText "inventory-declared.json" (builtins.toJSON inventoryDeclaredBody);
+  inventoryDeclaredJson =
+    lib.throwIf ((inventoryDeclaredBody.entries or [ ]) == [ ])
+      "estate-scanner: inventory-declared.generated.json has no entries"
+      (pkgs.writeText "inventory-declared.json" (builtins.toJSON inventoryDeclaredBody));
 
-  nucleiTemplatesRevision = "v10.4.5";
-  nucleiTemplates = pkgs.fetchFromGitHub {
-    owner = "projectdiscovery";
-    repo = "nuclei-templates";
-    rev = nucleiTemplatesRevision;
-    hash = "sha256-6czf84bHyvHIT9rA2HUYqQe7lgODl4uRMP/8QepV3AU=";
-  };
+  nucleiPack = import ../metatron-vantage/nuclei-templates.nix { inherit pkgs; };
+  nucleiTemplatesRevision = nucleiPack.revision;
+  nucleiTemplates = nucleiPack.src;
 
   # Daily: curated file allowlist (estate tripwires). Weekly: catalog dirs
   # (exposures/misconfiguration/exposed-panels) + selected CVEs. Entries may be
@@ -355,7 +348,7 @@ let
       {
         template_id = "aether-estate-scan-fixture";
         host = "127.0.0.1";
-        port = 18080;
+        port = fixturePort;
         matcher = "fixture-marker";
         reason = "controlled canary";
       }
@@ -525,7 +518,7 @@ let
     # Cap Nuclei wall time so Kestra concurrency:1 cannot queue forever.
     # Hostname inventory (~95) + IP fingerprint (~23) ≫ prior 23-URL ~72m baseline.
     validate_timeout_ms = 28800000; # 8 hours
-    fixture_url = "http://127.0.0.1:18080/";
+    fixture_url = "http://127.0.0.1:${toString fixturePort}/";
     fixture_templates_dir = "/etc/estate-scanner/nuclei-fixtures";
     # Password is Ansible/SOPS-managed — never bake it into the Nix closure.
     clickhouse_url = "http://${facts.vm.monitoring_stack.ip}:${toString facts.vm.monitoring_stack.ports.clickhouse}";
@@ -539,19 +532,6 @@ let
   } (builtins.readFile ./aether-scan.bb);
 in
 {
-  imports = [
-    (modulesPath + "/virtualisation/proxmox-lxc.nix")
-    ../../modules/base.nix
-  ];
-
-  networking.hostName = lib.mkOverride 10 vm.name;
-
-  networking.nameservers = [
-    vm.gateway
-    facts.vm.adguard.ip
-    facts.vm.adguard_secondary.ip
-  ];
-
   # Keep IPv6 on lo only so we can bind Nuclei's hardcoded Google DNS addrs.
   networking.enableIPv6 = true;
   networking.interfaces.lo.ipv6.addresses = [
@@ -565,27 +545,12 @@ in
     }
   ];
 
-  # Never fall back to public DNS — 1.1.1.1 returns Cloudflare tunnel IPs for
-  # *.home.shdr.ch (172.64.80.1) and Nuclei hangs in CLOSE-WAIT on those edges.
-  services.resolved.settings.Resolve.FallbackDNS = [
-    vm.gateway
-    facts.vm.adguard.ip
-    facts.vm.adguard_secondary.ip
-  ];
-
+  # The scan tools are called by store path from runtime.json. Leave them out
+  # here: metatron-vantage installs its own wrappers under the same names.
   environment.systemPackages = [
     aetherScan
-    naabuWrapped
-    httpxWrapped
-    nucleiWrapped
-    nucleiDnsShim
-    nucleiFixtureHttp
-    pkgs.nmap
     pkgs.babashka
     pkgs.util-linux # setsid for detached discover workers
-    pkgs.curl
-    pkgs.jq
-    pkgs.yq-go
   ];
 
   systemd.services.estate-nuclei-fixture-http = {
@@ -600,7 +565,7 @@ in
       RestartSec = 2;
       Environment = [
         "ESTATE_FIXTURE_BIND=127.0.0.1"
-        "ESTATE_FIXTURE_PORT=18080"
+        "ESTATE_FIXTURE_PORT=${toString fixturePort}"
       ];
     };
   };
@@ -657,7 +622,7 @@ in
         discover detaches via setsid; worker writes estate_scan.* in ClickHouse.
         ClickHouse password: /etc/estate-scanner/clickhouse-password (Ansible/SOPS).
         Declared HTTPS inventory: /etc/estate-scanner/inventory-declared.json
-          (baked from tofu synthetic_probe_targets; refresh via configure:estate-scanner).
+          (from tofu synthetic_probe_targets; refresh via task estate-scanner:inventory-declared).
         inventory-sync refreshes CT + DNS resolve into ${inventoryDir}.
         Do not add local OnCalendar scan schedules; Kestra is the schedule authority.
       '';

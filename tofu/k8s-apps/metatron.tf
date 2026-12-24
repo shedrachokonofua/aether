@@ -9,9 +9,12 @@
 # SeaweedFS S3 bucket, registry pull secrets, runtime secrets, and Helm pin.
 
 locals {
-  metatron_release                 = "e2980bd352196ef2db1bfdc1f342edc839d9c718"
-  metatron_image_repo              = "${local.gitlab_registry_host}/so/metatron"
-  metatron_image_digest            = "sha256:742f1b663619ac7d6a298084749e1be11108ccd05b8a1b7df0206c5fe6786428"
+  metatron_release    = "e2980bd352196ef2db1bfdc1f342edc839d9c718"
+  metatron_image_repo = "${local.gitlab_registry_host}/so/metatron"
+  # so/metatron main 923a3ddc, contains intents 118, 125 and 151. Replace only with a
+  # build of so/metatron main that contains this commit. On a merge conflict, keep
+  # this digest.
+  metatron_image_digest            = "sha256:769ba9c7e8fdf46c67bf9b3fea03dfe50d5e3e447e55fa8421491c04fd293b7a"
   metatron_interactsh_image_digest = "sha256:b635930764c12f106a03cdbf395d32c9425903fa1b4c035dfad7d251edfdcdd6"
   metatron_kali_image_digest       = "sha256:a76d6a363554a89fa376ebf02c1a115dc5d1535d0a66e25c56d7c351a7829dc8"
   metatron_ns                      = local.namespaces["metatron"]

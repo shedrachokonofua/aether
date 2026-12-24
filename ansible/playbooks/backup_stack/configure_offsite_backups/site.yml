@@ -2,7 +2,8 @@
 # Configures Restic + Backrest for offsite backups to S3
 # Uses IAM Roles Anywhere with step-ca certificates for authentication
 #
-# Usage: task ansible:playbook -- ./ansible/playbooks/backup_stack/configure_offsite_backups/site.yml
+# Usage: task ansible:playbook -- backup_stack/configure_offsite_backups/site.yml
+# Only the repository settings (credentials file, restic wrapper, Backrest config): --tags offsite-repo
 
 - name: Configure Restic and Backrest for offsite S3 backups
   hosts: backup-stack
@@ -37,7 +38,10 @@
 
     # --- S3 Repository ---
     s3_bucket: "{{ tf_outputs.aws_offsite_backup_bucket_name.value }}"
-    restic_repository: "rclone:offsite-s3:{{ s3_bucket }}/restic-v2"
+    # restic's own S3 backend sends Content-MD5 with every upload. S3 requires a
+    # checksum on uploads to a bucket with Object Lock; `rclone serve restic`
+    # (Debian's rclone 1.60) streams without one. The objects are the same in both cases.
+    restic_repository: "s3:s3.{{ aws_region }}.amazonaws.com/{{ s3_bucket }}/restic-v2"
 
     # --- IAM Roles Anywhere ---
     trust_anchor_arn: "{{ tf_outputs.aws_offsite_backup_trust_anchor_arn.value }}"
@@ -103,6 +107,7 @@
       register: backrest_operations_check
       changed_when: false
       failed_when: false
+      tags: [offsite-repo]
 
     - name: Record active Backrest operations
       ansible.builtin.set_fact:
@@ -115,6 +120,7 @@
                | selectattr('unixTimeStartMs', 'le', ((ansible_date_time.epoch | int * 1000) | string))
                | list)
           }}
+      tags: [offsite-repo]
 
     - name: Require an override reason before restarting Backrest with active operations
       ansible.builtin.fail:
@@ -125,6 +131,7 @@
         - (backrest_active_operations | default([]) | length) > 0
         - backrest_allow_restart_during_operations | bool
         - (backrest_restart_override_reason | trim | length) == 0
+      tags: [offsite-repo]
 
     - name: Refuse to change Backrest while operations are active
       ansible.builtin.fail:
@@ -139,6 +146,7 @@
       when:
         - (backrest_active_operations | default([]) | length) > 0
         - not (backrest_allow_restart_during_operations | bool)
+      tags: [offsite-repo]
 
     # =========================================================================
     # Install dependencies
@@ -381,7 +389,7 @@
       tags: [cert]
 
     # =========================================================================
-    # Install Restic
+    # Install Restic (rclone uploads only the git bundle)
     # =========================================================================
     - name: Check if restic is installed
       ansible.builtin.stat:
@@ -470,14 +478,22 @@
         owner: "{{ backrest_user }}"
         mode: "0600"
 
+    - name: Create AWS credentials file for restic
+      ansible.builtin.template:
+        src: restic-credentials.j2
+        dest: "{{ aws_config_dir }}/restic-credentials"
+        owner: "{{ backrest_user }}"
+        mode: "0600"
+      tags: [offsite-repo]
+
     - name: Create backrest startup wrapper script
       ansible.builtin.copy:
         content: |
           #!/bin/bash
           set -e
 
-          # rclone resolves AWS credentials at runtime through the configured
-          # profile chain. Do not export AWS_* credentials into the Backrest daemon.
+          # The restic wrapper selects the AWS credentials at runtime. Do not
+          # export AWS_* credentials into the Backrest daemon.
           exec /usr/local/bin/backrest
         dest: "{{ step_config_dir }}/start-backrest.sh"
         owner: "{{ backrest_user }}"
@@ -533,18 +549,17 @@
 
           REAL="{{ backrest_data_dir }}/restic-real"
 
-          # Credentials resolve at runtime through the AWS profile chain:
-          # rclone calls credential_process in {{ aws_config_dir }}/config
-          # and refreshes it on expiry, so backups are no longer capped at
-          # 12-hour sessions.
+          # restic calls credential_process from this file and calls it again
+          # before the session expires, so a run may outlast one 12-hour
+          # session. restic reads only the shared credentials file, not
+          # {{ aws_config_dir }}/config.
           export AWS_PROFILE="{{ aws_profile }}"
-          export AWS_CONFIG_FILE="{{ aws_config_dir }}/config"
+          export AWS_SHARED_CREDENTIALS_FILE="{{ aws_config_dir }}/restic-credentials"
           export AWS_DEFAULT_REGION="{{ aws_region }}"
-          export AWS_EC2_METADATA_DISABLED=true
-          export RCLONE_CONFIG="/root/.config/rclone/rclone.conf"
 
           exec "$REAL" "$@"
       notify: Restart backrest
+      tags: [offsite-repo]
 
     - name: Create restic metrics directory
       ansible.builtin.file:
@@ -999,6 +1014,7 @@
           export RCLONE_CONFIG="/root/.config/rclone/rclone.conf"
 
           if [ -d "$MIRROR" ]; then
+            git -C "$MIRROR" remote set-url origin "$REPO_URL"
             git -C "$MIRROR" fetch --quiet --prune origin
           else
             git clone --quiet --mirror "$REPO_URL" "$MIRROR"
@@ -1366,6 +1382,7 @@
       ansible.builtin.stat:
         path: "{{ backrest_config_dir }}/config.json"
       register: backrest_config_stat
+      tags: [offsite-repo]
 
     - name: Read existing Backrest config
       ansible.builtin.slurp:
@@ -1373,6 +1390,7 @@
       register: backrest_existing_config
       when: backrest_config_stat.stat.exists
       no_log: true
+      tags: [offsite-repo]
 
     - name: Reuse existing restic repository password
       ansible.builtin.set_fact:
@@ -1387,12 +1405,14 @@
           }}
       when: backrest_config_stat.stat.exists
       no_log: true
+      tags: [offsite-repo]
 
     - name: Generate restic repository password
       ansible.builtin.set_fact:
         restic_password: "{{ lookup('password', '/dev/null length=32 chars=ascii_letters,digits') }}"
       when: restic_password is not defined
       no_log: true
+      tags: [offsite-repo]
 
     - name: Write Backrest config
       ansible.builtin.template:
@@ -1402,6 +1422,7 @@
         mode: "0600"
       no_log: true
       notify: Restart backrest
+      tags: [offsite-repo]
 
     - name: Resolve Backrest cache filesystem
       ansible.builtin.command:

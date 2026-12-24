@@ -1,0 +1,15 @@
+--- a/http/exposures/configs/config-json-exposure-fuzz.yaml
++++ b/http/exposures/configs/config-json-exposure-fuzz.yaml
+@@ -120,6 +120,12 @@
+           - '(?i)"(fileUrl|loginAppUrl|aimBaseUrl)":\s*"[^"]+"'
+         condition: or
+ 
++      # Technitium answers any unknown API path with 200 and "invalid-token".
++      - type: dsl
++        negative: true
++        dsl:
++          - 'contains(host, "dns.home.shdr.ch") && contains(body, "\"status\":\"invalid-token\"")'
++
+     extractors:
+       # Original extractors
+       - type: regex

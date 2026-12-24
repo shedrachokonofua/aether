@@ -125,7 +125,7 @@ Kubernetes workloads safely without racing or snowflaking hosts.
 - **NixOS & Ansible host convergence:** **NixOS** (`26.11`) declaratively
   builds eighteen configurations (`home-gateway-stack`, `monitoring-stack`,
   `management-stack`, `keycloak`, `openbao`, `step-ca`, Technitium DNS nodes
-  (`adguard`, `adguard-secondary`), `bastion`, `ids-stack`, `seaweedfs`, `estate-scanner`,
+  (`adguard`, `adguard-secondary`), `bastion`, `ids-stack`, `seaweedfs`,
   `metatron-vantage`, `morpheus`, `notifications-stack`, `network-file-server`,
   `iot-management-stack`, and an on-demand `nix-builder` VM that powers down
   when idle) accelerated by in-cluster `ncps` and `Attic` caches. **Ansible**
@@ -281,7 +281,7 @@ writes.
   PBS uses Ceph-backed **backup fleecing** so heavy telemetry VMs do not lock
   during nightly runs. Preflighted **CSI RBD VolumeSnapshots** protect stateful
   PVCs alongside CNPG Barman WAL archiving. Daily **Restic + Backrest** syncs
-  refresh AWS IAM Roles Anywhere sessions via `rclone` into versioned S3
+  use IAM Roles Anywhere sessions into versioned S3
   protected by **30-day S3 Object Lock (`GOVERNANCE`)** and permanent
   version-erasure deny (transitioning `data/` packs to **Glacier Deep Archive**
   after 1 day), paired with full-history git bundles pushed on every `main`

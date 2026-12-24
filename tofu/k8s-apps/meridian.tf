@@ -49,7 +49,10 @@ locals {
   # 2fe97104 (main pipeline 28629): advertise and handle generic MCP
   # io.modelcontextprotocol/tools-search extension (`tools/search`) reusing
   # BM25F + embeddings + reranker with per-caller authz and zero token exchange.
-  meridian_release = "2fe97104d1864f0263041395655df9c59f46c8ea"
+  # dc1dc42c: `errors` of a source and read budgets per run (`budgets`). An older
+  # Meridian refuses a configuration that names either, so take them out before
+  # going back.
+  meridian_release = "dc1dc42c0c00304f089de78523c0e680693070bd"
   meridian_labels = {
     "app.kubernetes.io/name"       = "meridian"
     "app.kubernetes.io/managed-by" = "opentofu"
@@ -265,6 +268,10 @@ locals {
         headers = { Authorization = "Bearer $HYPERDX_MCP_TOKEN" }
         tools   = { "clickstack_*" = { name = "*" } }
         only    = local.meridian_clickstack_tools
+        # The 5 GB cap per query (hyperdx_reader_profile) only names its limit.
+        errors = {
+          "Limit for rows or bytes to read exceeded" = "Stopped at 5 GB; this says nothing about the logs. Name the service, shorten the time, add a whole word with hasToken(lower(Body), 'word'), select fewer columns. Don't slice."
+        }
       }
       sourcegull = {
         about   = "Code search across every repository: search, read files, find symbols."

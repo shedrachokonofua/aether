@@ -958,15 +958,8 @@ tasks:
         vars:
           TARGET_IP: "{{.TARGET_IP}}"
           FLAKE_TARGET: nix-builder
-  provision:estate-scanner:
-    desc: Provision estate-scanner LXC on neo (gated; requires explicit approval env)
-    cmds:
-      - >-
-        ansible-playbook ansible/playbooks/estate_scanner/site.yml
-        -e estate_scanner_provision_approved={{.ESTATE_SCANNER_PROVISION_APPROVED | default "false"}}
-        {{.CLI_ARGS}}
-  configure:estate-scanner:
-    desc: Deploy NixOS configuration to estate-scanner LXC (guest must already exist)
+  configure:metatron-vantage:
+    desc: Deploy NixOS to LXC 1036 (metatron-vantage with the Nuclei scanner beside it)
     vars:
       TARGET_IP:
         sh: yq '.estate_scanner.ip' config/vm.yml
@@ -974,24 +967,29 @@ tasks:
         sh: yq '.nix_builder.ip' config/vm.yml
     cmds:
       - task: estate-scanner:inventory-declared
+      - |
+        git diff --quiet HEAD -- nix/hosts/estate-scanner/inventory-declared.generated.json || {
+          echo "the scan inventory changed: review and commit it, then deploy again" >&2
+          exit 1
+        }
       - task: _nixos-deploy
         vars:
           TARGET_IP: "{{.TARGET_IP}}"
           BUILD_IP: "{{.BUILD_IP}}"
           REMOTE_BUILD_PATH: /root/aether-build
-          FLAKE_TARGET: estate-scanner
+          FLAKE_TARGET: metatron-vantage
 
   estate-scanner:inventory-declared:
-    desc: Bake inventory-declared.generated.json from tofu synthetic_probe_targets (*.shdr.ch)
+    desc: Rewrite the committed Nuclei target list from tofu synthetic_probe_targets (*.shdr.ch)
     cmds:
       - |
         set -euo pipefail
         OUT=nix/hosts/estate-scanner/inventory-declared.generated.json
         if [ ! -f secrets/tf-outputs.json ]; then
-          echo "missing secrets/tf-outputs.json — run task tofu:refresh or tofu:apply" >&2
+          echo "missing secrets/tf-outputs.json: run task tofu:refresh or tofu:apply" >&2
           exit 1
         fi
-        jq -c '
+        ENTRIES=$(jq -c '
           (.synthetic_probe_targets.value // [])
           | map(select(
               (.hostname // "" | ascii_downcase | sub("\\.$"; "")) as $n
@@ -1010,23 +1008,20 @@ tasks:
               declared: 1,
               l7_scan_enabled: 1
             })
-          | {
-              generated_from: "tofu output synthetic_probe_targets (*.shdr.ch)",
-              entry_count: length,
-              entries: .
-            }
-        ' secrets/tf-outputs.json > "$OUT.tmp"
-        REV=$(sha256sum "$OUT.tmp" | awk '{print $1}')
-        jq -c --arg rev "$REV" '. + {inventory_revision: $rev}' "$OUT.tmp" > "$OUT"
-        rm -f "$OUT.tmp"
-        echo "wrote $OUT entries=$(jq -r .entry_count "$OUT") rev=$(jq -r .inventory_revision "$OUT" | cut -c1-12)"
-  deploy:estate-scanner:
-    desc: Full deploy — provision gated LXC then configure NixOS (do not run without approval)
-    cmds:
-      - task: provision:estate-scanner
-        vars:
-          ESTATE_SCANNER_PROVISION_APPROVED: "{{.ESTATE_SCANNER_PROVISION_APPROVED | default \"false\"}}"
-      - task: configure:estate-scanner
+          | sort_by(.name, .url)
+        ' secrets/tf-outputs.json)
+        if [ "$(jq length <<< "$ENTRIES")" -eq 0 ]; then
+          echo "synthetic_probe_targets has no *.shdr.ch entries; keeping $OUT" >&2
+          exit 1
+        fi
+        REV=$(sha256sum <<< "$ENTRIES" | awk '{print $1}')
+        jq --arg rev "$REV" '{
+          generated_from: "tofu output synthetic_probe_targets (*.shdr.ch)",
+          inventory_revision: $rev,
+          entry_count: length,
+          entries: .
+        }' <<< "$ENTRIES" > "$OUT"
+        echo "wrote $OUT entries=$(jq -r .entry_count "$OUT") rev=${REV:0:12}"
   deploy:nix-builder:
     desc: Provision and configure the generic NixOS remote builder on Neo
     cmds:
