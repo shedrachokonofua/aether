@@ -2684,7 +2684,7 @@ kubernetes_workloads:
     in otel_logs, eBPF CPU samples on the database pod UID, and client DB span from the calling service (appliances do not
     emit server traces).
 - category: database_or_appliance
-  desired_replicas: 1
+  desired_replicas: 2
   exposure: internal
   hostnames: &id029
   - grafana.home.shdr.ch
@@ -2705,7 +2705,7 @@ kubernetes_workloads:
   obi_operator_exclusion_reason: Stateful database/appliance; monitor via exporter metrics, logs, eBPF CPU, and caller client
     spans.
   owner: aether
-  running_pods: 1
+  running_pods: 2
   runtime_class: default
   service_name: grafana-cnpg
   service_namespace: grafana

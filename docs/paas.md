@@ -174,8 +174,8 @@ Talos OS upgrades reboot every node, one at a time:
       ```
 
       Do not rely on a fixed Cluster list. A Cluster declared with two
-      instances on `main` (such as `turmeric-cnpg`) can still run one instance
-      live until reconciled.
+      instances on `main` (such as `grafana-cnpg` or `turmeric-cnpg`) can still
+      run one instance live until reconciled.
    c. For every Cluster with two instances whose primary runs on `<node-name>`,
       confirm both instances are Ready and the streaming standby is healthy and
       current:
@@ -185,6 +185,12 @@ Talos OS upgrades reboot every node, one at a time:
         -L cnpg.io/instanceRole -o wide
       kubectl cnpg status -n <namespace> <cluster>
       ```
+
+      For `grafana-cnpg` (a two-copy database), move the primary to the standby
+      before its node drains. Only `talos-smith` and `talos-trinity` can hold a
+      copy because `grafana-cnpg` excludes `talos-niobe`, `talos-neo`, and the
+      ARM pool. While `talos-smith` or `talos-trinity` is cordoned or drained,
+      the drained copy stays `Pending` until you uncordon that node.
 
       Then cordon `<node-name>` so the CNPG operator promotes the replica on
       another node:
@@ -252,9 +258,10 @@ Talos OS upgrades reboot every node, one at a time:
       `talosctl -n <ip> upgrade --image
       factory.talos.dev/metal-installer/<schematic>:<version> --drain-timeout 10m`.
       Talos 1.14 stopped publishing `ghcr.io/siderolabs/installer`. Wait for
-      the node Ready, Cilium and envoy OK, etcd 3/3, and every two-instance
-      standby caught up before the next node. After the upgraded node is Ready,
-      run `kubectl uncordon <node-name>`. Upgrade `talos-neo` last: it hosts
+      the node Ready, Cilium and envoy OK, and etcd 3/3. After the upgraded node
+      is Ready, run `kubectl uncordon <node-name>`. Then wait for every
+      two-instance standby (including `grafana-cnpg`) to be Ready and caught up
+      before the next node. Upgrade `talos-neo` last: it hosts
       most primaries, all GPU pods, and the most evictable memory.
       API availability: the Turmeric API runs two pods. The scheduler prefers
       different nodes for the two pods, but it does not require them. There is

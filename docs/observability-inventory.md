@@ -254,7 +254,7 @@ Choose **one** primary trace producer per application boundary. The following wo
 | `dawarich` | `StatefulSet` | `dawarich-postgres` | `aether` (`k8s-apps`) | 1 | No | Yes | `E/E/U/E` | `tofu/k8s-apps/dawarich.tf`, `tofu/k8s-apps/db_backups.tf` |
 | `events` | `StatefulSet` | `aether-nats` | `aether` (`k8s-platform`) | 3 | No | Yes | `E/E/U/E` | `tofu/k8s-platform/events_nats.tf` |
 | `gitlab-runner` | `StatefulSet` | `buildkitd` | `aether` (`k8s-platform`) | 4 | No | Yes | `E/E/U/E` | `tofu/k8s-platform/buildkit_rootless.tf`, `tofu/k8s-platform/gitlab_runner.tf` |
-| `grafana` | `Cluster` | `grafana-cnpg` | `aether` (`k8s-platform`) | 1 | No | Yes | `E/E/U/E` | `tofu/k8s-platform/cnpg_backups.tf`, `tofu/k8s-platform/grafana.tf` |
+| `grafana` | `Cluster` | `grafana-cnpg` | `aether` (`k8s-platform`) | 2 | No | Yes | `E/E/U/E` | `tofu/k8s-platform/cnpg_backups.tf`, `tofu/k8s-platform/grafana.tf` |
 | `helios` | `Cluster` | `helios-cnpg` | `aether` (`k8s-apps`) | 1 | No | Yes | `E/E/U/E` | `tofu/k8s-apps/cnpg_backups.tf`, `tofu/k8s-apps/helios.tf` |
 | `hyperdx` | `StatefulSet` | `hyperdx-mongodb` | `aether` (`k8s-platform`) | 1 | No | Yes | `E/E/U/E` | `tofu/k8s-platform/hyperdx.tf` |
 | `hyperdx` | `StatefulSet` | `hyperdx-mongodb-arb` | `aether` (`k8s-platform`) | 0 | No | Yes | `E/E/U/E` | `tofu/k8s-platform/hyperdx.tf` |

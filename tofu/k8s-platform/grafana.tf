@@ -67,15 +67,50 @@ resource "kubectl_manifest" "grafana_cnpg" {
       labels = { "app" = "grafana-db", "aether.sh/arm-ok" = "true" }
     }
     spec = {
-      instances            = 1
+      instances            = 2
+      primaryUpdateMethod  = "switchover"
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
       imageName            = "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5"
+      # Keep both expressions in one nodeSelectorTerms entry. The cluster policy
+      # adds the ARM rule only when a pod has no required nodeAffinity
+      # (tofu/k8s-platform/kyverno.tf). Keep the talos-niobe and talos-neo
+      # exclusion until the memory work closes (intents 166 and 133).
+      affinity = {
+        enablePodAntiAffinity = true
+        podAntiAffinityType   = "required"
+        topologyKey           = "kubernetes.io/hostname"
+        nodeAffinity = {
+          requiredDuringSchedulingIgnoredDuringExecution = {
+            nodeSelectorTerms = [{
+              matchExpressions = [
+                {
+                  key      = "kubernetes.io/hostname"
+                  operator = "NotIn"
+                  values   = ["talos-niobe", "talos-neo"]
+                },
+                {
+                  key      = "aether.sh/node-pool"
+                  operator = "NotIn"
+                  values   = ["arm"]
+                },
+              ]
+            }]
+          }
+        }
+      }
       resources = {
         requests = { cpu = "100m", memory = "256Mi" }
         limits   = { cpu = "1000m", memory = "1Gi" }
       }
       storage = { size = "10Gi", storageClass = local.cnpg_storage_class }
+      # Cap replication-slot WAL at 4GB on the 10Gi volume so a Pending standby
+      # does not fill the primary disk. Matches tofu/k8s-apps/turmeric.tf.
+      postgresql = {
+        parameters = {
+          max_slot_wal_keep_size = "4GB"
+        }
+      }
       plugins = local.cnpg_plugin_specs["grafana"]
       bootstrap = { initdb = {
         database = "grafana", owner = "grafana"
