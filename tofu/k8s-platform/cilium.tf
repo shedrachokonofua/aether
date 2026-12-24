@@ -34,13 +34,17 @@ resource "helm_release" "cilium" {
     k8sServiceHost       = "127.0.0.1"
     k8sServicePort       = 7445
 
-    # L2 announcements for LoadBalancer services. Use Cilium's 15s/5s/2s
-    # defaults instead of 5s/3s/1s: cuts continuous lease GET/UPDATE API
-    # traffic across 5 VIPs x 8 nodes by ~3x while keeping failover bounded.
+    # L2 announcements for LoadBalancer services. Raised from Cilium's
+    # 15s/5s/2s defaults because etcd stalls made the lease holder miss the
+    # 5s renew deadline, move the address, and reset open connections. The
+    # longest request seen near a lock loss was 16.3 s.
+    # Trade-off: a dead node can leave an announced address unreachable for
+    # about 30 s instead of 15 s. This applies to every announced address, not
+    # only 10.0.3.19.
     l2announcements = {
       enabled            = true
-      leaseDuration      = "15s"
-      leaseRenewDeadline = "5s"
+      leaseDuration      = "30s"
+      leaseRenewDeadline = "20s"
       leaseRetryPeriod   = "2s"
     }
     # Roll cilium-agent pods automatically when cilium-config changes so
