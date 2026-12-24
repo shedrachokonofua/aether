@@ -89,6 +89,134 @@ yuba-validate:
         done
       '
 
+# Runs the capacity-amd64-large-slot rawSql unchanged in clickhouse local to
+# prove CI job pods (gitlab-runner/runner-*) are excluded for both app and init
+# requests while buildkitd, runner manager, and other-namespace runner-* pods
+# still count. Prints the MR base revision result on CI-only cases without
+# asserting it, because later bases already include the exclusion.
+capacity-large-slot-sql:
+  stage: test
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - tofu/k8s-platform/grafana_assets/alerting/rules/capacity.yml
+        - .gitlab-ci.yml
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - |
+      set -eu
+      sh scripts/ci-nix-run.sh clickhouse yq-go git -- sh -eu -c '
+        RULE_FILE="tofu/k8s-platform/grafana_assets/alerting/rules/capacity.yml"
+        YQ_EXPR=".groups[].rules[] | select(.uid == \"capacity-amd64-large-slot\") | .data[] | select(.refId == \"A\") | .model.rawSql"
+        TESTED_SHA="$(git rev-parse HEAD)"
+        BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:?CI_MERGE_REQUEST_DIFF_BASE_SHA is required}"
+        echo "tested_sha=${TESTED_SHA}"
+        echo "base_sha=${BASE_SHA}"
+
+        if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+        fi
+
+        NEW_SQL="$(yq -r "$YQ_EXPR" "$RULE_FILE")"
+        test -n "$NEW_SQL" && test "$NEW_SQL" != "null"
+        BASE_SQL="$(git show "${BASE_SHA}:${RULE_FILE}" | yq -r "$YQ_EXPR")"
+        test -n "$BASE_SQL" && test "$BASE_SQL" != "null"
+
+        run_query() {
+          _sql="$1"
+          _metric="$2"
+          _attrs="$3"
+          {
+            cat <<SQL
+      CREATE DATABASE IF NOT EXISTS aether;
+      CREATE TABLE aether.alert_metrics_gauge (
+        ServiceName LowCardinality(String),
+        MetricName LowCardinality(String),
+        ResourceAttributes Map(LowCardinality(String), String),
+        Attributes Map(LowCardinality(String), String),
+        TimeUnix DateTime64(9),
+        Value Float64
+      ) ENGINE = Memory;
+      INSERT INTO aether.alert_metrics_gauge VALUES
+        ('\''kube-state-metrics'\'', '\''kube_node_status_allocatable'\'', map(), map('\''node'\'', '\''talos-neo'\'', '\''resource'\'', '\''cpu'\''), now() - INTERVAL 1 MINUTE, 16),
+        ('\''kube-state-metrics'\'', '\''kube_node_status_allocatable'\'', map(), map('\''node'\'', '\''talos-neo'\'', '\''resource'\'', '\''memory'\''), now() - INTERVAL 1 MINUTE, 34359738368),
+        ('\''kube-state-metrics'\'', '\''kube_node_status_allocatable'\'', map(), map('\''node'\'', '\''talos-smith'\'', '\''resource'\'', '\''cpu'\''), now() - INTERVAL 1 MINUTE, 16),
+        ('\''kube-state-metrics'\'', '\''kube_node_status_allocatable'\'', map(), map('\''node'\'', '\''talos-smith'\'', '\''resource'\'', '\''memory'\''), now() - INTERVAL 1 MINUTE, 34359738368),
+        ('\''kube-state-metrics'\'', '\''kube_node_status_allocatable'\'', map(), map('\''node'\'', '\''talos-trinity'\'', '\''resource'\'', '\''cpu'\''), now() - INTERVAL 1 MINUTE, 16),
+        ('\''kube-state-metrics'\'', '\''kube_node_status_allocatable'\'', map(), map('\''node'\'', '\''talos-trinity'\'', '\''resource'\'', '\''memory'\''), now() - INTERVAL 1 MINUTE, 34359738368),
+        ('\''kube-state-metrics'\'', '\''kube_node_status_allocatable'\'', map(), map('\''node'\'', '\''talos-niobe'\'', '\''resource'\'', '\''cpu'\''), now() - INTERVAL 1 MINUTE, 16),
+        ('\''kube-state-metrics'\'', '\''kube_node_status_allocatable'\'', map(), map('\''node'\'', '\''talos-niobe'\'', '\''resource'\'', '\''memory'\''), now() - INTERVAL 1 MINUTE, 34359738368),
+        ('\''kube-state-metrics'\'', '\''kube_pod_status_phase'\'', map(), map('\''namespace'\'', '\''default'\'', '\''pod'\'', '\''full-neo'\'', '\''uid'\'', '\''uid-neo'\'', '\''phase'\'', '\''Running'\''), now() - INTERVAL 1 MINUTE, 1),
+        ('\''kube-state-metrics'\'', '\''kube_pod_container_resource_requests'\'', map(), map('\''namespace'\'', '\''default'\'', '\''pod'\'', '\''full-neo'\'', '\''uid'\'', '\''uid-neo'\'', '\''node'\'', '\''talos-neo'\'', '\''resource'\'', '\''cpu'\'', '\''container'\'', '\''app'\''), now() - INTERVAL 1 MINUTE, 9),
+        ('\''kube-state-metrics'\'', '\''kube_pod_container_resource_requests'\'', map(), map('\''namespace'\'', '\''default'\'', '\''pod'\'', '\''full-neo'\'', '\''uid'\'', '\''uid-neo'\'', '\''node'\'', '\''talos-neo'\'', '\''resource'\'', '\''memory'\'', '\''container'\'', '\''app'\''), now() - INTERVAL 1 MINUTE, 18253611008),
+        ('\''kube-state-metrics'\'', '\''kube_pod_status_phase'\'', map(), map('\''namespace'\'', '\''default'\'', '\''pod'\'', '\''full-smith'\'', '\''uid'\'', '\''uid-smith'\'', '\''phase'\'', '\''Running'\''), now() - INTERVAL 1 MINUTE, 1),
+        ('\''kube-state-metrics'\'', '\''kube_pod_container_resource_requests'\'', map(), map('\''namespace'\'', '\''default'\'', '\''pod'\'', '\''full-smith'\'', '\''uid'\'', '\''uid-smith'\'', '\''node'\'', '\''talos-smith'\'', '\''resource'\'', '\''cpu'\'', '\''container'\'', '\''app'\''), now() - INTERVAL 1 MINUTE, 9),
+        ('\''kube-state-metrics'\'', '\''kube_pod_container_resource_requests'\'', map(), map('\''namespace'\'', '\''default'\'', '\''pod'\'', '\''full-smith'\'', '\''uid'\'', '\''uid-smith'\'', '\''node'\'', '\''talos-smith'\'', '\''resource'\'', '\''memory'\'', '\''container'\'', '\''app'\''), now() - INTERVAL 1 MINUTE, 18253611008),
+        ('\''kube-state-metrics'\'', '\''kube_pod_status_phase'\'', map(), map('\''namespace'\'', '\''default'\'', '\''pod'\'', '\''full-trinity'\'', '\''uid'\'', '\''uid-trinity'\'', '\''phase'\'', '\''Running'\''), now() - INTERVAL 1 MINUTE, 1),
+        ('\''kube-state-metrics'\'', '\''kube_pod_container_resource_requests'\'', map(), map('\''namespace'\'', '\''default'\'', '\''pod'\'', '\''full-trinity'\'', '\''uid'\'', '\''uid-trinity'\'', '\''node'\'', '\''talos-trinity'\'', '\''resource'\'', '\''cpu'\'', '\''container'\'', '\''app'\''), now() - INTERVAL 1 MINUTE, 9),
+        ('\''kube-state-metrics'\'', '\''kube_pod_container_resource_requests'\'', map(), map('\''namespace'\'', '\''default'\'', '\''pod'\'', '\''full-trinity'\'', '\''uid'\'', '\''uid-trinity'\'', '\''node'\'', '\''talos-trinity'\'', '\''resource'\'', '\''memory'\'', '\''container'\'', '\''app'\''), now() - INTERVAL 1 MINUTE, 18253611008),
+        ('\''kube-state-metrics'\'', '\''kube_pod_status_phase'\'', map(), map('\''namespace'\'', '\''default'\'', '\''pod'\'', '\''base-niobe'\'', '\''uid'\'', '\''uid-niobe-base'\'', '\''phase'\'', '\''Running'\''), now() - INTERVAL 1 MINUTE, 1),
+        ('\''kube-state-metrics'\'', '\''kube_pod_container_resource_requests'\'', map(), map('\''namespace'\'', '\''default'\'', '\''pod'\'', '\''base-niobe'\'', '\''uid'\'', '\''uid-niobe-base'\'', '\''node'\'', '\''talos-niobe'\'', '\''resource'\'', '\''cpu'\'', '\''container'\'', '\''app'\''), now() - INTERVAL 1 MINUTE, 1),
+        ('\''kube-state-metrics'\'', '\''kube_pod_container_resource_requests'\'', map(), map('\''namespace'\'', '\''default'\'', '\''pod'\'', '\''base-niobe'\'', '\''uid'\'', '\''uid-niobe-base'\'', '\''node'\'', '\''talos-niobe'\'', '\''resource'\'', '\''memory'\'', '\''container'\'', '\''app'\''), now() - INTERVAL 1 MINUTE, 1073741824),
+        ('\''kube-state-metrics'\'', '\''kube_pod_status_phase'\'', map(), map('\''uid'\'', '\''uid-niobe-test'\'', '\''phase'\'', '\''Running'\''${_attrs}), now() - INTERVAL 1 MINUTE, 1),
+        ('\''kube-state-metrics'\'', '\''${_metric}'\'', map(), map('\''uid'\'', '\''uid-niobe-test'\'', '\''node'\'', '\''talos-niobe'\'', '\''resource'\'', '\''cpu'\'', '\''container'\'', '\''test'\''${_attrs}), now() - INTERVAL 1 MINUTE, 8),
+        ('\''kube-state-metrics'\'', '\''${_metric}'\'', map(), map('\''uid'\'', '\''uid-niobe-test'\'', '\''node'\'', '\''talos-niobe'\'', '\''resource'\'', '\''memory'\'', '\''container'\'', '\''test'\''${_attrs}), now() - INTERVAL 1 MINUTE, 17179869184);
+      SQL
+            printf "%s;\n" "$_sql"
+          } | clickhouse local --multiquery --output-format TabSeparated
+        }
+
+        check_case() {
+          _name="$1"
+          _metric="$2"
+          _attrs="$3"
+          _expected="$4"
+          _compare_base="$5"
+          _actual="$(run_query "$NEW_SQL" "$_metric" "$_attrs")"
+          _base_suffix=""
+          if [ "$_compare_base" = "1" ]; then
+            _base="$(run_query "$BASE_SQL" "$_metric" "$_attrs")"
+            if [ -z "$_base" ]; then
+              _base="<empty>"
+            fi
+            _base_suffix=" base=${_base}"
+          fi
+          if [ -z "$_actual" ]; then
+            echo "case=${_name} expected=${_expected} actual=<empty>${_base_suffix}"
+            return 1
+          fi
+          case "$_actual" in
+            *"
+      "*)
+              echo "case=${_name} expected=${_expected} actual=<multiline>${_base_suffix}"
+              return 1
+              ;;
+          esac
+          echo "case=${_name} expected=${_expected} actual=${_actual}${_base_suffix}"
+          test "$_actual" = "$_expected"
+        }
+
+        APP="kube_pod_container_resource_requests"
+        INIT="kube_pod_init_container_resource_requests"
+        CI_ATTRS=", '\''namespace'\'', '\''gitlab-runner'\'', '\''pod'\'', '\''runner-dwu3pcfsk-project-435-concurrent-0-44wgjn9r'\''"
+        BUILDKIT_ATTRS=", '\''namespace'\'', '\''gitlab-runner'\'', '\''pod'\'', '\''buildkitd-1'\''"
+        MGR_ATTRS=", '\''namespace'\'', '\''gitlab-runner'\'', '\''pod'\'', '\''gitlab-runner-k8s-7689967b48-2hszh'\''"
+        OTHER_NS_ATTRS=", '\''namespace'\'', '\''default'\'', '\''pod'\'', '\''runner-not-a-ci-job'\''"
+        MISSING_ATTRS=""
+
+        check_case "app-ci-job"           "$APP"  "$CI_ATTRS"       "1" "1"
+        check_case "app-buildkitd"        "$APP"  "$BUILDKIT_ATTRS" "0" "0"
+        check_case "app-runner-manager"   "$APP"  "$MGR_ATTRS"      "0" "0"
+        check_case "app-runner-other-ns"  "$APP"  "$OTHER_NS_ATTRS" "0" "0"
+        check_case "app-missing-attrs"    "$APP"  "$MISSING_ATTRS"  "0" "0"
+        check_case "init-ci-job"          "$INIT" "$CI_ATTRS"       "1" "1"
+        check_case "init-buildkitd"       "$INIT" "$BUILDKIT_ATTRS" "0" "0"
+        check_case "init-runner-manager"  "$INIT" "$MGR_ATTRS"      "0" "0"
+        check_case "init-runner-other-ns" "$INIT" "$OTHER_NS_ATTRS" "0" "0"
+      '
+
 # Measures Matrix HTTP requests sent by apprise-api 2.2.0 (Apprise 2.3.0)
 # against a TLS-only localhost fake Matrix server with the pinned 404/0B
 # discovery response. Uses the same image digest as notifications-stack.

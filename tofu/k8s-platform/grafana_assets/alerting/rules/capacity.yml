@@ -43,6 +43,7 @@ groups:
                       FROM aether.alert_metrics_gauge
                       WHERE MetricName IN ('kube_pod_container_resource_requests', 'kube_pod_init_container_resource_requests')
                         AND Attributes['node'] IN ('talos-neo','talos-smith','talos-trinity','talos-niobe') AND Attributes['resource'] IN ('cpu', 'memory')
+                        AND NOT (Attributes['namespace'] = 'gitlab-runner' AND startsWith(Attributes['pod'], 'runner-'))
                         AND TimeUnix > now() - INTERVAL 5 MINUTE
                       GROUP BY MetricName, node, uid, resource, container
                     ) AS latest INNER JOIN active USING (uid)
@@ -88,8 +89,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "No amd64 node has 8 CPU and 16 GiB unreserved simultaneously"
-          description: "Allocatable minus requests of assigned Running/Pending pods on talos-neo/smith/trinity/niobe. Per-pod request is the greater of summed application containers and largest init container. Value is the number of qualifying nodes; zero means no large slot."
+          summary: "No amd64 node has 8 CPU and 16 GiB free (ignores CI job pods). A new large pod can still wait during a CI burst."
+          description: "Allocatable minus requests of assigned Running/Pending non-CI pods on talos-neo/smith/trinity/niobe. Ignores CI job pods (namespace gitlab-runner, pod prefix runner-), including large jobs up to 8 CPU and 16 GiB. Counts buildkitd, runner manager pods (gitlab-runner-k8s-*), and runner-* pods in other namespaces. A new large pod can still wait during a CI burst. 'Pod Not Scheduled For 10 Minutes' stays the signal for long waits. Per-pod request is the greater of summed application containers and largest init container. Value is the number of qualifying nodes. Zero means no large slot."
 
       - uid: capacity-pod-not-scheduled
         title: Pod Not Scheduled For 10 Minutes
