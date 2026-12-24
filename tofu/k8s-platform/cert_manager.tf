@@ -115,9 +115,10 @@ resource "helm_release" "step_issuer" {
     resources = {
       requests = { cpu = "50m", memory = "64Mi" }
       # cpu = null strips the chart-default 100m limit (helm merge semantics).
-      # 24h peak 164Mi; OOM-killed at 192Mi on control-plane disruptions
-      # (2026-09-23, 09-30, 10-03, 10-06).
-      limits = { cpu = null, memory = "256Mi" }
+      # Raised from 256Mi: the 7-day peak of 268 MB reached the 256Mi limit
+      # (source analysis, not measured again). Previously OOM-killed at 192Mi
+      # on control-plane disruptions (2026-09-23, 09-30, 10-03, 10-06).
+      limits = { cpu = null, memory = "512Mi" }
     }
   })]
 }

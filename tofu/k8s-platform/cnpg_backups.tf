@@ -17,6 +17,10 @@ locals {
       cluster   = local.kestra_cnpg_cluster
       retention = "7d"
       schedule  = "0 22 2 * * *"
+      instance_sidecar_resources = {
+        requests = { memory = "128Mi" }
+        limits   = { memory = "512Mi" }
+      }
     }
     temporal = {
       namespace = local.temporal_namespace
@@ -102,10 +106,17 @@ resource "kubectl_manifest" "cnpg_barman_object_store" {
         "aether.sh/backup-kind"        = "cnpg"
       }
     }
-    spec = {
-      configuration   = local.cnpg_backup_specs[each.key].barmanObjectStore
-      retentionPolicy = each.value.retention
-    }
+    spec = merge(
+      {
+        configuration   = local.cnpg_backup_specs[each.key].barmanObjectStore
+        retentionPolicy = each.value.retention
+      },
+      try(each.value.instance_sidecar_resources, null) == null ? {} : {
+        instanceSidecarConfiguration = {
+          resources = each.value.instance_sidecar_resources
+        }
+      },
+    )
   })
 }
 

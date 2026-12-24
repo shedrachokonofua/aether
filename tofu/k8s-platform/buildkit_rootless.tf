@@ -179,6 +179,8 @@ resource "kubernetes_config_map_v1" "buildkitd_config" {
         enabled = true
         rootless = true
         noProcessSandbox = true
+        # 4 is an unproven start value, and it does not cap the memory of one large step.
+        max-parallelism = 4
         gc = true
         reservedSpace = "15%"
         maxUsedSpace = "55%"

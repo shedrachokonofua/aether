@@ -160,6 +160,7 @@ resource "kubectl_manifest" "kestra_cnpg_cluster" {
   depends_on = [
     helm_release.cnpg,
     kubectl_manifest.cnpg_require_ceph_rbd_storage_cel,
+    kubectl_manifest.cnpg_barman_object_store,
     kubernetes_secret_v1.kestra_cnpg_app,
   ]
 
@@ -179,6 +180,10 @@ resource "kubectl_manifest" "kestra_cnpg_cluster" {
       # No arch pin: ghcr.io/cloudnative-pg/postgresql:17.9 and the CNPG
       # sidecars publish linux/arm64. Placement is decided by
       # aether-k8s-arch-labeler + Kyverno arm-pool-guardrails.
+      resources = {
+        requests = { memory = "512Mi" }
+        limits   = { memory = "1Gi" }
+      }
       storage = {
         size         = "20Gi"
         storageClass = local.cnpg_storage_class
