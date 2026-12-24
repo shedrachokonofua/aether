@@ -780,8 +780,14 @@ groups:
       # Gluetun's health check dials through the tunnel, so a dead tunnel keeps
       # the sidecar unready. Covers every `gluetun` container (qbittorrent's
       # sidecar, remux's native sidecar). Trivy's scan pods reuse the scanned
-      # container's name, so trivy-system is excluded. Backtest over 30 days:
-      # fires about 30 min into the outage, no other firing.
+      # container's name, so trivy-system is excluded. Finished pods (Failed or
+      # Succeeded) are excluded so old pods do not alert while a replacement is
+      # healthy. Any phase = 1 sample in the 15 min window excludes the pod,
+      # not the latest sample: a failed scrape writes a Value = 0 marker and
+      # aether.alert_metrics_gauge has no Flags column to filter it, so a later
+      # 0 must not cancel an earlier 1. Pods do not leave Failed or Succeeded.
+      # Do not require Running: remux's native sidecar can stay Pending.
+      # Backtest over 30 days: fires about 30 min into the outage, no other firing.
       - uid: vpn-sidecar-down
         title: VPN Sidecar Down
         condition: C
@@ -799,7 +805,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, round(1 - avg(Value), 2) AS value FROM aether.alert_metrics_gauge WHERE MetricName IN ('kube_pod_container_status_ready', 'kube_pod_init_container_status_ready') AND Attributes['container'] = 'gluetun' AND Attributes['namespace'] != 'trivy-system' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY namespace, pod
+                SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, round(1 - avg(Value), 2) AS value FROM aether.alert_metrics_gauge WHERE MetricName IN ('kube_pod_container_status_ready', 'kube_pod_init_container_status_ready') AND Attributes['container'] = 'gluetun' AND Attributes['namespace'] != 'trivy-system' AND TimeUnix > now() - INTERVAL 15 MINUTE AND (Attributes['namespace'], Attributes['pod']) NOT IN (SELECT Attributes['namespace'], Attributes['pod'] FROM aether.alert_metrics_gauge WHERE MetricName = 'kube_pod_status_phase' AND Attributes['phase'] IN ('Failed', 'Succeeded') AND Value = 1 AND TimeUnix > now() - INTERVAL 15 MINUTE) GROUP BY namespace, pod
               refId: A
           - refId: B
             datasourceUid: __expr__
