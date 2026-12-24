@@ -161,6 +161,39 @@ k8s-platform-tofu-validate:
         tofu -chdir=tofu/k8s-platform validate
       '
 
+# Verifies gpu-high-temp clear level (unloadEvaluator) and gpu-heat-slowdown
+# against real Grafana 13.4.0 and ClickHouse with unchanged infra-services.yml.
+grafana-gpu-alerts-test:
+  stage: test
+  image:
+    name: grafana/grafana:13.4.0
+    entrypoint: [""]
+  services:
+    - name: docker.io/clickhouse/clickhouse-server:26.6.1.1193
+      alias: clickhouse
+      variables:
+        CLICKHOUSE_USER: ci_reader
+        CLICKHOUSE_PASSWORD: ci_ephemeral_clickhouse
+        CLICKHOUSE_DB: otel
+        CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+  variables:
+    CH_HOST: clickhouse
+    CH_PORT: "8123"
+    CH_USER: ci_reader
+    CH_PASSWORD: ci_ephemeral_clickhouse
+    EXPECTED_GRAFANA_VERSION: "13.4.0"
+  timeout: 20m
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - tofu/k8s-platform/grafana_assets/alerting/rules/infra-services.yml
+        - tofu/k8s-platform/grafana.tf
+        - scripts/check-grafana-gpu-alerts.sh
+        - .gitlab-ci.yml
+  script:
+    - sh scripts/check-grafana-gpu-alerts.sh
+
 # Blocks merge on MRs targeting main that touch components NOT auto-deployed
 # by `yuba-apply` on `main` (core local stack, NixOS hosts/flake.lock, and
 # Dockerfiles). Internal task MRs targeting `cicada/intent-*` stay unblocked

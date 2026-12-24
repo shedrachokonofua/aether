@@ -388,7 +388,7 @@ groups:
         data:
           - refId: A
             relativeTimeRange:
-              from: 300
+              from: 420
               to: 0
             datasourceUid: clickhouse
             model:
@@ -401,12 +401,30 @@ groups:
               maxDataPoints: 43200
               queryType: sql
               rawSql: |
-                SELECT Attributes['Hostname'] AS Hostname, Attributes['gpu'] AS gpu, avg(Value) AS value
+                SELECT
+                  Attributes['Hostname'] AS Hostname,
+                  Attributes['gpu'] AS gpu,
+                  least(
+                    avgIf(Value, TimeUnix > now64(9) - INTERVAL 5 MINUTE AND TimeUnix <= now64(9)),
+                    if(
+                      countIf(TimeUnix > now64(9) - INTERVAL 6 MINUTE AND TimeUnix <= now64(9) - INTERVAL 1 MINUTE) > 0,
+                      avgIf(Value, TimeUnix > now64(9) - INTERVAL 6 MINUTE AND TimeUnix <= now64(9) - INTERVAL 1 MINUTE),
+                      85.0
+                    ),
+                    if(
+                      countIf(TimeUnix > now64(9) - INTERVAL 7 MINUTE AND TimeUnix <= now64(9) - INTERVAL 2 MINUTE) > 0,
+                      avgIf(Value, TimeUnix > now64(9) - INTERVAL 7 MINUTE AND TimeUnix <= now64(9) - INTERVAL 2 MINUTE),
+                      85.0
+                    )
+                  ) AS value
                 FROM otel.otel_metrics_gauge
-                WHERE ServiceName = 'dcgm-exporter' AND MetricName = 'DCGM_FI_DEV_GPU_TEMP'
-                  AND TimeUnix > now() - INTERVAL 5 MINUTE
+                WHERE ServiceName = 'dcgm-exporter'
+                  AND MetricName = 'DCGM_FI_DEV_GPU_TEMP'
+                  AND TimeUnix > now64(9) - INTERVAL 7 MINUTE
+                  AND TimeUnix <= now64(9)
                   AND bitAnd(Flags, 1) = 0
                 GROUP BY Hostname, gpu
+                HAVING countIf(TimeUnix > now64(9) - INTERVAL 5 MINUTE AND TimeUnix <= now64(9)) > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -424,15 +442,18 @@ groups:
                 - evaluator:
                     type: gt
                     params: [85]
+                  unloadEvaluator:
+                    type: lte
+                    params: [75]
               refId: C
         noDataState: OK
         execErrState: Error
-        for: 2m
+        for: 0s
         labels:
           severity: warning
         annotations:
           summary: "High GPU temperature on {{ $labels.Hostname }} GPU {{ $labels.gpu }}"
-          description: 'GPU temperature 5-minute average is {{ $values.B.Value | printf "%.0f" }}°C'
+          description: 'Lowest of the last three 5-minute GPU temperature averages is {{ $values.B.Value | printf "%.1f" }}°C (fires above 85°C, clears at 75°C or lower)'
 
       - uid: gpu-high-memory
         title: GPU High Memory
@@ -546,6 +567,84 @@ groups:
         annotations:
           summary: "GPU XID error on {{ $labels.Hostname }} GPU {{ $labels.gpu }}"
           description: "New XID event (code {{ $labels.err_code }}: {{ $labels.err_msg }}) — check talosctl dmesg / GPU health"
+
+      - uid: gpu-heat-slowdown
+        title: GPU Heat Slowdown
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                SELECT
+                  Hostname,
+                  gpu,
+                  toFloat64(max(is_heat)) AS value
+                FROM (
+                  SELECT
+                    Attributes['Hostname'] AS Hostname,
+                    Attributes['gpu'] AS gpu,
+                    toUInt8(bitAnd(toUInt64(Value), 0x60) != 0) AS is_heat
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'dcgm-exporter'
+                    AND MetricName = 'DCGM_FI_DEV_CLOCKS_EVENT_REASONS'
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                    AND bitAnd(Flags, 1) = 0
+                  UNION ALL
+                  SELECT
+                    Attributes['Hostname'] AS Hostname,
+                    Attributes['gpu'] AS gpu,
+                    toUInt8(
+                      arrayExists(
+                        d -> d > 0,
+                        arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))
+                      )
+                    ) AS is_heat
+                  FROM otel.otel_metrics_sum
+                  WHERE ServiceName = 'dcgm-exporter'
+                    AND MetricName = 'DCGM_FI_DEV_THERMAL_VIOLATION'
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                    AND bitAnd(Flags, 1) = 0
+                  GROUP BY Hostname, gpu, Attributes, ResourceAttributes, StartTimeUnix
+                )
+                GROUP BY Hostname, gpu
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "GPU heat slowdown on {{ $labels.Hostname }} GPU {{ $labels.gpu }}"
+          description: "GPU {{ $labels.gpu }} on {{ $labels.Hostname }} reported a thermal clock slowdown bit (0x20/0x40) or growing thermal violation duration in the last 5 minutes."
 
 
       # HTTP synthetic probes — public apps page on sustained failure.

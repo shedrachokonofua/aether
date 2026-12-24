@@ -89,6 +89,7 @@ The monitoring stack VM (`monitoring-stack`, `10.0.2.3`, deployed by `ansible/pl
 
 - **ClickHouse `otel` DB** — metrics (`otel_metrics_gauge`/`otel_metrics_sum`/`otel_metrics_histogram`, 30d), logs (`otel_logs`, 120d), traces (`otel_traces`, 30d). Query with SQL, not PromQL/LogQL (see `.agents/skills/investigate-aether/references/clickhouse.md`).
 - **ClickHouse Zeek/Suricata DBs** — network/security telemetry (`monitoring_stack/clickhouse/`).
+- **What a query may cost.** ClickHouse is shared by monitoring, people and agents, so one large check slows everyone down. Run at most 2 queries at a time, and no more than about 50 queries or 50 GiB for one check or question. Compute a time series or a replay in one `GROUP BY toStartOfInterval(...)` query, never one query per time step. Do not plan or run a check that replays an alert at every evaluation step over hours or days: name the few moments or windows that would show the difference. If a required check needs more, do not run it: report it as unverified, quote this rule, and name the smaller check that would prove the same.
 - **Fleet** (`https://fleet.home.shdr.ch`) — osquery live host introspection for VMs.
 - **OTel collector** (`https://otel-metrics.home.shdr.ch`) — central ingestion (`:4317` gRPC, `:4318` HTTP).
 
