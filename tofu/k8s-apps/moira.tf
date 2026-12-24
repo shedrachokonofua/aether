@@ -664,8 +664,9 @@ resource "kubernetes_service_v1" "moira_poller_metrics" {
 # The litellm namespace declares egress = "allowlist", and the poller is the
 # only Moira workload with outbound calls: quota endpoints (kind endpoint),
 # in-cluster bridges (kind bridge), the ChatGPT usage sidecar behind the
-# litellm Service (:9090), and the CNPG databases. Local-plan providers are
-# counted from the LiteLLM spend log (DB) and make no direct calls.
+# litellm Service (:9090), the CNPG databases, and the node-local OTLP
+# collector. Local-plan providers are counted from the LiteLLM spend log (DB)
+# and make no direct calls.
 resource "kubernetes_manifest" "moira_poller_egress" {
   depends_on = [kubernetes_deployment_v1.moira_poller]
 
@@ -768,6 +769,16 @@ resource "kubernetes_manifest" "moira_poller_egress" {
             }
           }]
           toPorts = [{ ports = [{ port = "5432", protocol = "TCP" }] }]
+        },
+        # OTLP/HTTP to the node-local collector.
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.namespaces["observability"]
+              "app.kubernetes.io/instance"  = "otel-daemonset"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "4318", protocol = "TCP" }] }]
         },
       ]
     }

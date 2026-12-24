@@ -89,6 +89,29 @@ yuba-validate:
         done
       '
 
+# MR pipelines check formatting, lockfile-consistent init, and schema for k8s-apps without credentials or state.
+k8s-apps-tofu-validate:
+  stage: test
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - tofu/k8s-apps/**/*
+        - .gitlab-ci.yml
+        - scripts/ci-nix-run.sh
+        - flake.lock
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - |
+      set -eu
+      sh scripts/ci-nix-run.sh bash opentofu -- bash -c '
+        set -euo pipefail
+        tofu -chdir=tofu/k8s-apps fmt -check -recursive
+        tofu -chdir=tofu/k8s-apps init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/k8s-apps validate
+      '
+
 # Runs the capacity-amd64-large-slot rawSql unchanged in clickhouse local to
 # prove CI job pods (gitlab-runner/runner-*) are excluded for both app and init
 # requests while buildkitd, runner manager, and other-namespace runner-* pods
