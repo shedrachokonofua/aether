@@ -715,6 +715,12 @@ locals {
   # 6f809e39 (main pipeline 21238 build:harness-claude-code job 77035): emit `msg` on `tool_call` events.
   # 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
   # revocation reconciler, migrations 0092-0096, CRD schema updates. (SDK harness changes)
+  # b942a3aff577f13be39de1ee93af6bd69df0e56c (main pipeline 29180, build:harness-claude-code job 110326,
+  # succeeded; other jobs in 29180 hit runner errors; b942a3af is an ancestor of passed main ed4aaf4c):
+  # bun 1.5.0, npm 11.21.3, cross-spawn >=7.1.2 <8.0.0 guard (CVE-2026-137199), plus SDK updates since
+  # 3614c746 (P1c journal ordering/checkpoints rolled in cc491983, agy runner/pipe release support).
+  # Pre-merge scan exempted by owner; build provenance recorded instead.
+  # Set back on 24 December with the strands image below; see the note there.
   daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@sha256:635fc8d4b9fcb686c3308a9ae3b7f775fc505091d767ded131d3a78724039ab6"
   # omp b78f555 (MR !22, main pipeline 11821 build:harness-omp): a structured
   # answer that misses its output schema gets one repair turn before the
@@ -814,6 +820,14 @@ locals {
   # strands + workflow-runner: 3614c746 (main pipeline 22518): Cicada v2 foundations (MR !44): budgets, command tasks, fences,
   # revocation reconciler, migrations 0092-0096, CRD schema updates.
   # 3d1a9436 updates Strands for model continuation.
+  # strands ed4aaf4cba29518c67c162ced4449ecc7daad46a (main pipeline 29495, build:harness-strands; job ID unreadable):
+  # bun 1.5.0, @strands-agents/harness 0.8.0, @strands-agents/sdk 1.29.0, cross-spawn ^7.1.2 override and guard (CVE-2026-137199).
+  # workflow-runner ed4aaf4cba29518c67c162ced4449ecc7daad46a (main pipeline 29495, build:workflow-runner; job ID unreadable):
+  # bun 1.5.0, perl-base >= 5.40.1-6+deb13u1 guard (CVE-2026-13221, CVE-2026-42496, CVE-2026-8376), plus SDK updates since 3614c746.
+  # Pre-merge scans exempted by owner; build provenance recorded instead.
+  # Set back on 24 December: sessions begun on strands 0.7 are not proven on 0.8 yet.
+  # The pins of intent 139 (merge commit 2139214e6cf4) go live after a maintenance window
+  # on 24 December; do not raise them before that.
   daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:3845b5f870d57486fc90baa361e141e83b64d3e2fc1a39f6394a5ae448a2b7e1"
   daimyo_harness_workflow_runner_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-workflow-runner@sha256:b41ee2ea2993555a89746e130c0f53f60a90c59586f4a840dc81b6510b4610d3"
   # omp-dev 2849969 (main pipeline 14169 build:harness-omp-dev): the dev
@@ -836,6 +850,10 @@ locals {
   # silent output stream is stopped and resumed once, then fails the turn.
   # 43e81c72 (main pipeline 28993, build:harness-agy job 109639): a warm agy is
   # restarted, in the same conversation, when a turn's output schema changes.
+  # ed4aaf4cba29518c67c162ced4449ecc7daad46a (main pipeline 29495, build:harness-agy; job ID unreadable):
+  # npm 11.21.3 and cross-spawn >=7.1.2 <8.0.0 guard (CVE-2026-137199); no sdk/typescript changes since 43e81c72.
+  # Pre-merge scan exempted by owner; build provenance recorded instead.
+  # Set back on 24 December with the strands image above; see the note there.
   daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:9bfad093e559cd50e7ff4698e64100287173003dfbfdaa45d53c01f26a80d337"
   # d7e6ec1 echo (pipeline 6422): org personal's echo, attested there.
   daimyo_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@sha256:fcc3058613f355cefa107d20b1df31f1198fe266d121ebc342190cb47b4a4ca3"
