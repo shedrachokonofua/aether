@@ -450,7 +450,7 @@ dedicated model, MCP/skills, and agent control planes.
   replay, and
   AI frontend debugging on ClickHouse + NATS JetStream), plus knowledge and
   utility services (**Pharos**, **Sourcegull**, **Acta**, **Mnemo**, and
-  **Siren**/**Lute**).
+  **Siren**).
 
 See [AI/ML](docs/ai-ml.md), [Daimyo](docs/daimyo.md), and [Orion](docs/orion.md).
 
@@ -532,7 +532,7 @@ every other host survives an outage with bounded degradation:
 | **Observability** | ClickHouse (ClickStack `otel` + `otel_private` DBs, Hubble `k8s_flows`, Tailscale flows, Zeek/Suricata), OpenTelemetry Collector (`otel-central`, `otel-daemonset`, `otel-cluster`, edge `otelcol`), continuous eBPF CPU profiler (fleet-wide), OBI v1.0.1 eBPF auto-instrumentation, OpenTelemetry Operator, `rust-otel-kit`, Kubernetes Grafana (SQL + RLS), HyperDX, Fleet (osquery), Uptime Kuma, Inquest (Daimyo-native read-only triage workflow), `ghostunnel` mTLS journal forwarder |
 | **Security** | Metatron (100% Rust — attack-path graph, CBOM, autonomous pentesting, L7 recording proxy, NDR), Cloudflare AOP mTLS, CrowdSec, Suricata 8, dual-sensor Zeek 7.2, `sshesame` SSH canary, `certspotter` CT monitor, `sbomnix`, Tetragon, Trivy Operator, Kyverno `v1` CEL, Kata Containers, active estate scanner (Naabu, Nmap, httpx, Nuclei), `vigil` multi-cloud/WAF/Tailscale audit |
 | **GPU, AI & Agents** | RTX Pro 6000 Blackwell (96 GB) & GTX 1660 Super (6 GB) PCIe passthrough + time-slicing, DCGM Exporter, `llama-swap` (`llama-server` + `audio.cpp` + `sd.cpp`), ComfyUI (SDXL/Flux/ControlNet/LoRAs), LiteLLM + Moira (quota-aware model gateway), Meridian (MCP & Agent Skills gateway, RFC 8693 token exchange), Delphi (Go + PG 18 search, agent RAG & recommendations), Deskplane (K8s Linux desktops & web data), Cicada (autonomous software-factory reconciler), Seshi (agent session capture & redaction), OpenWebUI, Orion, JupyterLab, SearXNG, [Daimyo](https://github.com/shedrachokonofua/daimyo) (CRD agent control plane, REST/MCP/A2A, Cedar, Kata & [Molecule](https://github.com/shedrachokonofua/molecule) Wasmtime runtimes, sidecar proxy, OpenBao Transit, CNPG `pgvector`, NATS JetStream) |
-| **Self-Hosted Apps** | GitLab, Pop (static/preview PaaS + wasmCloud functions), Turmeric (product analytics & session replay), Sourcegull, Pharos, Acta, Mnemo, Siren/Lute, Matrix, Home Assistant (Z-Wave, Matter, Thread), Jellyfin, Sunshine, Nextcloud, Immich, Vaultwarden |
+| **Self-Hosted Apps** | GitLab, Pop (static/preview PaaS + wasmCloud functions), Turmeric (product analytics & session replay), Sourcegull, Pharos, Acta, Mnemo, Siren, Matrix, Home Assistant (Z-Wave, Matter, Thread), Jellyfin, Sunshine, Nextcloud, Immich, Vaultwarden |
 | **Cloud Providers** | AWS (DMZ gateway, S3/Glacier, KMS, SES, IAM Roles Anywhere, state backend, budgets), Google Cloud (uptime monitor, WIF, Maps API, budgets), Oracle Cloud (offsite DNS `rama`, Metatron vantage `morpheus`, UPST federation), Cloudflare (DNS, ACME, CDN), Tailscale (roaming mesh) |
 | **IaC & Delivery** | `yuba` (multiplayer 5-stack OpenTofu DAG + S3 CAS ledger + remote `management-stack` runner), OpenTofu, Ansible, Nix flakes, NixOS (`quadlet-nix`, `disko`), Renovate (self-hosted), rootless mTLS BuildKit, `aether-k8s-roller` (wasmCloud), go-task, GitLab CI/CD |
 

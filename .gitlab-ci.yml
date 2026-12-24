@@ -254,6 +254,31 @@ manual-deploy-required:
       Manual follow-up acknowledged.
       EOF
 
+# Changes to these files merge only after the owner approves. A release that
+# waits here lets the next one go, and Cicada asks the owner. Their Approve in
+# Cicada starts this job; it can also be started here.
+owner-approval:
+  stage: test
+  image: alpine:3.21
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH'
+      changes:
+        - tofu/k8s-apps/daimyo.tf
+        - tofu/k8s-apps/metatron.tf
+        - tofu/k8s-platform/vcluster.tf
+        # What decides who may deploy.
+        - .cicada/workflow.toml
+        - .gitlab/agents/**/*
+        - scripts/ci-yuba-*
+        - tofu/identity/**/*
+        - yuba.yml
+      when: manual
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - echo "The owner approved this change. It goes live with the merge."
+
 # Single automatic patch-mode apply job on protected `main`, running on the
 # `management-stack` shell runner with zero standing credentials.
 # `yuba apply --changed --skip-local` checks each server-side stack's S3 ledger

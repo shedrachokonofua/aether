@@ -689,7 +689,7 @@ of Android boot, and 44 s from pod creation to Ready on talos-neo
 (2026-11-24). A quickboot RAM snapshot restored no faster (20 s to load its
 2.5 GB), so the image has none. The image is 5.2 GB compressed, and the
 `deskplane-android-prepull` DaemonSet keeps it on talos-neo. Only neo: on smith the cached image
-plus the nightly `siren/lute-backup` job's 51 GB of ephemeral storage put the
+plus a nightly backup job's 51 GB of ephemeral storage put the
 node into DiskPressure. A phone pod held 3.6 GiB of anonymous memory after
 boot, and amd64 memory requests ran at 92-98%, so in practice memory, not KVM
 slots, limits how many phones run at once.

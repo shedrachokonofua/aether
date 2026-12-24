@@ -100,15 +100,6 @@ Acceptance tests cover offline startup, unavailable Collector, graceful exit, co
 
 Test optional Linux thread-context publication in rust-otel-kit against the pinned eBPF profiler. Qualify actual Tokio span transitions, context clearing and stored sample IDs before enabling it. Keep native correlation independent of OBI.
 
-#### Lute telemetry rewrite
-
-Include `so/lute` as a consumer of `rust-otel-kit`. The deployed [telemetry module](https://gitlab.home.shdr.ch/so/lute/-/blob/bcea028985b239268fa47c1804bcc468a8e316e0/core/src/telemetry.rs#L123-125) constructs `coupe/core` as the tracer scope. [Settings](https://gitlab.home.shdr.ch/so/lute/-/blob/bcea028985b239268fa47c1804bcc468a8e316e0/core/src/settings.rs#L142-143) default the service namespace to `lute` but the resource builder omits it. The live trace IP matched the Lute core pod in the siren namespace.
-
-- Replace the hardcoded tracer prefix with a stable module scope. Propose `service.name=lute-core` and `service.namespace=lute`, retaining `k8s.namespace.name=siren` independently. Attach build version and pod UID. Preserve historical dashboard lookups for the old service and scope.
-- Give each RPC, scheduled execution and consumed event its own appropriate trace boundary. Test parent propagation, links, retries and concurrent tasks. Verify the origin of the four long-lived trace IDs before attributing a cause.
-- [SQLite read and write acquisition](https://gitlab.home.shdr.ch/so/lute/-/blob/bcea028985b239268fa47c1804bcc468a8e316e0/core/src/sqlite.rs#L206-229) holds span guards across await. Use [async-aware instrumentation](https://docs.rs/tracing/latest/tracing/struct.Span.html#in-asynchronous-code). Replace routine acquisition spans with wait histograms and error counters by pool. Preserve trace-linked evidence for slow waits and failures.
-- Verify that one job never inherits another job's active span. Test shutdown and flush for logs, metrics and traces, verify one copy of each request log, and compare trace volume per operation before and after. Keep the application changes in the Lute repository.
-
 ### 4. Component decisions
 
 See the [eight capability decisions and local processor tests](otel-capabilities.md). Inspect the long-lived coupe/core trace IDs before considering lossy processing. Use query-time aggregation for repeated siblings. Keep Isolation Forest offline until evaluated against labelled incidents.

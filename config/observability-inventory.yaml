@@ -1175,8 +1175,7 @@ kubernetes_workloads:
   - tofu/k8s-apps/siren.tf
   iac_stack: k8s-apps
   id: siren/CronJob/lute-backup
-  images:
-  - registry.gitlab.home.shdr.ch/so/lute/backup
+  images: []
   k8s_namespace: siren
   kind: CronJob
   name: lute-backup
@@ -5653,8 +5652,7 @@ kubernetes_workloads:
   - tofu/k8s-apps/siren.tf
   iac_stack: k8s-apps
   id: siren/Deployment/lute
-  images:
-  - registry.gitlab.home.shdr.ch/so/lute/core
+  images: []
   k8s_namespace: siren
   kind: Deployment
   name: lute
@@ -5700,8 +5698,7 @@ kubernetes_workloads:
   - tofu/k8s-apps/siren.tf
   iac_stack: k8s-apps
   id: siren/Deployment/lute-browser
-  images:
-  - registry.gitlab.home.shdr.ch/so/lute/browser
+  images: []
   k8s_namespace: siren
   kind: Deployment
   name: lute-browser
@@ -5744,8 +5741,7 @@ kubernetes_workloads:
   - tofu/k8s-apps/siren.tf
   iac_stack: k8s-apps
   id: siren/Deployment/siren-mcp
-  images:
-  - registry.gitlab.home.shdr.ch/so/lute/mcp
+  images: []
   k8s_namespace: siren
   kind: Deployment
   name: siren-mcp

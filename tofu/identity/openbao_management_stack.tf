@@ -3,8 +3,8 @@
 # =============================================================================
 # Apply jobs on `management-stack` hold zero standing credentials. Each job on
 # `so/aether` protected `main` exchanges its GitLab OIDC `id_token` for a
-# 15-minute OpenBao token bound to `project_path=so/aether`, `ref_protected=true`,
-# and `user_login=shdrch`.
+# 15-minute OpenBao token. Only the deployment job of protected `main` gets one,
+# and only when shdrch or Cicada started it.
 
 resource "vault_policy" "aether_yuba_apply" {
   name   = "aether-yuba-apply"
@@ -78,8 +78,12 @@ resource "vault_jwt_auth_backend_role" "gitlab_aether_yuba_apply" {
   bound_claims = {
     # R8: Exact project path binding — never broad `so/*` wildcard.
     "project_path"  = "so/aether"
+    "ref_type"      = "branch"
+    "ref"           = "main"
     "ref_protected" = "true"
-    "user_login"    = "shdrch"
+    # Of the jobs on main, only yuba-apply names this environment.
+    "environment" = "aether-prod"
+    "user_login"  = "shdrch,cicada"
   }
   bound_audiences = ["https://bao.home.shdr.ch"]
 }

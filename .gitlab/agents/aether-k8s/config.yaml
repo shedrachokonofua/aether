@@ -6,20 +6,8 @@
 # permission set the impersonation identity would have had).
 
 ci_access:
-  projects:
-    - id: so/aether
-      protected_branches_only: true
-      access_as:
-        agent: {}
-    - id: so/aether-k8s-node-remediator
-      protected_branches_only: true
-      access_as:
-        agent: {}
-    - id: so/lute
-      protected_branches_only: true
-      access_as:
-        agent: {}
-    - id: so/osemu-ehis-farms/site
+  groups:
+    - id: so
       protected_branches_only: true
       access_as:
         agent: {}
