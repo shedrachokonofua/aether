@@ -72,10 +72,11 @@ locals {
     "set(resource.attributes[\"service.namespace\"], \"seven30\") where attributes[\"source_workload_namespace\"] == \"vc-seven30\"",
   ]
 
-  # Prevent high-cardinality ephemeral container/RS identifiers from entering metric dimensions.
+  # Prevent high-cardinality ephemeral pod identifiers (container, RS, pod IP) from entering metric dimensions.
   otel_metric_cardinality_guard_statements = [
     "delete_key(attributes, \"container.id\")",
     "delete_key(attributes, \"k8s.replicaset.name\")",
+    "delete_key(attributes, \"k8s.pod.ip\")",
   ]
 
   # General OTLP application metrics also omit k8s.pod.uid (native kubeletstats/k8s_cluster
@@ -96,6 +97,7 @@ locals {
         "k8s.namespace.name",
         "k8s.pod.name",
         "k8s.pod.uid",
+        "k8s.pod.ip",
         "k8s.node.name",
         "k8s.deployment.name",
         "k8s.replicaset.name",
@@ -184,6 +186,16 @@ locals {
         ]
       }]
     }
+    # OBI replaces client.address with a resolved peer name. Trace auditors need the socket IP.
+    "transform/obi_client_address" = {
+      error_mode = "ignore"
+      trace_statements = [{
+        context = "span"
+        statements = [
+          "set(attributes[\"client.address\"], attributes[\"network.peer.address\"]) where kind == SPAN_KIND_SERVER and resource.attributes[\"telemetry.distro.name\"] == \"opentelemetry-ebpf-instrumentation\" and attributes[\"network.peer.address\"] != nil",
+        ]
+      }]
+    }
     memory_limiter = {
       check_interval         = "5s"
       limit_percentage       = 80
@@ -258,7 +270,7 @@ locals {
   # Over 30d, old limit throttled 47-70% of CFS periods (CPU p95 341-429m); raised to 1500m for scrape/export bursts.
   otel_daemonset_resources          = { requests = { cpu = "420m", memory = "160Mi" }, limits = { cpu = "1500m", memory = "1Gi" } }
   otel_processor_chain              = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels"]
-  otel_traces_processor_chain       = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_traces"]
+  otel_traces_processor_chain       = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_traces", "transform/obi_client_address"]
   otel_otlp_metrics_processor_chain = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_otlp_metrics"]
 }
 
@@ -266,21 +278,10 @@ locals {
 # OTEL Collector - DaemonSet Mode
 # =============================================================================
 
-resource "helm_release" "otel_collector_daemonset" {
-  depends_on = [
-    helm_release.cilium,
-    kubernetes_priority_class_v1.node_agent,
-  ]
-
-  name       = "otel-daemonset"
-  repository = "https://open-telemetry.github.io/opentelemetry-helm-charts"
-  chart      = "opentelemetry-collector"
-  namespace  = module.namespace["observability"].name
-  version    = local.otel_chart_version
-  wait       = true
-  timeout    = 600
-
-  values = [yamlencode({
+# Kept in a local so CI can evaluate and render the exact node collector config
+# with the pinned chart and collector image without backend credentials or state.
+locals {
+  otel_daemonset_values = {
     image = local.otel_image
     mode  = "daemonset"
 
@@ -435,7 +436,24 @@ resource "helm_release" "otel_collector_daemonset" {
       otlp      = { enabled = true, containerPort = 4317, servicePort = 4317, protocol = "TCP" }
       otlp-http = { enabled = true, containerPort = 4318, servicePort = 4318, protocol = "TCP" }
     }
-  })]
+  }
+}
+
+resource "helm_release" "otel_collector_daemonset" {
+  depends_on = [
+    helm_release.cilium,
+    kubernetes_priority_class_v1.node_agent,
+  ]
+
+  name       = "otel-daemonset"
+  repository = "https://open-telemetry.github.io/opentelemetry-helm-charts"
+  chart      = "opentelemetry-collector"
+  namespace  = module.namespace["observability"].name
+  version    = local.otel_chart_version
+  wait       = true
+  timeout    = 600
+
+  values = [yamlencode(local.otel_daemonset_values)]
 }
 
 resource "kubernetes_service_v1" "otel_collector_daemonset" {

@@ -234,22 +234,31 @@ apprise-matrix-requests-measure:
   script:
     - python3 scripts/measure-apprise-matrix-requests.py
 
-# Formats, initializes (no backend, no lockfile changes), and validates tofu/k8s-platform.
-# Falls back to a lockfile-verified filesystem mirror if the provider registry is unreachable.
+# MR pipelines check formatting, lockfile-consistent init, schema, and the
+# rendered otel-daemonset node collector config for k8s-platform without
+# credentials or state. Falls back to a lockfile-verified filesystem mirror
+# if the provider registry is unreachable.
 k8s-platform-tofu-validate:
   stage: test
   image: nixos/nix:2.36.0
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - tofu/k8s-platform/**/*
+        - .gitlab-ci.yml
+        - scripts/ci-otel-node-config.sh
+        - scripts/ci-nix-run.sh
+        - flake.lock
   variables:
     NIX_CONFIG: "experimental-features = nix-command flakes"
   script:
     - |
       set -eu
-      sh scripts/ci-nix-run.sh bash opentofu curl coreutils gawk -- bash -c '
+      sh scripts/ci-nix-run.sh bash opentofu kubernetes-helm crane yq-go jq curl gnutar gzip gawk gnused coreutils findutils python3 -- bash -c '
         set -euo pipefail
-        tofu -chdir=tofu/k8s-platform fmt -check -diff
-        if ! tofu -chdir=tofu/k8s-platform init -backend=false -input=false; then
+        tofu -chdir=tofu/k8s-platform fmt -check -recursive -diff
+        echo "PASS: tofu fmt -check -recursive -diff (tofu/k8s-platform)"
+        if ! tofu -chdir=tofu/k8s-platform init -backend=false -input=false -lockfile=readonly; then
           echo "Direct tofu init failed; building lockfile-verified linux_amd64 mirror from tofu/k8s-platform/.terraform.lock.hcl"
           tmp="$(mktemp -d)"
           trap '\''rm -rf "$tmp"'\'' EXIT
@@ -309,10 +318,12 @@ k8s-platform-tofu-validate:
         }
       }
       EOF
-          export TF_CLI_CONFIG_FILE="$tmp/tofu-mirror.tfrc"
-          tofu -chdir=tofu/k8s-platform init -backend=false -input=false
+          TF_CLI_CONFIG_FILE="$tmp/tofu-mirror.tfrc" tofu -chdir=tofu/k8s-platform init -backend=false -input=false -lockfile=readonly
         fi
+        echo "PASS: tofu init -backend=false -input=false -lockfile=readonly (tofu/k8s-platform)"
         tofu -chdir=tofu/k8s-platform validate
+        echo "PASS: tofu validate (tofu/k8s-platform)"
+        bash scripts/ci-otel-node-config.sh
       '
 
 # Verifies gpu-high-temp clear level (unloadEvaluator) and gpu-heat-slowdown
