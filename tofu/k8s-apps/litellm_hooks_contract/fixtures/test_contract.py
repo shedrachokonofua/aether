@@ -13,6 +13,9 @@ real litellm_hooks.py and fake backends:
    or is absent;
 4. every adaptation is visible in the proxy log at INFO with the deployment
    name and what changed (no prompt content);
+6. when /decide times out or errors, nothing reaches a capped provider
+   (claude/, chatgpt/) by reused route, static alias or caller fallback, and no
+   earlier request's lease is released;
 5. parallel tool calls bridged from a Responses backend that sends arguments
    only on function_call_arguments.done reach the chat client with their
    arguments, exactly once each.
@@ -23,6 +26,7 @@ Exit 0 = all assertions passed; 1 = at least one failed.
 import hashlib
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -70,6 +74,11 @@ def headers_of(message):
 
 def fake_post(path):
     request = urllib.request.Request(FAKE + path, data=b"", method="POST")
+    urllib.request.urlopen(request, timeout=10).read()
+
+
+def control(**settings):
+    request = urllib.request.Request(FAKE + "/control", data=json.dumps(settings).encode(), method="POST")
     urllib.request.urlopen(request, timeout=10).read()
 
 
@@ -375,6 +384,113 @@ def scenario_parallel_done_only_arguments():
         f"parallel args: done-only calls get their arguments, the delta-streamed one exactly once, got {calls}")
 
 
+def ask(model, **extra):
+    return post("/v1/chat/completions", {"model": model, "messages": [{"role": "user", "content": "hi"}], **extra})
+
+
+def served():
+    """Backend models called on any API (claude/ uses /messages, chatgpt/ /responses)."""
+    return [c["body"].get("model") for c in backend_calls()]
+
+
+def settled_callbacks(path, model):
+    """Async logging callbacks report to Moira; wait for the one awaited here."""
+    deadline = time.monotonic() + 15
+    seen = []
+    while time.monotonic() < deadline:
+        with urllib.request.urlopen(FAKE + "/callbacks", timeout=10) as response:
+            seen = json.load(response)
+        if any(r["path"] == path and r.get("model") == model for r in seen):
+            break
+        time.sleep(0.1)
+    return seen
+
+
+def scenario_capped_fail_closed():
+    print("decide down: no capped model is called and no earlier lease is touched")
+
+    def refused(label, model, **extra):
+        fake_post("/reset")
+        status, headers, text = ask(model, **extra)
+        check(status == 429 and headers.get("retry-after") == "30",
+              f"{label}: 429 with Retry-After, got {status} {headers.get('retry-after')}: {text[:200]}")
+        check(served() == [], f"{label}: no backend call, got {served()}")
+
+    # Runs first, so no route is cached yet.
+    for failure in ("500", "timeout"):
+        control(fail=failure)
+        for model in ("moira/frontier", "moira/computer-use"):
+            refused(f"empty cache, {failure}, {model}", model)
+
+        fake_post("/reset")
+        status, _, text = ask("moira/balanced", fallbacks=["claude/test-a"])
+        check(status == 200 and served() == ["test-moira-default"],
+              f"empty cache, {failure}: an uncapped static alias still serves, got {status} {served()}")
+
+        # moira/flaky's static default fails, so the caller's fallbacks run.
+        fake_post("/reset")
+        status, _, text = ask("moira/flaky", fallbacks=["claude/test-a", {"model": "chatgpt/test-b"}, "test/plain"])
+        check(status == 200 and served() == ["test-mimo-chat", "test-plain"],
+              f"empty cache, {failure}: caller fallbacks lose capped models, got {status} {served()}")
+
+        fake_post("/reset")
+        status, _, text = ask("moira/flaky", context_window_fallbacks=[{"moira/flaky": ["claude/test-a"]}],
+                              fallbacks=["chatgpt/test-b"])
+        check(status != 200 and served() == ["test-mimo-chat"],
+              f"empty cache, {failure}: capped-only caller fallbacks never run, got {status} {served()}")
+
+    def route(lease, *models, efforts=None):
+        control(answer={"action": "route", "model": models[0], "fallbacks": list(models[1:]),
+                        "efforts": efforts or {m: None for m in models}, "lease_id": lease})
+
+    # Request A takes a capped route with a lease; request B reuses it.
+    for failure, survivor in (("500", "test/plain"), ("timeout", "test/mimo-chat")):
+        fake_post("/reset")
+        route("$request", "claude/test-a", "chatgpt/test-b", survivor,
+              efforts={"claude/test-a": "high", "chatgpt/test-b": "high", survivor: "low"})
+        status, _, text = ask("moira/balanced")
+        lease = decisions()[-1]["request_id"]
+        check(status == 200 and served() == ["test-claude-a"],
+              f"request A ({failure}): served by its capped route, got {status} {served()}: {text[:200]}")
+        first = settled_callbacks("/usage", "claude/test-a")
+        check([r.get("lease_id") for r in first if r.get("model") == "claude/test-a"] == [lease],
+              f"request A ({failure}): its own success closes its lease, got {first}")
+
+        fake_post("/reset")
+        control(fail=failure)
+        status, _, text = ask("moira/balanced", metadata={"moira_lease_id": lease})
+        backend = survivor.replace("test/", "test-")
+        check(served() == [backend],
+              f"request B ({failure}): only the uncapped leg is called, got {served()}: {text[:200]}")
+        calls = backend_calls()
+        check(bool(calls) and calls[0]["body"].get("reasoning_effort") == "low",
+              f"request B ({failure}): the promoted leg runs at its own effort, got {calls[:1]}")
+        ok = survivor == "test/plain"
+        check((status == 200) == ok, f"request B ({failure}): status follows the uncapped leg, got {status}")
+        second = settled_callbacks("/usage" if ok else "/report", survivor)
+        check(bool(second) and all("lease_id" not in r for r in second),
+              f"request B ({failure}): no callback carries A's lease, got {second}")
+
+    # A reused route with only capped legs.
+    route("$request", "claude/test-a", "chatgpt/test-b")
+    status, _, text = ask("moira/balanced")
+    check(status == 200, f"capped-only route: served while Moira answers, got {status}: {text[:200]}")
+    settled_callbacks("/usage", "claude/test-a")
+    control(fail="500")
+    refused("capped-only cached route", "moira/balanced")
+
+    print("decide ids: a repeated x-litellm-call-id still gets one lease id per attempt")
+    control()
+    fake_post("/reset")
+    for _ in range(2):
+        post("/v1/chat/completions", {"model": "moira/strong", "messages": [{"role": "user", "content": "hi"}]},
+             {"x-litellm-call-id": "dup"})
+    ids = [d.get("request_id") or "" for d in decisions()]
+    check(len(set(ids)) == 2 and [i.rsplit("#", 1)[0] for i in ids] == ["dup", "dup"],
+          f"decide ids: unique, and the call id still joins the logs, got {ids}")
+    fake_post("/reset")
+
+
 def scenario_team_bound():
     print("team bound: a team key reaches only its team's concrete models; keys without a team are unchanged")
     import asyncio
@@ -442,13 +558,14 @@ def scenario_team_bound():
           f"team bound: auxiliary models on the key do not narrow moira tiers, got {payloads}")
 
     outcome, payloads, data = call(route)
-    check(payloads and payloads[0]["allowed_models"] == ["test/claude-opus", "test/gpt", "test/kimi"],
+    unbounded = ["gemini/gemini-decision-2", "test/claude-opus", "test/embed", "test/gpt", "test/kimi"]
+    check(payloads and payloads[0]["allowed_models"] == unbounded,
           f"team bound: a key without a team reaches every model but another team's own, got {payloads}")
     check(data.get("fallbacks") == ["test/claude-opus", "test/kimi"],
           f"team bound: a key without a team keeps Moira's fallbacks, got {data}")
 
     outcome, payloads, _ = call(route, team_id="personal", team_models=[])
-    check(payloads and payloads[0]["allowed_models"] == ["test/claude-opus", "test/gpt", "test/kimi"],
+    check(payloads and payloads[0]["allowed_models"] == unbounded,
           f"team bound: an unrestricted team is unbounded but for another team's own, got {payloads}")
 
     outcome, _, data = call(None, **team)
@@ -1434,6 +1551,7 @@ def scenario_multimodal_embeddings_and_rerank():
 
 
 def main():
+    scenario_capped_fail_closed()
     scenario_dcr_register_disabled()
     scenario_multimodal_embeddings_and_rerank()
     scenario_cache_key_wire()

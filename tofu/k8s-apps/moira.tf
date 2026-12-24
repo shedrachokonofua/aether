@@ -11,9 +11,11 @@
 # the LiteLLM model_list).
 
 locals {
-  # Rolled automatically by aether-k8s-roller on so/moira:latest pushes
-  # (moira, moira-poller, and litellm's moira-chatgpt-usage sidecar).
-  moira_image = "registry.gitlab.home.shdr.ch/so/moira:latest"
+  # moira, moira-poller and litellm's moira-chatgpt-usage sidecar run this one
+  # digest; a new so/moira build ships only by changing it here. It is what all
+  # four live containers ran on 2026-12-23 (11:04 UTC), after so/moira bfd5202f
+  # (spend log read fix). It is the rollback image for the next pin.
+  moira_image = "registry.gitlab.home.shdr.ch/so/moira@sha256:be158fd9f12001b90c30d9c6c55e55f850f8b4d9776a59f6236985d5bcbcc6a9"
 
   moira_ns                  = local.litellm_ns
   moira_labels              = { app = "moira" }
@@ -148,9 +150,6 @@ resource "kubernetes_deployment_v1" "moira" {
     name      = "moira"
     namespace = local.moira_ns
     labels    = local.moira_labels
-    annotations = {
-      "roller.aether.sh/enabled" = "true"
-    }
   }
 
   spec {
@@ -322,7 +321,6 @@ resource "kubernetes_deployment_v1" "moira" {
 
     ignore_changes = [
       metadata[0].annotations["kubernetes.io/change-cause"],
-      spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
       # Kyverno owns priorityClassName via namespace-tier defaulting.
       spec[0].template[0].spec[0].priority_class_name,
     ]
@@ -361,9 +359,6 @@ resource "kubernetes_deployment_v1" "moira_poller" {
     name      = "moira-poller"
     namespace = local.moira_ns
     labels    = local.moira_poller_labels
-    annotations = {
-      "roller.aether.sh/enabled" = "true"
-    }
   }
 
   spec {
@@ -617,7 +612,6 @@ resource "kubernetes_deployment_v1" "moira_poller" {
   lifecycle {
     ignore_changes = [
       metadata[0].annotations["kubernetes.io/change-cause"],
-      spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
       # Kyverno owns priorityClassName via namespace-tier defaulting.
       spec[0].template[0].spec[0].priority_class_name,
     ]

@@ -245,12 +245,6 @@ resource "kubernetes_deployment_v1" "litellm" {
     name      = "litellm"
     namespace = local.litellm_ns
     labels    = local.litellm_labels
-    annotations = {
-      # Roll only when the custom moira-chatgpt-usage sidecar pushes :latest
-      # (litellm itself remains digest-pinned).
-      "roller.aether.sh/enabled"    = "true"
-      "roller.aether.sh/containers" = "moira-chatgpt-usage"
-    }
   }
 
   spec {
@@ -581,6 +575,12 @@ resource "kubernetes_deployment_v1" "litellm" {
             name  = "MOIRA_GROUPS"
             value = join(",", keys(local.moira_tiers.groups))
           }
+          # Models of the providers Moira caps in flight: the hook keeps them
+          # off any request /decide did not answer.
+          env {
+            name  = "MOIRA_CAPPED_PREFIXES"
+            value = join(",", [for p in local.moira_tiers.providers : p.prefix if contains(keys(local.moira_tiers.max_in_flight), p.id)])
+          }
 
           # Native LiteLLM OpenTelemetry traces (provider/model/tool/usage/latency only;
           # prompt/completion content capture explicitly disabled per Aether privacy policy).
@@ -772,7 +772,6 @@ resource "kubernetes_deployment_v1" "litellm" {
   lifecycle {
     ignore_changes = [
       metadata[0].annotations["kubernetes.io/change-cause"],
-      spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
       # Kyverno owns priorityClassName via namespace-tier defaulting; ignoring only this field prevents perpetual Terraform rollouts and immutable Job replacements.
       spec[0].template[0].spec[0].priority_class_name,
       # Preserve operator-requested restarts without causing a second rollout.

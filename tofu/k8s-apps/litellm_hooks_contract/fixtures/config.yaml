@@ -22,13 +22,33 @@ model_list:
       api_base: http://127.0.0.1:9000/v1
       api_key: test-key
     model_info: {mode: chat, max_output_tokens: 65536}
+  # Capped providers (tiers.yaml max_in_flight) and the static aliases that
+  # reach them, as in production.
+  - model_name: "claude/test-a"
+    litellm_params:
+      model: anthropic/test-claude-a
+      api_base: http://127.0.0.1:9000
+      api_key: test-key
+    model_info: {mode: chat}
+  - model_name: "chatgpt/test-b"
+    litellm_params:
+      model: chatgpt/gpt-test-b
+    model_info: {mode: responses}
+  - model_name: "moira/computer-use"
+    litellm_params:
+      model: chatgpt/gpt-test-computer
+    model_info: {mode: responses}
+  - model_name: "moira/flaky"
+    litellm_params:
+      model: openai/test-mimo-chat
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+    model_info: {mode: chat}
   # Content-filter scenarios: Moira routes these tiers to legs that end with
   # finish_reason content_filter (fake_backends.py FILTER_ROUTES).
   - model_name: "moira/frontier"
     litellm_params:
-      model: openai/test-moira-default
-      api_base: http://127.0.0.1:9000/v1
-      api_key: test-key
+      model: chatgpt/gpt-test-frontier
     model_info: {mode: chat}
   - model_name: "moira/balanced"
     litellm_params:

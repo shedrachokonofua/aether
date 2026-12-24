@@ -10,6 +10,7 @@ import math
 import os
 import re
 import time
+import uuid
 from collections import OrderedDict
 from typing import Any
 
@@ -62,7 +63,8 @@ _LAST_ROUTE_MAX_AGE_S = 600.0
 
 def _remember_route(key: tuple[Any, ...], decision: dict[str, Any]) -> None:
     _LAST_ROUTE.pop(key, None)
-    _LAST_ROUTE[key] = (time.monotonic(), decision)
+    # An in-flight lease belongs to the one request Moira granted it to.
+    _LAST_ROUTE[key] = (time.monotonic(), {k: v for k, v in decision.items() if k != "lease_id"})
     if len(_LAST_ROUTE) > _LAST_ROUTE_MAX:
         _LAST_ROUTE.popitem(last=False)
 
@@ -74,6 +76,57 @@ def _recent_route(key: tuple[Any, ...]) -> tuple[float, dict[str, Any]] | None:
         return None
     age = time.monotonic() - entry[0]
     return (age, entry[1]) if age <= _LAST_ROUTE_MAX_AGE_S else None
+
+
+# Without an answer from /decide no lease exists, so nothing may reach a
+# provider that tiers.yaml max_in_flight caps.
+_CAPPED_RETRY_AFTER_S = 30
+
+
+def _capped(model: str) -> bool:
+    """Whether this model name, or a deployment serving it, is a capped provider's."""
+    from litellm.proxy.proxy_server import llm_router
+
+    prefixes = tuple(p for p in os.environ.get("MOIRA_CAPPED_PREFIXES", "").split(",") if p)
+    deployments = llm_router.model_list if llm_router is not None else []
+    return model.startswith(prefixes) or any(
+        str((d.get("litellm_params") or {}).get("model")).startswith(prefixes)
+        for d in deployments
+        if d.get("model_name") == model
+    )
+
+
+def _capped_refusal() -> HTTPException:
+    return HTTPException(
+        status_code=429,
+        detail="Moira decide unavailable and no uncapped model can serve this request",
+        headers={"Retry-After": str(_CAPPED_RETRY_AFTER_S)},
+    )
+
+
+def _drop_capped_fallbacks(data: dict[str, Any]) -> None:
+    """Keep only the caller's uncapped fallback names, without per-leg overrides."""
+    # These two kinds pick a model after an error type; none may bypass the cap.
+    data.pop("context_window_fallbacks", None)
+    data.pop("content_policy_fallbacks", None)
+    names = [f.get("model") if isinstance(f, dict) else f for f in data.pop("fallbacks", None) or []]
+    names = [n for n in names if isinstance(n, str) and not _capped(n)]
+    if names:
+        data["fallbacks"] = names
+
+
+def _uncapped_route(decision: dict[str, Any]) -> dict[str, Any] | None:
+    """A reused route without its capped legs; None when no leg is left."""
+    fallbacks = decision.get("fallbacks")
+    legs = [decision.get("model"), *(fallbacks if isinstance(fallbacks, list) else [])]
+    legs = [m for m in legs if isinstance(m, str) and m and not _capped(m)]
+    if not legs:
+        return None
+    effort = decision.get("effort")
+    if legs[0] != decision.get("model"):
+        efforts = decision.get("efforts")
+        effort = efforts.get(legs[0]) if isinstance(efforts, dict) else None
+    return {**decision, "model": legs[0], "fallbacks": legs[1:], "effort": effort}
 
 
 class ChatReasoningEffort(CustomLogger):
@@ -345,12 +398,16 @@ class MoiraRouter(CustomLogger):
     in metadata.moira_efforts, applied per attempt by deployment_adapter), `refuse`
     raises the tier's 429/400 back to the caller, and passthrough leaves the
     request unchanged. On a timeout or any Moira error the newest route Moira
-    gave for the same request shape (up to 10 min old) is reused; without one
-    the request stays unchanged (fail-open) and the moira/<tier> alias
-    deployments serve their static default model.
+    gave for the same request shape (up to 10 min old) is reused without its
+    lease and without capped providers' models; without one the request stays
+    unchanged (fail-open) and the moira/<tier> alias deployments serve their
+    static default model. When that leaves only capped models, the caller gets
+    429 with Retry-After.
 
     Env: MOIRA_DECIDE_URL (POST target), MOIRA_DECIDE_TOKEN (bearer),
-    MOIRA_GROUPS (comma list of tiers.yaml `groups` names to route).
+    MOIRA_GROUPS (comma list of tiers.yaml `groups` names to route),
+    MOIRA_CAPPED_PREFIXES (comma list of model prefixes of the providers in
+    tiers.yaml `max_in_flight`).
     """
 
     _CALL_TYPES = {"completion", "acompletion", "responses", "aresponses"}
@@ -361,6 +418,11 @@ class MoiraRouter(CustomLogger):
         call = str(call_type)
         if call not in self._CALL_TYPES and "anthropic" not in call:
             return None
+        # Only /decide grants a lease; a caller-supplied one could release
+        # another request's slot.
+        for bucket in ("metadata", "litellm_metadata"):
+            if isinstance(data.get(bucket), dict):
+                data[bucket].pop("moira_lease_id", None)
         model = str(data.get("model") or "")
         denied = _denied_team_models(user_api_key_dict)
         groups = {g.strip() for g in os.environ.get("MOIRA_GROUPS", "").split(",") if g.strip()}
@@ -421,10 +483,12 @@ class MoiraRouter(CustomLogger):
                 None,
             ),
             "allowed_models": _effective_allowed_models(user_api_key_dict),
-            # Keys Moira's decision log (moira.decision.request_id); LiteLLM sets it
-            # before pre-call hooks and logs it as metadata.litellm_call_id in
-            # LiteLLM_SpendLogs, so the two join per request.
-            "request_id": data.get("litellm_call_id"),
+            # Moira keys the in-flight lease on request_id, and a caller can
+            # repeat litellm_call_id (x-litellm-call-id), so each attempt adds
+            # its own suffix. The part before the last "#" joins Moira's
+            # decision log to LiteLLM_SpendLogs metadata.litellm_call_id.
+            # Moira ignores ids longer than 200 characters.
+            "request_id": f"{str(data.get('litellm_call_id') or '')[:167]}#{uuid.uuid4().hex}",
         }
         bound = _team_bound(user_api_key_dict, groups)
         if bound is not None:
@@ -466,16 +530,22 @@ class MoiraRouter(CustomLogger):
             if not isinstance(decision, dict):
                 raise RuntimeError("decide answered a non-object")
         except Exception as exc:  # reuse Moira's last route, else fail open
+            _drop_capped_fallbacks(data)
             recent = _recent_route(route_key)
             if recent is None:
                 if bound is not None:  # the static alias default is not bounded by the team
                     raise HTTPException(status_code=503, detail="Moira decide unavailable; a team key never fails open")
+                if _capped(model):
+                    raise _capped_refusal()
                 logger.warning(
                     "Moira decide unavailable (%s: %s); failing open", type(exc).__name__, exc
                 )
                 return None
             age, decision = recent
             reused = True
+            decision = _uncapped_route(decision)
+            if decision is None:
+                raise _capped_refusal()
             logger.warning(
                 "Moira decide unavailable (%s: %s); reusing its %.0fs-old route to %s",
                 type(exc).__name__, exc, age, decision.get("model"),

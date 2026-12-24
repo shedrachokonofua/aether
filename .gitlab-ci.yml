@@ -21,6 +21,32 @@ mr-pipeline:
   script:
     - echo "The checks that read a file this MR changes are listed beside this job."
 
+# Runs the LiteLLM hook contract inside the LiteLLM image that
+# tofu/k8s-apps/litellm.tf pins. Change both image references together.
+# The 120 CPU request keeps the proxy's cold import fast enough for its 4Gi
+# memory limit. Jobs with no KUBERNETES_CPU_REQUEST get the manager's 128Mi.
+litellm-hooks-contract:
+  stage: test
+  image:
+    name: ghcr.io/berriai/litellm:v1.112.1@sha256:2a7674629d3fe9307c7906a2d72488de6a875e27228fbe0332756753ec4d24b2
+    entrypoint: [""]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - tofu/k8s-apps/litellm_hooks.py
+        - tofu/k8s-apps/litellm_hooks_contract/**/*
+        - tofu/k8s-apps/litellm.tf
+        - .gitlab-ci.yml
+  script:
+    - |
+      set -eu
+      pin="$(sed -n 's/^[[:space:]]*litellm_image[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' tofu/k8s-apps/litellm.tf)"
+      if [ "$CI_JOB_IMAGE" != "$pin" ]; then
+        echo "FAIL: this job runs $CI_JOB_IMAGE, but litellm.tf pins '$pin'" >&2
+        exit 1
+      fi
+      exec tofu/k8s-apps/litellm_hooks_contract/fixtures/lab.sh
+
 # Validates yuba config, scripts and lockfiles. `changes` lists every file the
 # job reads. An MR that touches none of them leaves the result as it is on main,
 # and main runs this itself when one of them changes there.

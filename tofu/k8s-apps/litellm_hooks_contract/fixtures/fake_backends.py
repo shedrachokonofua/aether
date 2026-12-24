@@ -19,16 +19,23 @@ sends (litellm_params.model minus the provider prefix):
                               (SSE when body["stream"]).
 - POST /v1/responses          same, canned Responses object.
 - GET  /requests              recorded backend bodies, in call order.
+- POST /control               overrides /decide: {"fail": "500"|"timeout"} or
+                              {"answer": {...}}; an answer's lease_id "$request"
+                              is the request's request_id, as real Moira sets it.
+- POST /release, /usage       recorded with /report (GET /callbacks).
 - POST /reset                 clear records between scenarios.
 """
 
 import json
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 9000
 REQUESTS = []
 REPORTS = []
+CALLBACKS = []  # every /report, /release and /usage, with its path
 DECISIONS = []
+CONTROL = {}
 
 # Legs that answer 429 so the router falls back to the paired fallback leg.
 FAILING = {
@@ -77,13 +84,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.wfile.write(payload)
+        except BrokenPipeError:
+            pass  # the hook gave up on a timed-out /decide
 
     def do_GET(self):
         if self.path == "/requests":
             return self._json(200, REQUESTS)
         if self.path == "/reports":
             return self._json(200, REPORTS)
+        if self.path == "/callbacks":
+            return self._json(200, CALLBACKS)
         if self.path == "/decisions":
             return self._json(200, DECISIONS)
         self._json(404, {"error": {"message": "not found"}})
@@ -95,14 +107,21 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/decide":
             DECISIONS.append(body)
             return self._decide(body)
-        if self.path == "/report":
-            REPORTS.append(body)
+        if self.path == "/control":
+            CONTROL.clear()
+            CONTROL.update(body)
+            return self._json(200, {"ok": True})
+        if self.path in ("/report", "/release", "/usage"):
+            CALLBACKS.append({**body, "path": self.path})
+            if self.path == "/report":
+                REPORTS.append(body)
             self.send_response(204)
             self.end_headers()
             return None
         if self.path == "/reset":
             REQUESTS.clear()
             REPORTS.clear()
+            CALLBACKS.clear()
             DECISIONS.clear()
             return self._json(200, {"ok": True})
         if self.path in ("/v1/chat/completions", "/chat/completions",
@@ -161,6 +180,15 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     def _decide(self, body):
+        if CONTROL.get("fail") == "500":
+            return self._json(500, {"error": {"message": "moira down"}})
+        if CONTROL.get("fail") == "timeout":
+            time.sleep(2)  # past the hook's 1.5 s client timeout
+        if "answer" in CONTROL:
+            answer = dict(CONTROL["answer"])
+            if answer.get("lease_id") == "$request":
+                answer["lease_id"] = body["request_id"]
+            return self._json(200, answer)
         if body.get("model") == "moira/flash":
             return self._json(200, {
                 "action": "refuse",

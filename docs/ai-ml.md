@@ -886,19 +886,19 @@ fallbacks. Keys without a team (the `personal` org's) behave as before.
 
 ### Moira
 
-Moira ([`tofu/home/kubernetes/moira.tf`](../tofu/home/kubernetes/moira.tf),
+Moira ([`tofu/k8s-apps/moira.tf`](../tofu/k8s-apps/moira.tf),
 source `so/moira`) is a quota-aware decision service called by LiteLLM.
 It does not proxy completions: clients still call LiteLLM, whose
 `moira_router` pre-call hook
-([`tofu/home/kubernetes/litellm_hooks.py`](../tofu/home/kubernetes/litellm_hooks.py),
+([`tofu/k8s-apps/litellm_hooks.py`](../tofu/k8s-apps/litellm_hooks.py),
 mounted as `aether_hooks.py`) asks Moira's `POST /decide` (bearer
-`MOIRA_DECIDE_TOKEN`, 0.3 s timeout) which concrete model a `moira/<tier>` or
+`MOIRA_DECIDE_TOKEN`, 1.5 s timeout) which concrete model a `moira/<tier>` or
 `router/*` request should use. Moira answers from an in-memory quota cache
 refreshed from Postgres every 30 s: the chosen model rewrites the request,
 anything else passes through unchanged. General tiers use integer-rounded
 [Artificial Analysis Intelligence Index v5](https://artificialanalysis.ai/leaderboards/models)
 measurements from `so/moira/data/aa_scores.yaml`, with explicit pool-aware
-membership in [`moira/tiers.yaml`](../tofu/home/kubernetes/moira/tiers.yaml):
+membership in [`moira/tiers.yaml`](../tofu/k8s-apps/moira/tiers.yaml):
 
 | Tier | AA v5 band | Distinct configured quota pools | Representatives (AA-rated effort) |
 | --- | --- | --- | --- |
@@ -952,12 +952,37 @@ the effort for each actual attempt. Exhaustion returns
 `429 {"error":{"type":"tier_exhausted",...}}` with `earliest_reset` and
 `Retry-After`; unknown tiers return `400 unknown_tier`.
 
-The hook fails open: Moira unreachable, timing out, or answering anything
-unexpected leaves the request unchanged and logs one warning line, so the
-real `moira/<tier>` deployments serve their static defaults: Wonder Full max
-for frontier, Wonder max for strong, Ollama DeepSeek Flash 1017 max for
-balanced, and Ollama GLM Flash max for flash. Cyber uses Ollama DeepSeek Flash
-1017 max; computer-use retains Terra. Discovery advertises conservative pooled
+The `moira`, `moira-poller` and `moira-chatgpt-usage` containers run one
+`so/moira` image digest (`local.moira_image` in `moira.tf`). No roll trigger
+acts on them: a new build ships by changing that digest, and the digest it
+replaces is the rollback image.
+
+When `/decide` times out or does not answer 200, no in-flight lease exists, so
+the hook keeps the request off every provider that `tiers.yaml` caps in
+`max_in_flight` (Claude and ChatGPT, passed as `MOIRA_CAPPED_PREFIXES`):
+
+- It reuses the newest route Moira gave the same request shape, if at most
+  10 minutes old, without its lease and without capped models.
+- With no cached route, the request reaches the static `moira/<tier>` default.
+  A team key gets 503 instead.
+- Capped models are removed from the caller's `fallbacks`, and caller
+  `context_window_fallbacks` and `content_policy_fallbacks` are dropped.
+- When only capped models remain (for example `moira/frontier` and
+  `moira/computer-use` with no cached route), the caller gets 429 with
+  `Retry-After: 30`.
+
+A 200 answer that is unusable still leaves the request unchanged for a key
+without a team. Static defaults: GPT-6.3 Astra for frontier, Muse Wonder Full
+max for strong, Ollama DeepSeek Flash max for balanced and cyber, MiMo V2.6 Pro
+for flash, and GPT-6.1 Terra for computer-use.
+
+Each `/decide` call sends a `request_id` of `<litellm_call_id>#<random hex>`.
+Moira names the lease after it, so a repeated `x-litellm-call-id` cannot share
+a lease. To join `moira.decision` to `LiteLLM_SpendLogs`, remove the last `#`
+suffix: `regexp_replace(request_id, '#[0-9a-f]{32}$', '')` equals
+`metadata.litellm_call_id`.
+
+Discovery advertises conservative pooled
 operating caps: 272000 input / 128000 output for frontier, strong, flash and
 cyber; 500000 / 65536 for balanced. Cyber does not advertise named forced
 tool choice across its mixed pool. Standalone pins retain their provider-specific limits.
@@ -971,7 +996,10 @@ false` (MiMo V2.6 Pro, unreliable with a named forced
 `"auto"`, and `max_output_tokens` clamps `max_tokens`, `max_completion_tokens`
 and `max_output_tokens` to the deployment's cap. Each change logs one INFO
 line; a fallback attempt still sees the client's original request. Proved by
-`tofu/home/kubernetes/litellm_hooks_contract/run.sh` against the pinned image.
+`tofu/k8s-apps/litellm_hooks_contract/run.sh` against the pinned image. The
+`litellm-hooks-contract` merge request job runs the same assertions in CI. Its
+image in `.gitlab-ci.yml` must equal `litellm_image` in `litellm.tf`, so change
+both together.
 
 Keys calling `moira/*` need the requested alias in their model allowlist.
 An allowed alias authorizes its configured members; concrete-only allowlists
@@ -992,7 +1020,7 @@ LiteLLM pod, which reads the subscription OAuth `auth.json` from the
 Passive signals (response headers, 429 bodies, Muse usage events, CodeBuddy
 credits) refine the same windows.
 
-Quota plans in [`tofu/home/kubernetes/moira/tiers.yaml`](../tofu/home/kubernetes/moira/tiers.yaml):
+Quota plans in [`tofu/k8s-apps/moira/tiers.yaml`](../tofu/k8s-apps/moira/tiers.yaml):
 Xiaomi's Standard annual pool is 132B credits, valid through 2027-11-03
 23:59:59 UTC. Its 2026-11-06 operator console screenshot calibrates usage to
 36,742,997 credits at 2026-11-07 00:44:29 UTC; subsequent usage is counted locally.
@@ -1004,8 +1032,9 @@ is polled at its own quota endpoint.
 Moira's state lives in the `moira` database on `litellm-cnpg` (managed role
 `moira`, which also reads LiteLLM spend data for local credit accounting). `moira.decision`
 logs each routed or refused request for 7 days (chosen model, fallbacks, pin,
-ranked candidates, exclusions), keyed by LiteLLM's call id, which spend logs
-carry as `metadata->>'litellm_call_id'`.
+ranked candidates, exclusions), keyed by the hook's `request_id`: LiteLLM's call
+id plus a `#<random hex>` suffix. Spend logs carry the call id alone, as
+`metadata->>'litellm_call_id'`.
 
 ### Delphi
 

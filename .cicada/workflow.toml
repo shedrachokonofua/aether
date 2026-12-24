@@ -2,8 +2,8 @@
 allow = ["read", "observe", "produce", "exercise", "review", "write_branch", "merge"]
 auto_land = true
 auto_land_max_risk = "medium"
-# Ask me before merging changes to this file.
-locked_paths = ["tofu/k8s-apps/metatron.tf"]
+# Ask me before merging changes to these files.
+locked_paths = ["tofu/k8s-apps/metatron.tf", "tofu/k8s-platform/vcluster.tf"]
 
 [repo]
 # Only my account may deploy this repository. A merge is live once a
