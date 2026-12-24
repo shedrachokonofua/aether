@@ -663,6 +663,15 @@ resource "kubernetes_manifest" "osprey_cnpg_network" {
           }]
           toPorts = [{ ports = [{ port = "4222", protocol = "TCP" }] }]
         },
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.namespaces["observability"]
+              "app.kubernetes.io/instance"  = "otel-daemonset"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "4318", protocol = "TCP" }] }]
+        },
       ]
     }
   }
