@@ -240,6 +240,24 @@ capacity-large-slot-sql:
         check_case "init-runner-other-ns" "$INIT" "$OTHER_NS_ATTRS" "0" "0"
       '
 
+# Runs delphi-http-5xx-rate and delphi-sql-errors rawSql unchanged in clickhouse
+# local against relative-to-now() fixtures matching live pod keys and schema.
+# Also prints MR base query results without asserting them, because later bases
+# already include the fix.
+delphi-alert-sql:
+  stage: test
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - tofu/k8s-platform/grafana_assets/alerting/rules/delphi.yml
+        - scripts/check-delphi-alert-sql.sh
+        - .gitlab-ci.yml
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - sh scripts/ci-nix-run.sh clickhouse yq-go git coreutils gawk -- sh scripts/check-delphi-alert-sql.sh
+
 # Measures Matrix HTTP requests sent by apprise-api 2.2.0 (Apprise 2.3.0)
 # against a TLS-only localhost fake Matrix server with the pinned 404/0B
 # discovery response. Uses the same image digest as notifications-stack.

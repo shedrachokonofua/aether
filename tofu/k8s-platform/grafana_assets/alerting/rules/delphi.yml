@@ -132,15 +132,76 @@ groups:
               rawSql: |
                 SELECT sumIf(inc, status_class = '5xx') / nullIf(sum(inc), 0) AS value
                 FROM (
-                  SELECT Attributes['status_class'] AS status_class,
-                         arraySum(arrayMap((d, x) -> if(d < 0, x, d),
-                           arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),
-                           arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS inc
-                  FROM otel.otel_metrics_sum
-                  WHERE ServiceName = 'delphi'
-                    AND MetricName = 'delphi_http_requests_total'
-                    AND TimeUnix > now() - INTERVAL 5 MINUTE
-                  GROUP BY status_class, Attributes, ResourceAttributes, ServiceName, StartTimeUnix
+                  SELECT
+                    status_class,
+                    arraySum(
+                      arrayMap(
+                        (d, x) -> if(d < 0, x, d),
+                        arraySlice(arrayDifference(seq), 2),
+                        arraySlice(seq, 2)
+                      )
+                    ) AS inc
+                  FROM (
+                    SELECT
+                      s.status_class AS status_class,
+                      if(
+                        s.has_baseline = 1,
+                        arrayConcat([s.baseline_val], s.win_vals),
+                        if(
+                          (u.has_up = 1 AND u.min_up_ts < s.first_ts) OR cs.has_start = 1,
+                          arrayConcat([toFloat64(0)], s.win_vals),
+                          s.win_vals
+                        )
+                      ) AS seq
+                    FROM (
+                      SELECT
+                        Attributes['status_class'] AS status_class,
+                        ResourceAttributes['k8s.pod.name'] AS pod,
+                        countIf(TimeUnix <= now() - INTERVAL 5 MINUTE) > 0 AS has_baseline,
+                        argMaxIf(Value, TimeUnix, TimeUnix <= now() - INTERVAL 5 MINUTE) AS baseline_val,
+                        arrayMap(p -> p.2, arraySort(groupArrayIf((TimeUnix, Value), TimeUnix > now() - INTERVAL 5 MINUTE))) AS win_vals,
+                        min(TimeUnix) AS first_ts
+                      FROM otel.otel_metrics_sum
+                      WHERE ServiceName = 'delphi'
+                        AND MetricName = 'delphi_http_requests_total'
+                        AND TimeUnix >= now() - INTERVAL 15 MINUTE
+                        AND TimeUnix <= now()
+                        AND bitAnd(Flags, 1) = 0
+                      GROUP BY status_class, Attributes, ResourceAttributes, ServiceName, StartTimeUnix
+                      HAVING countIf(TimeUnix > now() - INTERVAL 5 MINUTE) > 0
+                    ) AS s
+                    LEFT JOIN (
+                      SELECT
+                        ResourceAttributes['k8s.pod.name'] AS pod,
+                        toUInt8(1) AS has_up,
+                        min(TimeUnix) AS min_up_ts
+                      FROM otel.otel_metrics_gauge
+                      WHERE ServiceName = 'delphi'
+                        AND MetricName = 'up'
+                        AND Value = 1
+                        AND ResourceAttributes['k8s.pod.name'] != ''
+                        AND TimeUnix >= now() - INTERVAL 15 MINUTE
+                        AND TimeUnix <= now()
+                        AND bitAnd(Flags, 1) = 0
+                      GROUP BY pod
+                    ) AS u ON s.pod = u.pod
+                    LEFT JOIN (
+                      SELECT
+                        Attributes['pod'] AS pod,
+                        toUInt8(1) AS has_start
+                      FROM otel.otel_metrics_gauge
+                      WHERE ServiceName = 'kube-state-metrics'
+                        AND MetricName = 'kube_pod_container_state_started'
+                        AND Attributes['namespace'] = 'delphi'
+                        AND Attributes['container'] = 'delphi'
+                        AND Attributes['pod'] != ''
+                        AND TimeUnix >= now() - INTERVAL 15 MINUTE
+                        AND TimeUnix <= now()
+                        AND bitAnd(Flags, 1) = 0
+                      GROUP BY pod
+                      HAVING max(Value) >= toUnixTimestamp(now() - INTERVAL 15 MINUTE)
+                    ) AS cs ON s.pod = cs.pod
+                  )
                 )
                 HAVING sum(inc) >= 10
               refId: A
@@ -190,15 +251,74 @@ groups:
               rawSql: |
                 SELECT sum(inc) AS value
                 FROM (
-                  SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d),
-                           arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),
-                           arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS inc
-                  FROM otel.otel_metrics_sum
-                  WHERE ServiceName = 'delphi'
-                    AND MetricName = 'delphi_sql_queries_total'
-                    AND Attributes['status'] = 'error'
-                    AND TimeUnix > now() - INTERVAL 5 MINUTE
-                  GROUP BY Attributes, ResourceAttributes, ServiceName, StartTimeUnix
+                  SELECT
+                    arraySum(
+                      arrayMap(
+                        (d, x) -> if(d < 0, x, d),
+                        arraySlice(arrayDifference(seq), 2),
+                        arraySlice(seq, 2)
+                      )
+                    ) AS inc
+                  FROM (
+                    SELECT
+                      if(
+                        s.has_baseline = 1,
+                        arrayConcat([s.baseline_val], s.win_vals),
+                        if(
+                          (u.has_up = 1 AND u.min_up_ts < s.first_ts) OR cs.has_start = 1,
+                          arrayConcat([toFloat64(0)], s.win_vals),
+                          s.win_vals
+                        )
+                      ) AS seq
+                    FROM (
+                      SELECT
+                        ResourceAttributes['k8s.pod.name'] AS pod,
+                        countIf(TimeUnix <= now() - INTERVAL 5 MINUTE) > 0 AS has_baseline,
+                        argMaxIf(Value, TimeUnix, TimeUnix <= now() - INTERVAL 5 MINUTE) AS baseline_val,
+                        arrayMap(p -> p.2, arraySort(groupArrayIf((TimeUnix, Value), TimeUnix > now() - INTERVAL 5 MINUTE))) AS win_vals,
+                        min(TimeUnix) AS first_ts
+                      FROM otel.otel_metrics_sum
+                      WHERE ServiceName = 'delphi'
+                        AND MetricName = 'delphi_sql_queries_total'
+                        AND Attributes['status'] = 'error'
+                        AND TimeUnix >= now() - INTERVAL 15 MINUTE
+                        AND TimeUnix <= now()
+                        AND bitAnd(Flags, 1) = 0
+                      GROUP BY Attributes, ResourceAttributes, ServiceName, StartTimeUnix
+                      HAVING countIf(TimeUnix > now() - INTERVAL 5 MINUTE) > 0
+                    ) AS s
+                    LEFT JOIN (
+                      SELECT
+                        ResourceAttributes['k8s.pod.name'] AS pod,
+                        toUInt8(1) AS has_up,
+                        min(TimeUnix) AS min_up_ts
+                      FROM otel.otel_metrics_gauge
+                      WHERE ServiceName = 'delphi'
+                        AND MetricName = 'up'
+                        AND Value = 1
+                        AND ResourceAttributes['k8s.pod.name'] != ''
+                        AND TimeUnix >= now() - INTERVAL 15 MINUTE
+                        AND TimeUnix <= now()
+                        AND bitAnd(Flags, 1) = 0
+                      GROUP BY pod
+                    ) AS u ON s.pod = u.pod
+                    LEFT JOIN (
+                      SELECT
+                        Attributes['pod'] AS pod,
+                        toUInt8(1) AS has_start
+                      FROM otel.otel_metrics_gauge
+                      WHERE ServiceName = 'kube-state-metrics'
+                        AND MetricName = 'kube_pod_container_state_started'
+                        AND Attributes['namespace'] = 'delphi'
+                        AND Attributes['container'] = 'delphi'
+                        AND Attributes['pod'] != ''
+                        AND TimeUnix >= now() - INTERVAL 15 MINUTE
+                        AND TimeUnix <= now()
+                        AND bitAnd(Flags, 1) = 0
+                      GROUP BY pod
+                      HAVING max(Value) >= toUnixTimestamp(now() - INTERVAL 15 MINUTE)
+                    ) AS cs ON s.pod = cs.pod
+                  )
                 )
                 HAVING count() > 0
               refId: A
