@@ -25,8 +25,8 @@ module "k8s_roller" {
   ]
 
   name = "aether-k8s-roller"
-  # so/aether-k8s-roller 4feaeb3d (pipeline #21623, 335 KB wasm32-wasip2)
-  image = "${local.wasmcloud_registry_host}/so/aether-k8s-roller@sha256:0aa090a6855c3b1289a3910f790f2009a1e6cbd44cb0fa1ceee757c5bfd9a5b3"
+  # so/aether-k8s-roller a129caf3 (pipeline #30021, wasm32-wasip2)
+  image = "${local.wasmcloud_registry_host}/so/aether-k8s-roller@sha256:95851e646938c8bd8611e330fb5c6f559eb1963811817007b2b5f2bdb888776e"
 
   jetstream_subscriptions = [
     { stream = "GITLAB", subject = "gitlab.*.*.registry.push" },
