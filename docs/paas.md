@@ -120,51 +120,196 @@ that pin:
 
 Talos OS upgrades reboot every node, one at a time:
 
-1. Set `cnpg_node_maintenance = true` in `tofu/k8s-platform/cnpg.tf` and
-   apply the CNPG Clusters. Single-instance app Clusters have a primary PDB
-   that allows 0 disruptions, so `talosctl upgrade`'s drain times out and
-   aborts without rebooting. Setting `cnpg_node_maintenance = true` sets
-   `enablePDB = false` on every CNPG Cluster, including two-instance Clusters
-   such as `turmeric-cnpg`. For single-instance Clusters, a drained primary
-   restarts on another node (`ceph-rbd` PVCs reattach), and
-   `smartShutdownTimeout` is 15s so each move takes well under a minute. For a
-   two-instance Cluster, removing the PDB lets a drain evict the active
-   primary without a disruption-budget block, so follow the switchover steps
-   below instead of letting the drain evict the primary.
-2. Per node: `talosctl -n <ip> upgrade --image
-   factory.talos.dev/metal-installer/<schematic>:<version> --drain-timeout 10m`.
-   Talos 1.14 stopped publishing `ghcr.io/siderolabs/installer`. Wait for
-   the node Ready, Cilium and envoy OK, and etcd 3/3 before the next node.
-   Upgrade talos-neo last: it hosts most primaries, all GPU pods, and the most
-   evictable memory.
-3. Bump `talos_version` in `tofu/home/cloud_images.tf` and apply the machine
+1. Set `cnpg_node_maintenance = true` in `tofu/k8s-platform/cnpg.tf`. Commit
+   the change, merge it to `main`, and apply it (see "Applying the maintenance
+   switch" below). The switch removes only the budgets of CNPG (PostgreSQL
+   operator) Clusters that read `cnpg_node_maintenance` (directly in
+   `k8s-platform`, or via `platform_config.cnpg_node_maintenance` in
+   `k8s-apps`). It does not remove application budgets (such as those that Helm charts create), and
+   it does not control `daimyo-system/daimyo-pg` (created by the Daimyo Helm
+   chart), `osprey/osprey-cnpg`, or the recovery Cluster in
+   `tofu/k8s-apps/pg19_recovery.tf`. While a primary budget exists, it allows
+   0 disruptions (`minAvailable: 1`), including for two-instance Clusters, which
+   makes `talosctl upgrade`'s drain time out and abort without rebooting. For
+   single-instance Clusters with the switch `true`, a drained primary restarts
+   on another node (`ceph-rbd` PVCs reattach), and `smartShutdownTimeout` is
+   15s so each move takes well under a minute (not the 2-6 min seen at the 180s
+   default). For two-instance Clusters with the switch `true`, removing the
+   budget lets a drain evict the active primary without a block, so move the
+   primary first in step 3.
+2. Confirm that both `k8s-platform` and `k8s-apps` applied `true` before the
+   first node upgrade (see the confirmation commands under "Applying the
+   maintenance switch"). Also verify the `kubectl-cnpg` plugin before the first
+   cordon: the pinned `flake.nix` dev shell does not include it. Install a
+   version matching or newer than the live CNPG operator (`1.30.1`) using one of
+   the methods at `https://cloudnative-pg.io/docs/1.30/kubectl-plugin/` (for
+   example, `kubectl krew install cnpg`, or the release `.deb`/`.rpm` package,
+   or the upstream install script), then confirm that it runs:
+
+   ```sh
+   kubectl cnpg version
+   ```
+3. Before each node's drain, prepare every two-instance CNPG Cluster and check
+   remaining disruption budgets:
+
+   a. Confirm the CNPG operator and the `plugin-barman-cloud` backup plugin are
+      healthy. If `plugin-barman-cloud` runs on `<node-name>`, move it to
+      another `amd64` node first.
+   b. Find every live CNPG primary on `<node-name>` and its Cluster's instance
+      count (read-only). A removed budget does not show a primary, so the
+      budget list alone is not enough:
+
+      ```sh
+      kubectl get clusters.postgresql.cnpg.io,pods -A -o json | jq -r --arg node <node-name> '
+        ([.items[] | select(.kind == "Cluster")
+          | {key: "\(.metadata.namespace)/\(.metadata.name)", value: .spec.instances}] | from_entries) as $instances
+        | .items[]
+        | select(.kind == "Pod"
+            and .spec.nodeName == $node
+            and .status.phase != "Succeeded"
+            and .status.phase != "Failed"
+            and (.metadata.labels["cnpg.io/instanceRole"] // .metadata.labels["role"]) == "primary")
+        | .metadata.labels["cnpg.io/cluster"] as $cluster
+        | "\(.metadata.namespace)/\($cluster) pod=\(.metadata.name) instances=\($instances["\(.metadata.namespace)/\($cluster)"] // "unknown")"'
+      ```
+
+      Do not rely on a fixed Cluster list. A Cluster declared with two
+      instances on `main` (such as `turmeric-cnpg`) can still run one instance
+      live until reconciled.
+   c. For every Cluster with two instances whose primary runs on `<node-name>`,
+      confirm both instances are Ready and the streaming standby is healthy and
+      current:
+
+      ```sh
+      kubectl get pods -n <namespace> -l cnpg.io/cluster=<cluster> \
+        -L cnpg.io/instanceRole -o wide
+      kubectl cnpg status -n <namespace> <cluster>
+      ```
+
+      Then cordon `<node-name>` so the CNPG operator promotes the replica on
+      another node:
+
+      ```sh
+      kubectl cordon <node-name>
+      ```
+
+      In CNPG 1.30.1, `node.kubernetes.io/unschedulable` (set by `kubectl
+      cordon`) is in the default `DRAIN_TAINTS` list, so the operator triggers
+      a switchover when a healthy replica runs on another schedulable node
+      (CloudNativePG operator configuration documentation:
+      `https://cloudnative-pg.io/docs/1.30/operator_conf/`). If both
+      instances run on `<node-name>`, delete the replica pod after the cordon
+      and wait until it is Ready on another node (`kubectl wait` can return
+      `NotFound` if it runs before the operator creates the replacement pod, so
+      run it again if that happens):
+
+      ```sh
+      kubectl delete pod -n <namespace> <replica-pod>
+      kubectl wait -n <namespace> --for=condition=Ready pod/<replica-pod> --timeout=5m
+      ```
+
+      Re-run the primary-on-node command and `get pods` command above. Confirm
+      that the primary moved to another node and both instances are Ready. If
+      automatic switchover does not start (for example, in CNPG 1.30.1 when no
+      valid candidate replica was Ready at cordon time; see
+      `https://github.com/cloudnative-pg/cloudnative-pg/issues/12149`), promote
+      the Ready replica explicitly with the supported CNPG 1.30 command
+      (`https://cloudnative-pg.io/docs/1.30/kubectl-plugin/`):
+
+      ```sh
+      kubectl cnpg promote -n <namespace> <cluster> <replica-pod>
+      ```
+
+      Re-run both checks. If the primary still has not moved or either instance
+      is not Ready, do not drain. Run `kubectl uncordon <node-name>`, resolve
+      the cause, and repeat step 3.
+   d. List the budgets that cover pods on `<node-name>`, with the disruptions
+      each one allows now (read-only):
+
+      ```sh
+      kubectl get pods,pdb -A -o json | jq -r --arg node <node-name> '
+        def covers($labels):
+          . != null
+          and ((.matchLabels // {}) | to_entries | all(.value == $labels[.key]))
+          and ((.matchExpressions // []) | all(. as $e | $labels[$e.key] as $v
+            | if $e.operator == "In" then any($e.values[]; . == $v)
+              elif $e.operator == "NotIn" then all($e.values[]; . != $v)
+              elif $e.operator == "Exists" then $v != null
+              else $v == null end));
+        [.items[] | select(.kind == "Pod" and .spec.nodeName == $node
+          and .status.phase != "Succeeded" and .status.phase != "Failed")] as $pods
+        | .items[] | select(.kind == "PodDisruptionBudget") as $pdb
+        | select(any($pods[]; .metadata.namespace == $pdb.metadata.namespace
+            and (.metadata.labels // {} | . as $labels | $pdb.spec.selector | covers($labels))))
+        | "\($pdb.metadata.namespace)/\($pdb.metadata.name) allowed=\($pdb.status.disruptionsAllowed // 0)"'
+      ```
+
+      Do not start the drain while any listed budget shows `allowed=0`. Resolve
+      the cause and run the list again. Because `daimyo-pg` ignores the switch,
+      `daimyo-system/daimyo-pg-primary` shows `allowed=0` until the `daimyo-pg`
+      primary moves off `<node-name>` in step 3c.
+   e. Upgrade one node at a time:
+      `talosctl -n <ip> upgrade --image
+      factory.talos.dev/metal-installer/<schematic>:<version> --drain-timeout 10m`.
+      Talos 1.14 stopped publishing `ghcr.io/siderolabs/installer`. Wait for
+      the node Ready, Cilium and envoy OK, etcd 3/3, and every two-instance
+      standby caught up before the next node. After the upgraded node is Ready,
+      run `kubectl uncordon <node-name>`. Upgrade `talos-neo` last: it hosts
+      most primaries, all GPU pods, and the most evictable memory.
+      API availability: the Turmeric API still has one pod. Rebooting the node
+      that hosts that pod stops the Turmeric API until the pod restarts on
+      another node.
+4. Bump `talos_version` in `tofu/home/cloud_images.tf` and apply the machine
    configs. Talos already set the new install image, so this is a no-op on the
    nodes. `talos_iso_version` (VM boot media) moves separately.
-4. Set `cnpg_node_maintenance = false` and apply.
+5. Set `cnpg_node_maintenance = false` in `tofu/k8s-platform/cnpg.tf`. Commit
+   the change, merge it to `main`, and confirm that both stacks applied `false`
+   (see "Applying the maintenance switch" below).
 
-#### Planned node reboot steps for Turmeric
+**Applying the maintenance switch**
 
-`turmeric-cnpg` runs two instances on distinct `amd64` nodes. Before you
-reboot a node that runs Turmeric or CNPG control components:
+Use the same path for `true` and `false`. A merge by Cicada does not deploy.
+Only the owner's account (`user_login = "shdrch"` in
+`tofu/identity/openbao_management_stack.tf`) can run the `yuba-apply` CI job, so
+the operator starts the apply. Do not run raw `tofu apply` or `task tofu:apply`.
+The job can defer a stack (exit code 2, a warning badge), so a green or
+warning pipeline does not prove that the change is live. An apply can also
+include other changes already on `main`.
 
-1. Confirm `turmeric-cnpg` has a healthy, current streaming standby.
-2. Confirm the CNPG operator and the `plugin-barman-cloud` backup plugin are
-   healthy.
-3. If the `plugin-barman-cloud` backup plugin runs on the target node, move it
-   to another `amd64` node first.
-4. If the `turmeric-cnpg` primary runs on the target node, switch the primary
-   to the standby first.
-5. Reboot one node at a time. Wait for the node to return Ready and for the
-   `turmeric-cnpg` standby to catch up before you reboot the next node.
+`k8s-platform` must apply before `k8s-apps`. `k8s-apps` reads the switch from
+the `platform_config.cnpg_node_maintenance` output in the `k8s-platform` remote
+state. Do not assume that the job selects `k8s-apps` when only `k8s-platform`
+files changed. Read the job log. If a stack did not apply, run these commands
+from an up-to-date `main` checkout in this order (if only `k8s-apps` did not
+apply, run only the second):
 
-Effect of `cnpg_node_maintenance`: setting `cnpg_node_maintenance = true`
-removes the disruption budget (`enablePDB = false`) on `turmeric-cnpg` as well
-as single-instance Clusters. It does not skip the need for a healthy standby
-or manual switchover before draining the primary's node.
+```sh
+yuba apply k8s-platform
+yuba apply k8s-apps
+```
 
-API availability: the Turmeric API still has one pod. A reboot of the node
-that hosts the API pod still stops the API until the pod restarts on another
-node.
+Confirm the live state of both stacks (read-only) before the first node upgrade
+and after the return to `false`:
+
+```sh
+kubectl get clusters.postgresql.cnpg.io -A \
+  -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,ENABLE_PDB:.spec.enablePDB
+kubectl get pdb -A -o json | jq -r '.items[]
+  | select(any(.metadata.ownerReferences[]?;
+      .kind == "Cluster" and (.apiVersion | startswith("postgresql.cnpg.io/"))))
+  | "\(.metadata.namespace)/\(.metadata.name)"'
+```
+
+- With `true`: switch-controlled Clusters show `ENABLE_PDB` `false`.
+  `daimyo-system/daimyo-pg` stays `true`, and its
+  `daimyo-system/daimyo-pg-primary` budget stays listed.
+- With `false`: switch-controlled Clusters show `ENABLE_PDB` `true`, and their
+  budgets are listed again.
+- Always `false`: `osprey/osprey-cnpg` and the recovery Cluster
+  (`x-bridge-restore-18` from `tofu/k8s-apps/pg19_recovery.tf`) always show
+  `ENABLE_PDB` `false` and have no budget.
+- Any Cluster that no stack manages does not follow the switch. Its `ENABLE_PDB`
+  value and budgets stay as its owner declares them.
 
 Upgrade side effects observed:
 

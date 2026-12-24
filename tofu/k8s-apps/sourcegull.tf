@@ -297,9 +297,9 @@ resource "helm_release" "sourcegull" {
 
     web = {
       nodeSelector = local.sourcegull_arch_amd64
-      # 2026-11-24: one web pod is plenty for a single-user search; the HPA
-      # still adds pods under load. Each sat near 100Mi.
-      autoscaling = { hpa = { enabled = true, minReplicas = 1, maxReplicas = 3 } }
+      # Two pods let a node drain evict one while the other stays available,
+      # because the chart's disruption budget is minAvailable 1.
+      autoscaling = { hpa = { enabled = true, minReplicas = 2, maxReplicas = 3 } }
       resources = {
         requests = { cpu = "500m", memory = "512Mi" }
         limits   = { memory = "1Gi" }
