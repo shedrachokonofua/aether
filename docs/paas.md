@@ -256,9 +256,12 @@ Talos OS upgrades reboot every node, one at a time:
       standby caught up before the next node. After the upgraded node is Ready,
       run `kubectl uncordon <node-name>`. Upgrade `talos-neo` last: it hosts
       most primaries, all GPU pods, and the most evictable memory.
-      API availability: the Turmeric API still has one pod. Rebooting the node
-      that hosts that pod stops the Turmeric API until the pod restarts on
-      another node.
+      API availability: the Turmeric API runs two pods. The scheduler prefers
+      different nodes for the two pods, but it does not require them. There is
+      no disruption budget for the API Deployment. Before a planned reboot,
+      confirm two Ready API pods on different nodes. If both pods run on one
+      node, delete one pod and confirm the placement again. After the reboot,
+      confirm two Ready API pods before you reboot the next node.
 4. Bump `talos_version` in `tofu/home/cloud_images.tf` and apply the machine
    configs. Talos already set the new install image, so this is a no-op on the
    nodes. `talos_iso_version` (VM boot media) moves separately.
