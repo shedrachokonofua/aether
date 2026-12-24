@@ -310,6 +310,15 @@ resource "helm_release" "vcluster_seven30" {
     # the vcluster so workloads (e.g. crucible-linkedin-desktop) can
     # request GPUs and the "nvidia" runtime class.
     sync = {
+      # Keep the pods' service account tokens in Secrets. By default vcluster
+      # puts them in annotations on the host pods, where anyone who can read
+      # pods can read them, and they last 10 years. Pods that already exist keep
+      # their annotation until they are recreated.
+      toHost = {
+        pods = {
+          useSecretsForSATokens = true
+        }
+      }
       fromHost = {
         nodes = {
           enabled = true
