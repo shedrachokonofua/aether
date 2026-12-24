@@ -306,23 +306,42 @@ master.seaweed.home.shdr.ch {
 }
 
 # Siren SPA — static assets served from the SeaweedFS filer bucket path.
+# Read-only at the edge: only GET and HEAD may reach the filer, and paths
+# that could leave /buckets/siren-web are rejected before proxying.
 # Unknown paths fall back to index.html (client-side routing).
 siren.home.shdr.ch {
   import access_logs
+{% if caddy_tracing_enabled | default(false) %}
+  import tracing_exclude_matcher
+{% endif %}
+  @sirenDisallowedMethod not method GET HEAD
+  @sirenBadPath vars_regexp siren_bad_path {http.request.orig_uri.path} `(?i)(?:%25|%2f|%5c|\\|(?:^|/)(?:\.|%2e){2}(?:/|$|;))`
   @sirenRoot path /
   @sirenNotRoot not path /
-{% call traced_proxy('home_edge_siren') %}
-  rewrite @sirenRoot /buckets/siren-web/index.html
-  rewrite @sirenNotRoot /buckets/siren-web{uri}
 
-  reverse_proxy {{ vm.seaweedfs.ip }}:{{ vm.seaweedfs.ports.filer }} {
-    @notFound status 404
-    handle_response @notFound {
-      rewrite * /buckets/siren-web/index.html
-      reverse_proxy {{ vm.seaweedfs.ip }}:{{ vm.seaweedfs.ports.filer }}
-    }
+  handle @sirenDisallowedMethod {
+    header Allow "GET, HEAD"
+    respond "Method Not Allowed" 405
   }
+
+  handle @sirenBadPath {
+    respond "Bad Request" 400
+  }
+
+  handle {
+{% call traced_proxy('home_edge_siren', define_matcher=false) %}
+    rewrite @sirenRoot /buckets/siren-web/index.html
+    rewrite @sirenNotRoot /buckets/siren-web{uri}
+
+    reverse_proxy {{ vm.seaweedfs.ip }}:{{ vm.seaweedfs.ports.filer }} {
+      @notFound status 404
+      handle_response @notFound {
+        rewrite * /buckets/siren-web/index.html
+        reverse_proxy {{ vm.seaweedfs.ip }}:{{ vm.seaweedfs.ports.filer }}
+      }
+    }
 {% endcall %}
+  }
 }
 
 ap.home.shdr.ch {

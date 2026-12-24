@@ -348,6 +348,25 @@ grafana-gpu-alerts-test:
   script:
     - sh scripts/check-grafana-gpu-alerts.sh
 
+# Renders the Siren gateway block and runs stock Caddy on loopback against
+# a stand-in file store. The report is a supplementary record for the owner.
+siren-caddy-test:
+  stage: test
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+    GIT_DEPTH: "0"
+    SIREN_REPORT_FILE: "report/siren-caddy-test-report.txt"
+  script:
+    - sh scripts/ci-nix-run.sh python3 python3Packages.jinja2 python3Packages.markupsafe caddy -- python3 scripts/test-siren-caddyfile.py
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - report/siren-caddy-test-report.txt
+
 # Blocks merge on MRs targeting main that touch components NOT auto-deployed
 # by `yuba-apply` on `main` (core local stack, NixOS hosts/flake.lock, and
 # Dockerfiles). Internal task MRs targeting `cicada/intent-*` stay unblocked
