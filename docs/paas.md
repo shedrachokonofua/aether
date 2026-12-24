@@ -271,10 +271,11 @@ Talos OS upgrades reboot every node, one at a time:
 
 **Applying the maintenance switch**
 
-Use the same path for `true` and `false`. A merge by Cicada does not deploy.
-Only the owner's account (`user_login = "shdrch"` in
-`tofu/identity/openbao_management_stack.tf`) can run the `yuba-apply` CI job, so
-the operator starts the apply. Do not run raw `tofu apply` or `task tofu:apply`.
+Use the same path for `true` and `false`. A Cicada merge to `main`, or an
+owner push or run of `main`, can apply a stack through `yuba-apply`
+(`user_login = "shdrch,cicada"` and `environment = "aether-prod"` on protected
+`main` in `tofu/identity/openbao_management_stack.tf`). Do not run raw
+`tofu apply` or `task tofu:apply`.
 The job can defer a stack (exit code 2, a warning badge), so a green or
 warning pipeline does not prove that the change is live. An apply can also
 include other changes already on `main`.

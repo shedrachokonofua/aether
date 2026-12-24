@@ -110,11 +110,12 @@ spend-log rows using the composite `(request_id, "startTime")` key, a
 `litellm_config.yaml.tftpl` keeps seven-day retention, starts every 10
 minutes, and uses 100-row batches, a 100-batch cap, a 10-minute run budget
 and a 15-second batch timeout. The file renders through `litellm.tf`, whose
-config hash rolls the proxy. `yuba-apply` applies the `k8s-apps` stack only
-when the owner's account starts a main pipeline or pushes to main. Each
-batch commits separately. Daily aggregates and keys are outside this
-policy; no `VACUUM FULL` is used. Deleted space becomes reusable through
-vacuum rather than immediately shrinking files.
+config hash rolls the proxy. `LITELLM_LOG=INFO` on the `litellm` container
+makes successful cleanup runs visible in gateway logs. A merge to `main` by
+Cicada, or an owner push or run of `main`, can apply `k8s-apps` through
+`yuba-apply`. Each batch commits separately. Daily aggregates and keys are
+outside this policy; no `VACUUM FULL` is used. Deleted space becomes reusable
+through vacuum rather than immediately shrinking files.
 
 The 2026-11-09 OpenTofu rollout completed with the earlier hourly interval
 and five-minute run budget; the running container's config confirmed those

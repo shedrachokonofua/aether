@@ -582,6 +582,14 @@ resource "kubernetes_deployment_v1" "litellm" {
             value = join(",", [for p in local.moira_tiers.providers : p.prefix if contains(keys(local.moira_tiers.max_in_flight), p.id)])
           }
 
+          # Root logger defaults to WARNING, hiding INFO logs from the
+          # scheduled spend-log cleanup job. INFO makes successful cleanup
+          # runs visible and increases overall gateway log volume.
+          env {
+            name  = "LITELLM_LOG"
+            value = "INFO"
+          }
+
           # Native LiteLLM OpenTelemetry traces (provider/model/tool/usage/latency only;
           # prompt/completion content capture explicitly disabled per Aether privacy policy).
           env {
