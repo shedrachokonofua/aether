@@ -106,17 +106,20 @@ recovered after the capacity change documented in [backups.md](backups.md).
 An approved bounded probe committed deletion of the oldest 100 expired
 spend-log rows using the composite `(request_id, "startTime")` key, a
 15-second statement timeout and a 5-second lock timeout. The DELETE took
-1.69 seconds and COMMIT another 1.13 seconds. The configured cleanup now
-keeps seven-day retention, runs hourly, and uses 100-row batches, a
-100-batch cap, a five-minute run budget and a 15-second batch timeout.
-`litellm_config.yaml.tftpl` is deployed through `litellm.tf`; its config
-hash rolls the proxy. Each batch commits separately. Daily aggregates and
-keys are outside this policy; no `VACUUM FULL` is used. Deleted space
-becomes reusable through vacuum rather than immediately shrinking files.
+1.69 seconds and COMMIT another 1.13 seconds. The configured cleanup in
+`litellm_config.yaml.tftpl` keeps seven-day retention, starts every 10
+minutes, and uses 100-row batches, a 100-batch cap, a 10-minute run budget
+and a 15-second batch timeout. The file renders through `litellm.tf`, whose
+config hash rolls the proxy. `yuba-apply` applies the `k8s-apps` stack only
+when the owner's account starts a main pipeline or pushes to main. Each
+batch commits separately. Daily aggregates and keys are outside this
+policy; no `VACUUM FULL` is used. Deleted space becomes reusable through
+vacuum rather than immediately shrinking files.
 
-The 2026-11-09 OpenTofu rollout completed; the running container's config
-confirmed these retention bounds and readiness returned HTTP 200 with
-`db: connected`. The first hourly scheduled cleanup has not yet been observed.
+The 2026-11-09 OpenTofu rollout completed with the earlier hourly interval
+and five-minute run budget; the running container's config confirmed those
+retention bounds and readiness returned HTTP 200 with `db: connected`. The
+first hourly scheduled cleanup had not yet been observed at that rollout.
 
 The expired backlog is not drained by the probe. Confirm scheduled runs
 report positive spend-log deletion counts without aborting, keep readiness
