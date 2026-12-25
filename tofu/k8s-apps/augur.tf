@@ -441,7 +441,7 @@ resource "helm_release" "augur" {
     pop              = { namespace = local.pop_namespace, createReferenceGrant = true }
     augur = {
       # Verify the limits through the scorer account before starting the detector.
-      enabled = true
+      enabled = false
       image = {
         repository = "${local.gitlab_registry_host}/so/augur/augur"
         digest     = local.augur_image
