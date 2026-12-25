@@ -62,13 +62,16 @@ cleanup() {
 trap cleanup EXIT
 
 echo "=== Tool versions ==="
-tofu version | head -n 1
+# Capture full output instead of piping to head -n 1 (SIGPIPE/141 under pipefail).
+tofu_version="$(tofu version)"
+printf '%s\n' "${tofu_version%%$'\n'*}"
 printf 'helm: %s\n' "$(helm version --short)"
 printf 'crane: %s\n' "$(crane version)"
 yq --version
 jq --version
 python3 --version
-curl --version | head -n 1
+curl_version="$(curl --version)"
+printf '%s\n' "${curl_version%%$'\n'*}"
 openssl version
 
 echo "=== Extract repo values via tofu console ==="
@@ -106,7 +109,8 @@ RESOURCE_HEADER="$(awk '
 
 extract_string_attr() {
   local key="$1"
-  printf '%s\n' "$RESOURCE_HEADER" | sed -nE "s/^  ${key}[[:space:]]*=[[:space:]]*\"([^\"]+)\".*/\1/p" | head -n 1
+  # Drain all matching lines so sed does not receive SIGPIPE (exit 141) under pipefail.
+  printf '%s\n' "$RESOURCE_HEADER" | sed -nE "s/^  ${key}[[:space:]]*=[[:space:]]*\"([^\"]+)\".*/\1/p" | awk 'NR == 1 { print }'
 }
 
 RELEASE_NAME="$(extract_string_attr name)"

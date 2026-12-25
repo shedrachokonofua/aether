@@ -1,5 +1,7 @@
 include:
-  - component: $CI_SERVER_FQDN/so/ci-templates/workflow@1
+  - project: so/ci-templates
+    ref: e6ffcce434709bd6f619cc08ef84277aed63bcb0
+    file: /templates-v2/workflow/template.yml
     inputs:
       mode: mr-default
 
