@@ -1,0 +1,20 @@
+# Hardware, image and platform defaults. Match whole path components.
+interfaces ethernet eth0 hw-id
+interfaces ethernet eth1 hw-id
+interfaces ethernet eth2 hw-id
+interfaces loopback lo
+service ntp
+service monitoring
+service suricata
+system host-name
+system name-server
+system config-management
+system console
+system conntrack
+system option
+system syslog
+system login operator-group default
+
+# Metatron writes addresses during containment. Do not remove active blocks.
+firewall group address-group QUARANTINE_HOSTS address
+firewall group address-group BLOCKED_EXT_IPS address

@@ -9,7 +9,7 @@
 # Installing log-only nftables hooks inside BOTH `ts-admin` (`tsadmin0`) and
 # `ts-shared` (`tailscale0`) preserves the exact `TSFLOW IN=tsadmin0|tailscale0`
 # kernel log format consumed by ClickHouse `aether.tailnet_gateway_flows_mv`
-# (monitoring_stack/clickhouse/23-tailnet-gateway-flows.sql).
+# (clickhouse/23-tailnet-gateway-flows.sql).
 - name: Log new tailnet connections on the home gateway
   hosts: home-gateway-stack
   gather_facts: false

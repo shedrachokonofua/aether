@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Offline release packaging. Never starts a service or contacts the router.
+set -euo pipefail
+[[ $# == 2 && -d $1 && ! -e $2 ]] || {
+    echo "Usage: router/exporter/package release-directory new-bundle-directory" >&2
+    exit 2
+}
+release=$(cd "$1" && pwd)
+destination=$2
+here=$(cd "$(dirname "$0")" && pwd)
+(
+    cd "$release"
+    sha256sum --check - <<'PIN'
+3879d8f742a8d7971839a54e07f7d43406a631c89883694e0bed145dd7819f50  vyos-exporter-linux-amd64
+a9133fdf95868f3fe117682a00d8a42da00c2425e689df5393de1105b00904d5  kea-helper-linux-amd64
+PIN
+)
+mkdir -m 0755 "$destination"
+out=$(cd "$destination" && pwd)
+(
+    cd "$here"
+    go test ./...
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o "$out/vyos-sources" .
+)
+install -m 0755 "$release/vyos-exporter-linux-amd64" "$release/kea-helper-linux-amd64" "$out/"
+install -m 0644 "$here"/{config.toml,Containerfile,activate-container.conf,legacy-fallback.conf,vyos-exporter-sources.service,vyos-exporter-fallback.path} "$out/"
+install -m 0755 "$here/host-init" "$out/"
+(
+    cd "$out"
+    sha256sum -- * >SHA256SUMS
+)

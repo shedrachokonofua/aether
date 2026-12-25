@@ -238,6 +238,8 @@ class Handler(BaseHTTPRequestHandler):
             }})
         if path.endswith("/responses") and model == PARALLEL_ARGS and body.get("stream"):
             return self._parallel_args_stream(model)
+        if path.endswith("/responses") and body.get("stream"):
+            return self._responses_text_stream(model)
         if path.endswith("/responses"):
             return self._json(200, {
                 "id": "resp_test", "object": "response", "created_at": 1,
@@ -311,6 +313,39 @@ class Handler(BaseHTTPRequestHandler):
             "id": "resp_parallel", "object": "response", "created_at": 1,
             "model": model, "status": "completed", "output": items,
             "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for event in events:
+            self.wfile.write(b"data: " + json.dumps(event).encode() + b"\n\n")
+        return None
+
+    def _responses_text_stream(self, model):
+        """Minimal Responses API SSE text stream (ChatGPT always forces stream=True)."""
+        item = {
+            "id": "msg_test", "type": "message", "status": "completed",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "ok", "annotations": []}],
+        }
+        events = [
+            {"type": "response.created", "response": {
+                "id": "resp_stream", "object": "response", "created_at": 1,
+                "model": model, "status": "in_progress", "output": [],
+            }},
+            {"type": "response.output_item.added", "output_index": 0, "item": {
+                **item, "status": "in_progress", "content": [],
+            }},
+            {"type": "response.output_text.delta", "output_index": 0,
+             "item_id": "msg_test", "content_index": 0, "delta": "ok"},
+            {"type": "response.output_text.done", "output_index": 0,
+             "item_id": "msg_test", "content_index": 0, "text": "ok"},
+            {"type": "response.output_item.done", "output_index": 0, "item": item},
+            {"type": "response.completed", "response": {
+                "id": "resp_stream", "object": "response", "created_at": 1,
+                "model": model, "status": "completed", "output": [item],
+                "usage": {"input_tokens": 10, "output_tokens": 1, "total_tokens": 11},
+            }},
+        ]
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()

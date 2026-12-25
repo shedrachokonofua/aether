@@ -15,7 +15,7 @@ Use docs to learn intent and vocabulary. Use the authoritative paths to decide w
 | Tailscale | `docs/tailscale.md` | `tofu/tailscale.tf`, gateway/public-gateway playbooks |
 | Storage and Ceph | `docs/storage.md`, `docs/ceph-implementation.md` | storage playbooks, `tofu/k8s-platform/*ceph*`, live Ceph |
 | Backups | `docs/backups.md` | backup playbooks, `tofu/aws/offsite-backup.tf`, `tofu/k8s-platform/{cnpg_backups,db_backup_s3_keys}.tf`, `tofu/k8s-apps/{cnpg_backups,db_backups}.tf` |
-| Monitoring and security telemetry | `docs/monitoring.md` | `ansible/playbooks/monitoring_stack/` (ClickHouse/OTel), monitoring roles, `tofu/k8s-platform/grafana_assets/`, Kubernetes OTel/security resources |
+| Monitoring and security telemetry | `docs/monitoring.md` | `clickhouse/` (schema SQL), `nix/hosts/monitoring-stack/`, `ansible/playbooks/monitoring_stack/` (ClickHouse/OTel), monitoring roles, `tofu/k8s-platform/grafana_assets/`, Kubernetes OTel/security resources |
 | Automated alert investigation (Inquest) | `../inquest/README.md`, `../inquest/docs/operator.md` | Flow behavior and state in `../inquest/flows/`, `../inquest/tofu/main.tf`; platform integration in `tofu/k8s-platform/kestra.tf`, `tofu/k8s-platform/grafana_assets/alerting/contact-points.yml.tftpl`, `tofu/k8s-apps/inquest.tf`, and `tofu/identity/openbao_so_ci.tf` |
 | Identity and trust | `docs/trust-model.md`, `docs/secrets.md` | `tofu/identity/*.tf` (Keycloak/OpenBao), step-ca/Keycloak/OpenBao playbooks, `.sops.yaml` |
 | NixOS systems | `docs/nixos.md` | `flake.nix` `nixosConfigurations`, `nix/hosts/`, `nix/modules/`, Taskfile deploy targets |

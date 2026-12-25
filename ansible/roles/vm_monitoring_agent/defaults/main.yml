@@ -60,7 +60,7 @@ monitored_systemd_units_extra: []
 # SSH is "ssh.service" on Debian, "sshd.service" on Fedora and
 # "sshd@<conn>.service" when socket-activated, and sudo logs under the calling
 # session's scope, so the unit list cannot catch them. These feed
-# aether.host_auth_events (monitoring_stack/clickhouse/21-host-auth-events.sql).
+# aether.host_auth_events (clickhouse/21-host-auth-events.sql).
 monitored_syslog_identifiers:
   - sshd
   - sshd-session

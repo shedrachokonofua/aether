@@ -362,12 +362,12 @@ resource "kubectl_manifest" "orion_cnpg_cluster" {
       labels = local.orion_labels
     }
     spec = {
-      # Two instances with unsupervised switchover so a single node reboot
+      # Two instances with switchover so a single node reboot
       # (e.g. talos-niobe 2026-12-15) promotes the standby instead of taking
       # Orion offline until the node and Ceph RBD mount recover.
       instances             = 2
       primaryUpdateMethod   = "switchover"
-      primaryUpdateStrategy = "unsupervised"
+      primaryUpdateStrategy = "supervised" # Hold only during the placement rollout.
       smartShutdownTimeout  = local.cnpg_smart_shutdown_timeout
       enablePDB             = !local.cnpg_node_maintenance
       # Postgres 18 with pg_textsearch (BM25) and pgvector, built from Orion's

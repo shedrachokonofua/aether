@@ -7,7 +7,7 @@
 locals {
   assay_namespace     = local.namespaces["assay"]
   assay_host          = "assay.home.shdr.ch"
-  assay_chart_version = "0.1.0-8a75e7e5" # Pauses TD workflow and reconciliation stale alerts when the TD schedule is disabled.
+  assay_chart_version = "0.1.0-ge0a53ccf5f12f7810580780dbda9a443dfc11e82" # Prefers separate nodes for API copies, sets 5 s probe timeouts, and moves replica alerts and panel to k8s.deployment.available.
   # v0.2.34 = v0.2.33 app code plus the ClickHouse chart port; GitLab registry
   # cleanup already deleted the v0.2.33 images (the migrate hook could not pull).
   assay_image_tag            = "v0.2.34"
@@ -467,6 +467,7 @@ resource "helm_release" "assay" {
       }
     }
     api = {
+      replicas = 2
       image = {
         repository = "${local.assay_registry_repository}/api"
         tag        = local.assay_image_tag

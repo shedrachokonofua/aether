@@ -521,7 +521,7 @@ Informational and low findings enrich inventory. Medium findings appear in dashb
 
 - **neo headroom (live):** ~123 GiB total RAM, ~48 GiB available (~60.9% used; 7d avg ~58.4%, max ~61.6%). Guests: `talos-neo`, `nix-builder`. Root ~78 GiB free. 4 GiB scanner fits.
 - **Allocated identity:** `estate_scanner` in `config/vm.yml` — VMID `1036`, IP `10.0.2.13`, VLAN 2, node `neo` (do not reuse `10.0.2.7`).
-- **ClickHouse:** `estate_scan` schema in `ansible/playbooks/monitoring_stack/clickhouse/11-estate-scan-schema.sql`; immutable per-run service history is added by `clickhouse/19-estate-scan-service-observations.sql`. Apply both with `task configure:estate-scan-schema`. Grafana `grafana_readonly` SELECT includes `estate_scan`.
+- **ClickHouse:** `estate_scan` schema in `clickhouse/11-estate-scan-schema.sql`; immutable per-run service history is added by `clickhouse/19-estate-scan-service-observations.sql`. Apply both with `task configure:estate-scan-schema`. Grafana `grafana_readonly` SELECT includes `estate_scan`.
 - **IDS design:** no blanket scanner-IP exclusion; expected failed probes → `estate_scan.probe_aggregates`; meaningful responses stay in Zeek/Suricata. Pointer in `nix/hosts/oracle/ids-stack/zeek.nix`. VyOS mirrors `eth1` → same-L2 VLAN 2 probes may not appear on the mirror.
 - **Not done in Phase 0:** live guest provision, CAP_NET_RAW proof, Kestra DAG, production scans.
 

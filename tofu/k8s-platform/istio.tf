@@ -45,6 +45,7 @@ resource "helm_release" "istiod" {
       }
     }
     global = {
+      hub       = "docker.io/istio"
       caAddress = local.istio_csr_service
     }
   })]
@@ -64,6 +65,7 @@ resource "helm_release" "istio_cni" {
 
   values = [yamlencode({
     profile    = "ambient"
+    hub        = "docker.io/istio"
     cniBinDir  = "/opt/cni/bin"
     cniConfDir = "/etc/cni/net.d"
     # 228Mi/node, 912Mi across the four-Pi pool; Kyverno arm-pool-guardrails
@@ -85,6 +87,7 @@ resource "helm_release" "ztunnel" {
   timeout          = 300
 
   values = [yamlencode({
+    hub       = "docker.io/istio"
     caAddress = local.istio_csr_service
     # Charts 1.29-1.30 render `.Values.affinity` although values.yaml does not document it.
     affinity = local.off_arm_pool

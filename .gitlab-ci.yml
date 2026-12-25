@@ -62,6 +62,25 @@ yuba-validate:
         - .gitlab-ci.yml
         - flake.lock
         - yuba.yml
+        - yuba.preview.yml
+        - flake.nix
+        - nix/**/*
+        - clickhouse/**/*
+        - router/**/*
+        - ansible/playbooks/home_gateway_stack/**/*
+        - ansible/playbooks/home_router/**/*
+        - ansible/playbooks/monitoring_stack/**/*
+        - config/adguard-settings.json
+        - config/authorized_keys
+        - config/openbao-aws.json
+        - config/otel-collector-image.txt
+        - config/ssh/**/*
+        - config/technitium-settings.json
+        - config/tenants.yml
+        - config/updates.yml
+        - config/vm.yml
+        - scripts/technitium-apply.sh
+        - tofu/home/talos_cluster.tf
         - scripts/yuba-cred
         - scripts/ci-nix-run.sh
         - scripts/ci-yuba-env.sh
@@ -76,18 +95,69 @@ yuba-validate:
   script:
     - |
       set -eu
-      sh scripts/ci-nix-run.sh bash yq-go babashka coreutils findutils gawk gnused -- bash -c '
+      sh scripts/ci-nix-run.sh bash yq-go babashka coreutils findutils gawk gnused git goose -- bash -c '
         set -euo pipefail
         bash -n scripts/yuba-cred
         bash -n scripts/ci-yuba-env.sh
         bash -n scripts/talos-drain-for-reboot.sh
+        bash -n nix/hosts/monitoring-stack/clickhouse-goose.sh
+        bash -n clickhouse/tests/rehearse.sh
+        goose -dir clickhouse/migrations validate
         bb scripts/check-yuba-ci.bb
         bash scripts/check-runner-cache.sh
-        yq -e ".version == 1 and .repo_id == \"aether\" and (.stacks | length == 5)" yuba.yml >/dev/null
         for d in tofu tofu/identity tofu/k8s-platform tofu/k8s-apps tofu/home/kestra-flows; do
           test -s "$d/.terraform.lock.hcl"
         done
       '
+
+# Loads yuba.yml and yuba.preview.yml with the Yuba revision that flake.lock pins,
+# without credentials or a ledger. Yuba refuses unknown fields and engines, so a
+# config that is ahead of the pin would stop `yuba-apply` on main for every stack,
+# not only the new one. This does not prove that management-stack runs that
+# revision: deploy it there before you merge a yuba.yml that needs it.
+yuba-config-loads:
+  stage: test
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
+      changes:
+        - .gitlab-ci.yml
+        - flake.lock
+        - yuba.yml
+        - yuba.preview.yml
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+    YUBA_LEDGER_BUCKET: unused
+    YUBA_LEDGER_KMS_KEY: unused
+    YUBA_RUNNER_MANAGEMENT_STACK_HOST: unused
+  script:
+    - |
+      set -eu
+      rev="$(nix eval --raw --impure --expr 'let l = builtins.fromJSON (builtins.readFile ./flake.lock); in l.nodes.${l.nodes.root.inputs.yuba}.locked.rev')"
+      nix shell "github:shedrachokonofua/yuba/$rev" --command bash -euo pipefail -c '
+        yuba select yuba.yml
+        YUBA_CONFIG=yuba.preview.yml yuba select yuba.preview.yml
+      '
+
+# Renders the router candidate and runs its probe against local stubs. Neither
+# contacts the router.
+router-validate:
+  stage: test
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
+      changes:
+        - .gitlab-ci.yml
+        - flake.lock
+        - scripts/ci-nix-run.sh
+        - router/**/*
+        - ansible/playbooks/home_router/**/*
+        - config/vm.yml
+        - config/otel-collector-image.txt
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - sh scripts/ci-nix-run.sh bash babashka yq-go coreutils gnugrep gnused -- bash -euo pipefail -c './router/test && ./router/test-probe'
 
 # MR pipelines check formatting, lockfile-consistent init, and schema for k8s-apps without credentials or state.
 k8s-apps-tofu-validate:
@@ -367,9 +437,11 @@ k8s-platform-tofu-validate:
         bash scripts/ci-otel-node-config.sh
       '
 
-# Verifies gpu-high-temp clear level (unloadEvaluator) and gpu-heat-slowdown
-# against real Grafana 13.4.0 and ClickHouse with unchanged infra-services.yml.
-grafana-gpu-alerts-test:
+# Verifies alert rules against real Grafana 13.4.0 and ClickHouse with unchanged
+# rule files: the gpu-high-temp clear level (unloadEvaluator) and gpu-heat-slowdown
+# (infra-services.yml), and the intrusion sensor silence alerts with their page
+# label (infra-hosts.yml, infra-security.yml).
+grafana-alerts-test:
   stage: test
   image:
     name: grafana/grafana:13.4.0
@@ -388,17 +460,22 @@ grafana-gpu-alerts-test:
     CH_USER: ci_reader
     CH_PASSWORD: ci_ephemeral_clickhouse
     EXPECTED_GRAFANA_VERSION: "13.4.0"
-  timeout: 20m
+  timeout: 30m
   allow_failure: false
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
+        - tofu/k8s-platform/grafana_assets/alerting/rules/infra-hosts.yml
+        - tofu/k8s-platform/grafana_assets/alerting/rules/infra-security.yml
         - tofu/k8s-platform/grafana_assets/alerting/rules/infra-services.yml
         - tofu/k8s-platform/grafana.tf
         - scripts/check-grafana-gpu-alerts.sh
+        - scripts/check-grafana-ids-alerts.sh
+        - scripts/grafana-alert-check-lib.sh
         - .gitlab-ci.yml
   script:
     - sh scripts/check-grafana-gpu-alerts.sh
+    - sh scripts/check-grafana-ids-alerts.sh
 
 # Renders the Siren gateway block and runs stock Caddy on loopback against
 # a stand-in file store. The report is a supplementary record for the owner.
@@ -420,8 +497,10 @@ siren-caddy-test:
       - report/siren-caddy-test-report.txt
 
 # Blocks merge on MRs targeting main that touch components NOT auto-deployed
-# by `yuba-apply` on `main` (core local stack, NixOS hosts/flake.lock, and
-# Dockerfiles). Internal task MRs targeting `cicada/intent-*` stay unblocked
+# by `yuba-apply` on `main` (core local stack, NixOS hosts/flake.lock, ClickHouse
+# migrations, the router, and Dockerfiles). One listed file is enough, whatever
+# else the MR changes. A stack leaves this list only after a real apply and its
+# probes passed; scripts/check-yuba-ci.bb checks the list against yuba.yml. Internal task MRs targeting `cicada/intent-*` stay unblocked
 # so review and verification run before the human Play/merge gate on `main`.
 # Click Play on this job to acknowledge the manual follow-up command before merging.
 manual-deploy-required:
@@ -431,10 +510,26 @@ manual-deploy-required:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH'
       changes:
-        - flake.nix
         - flake.lock
+        - flake.nix
         - nix/**/*
+        - clickhouse/**/*
+        - router/**/*
+        - ansible/playbooks/home_gateway_stack/**/*
+        - ansible/playbooks/home_router/**/*
+        - ansible/playbooks/monitoring_stack/**/*
+        - config/adguard-settings.json
+        - config/authorized_keys
+        - config/openbao-aws.json
+        - config/otel-collector-image.txt
+        - config/ssh/**/*
+        - config/technitium-settings.json
+        - config/tenants.yml
+        - config/updates.yml
+        - config/vm.yml
+        - scripts/technitium-apply.sh
         - docker/**/*
+        - secrets/secrets.yml
         - tofu/*.tf
         - tofu/.terraform.lock.hcl
         - tofu/aws/**/*
@@ -447,8 +542,12 @@ manual-deploy-required:
     - |
       cat <<'EOF'
       This MR touches paths NOT auto-deployed by yuba-apply on main:
-        - tofu/ (core stack)     -> run locally after merge: yuba apply core
-        - flake.lock / nix/**    -> deploy affected NixOS hosts: task configure:<host>
+        - tofu/ (core stack), config/vm.yml, secrets/ -> run locally after merge: yuba apply core
+        - flake.lock / nix/** and the config/, scripts/ and ansible/ files hosts read
+                                 -> deploy affected NixOS hosts: task configure:<host>
+        - clickhouse/**          -> deploy monitoring-stack first, then run the migrations
+        - router/**              -> NOT deployable yet: needs the owner's cutover approval
+                                    and a repeat of the exporter rollback drill
         - docker/**              -> rebuild/push affected container image(s)
       Manual follow-up acknowledged.
       EOF
@@ -472,6 +571,7 @@ owner-approval:
         - scripts/ci-yuba-*
         - tofu/identity/**/*
         - yuba.yml
+        - yuba.preview.yml
       when: manual
   variables:
     GIT_STRATEGY: none

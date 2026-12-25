@@ -1,0 +1,12 @@
+# Build only from the verified static v0.1.2 release and local static helpers.
+FROM scratch
+COPY vyos-exporter-linux-amd64 /usr/bin/vyos-exporter
+# VyOS passes a CMD-SHELL healthcheck. This handler accepts only "-c ready".
+COPY vyos-sources /bin/sh
+COPY vyos-sources /usr/bin/sudo
+COPY vyos-sources /usr/sbin/ip
+COPY vyos-sources /usr/libexec/vyos/op_mode/route.py
+COPY config.toml /etc/vyos-exporter/config.toml
+USER 65532:65532
+ENTRYPOINT ["/usr/bin/vyos-exporter"]
+CMD ["--config", "/etc/vyos-exporter/config.toml"]

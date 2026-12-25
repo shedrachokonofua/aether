@@ -1,0 +1,98 @@
+#!/usr/bin/env bb
+;; Local only. The native renderer never invokes Ansible. This migration
+;; check compares declarations until the former playbooks are retired.
+(require '[babashka.fs :as fs] '[babashka.process :as proc]
+         '[cheshire.core :as json] '[clj-yaml.core :as yaml]
+         '[clojure.string :as str])
+
+(defn check [ok label]
+  (when-not ok (throw (ex-info label {}))))
+(defn render []
+  (json/parse-string (:out (proc/shell {:out :string} "./router/render")) true))
+(def cfg (render))
+(def cmds (set (:commands cfg)))
+(def vm (yaml/parse-string (slurp "config/vm.yml")))
+(def vars {:vm vm
+           :aether_identity {:fabric "aether" :site "home" :host "router"}
+           :site_wireguard_peer {:site "aws" :host "link"}
+           :vyos_otel_version (second (re-find #":([0-9.]+)@" (slurp "config/otel-collector-image.txt")))})
+(defn expand [line]
+  (-> line
+      (str/replace "{{ vm.seaweedfs.ports.filer | int + 10000 }}"
+                   (str (+ 10000 (get-in vm [:seaweedfs :ports :filer]))))
+      (str/replace #"\{\{ ([a-zA-Z0-9_.]+) \}\}"
+                   (fn [[whole key]]
+                     (str (get-in vars (map keyword (str/split key #"\.")) whole))))))
+(defn legacy [name]
+  (for [t (:tasks (first (yaml/parse-string (slurp (str "ansible/playbooks/home_router/" name ".yml")))))
+        :when (not (some #{"personal-wg"} (:tags t)))
+        line (get-in t [:vyos.vyos.vyos_config :lines])]
+    (expand line)))
+(defn covers? [line]
+  (cond
+    (str/starts-with? line "delete ")
+    (let [s (str "set " (subs line 7))]
+      (not-any? #(or (= s %) (str/starts-with? % (str s " "))) cmds))
+    (str/includes? line "{{")
+    (some #{(first (str/split (subs line 4) #" \{\{"))} (:require cfg))
+    :else (contains? cmds line)))
+
+(doseq [play ["configure_router" "allow_estate_scanner_dispatch"
+              "allow_metatron_vantage_and_containment" "allow_talos_kmsg"
+              "block_media_ssh" "configure_otel" "configure_config_snapshot"]]
+  (let [wanted (legacy play)]
+    (check (and (seq wanted) (every? covers? wanted))
+           (str "unrepresented playbook intent in " play))
+    (println play (count wanted) "checks passed")))
+
+(check (= cfg (render)) "nondeterministic configuration")
+(check (not-any? #(re-find #" (?:authentication (?:username|password)|private-key|preshared-key|encrypted-password) " %) cmds)
+       "credential in rendered output")
+(check (= (true? (get-in vm [:home_router :personal_wg_enabled]))
+          (boolean (some #(str/includes? % "wg20") cmds)))
+       "personal WireGuard does not match its inventory flag")
+(fs/with-temp-dir [d {}]
+  (fs/create-dirs (fs/path d "config"))
+  (fs/copy-tree "router" (fs/path d "router"))
+  (fs/copy "config/otel-collector-image.txt" (fs/path d "config/otel-collector-image.txt"))
+  (let [fixture (fn [data]
+                  (spit (str (fs/path d "config/vm.yml")) (json/generate-string data))
+                  (proc/shell {:dir (str d) :out :string :err :string :continue true} "./router/render"))
+        on (fixture (assoc-in vm [:home_router :personal_wg_enabled] true))
+        config (json/parse-string (:out on) true)]
+    (check (and (zero? (:exit on))
+                (some #(str/includes? % "wg20") (:commands config))
+                (some #{"interfaces wireguard wg20 private-key"} (:require config)))
+           "personal WireGuard omitted or missing key check")
+    (doseq [invalid [(assoc-in vm [:estate_scanner :ip] "192.0.2.999")
+                     (assoc-in vm [:monitoring_stack :ports :talos_kmsg] 0)
+                     (update vm :talos_neo dissoc :ip)]]
+      (check (= 2 (:exit (fixture invalid))) "invalid firewall fact accepted"))))
+(check (every? (set (:preserve cfg))
+               ["firewall group address-group QUARANTINE_HOSTS address"
+                "firewall group address-group BLOCKED_EXT_IPS address"])
+       "dynamic containment lost")
+(check (and (cmds "set container name vyos-exporter uid 65532")
+            (cmds "set container name vyos-exporter gid 65532")
+            (not-any? #(re-find #"^set container name vyos-exporter (?:capability|privileged|allow-host-pid)|^set container name vyos-exporter .*source (?:/|/config|/run|/var/log|/etc|.*podman.sock)$" %) cmds))
+       "exporter gained host privileges")
+
+;; Simulate snapshot errors locally. Even malformed records must not cause
+;; a line or a credential to be copied into stdout or stderr.
+(fs/with-temp-dir [d {}]
+  (let [file (str (fs/path d "snapshot"))
+        baseline (str/join "\n" (concat cmds (map #(str "set " % " <redacted>") (:require cfg))))
+        compare! (fn [s expected]
+                   (spit file s)
+                   (let [result (proc/shell {:out :string :err :string :continue true}
+                                            "./router/render" "--parity" file)]
+                     (check (= expected (:exit result)) "unexpected drift status")
+                     (check (not (str/includes? (str (:out result) (:err result)) "sensitive-fixture"))
+                            "snapshot contents disclosed")))]
+    (compare! baseline 0)
+    (compare! (str baseline "\nset firewall group address-group QUARANTINE_HOSTS address 192.0.2.3") 0)
+    (compare! (str baseline "\nset system login user another authentication encrypted-password <redacted>") 1)
+    (compare! (str baseline "\nset system login user aether authentication encrypted-password sensitive-fixture") 2)
+    (compare! (str/replace baseline #"(?m)^set service ssh port .+$" "set service ssh port 8022") 1)
+    (compare! (str/replace baseline #"(?m)^set interfaces wireguard wg11 private-key .+\n?" "") 1)))
+(println (count cmds) "unique declarations, parity and redaction checks passed")

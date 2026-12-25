@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# All network commands are local stubs. A missing stub fails this test.
+set -euo pipefail
+mock=$(mktemp -d)
+trap 'rm -rf "$mock"' EXIT
+export PROBE_GATEWAY PROBE_PRIMARY PROBE_SECONDARY
+PROBE_GATEWAY=$(yq -er '.management_stack.gateway.vyos' config/vm.yml)
+PROBE_PRIMARY=$(yq -er '.talos_trinity.ip' config/vm.yml)
+PROBE_SECONDARY=$(yq -er '.talos_neo.ip' config/vm.yml)
+cat >"$mock/ping" <<'PING'
+#!/usr/bin/env bash
+case "$5" in
+    "$PROBE_GATEWAY") [[ $SCENARIO != gateway ]] ;;
+    "$PROBE_PRIMARY") [[ $SCENARIO != primary && $SCENARIO != routed ]] ;;
+    "$PROBE_SECONDARY") [[ $SCENARIO == primary ]] ;;
+    *) exit 2 ;;
+esac
+PING
+cat >"$mock/dig" <<'DIG'
+#!/usr/bin/env bash
+[[ $4 == "@$PROBE_GATEWAY" && $6 == A ]] || exit 2
+case $5 in
+    bao.home.shdr.ch.) if [[ $SCENARIO != internal ]]; then echo 10.0.2.5; fi ;;
+    www.gstatic.com.) if [[ $SCENARIO != external ]]; then echo 198.51.100.23; fi ;;
+    *) exit 2 ;;
+esac
+DIG
+cat >"$mock/curl" <<'CURL'
+#!/usr/bin/env bash
+[[ $* == *"www.gstatic.com:443:198.51.100.23"* ]] || exit 2
+if [[ $SCENARIO == https ]]; then echo 502; else echo 204; fi
+CURL
+chmod +x "$mock"/{ping,dig,curl}
+export PATH="$mock:$PATH"
+for scenario in healthy primary; do
+    SCENARIO="$scenario" ./router/probe
+done
+for scenario in gateway routed internal external https; do
+    if SCENARIO="$scenario" ./router/probe; then
+        echo "probe accepted $scenario failure" >&2
+        exit 1
+    fi
+done
+echo 'Gateway, routed LAN, DNS and HTTPS decision checks passed'

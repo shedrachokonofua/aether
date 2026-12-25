@@ -3,7 +3,7 @@
 
 - name: Copy estate scan schema into the mounted ClickHouse init directory
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/clickhouse/11-estate-scan-schema.sql"
+    src: "{{ clickhouse_sql_dir }}/11-estate-scan-schema.sql"
     dest: /home/aether/clickhouse/init/11-estate-scan-schema.sql
     owner: aether
     group: aether
@@ -70,7 +70,7 @@
 
 - name: Copy estate scan inventory schema into the mounted ClickHouse init directory
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/clickhouse/12-estate-scan-inventory.sql"
+    src: "{{ clickhouse_sql_dir }}/12-estate-scan-inventory.sql"
     dest: /home/aether/clickhouse/init/12-estate-scan-inventory.sql
     owner: aether
     group: aether
@@ -137,7 +137,7 @@
 
 - name: Copy estate scan service-observation migration into ClickHouse
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/clickhouse/19-estate-scan-service-observations.sql"
+    src: "{{ clickhouse_sql_dir }}/19-estate-scan-service-observations.sql"
     dest: /home/aether/clickhouse/init/19-estate-scan-service-observations.sql
     owner: aether
     group: aether

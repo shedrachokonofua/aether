@@ -1550,10 +1550,166 @@ def scenario_multimodal_embeddings_and_rerank():
           f"multimodal rerank returned 2 scores, got {body}")
 
 
+def scenario_chatgpt_cacheable_system_prompt():
+    print("== scenario: ChatGPT/Codex moves system instructions into cacheable developer input ==")
+    minimal = "You are a helpful assistant."
+
+    def first_input_text(item):
+        content = item.get("content") if isinstance(item, dict) else None
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list) and content and isinstance(content[0], dict):
+            return content[0].get("text")
+        return None
+
+    # 1. /v1/chat/completions with string system message -> developer item at input[0],
+    #    minimal instructions (no 7.5 KB Codex preamble), prompt_cache_key -> session_id.
+    fake_post("/reset")
+    status, _, raw = post("/v1/chat/completions", {
+        "model": "test/chatgpt-astra",
+        "prompt_cache_key": "sess-astra-1",
+        "messages": [
+            {"role": "system", "content": "You are Daimyo agent alpha."},
+            {"role": "user", "content": "hi"},
+        ],
+    })
+    check(status == 200, f"chatgpt chat system status: expected 200, got {status} ({raw[:200]!r})")
+    reqs = backend_calls()
+    check(len(reqs) == 1, f"chatgpt chat system backend calls: expected 1, got {len(reqs)}")
+    if reqs:
+        body, hdrs = reqs[0]["body"], reqs[0]["headers"]
+        check(body.get("instructions") == minimal,
+              f"chatgpt chat system instructions: expected {minimal!r}, got {body.get('instructions')!r}")
+        inp = body.get("input") or []
+        check(len(inp) == 2 and inp[0].get("role") == "developer"
+              and first_input_text(inp[0]) == "You are Daimyo agent alpha."
+              and inp[1].get("role") == "user",
+              f"chatgpt chat system input order/role mismatch: {inp!r}")
+        check(hdrs.get("session_id") == "sess-astra-1",
+              f"chatgpt chat session_id header: expected 'sess-astra-1', got {hdrs.get('session_id')!r}")
+
+    # 2. /v1/chat/completions with block-list system + explicit developer + user:
+    #    system_as_string joins the text blocks, LiteLLM's chat-to-responses bridge
+    #    merges leading system + developer into instructions, and our hook moves the
+    #    combined prompt into a single cacheable developer item before the user turn.
+    fake_post("/reset")
+    status, _, raw = post("/v1/chat/completions", {
+        "model": "test/chatgpt-astra",
+        "messages": [
+            {"role": "system", "content": [{"type": "text", "text": "Part A"}, {"type": "text", "text": "Part B"}]},
+            {"role": "developer", "content": "Extra dev rule"},
+            {"role": "user", "content": "go"},
+        ],
+    })
+    check(status == 200, f"chatgpt chat block+dev status: expected 200, got {status} ({raw[:200]!r})")
+    reqs = backend_calls()
+    if reqs:
+        body = reqs[0]["body"]
+        inp = body.get("input") or []
+        check(body.get("instructions") == minimal,
+              f"chatgpt chat block+dev instructions: got {body.get('instructions')!r}")
+        dev_text = first_input_text(inp[0]) if inp else None
+        check(len(inp) == 2
+              and inp[0].get("role") == "developer"
+              and dev_text is not None
+              and "Part A\n\nPart B" in dev_text and "Extra dev rule" in dev_text
+              and inp[1].get("role") == "user",
+              f"chatgpt chat block+dev input mismatch: {inp!r}")
+
+    # 3. /v1/chat/completions with no system message sends minimal instructions and no empty developer item.
+    fake_post("/reset")
+    status, _, raw = post("/v1/chat/completions", {
+        "model": "test/chatgpt-astra",
+        "messages": [{"role": "user", "content": "bare user"}],
+    })
+    check(status == 200, f"chatgpt chat no-system status: expected 200, got {status} ({raw[:200]!r})")
+    reqs = backend_calls()
+    if reqs:
+        body = reqs[0]["body"]
+        inp = body.get("input") or []
+        check(body.get("instructions") == minimal,
+              f"chatgpt chat no-system instructions: got {body.get('instructions')!r}")
+        check(len(inp) == 1 and inp[0].get("role") == "user",
+              f"chatgpt chat no-system input must stay user-only: {inp!r}")
+
+    # 4. /v1/responses with caller instructions and string input moves instructions to developer input[0].
+    fake_post("/reset")
+    status, _, raw = post("/v1/responses", {
+        "model": "test/chatgpt-astra",
+        "instructions": "Strict responses policy.",
+        "input": "hello responses",
+    })
+    check(status == 200, f"chatgpt responses status: expected 200, got {status} ({raw[:200]!r})")
+    reqs = backend_calls()
+    if reqs:
+        body = reqs[0]["body"]
+        inp = body.get("input") or []
+        check(body.get("instructions") == minimal,
+              f"chatgpt responses instructions: got {body.get('instructions')!r}")
+        check(len(inp) == 2
+              and inp[0].get("role") == "developer" and first_input_text(inp[0]) == "Strict responses policy."
+              and inp[1].get("role") == "user",
+              f"chatgpt responses input mismatch: {inp!r}")
+
+    # 5. /v1/responses with previous_response_id leaves instructions out of input.
+    fake_post("/reset")
+    status, _, raw = post("/v1/responses", {
+        "model": "test/chatgpt-astra",
+        "previous_response_id": "resp_prev",
+        "instructions": "Continue carefully.",
+        "input": [{"role": "user", "content": "next"}],
+    })
+    check(status == 200, f"chatgpt responses prev_id status: expected 200, got {status} ({raw[:200]!r})")
+    reqs = backend_calls()
+    if reqs:
+        body = reqs[0]["body"]
+        inp = body.get("input") or []
+        check(len(inp) == 1 and inp[0].get("role") == "user",
+              f"chatgpt prev_id must not inject developer item: {inp!r}")
+        check("Continue carefully." in (body.get("instructions") or ""),
+              f"chatgpt prev_id must keep instructions: {body.get('instructions')!r}")
+
+    # 6. Responses-Lite header passes caller instructions through untouched (no developer injection).
+    import aether_hooks  # noqa: F401 - ensures hook is installed in test process
+    from litellm.llms.chatgpt.responses.transformation import ChatGPTResponsesAPIConfig
+    from litellm.types.router import GenericLiteLLMParams
+
+    lite_payload = ChatGPTResponsesAPIConfig().transform_responses_api_request(
+        "gpt-6.3-astra",
+        [{"role": "user", "content": "lite"}],
+        {"instructions": "Codex lite instructions."},
+        GenericLiteLLMParams(),
+        {"x-openai-internal-codex-responses-lite": "1"},
+    )
+    lite_inp = lite_payload.get("input") or []
+    check(len(lite_inp) == 1 and lite_inp[0].get("role") == "user",
+          f"chatgpt responses-lite must not inject developer item: {lite_inp!r}")
+    check("Codex lite instructions." in (lite_payload.get("instructions") or ""),
+          f"chatgpt responses-lite must keep instructions: {lite_payload.get('instructions')!r}")
+
+    # 7. Non-chatgpt Responses deployment (openai/) is untouched.
+    fake_post("/reset")
+    status, _, raw = post("/v1/responses", {
+        "model": "test/parallel-args",
+        "instructions": "OpenAI native instructions.",
+        "input": [{"role": "user", "content": "plain"}],
+    })
+    check(status == 200, f"non-chatgpt responses status: expected 200, got {status} ({raw[:200]!r})")
+    reqs = backend_calls()
+    if reqs:
+        body = reqs[0]["body"]
+        inp = body.get("input") or []
+        check(body.get("instructions") == "OpenAI native instructions.",
+              f"non-chatgpt responses instructions must stay untouched: {body.get('instructions')!r}")
+        check(len(inp) == 1 and inp[0].get("role") == "user",
+              f"non-chatgpt responses input must stay untouched: {inp!r}")
+
+
 def main():
     scenario_capped_fail_closed()
     scenario_dcr_register_disabled()
     scenario_multimodal_embeddings_and_rerank()
+    scenario_chatgpt_cacheable_system_prompt()
     scenario_cache_key_wire()
     scenario_prompt_cache_key()
     scenario_cache_key_header_and_clamp_wire()

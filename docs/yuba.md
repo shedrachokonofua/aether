@@ -20,6 +20,20 @@ Aether uses [yuba](https://github.com/shedrachokonofua/yuba) (pinned in [`flake.
 | `k8s-apps` | `tofu` | `tofu/k8s-apps` | `k8s-apps.tfstate` | `identity`, `core`, `k8s-platform` | `management-stack` | — |
 | `kestra-flows` | `tofu` | `tofu/home/kestra-flows` | `kestra-flows.tfstate` | `identity`, `k8s-platform` | `management-stack` | — |
 
+### Preview-only stacks
+
+[`yuba.preview.yml`](../yuba.preview.yml) declares one `nixos` stack for each NixOS host that accepts SSH, the `clickhouse` stack (`goose`) and the `router` stack (`vyos`). All have `apply_enabled: false`, so `task configure:<host>` and the existing playbooks still deploy those targets, and the `manual-deploy-required` job still covers their files. `morpheus` has no stack: it accepts no SSH and upgrades itself.
+
+They live in `yuba.preview.yml` rather than `yuba.yml` because pinned Yuba `8256654` selects stacks without ledger entries and skips `apply_enabled: false` only during `apply`, not during `plan`. Declaring them in `yuba.yml` breaks `yuba plan --changed` for unrelated OpenTofu stacks (it attempts to build all 16 NixOS closures and fails immediately on `clickhouse` and `router`, which have no pinned SSH `host_key`).
+
+- **Order:** `monitoring-stack` before `clickhouse`, and `adguard` before `adguard-secondary`. A change to a migration selects both `monitoring-stack` and `clickhouse`. `management-stack` runs Yuba itself, so it has `run: local` like `core`.
+- **Inventory limitation:** Yuba `8256654` (`internal/config/config.go`) supports only literal addresses and `${ENV_VAR}` expansion, and `vyos.Validate()` rejects unset placeholders. Addresses in `yuba.preview.yml` therefore repeat `config/vm.yml`, and [`scripts/check-yuba-ci.bb`](../scripts/check-yuba-ci.bb) fails when they differ.
+- **Yuba version:** Yuba refuses a config with fields it does not know. Merge the `flake.lock` update and deploy it to `management-stack` before you merge a `yuba.yml` that needs it. The `yuba-config-loads` job checks the pin against both `yuba.yml` and `yuba.preview.yml`, not the runner.
+- **Before you enable one:** record its `host_key` over a trusted path, declare an external `probe`, and pass a real apply with its probes. In the same change, move the stack into `yuba.yml`, update `verified` in [`scripts/check-yuba-ci.bb`](../scripts/check-yuba-ci.bb) and update the manual gate.
+- **Router:** repeat the exporter rollback drill before the cutover. The rehearsal has no record of how the one armed for 2026-12-24 17:23:06 UTC ended.
+
+`yuba select <files>` shows which active stacks a change selects, without credentials. For preview-only stacks, run `YUBA_CONFIG=yuba.preview.yml yuba select <files>`.
+
 ## Day-to-Day Commands
 
 Run directly inside `nix develop` after `task login`:

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Run on the management stack, independently of the router SSH connection.
+set -euo pipefail
+
+fact() {
+    local address
+    address=$(yq -er ".$1" config/vm.yml)
+    [[ "$address" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || return 1
+    printf '%s\n' "$address"
+}
+
+# The management runner's default route uses Gigahub. An Internet check alone
+# can succeed with VyOS entirely down. VLAN 3 is routed through the VLAN 2
+# gateway. Allow a single unavailable Talos control plane.
+gateway=$(fact management_stack.gateway.vyos)
+ping -n -q -c 2 "$gateway" >/dev/null
+ping -n -q -c 2 "$(fact talos_trinity.ip)" >/dev/null ||
+    ping -n -q -c 2 "$(fact talos_neo.ip)" >/dev/null
+
+# Require answer records from the named resolver. dig exits zero on NXDOMAIN.
+answer() {
+    dig +time=3 +tries=1 +short "@$gateway" "$1" A |
+        grep -E '^([0-9]+\.){3}[0-9]+$' | head -n 1
+}
+internal=$(answer bao.home.shdr.ch.)
+external=$(answer www.gstatic.com.)
+[[ -n "$internal" && -n "$external" ]]
+code=$(curl --noproxy '*' --connect-timeout 4 --max-time 10 --silent --show-error \
+    --resolve "www.gstatic.com:443:$external" --output /dev/null \
+    --write-out '%{http_code}' https://www.gstatic.com/generate_204)
+[[ "$code" == 204 ]]

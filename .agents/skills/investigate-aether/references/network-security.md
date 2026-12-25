@@ -31,7 +31,7 @@ Current typed tables:
 - Suricata: `alert`, `flow`, `dns`, `http`, `tls`, `anomaly`
 - Hourly aggregates include connection, DNS, alert, source, flow, and event-type summaries
 
-Use schemas from `ansible/playbooks/monitoring_stack/clickhouse/*.sql`; do not guess columns.
+Use schemas from `clickhouse/*.sql`; do not guess columns.
 
 ## Retention
 

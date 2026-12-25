@@ -197,3 +197,11 @@ stacks:
       allow_replace:
         - "terraform_data"
         - "null_resource"
+
+  # Preview-only NixOS, ClickHouse (Goose) and router (VyOS) stacks live in
+  # yuba.preview.yml rather than here. On pinned Yuba 8256654,
+  # `yuba plan --changed` selects stacks without ledger entries and does not
+  # skip `apply_enabled: false` during `plan`, which would build all NixOS hosts
+  # and fail immediately on Goose/VyOS hosts that have no pinned SSH host_key.
+  # Move a stack here only when it is ready for `plan` and `apply` (or after a
+  # Yuba update skips offline preview-only stacks during `plan --changed`).

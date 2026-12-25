@@ -5,7 +5,7 @@
 
       # Host-layer detection over journald (replaces the Wazuh rule, which never
       # had agents). These read aether.host_auth_events / host_log_heartbeat,
-      # filled at insert time by monitoring_stack/clickhouse/21-host-auth-events.sql.
+      # filled at insert time by clickhouse/21-host-auth-events.sql.
       # The two login rules arm per host one day after that host's first
       # recorded event, so first contact with a newly shipping host is silent.
       # Private and tailnet sources are compared as /24 so a DHCP renewal on a

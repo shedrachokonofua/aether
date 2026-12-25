@@ -268,10 +268,12 @@ locals {
   # ARM-pool p95 152Mi, CPU p50 416m. The busiest x86 collector reached
   # 404Mi even before queueing the large scrape. Allow burst headroom.
   # Over 30d, old limit throttled 47-70% of CFS periods (CPU p95 341-429m); raised to 1500m for scrape/export bursts.
-  otel_daemonset_resources          = { requests = { cpu = "420m", memory = "160Mi" }, limits = { cpu = "1500m", memory = "1Gi" } }
-  otel_processor_chain              = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels"]
-  otel_traces_processor_chain       = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_traces", "transform/obi_client_address"]
-  otel_otlp_metrics_processor_chain = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_otlp_metrics"]
+  otel_daemonset_resources = { requests = { cpu = "420m", memory = "160Mi" }, limits = { cpu = "1500m", memory = "1Gi" } }
+  otel_processor_chain     = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels"]
+  # A separate list: metrics pipelines share otel_processor_chain.
+  otel_daemonset_logs_processor_chain = concat(local.otel_processor_chain, ["transform/redact_pod_env"])
+  otel_traces_processor_chain         = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_traces", "filter/obi_db_http", "transform/obi_client_address"]
+  otel_otlp_metrics_processor_chain   = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_otlp_metrics"]
 }
 
 # =============================================================================
@@ -281,6 +283,9 @@ locals {
 # Kept in a local so CI can evaluate and render the exact node collector config
 # with the pinned chart and collector image without backend credentials or state.
 locals {
+  # Smith as the kubelet-cadvisor `instance` label, escaped for exact regex use.
+  otel_smith_ip_regex = replace(yamldecode(file("${path.module}/../../config/vm.yml")).talos_smith.ip, ".", "\\.")
+
   otel_daemonset_values = {
     image = local.otel_image
     mode  = "daemonset"
@@ -368,11 +373,29 @@ locals {
                 # Drop unused high-cardinality cAdvisor IO series (verified: no dashboard/alert/
                 # recording-rule references, and VPA/Goldilocks only reads cpu+memory). Keeps
                 # container_cpu/memory usage; drops network/fs/blkio IO (net forensics = ClickHouse/Zeek).
-                metric_relabel_configs = [{
-                  source_labels = ["__name__"]
-                  regex         = "container_tasks_state|container_memory_failures_total|container_network_.*|container_fs_.*|container_blkio.*"
-                  action        = "drop"
-                }]
+                # One-node exception: talos-smith keeps container_fs_writes_bytes_total to show
+                # which cgroups write to its root disk. The temporary marker exempts it from the
+                # drop and is removed from every sample.
+                metric_relabel_configs = [
+                  {
+                    source_labels = ["__name__", "instance"]
+                    separator     = "@"
+                    regex         = "container_fs_writes_bytes_total@${local.otel_smith_ip_regex}:10250"
+                    action        = "replace"
+                    target_label  = "__tmp_keep_write"
+                    replacement   = "yes"
+                  },
+                  {
+                    source_labels = ["__name__", "__tmp_keep_write"]
+                    separator     = "@"
+                    regex         = "(container_tasks_state|container_memory_failures_total|container_network_.*|container_fs_.*|container_blkio.*)@"
+                    action        = "drop"
+                  },
+                  {
+                    regex  = "__tmp_keep_write"
+                    action = "labeldrop"
+                  }
+                ]
               }
             ]
           }
@@ -415,13 +438,37 @@ locals {
             },
           ]
         }
+        # Drop false incoming HTTP server spans that OBI emits from database
+        # traffic on peer port 5432. Does not fix OBI HTTP metrics or create
+        # missing database spans.
+        "filter/obi_db_http" = {
+          error_mode = "ignore"
+          traces = {
+            span = [
+              "resource.attributes[\"telemetry.distro.name\"] == \"opentelemetry-ebpf-instrumentation\" and kind == SPAN_KIND_SERVER and attributes[\"http.request.method\"] != nil and Int(attributes[\"network.peer.port\"]) == 5432",
+            ]
+          }
+        }
+        # Pod specs in log text (kubelet and controller messages) carry literal env
+        # values. Mask every one, both in plain JSON and in JSON nested in a string
+        # such as the last-applied-configuration annotation.
+        "transform/redact_pod_env" = {
+          error_mode = "ignore"
+          log_statements = [{
+            context = "log"
+            statements = [
+              "replace_pattern(body, \"(\\\"name\\\":\\\"(?:[^\\\"\\\\\\\\]|\\\\\\\\.)*\\\",\\\"value\\\":\\\")(?:[^\\\"\\\\\\\\]|\\\\\\\\.)*\", \"$$1****\") where IsString(body) and IsMatch(body, \"\\\\\\\\?\\\"env\\\\\\\\?\\\":\\\\[\")",
+              "replace_pattern(body, \"(\\\\\\\\\\\"name\\\\\\\\\\\":\\\\\\\\\\\"(?:[^\\\"\\\\\\\\]|\\\\\\\\\\\\\\\\(?:\\\\\\\\.|[^\\\"\\\\\\\\])|\\\\\\\\[^\\\"\\\\\\\\])*\\\\\\\\\\\",\\\\\\\\\\\"value\\\\\\\\\\\":\\\\\\\\\\\")(?:[^\\\"\\\\\\\\]|\\\\\\\\\\\\\\\\(?:\\\\\\\\.|[^\\\"\\\\\\\\])|\\\\\\\\[^\\\"\\\\\\\\])*\", \"$$1****\") where IsString(body) and IsMatch(body, \"\\\\\\\\?\\\"env\\\\\\\\?\\\":\\\\[\")",
+            ]
+          }]
+        }
         "resource/k8s_flows" = { attributes = [{ key = "log.source", value = "k8s_flows", action = "upsert" }] }
       })
       exporters = local.otel_daemonset_exporters
       service = {
         telemetry = local.otel_telemetry
         pipelines = {
-          logs             = { receivers = ["filelog", "otlp"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
+          logs             = { receivers = ["filelog", "otlp"], processors = local.otel_daemonset_logs_processor_chain, exporters = ["otlphttp"] }
           "logs/k8s_flows" = { receivers = ["filelog/hubble"], processors = ["memory_limiter", "resource/k8s_flows"], exporters = ["otlphttp"] }
           metrics          = { receivers = ["hostmetrics", "kubeletstats", "prometheus"], processors = local.otel_processor_chain, exporters = ["otlphttp/scrape"] }
           "metrics/otlp"   = { receivers = ["otlp"], processors = local.otel_otlp_metrics_processor_chain, exporters = ["otlphttp"] }

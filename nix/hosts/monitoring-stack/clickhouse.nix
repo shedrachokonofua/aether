@@ -5,18 +5,17 @@
 # aether-telemetry-storage.xml keeps new parts in a format 26.6 reads
 # (packed_skip_index_max_bytes, auto_statistics_types). Same entrypoint, same users_xml admin identity (`aether`,
 # created by the entrypoint from CLICKHOUSE_USER/CLICKHOUSE_PASSWORD), same
-# config.d and users.d files (read from the playbook directory, so both hosts
-# use one copy until the Fedora guest is gone), same container paths. Host
-# network instead of the pod: every consumer on this host reached it on
-# localhost before and still does.
+# config.d and users.d files (each added to the store as its own file, so
+# unrelated playbook edits do not change or restart this unit), same container
+# paths. Host network instead of the pod: every consumer on this host reached
+# it on localhost before and still does.
 #
-# Schema and access: the repo's SQL is mounted as /docker-entrypoint-initdb.d,
-# which the entrypoint runs only on an empty data directory (rehearsal). On
-# existing data nothing runs at start. `clickhouse-reconcile.service` is the
-# equivalent of `site.yml --tags clickhouse,clickhouse-otel,argos,estate-scan,
-# clickhouse-access,zeek-retention,address-identity` plus configure_vyos_observations.yml; it is
-# started only on demand (task configure:monitoring-stack-nix-schema), never by
-# boot or deploy, like the playbook.
+# Schema and access: the repo's SQL is mounted as /docker-entrypoint-initdb.d
+# only when rehearsal is true (the entrypoint runs it on an empty data
+# directory). On existing production data nothing runs at start and initdb is
+# not mounted. clickhouse-reconcile.service updates access only, on demand.
+# Yuba invokes Goose separately after host activation. A host rollback cannot
+# reverse database changes or a WAL written by a different service.
 { config, lib, pkgs, facts, ... }:
 
 let
@@ -25,7 +24,9 @@ let
   ports = vm.monitoring_stack.ports;
 
   playbook = ../../../ansible/playbooks/monitoring_stack;
-  sql = name: "${playbook}/clickhouse/${name}";
+  # Canonical schema SQL. The playbook reads the same directory.
+  schema = ../../../clickhouse;
+  sql = name: "${schema}/${name}";
 
   image = "docker.io/clickhouse/clickhouse-server:26.8.55.16@sha256:b183a9a48a572846da889d789c63645de57a3ee78b3bc2df72c723a42e2d3227";
 
@@ -33,10 +34,12 @@ let
   defaultDisk = "${dataRoot}/clickhouse-default"; # -> /var/lib/clickhouse (disk `default`)
   telemetryDisk = "${dataRoot}/clickhouse"; # -> same path (disk `telemetry`)
 
-  # What the playbook copies into clickhouse/init/: every clickhouse/*.sql.
+  # Rehearsal only, on an empty database. Keep the 01–47 snapshot distinct
+  # from forward migrations and sample checks, even on the first boot.
   initdb = pkgs.runCommandLocal "clickhouse-initdb" { } ''
     mkdir -p $out
-    cp ${playbook}/clickhouse/*.sql $out/
+    cp ${schema}/[0-9][0-9]-*.sql $out/
+    cp ${legacyHistory} $out/zz-legacy-history.sql
   '';
 
   tenants = (builtins.fromJSON (builtins.readFile (pkgs.runCommandLocal "tenants-json"
@@ -353,12 +356,9 @@ let
     ALTER USER metatron DEFAULT ROLE metatron_service_role;
   '';
 
-  # Immutable migration ledgers: SHA-256 of the exact file bytes, as the
-  # playbook's lookup('file', rstrip=False) | hash('sha256').
-  # Entries are applied strictly in order only when their migration_id is not
-  # yet recorded in `${db}.schema_migrations`, so already-applied schemas
-  # (e.g. 11-estate-scan-schema.sql / 19-estate-scan-service-observations.sql)
-  # are never re-applied after forward migrations (e.g. 40- drop legacy table).
+  # The original migration harness recorded these after its SQL ran.
+  # Seed only empty rehearsals. Goose 047 verifies the five original hashes
+  # on existing installations and never writes to either historical ledger.
   ledgers = [
     { db = "argos"; id = "001_initial"; file = "10-argos-schema.sql"; milestone = "A"; }
     { db = "estate_scan"; id = "001_initial"; file = "11-estate-scan-schema.sql"; milestone = "phase0"; }
@@ -366,46 +366,41 @@ let
     { db = "estate_scan"; id = "003_service_observations"; file = "19-estate-scan-service-observations.sql"; milestone = "service-history"; }
     { db = "estate_scan"; id = "004_drop_legacy_services"; file = "40-estate-scan-drop-legacy-services.sql"; milestone = "drop-legacy-services"; }
   ];
+  legacyHistory = pkgs.writeText "clickhouse-legacy-history.sql"
+    (lib.concatMapStrings (l: ''
+      INSERT INTO ${l.db}.schema_migrations (migration_id, checksum, applied_at, milestone)
+      VALUES ('${l.id}', '${builtins.hashFile "sha256" (sql l.file)}', now64(3), '${l.milestone}');
+    '') ledgers);
+
+  # Pin both the CLI and SQL to the activated closure. Never add migrations
+  # to the Quadlet mounts or a boot/restart hook.
+  gooseBundle = lib.fileset.toSource {
+    root = schema;
+    fileset = lib.fileset.unions [ (schema + "/migrations") (schema + "/checks") ];
+  };
+  migrationRunner = pkgs.writeShellApplication {
+    name = "yuba-clickhouse-goose";
+    runtimeInputs = with pkgs; [ goose podman coreutils util-linux gawk gnused jq diffutils ];
+    text = ''
+      bundle=${gooseBundle}
+      dataRoot=${dataRoot}
+      credential=/run/secrets/clickhouse.env
+      port=9000
+      ch() { podman exec -i clickhouse clickhouse-client --user aether "$@"; }
+      format_sql() { podman exec -i clickhouse clickhouse format --multiquery --oneline; }
+    '' + builtins.readFile ./clickhouse-goose.sh;
+  };
 
   reconcile = pkgs.writeShellApplication {
     name = "clickhouse-reconcile";
     runtimeInputs = [ pkgs.podman pkgs.curl pkgs.gnused pkgs.coreutils ];
     text = ''
       ch() { podman exec -i clickhouse clickhouse-client --user aether "$@"; }
-      apply() { echo "apply $1"; ch --multiquery < "$1"; }
 
       for _ in $(seq 60); do
         [ "$(curl -fsS http://127.0.0.1:${toString ports.clickhouse}/ping || true)" = "Ok." ] && break
         sleep 5
       done
-
-      # site.yml, in playbook order.
-      for f in 13-qss-observations.sql 14-mac-first-seen.sql 15-mac-ip-history.sql 16-gigahub-observations.sql; do
-        apply "${playbook}/clickhouse/$f"
-      done
-      ch --query "INSERT INTO network.mac_first_seen SELECT lower(mac_address) AS mac, min(timestamp), max(timestamp), anyLast(hostname) FROM network.observations WHERE mac_address IS NOT NULL AND mac_address != ''' AND lower(substring(mac_address, 2, 1)) NOT IN ('1', '3', '5', '7', '9', 'b', 'd', 'f') GROUP BY mac"
-      ch --query "INSERT INTO network.mac_ip_history SELECT lower(mac_address) AS mac, lower(ip_address) AS ip, min(timestamp), max(timestamp), anyLast(hostname), source_type FROM network.observations WHERE mac_address IS NOT NULL AND mac_address != ''' AND ip_address IS NOT NULL AND ip_address != ''' AND source_type != ''' AND lower(substring(mac_address, 2, 1)) NOT IN ('1', '3', '5', '7', '9', 'b', 'd', 'f') GROUP BY mac, ip, source_type"
-      for f in 20-otel-schema.sql 02-typed-tables.sql 21-host-auth-events.sql 22-router-firewall-events.sql 23-tailnet-gateway-flows.sql 24-address-identity.sql 25-suricata-dns-v3.sql 26-estate-updates.sql 27-metatron.sql 28-metatron-zeek-pqc-enrichment.sql 29-k8s-flows.sql 31-tailnet-flow-logs.sql 32-proxmox-kernel-events.sql 33-neighbor-sightings.sql 34-alert-rollups.sql 35-openbao-audit.sql 36-alert-metric-slices.sql 37-alert-log-hits.sql 38-namespace-contract-view.sql 39-alert-counter-slices.sql 41-openbao-audit-v2.sql 42-metatron-ct-sbom.sql 43-otel-profiles.sql 44-k8s-entity-history.sql 45-tetragon-policy-rollup.sql 46-grafana-alert-state-history.sql 47-clickhouse-diagnostics-views.sql 30-zeek-sensor.sql 09-vyos-observations.sql; do
-        apply "${playbook}/clickhouse/$f"
-      done
-
-      ${lib.concatMapStrings (l: let sha = builtins.hashFile "sha256" (sql l.file); in ''
-      applied=0
-      if [ "$(ch --format TSVRaw --query "EXISTS TABLE ${l.db}.schema_migrations")" = 1 ]; then
-        applied=$(ch --format TSVRaw --query "SELECT count() FROM ${l.db}.schema_migrations WHERE migration_id = '${l.id}'")
-      fi
-      if [ "$applied" = 0 ]; then
-        apply "${playbook}/clickhouse/${l.file}"
-        ch --query "INSERT INTO ${l.db}.schema_migrations (migration_id, checksum, applied_at, milestone) SELECT '${l.id}', '${sha}', now64(3), '${l.milestone}' WHERE NOT EXISTS (SELECT 1 FROM ${l.db}.schema_migrations WHERE migration_id = '${l.id}')"
-      else
-        echo "skip already-recorded ${l.db} migration ${l.id} (${l.file})"
-      fi
-      conflict=$(ch --format TSVRaw --query "SELECT count() FROM ${l.db}.schema_migrations WHERE migration_id = '${l.id}' AND checksum != '${sha}'")
-      if [ "$conflict" != 0 ]; then
-        echo "${l.db} migration ${l.id} exists with a different checksum; do not replace committed migrations." >&2
-        exit 1
-      fi
-      '') ledgers}
 
       # Access: Grafana, telemetry readers and tenants, Argos, estate_scan.
       default_grantee=""
@@ -413,15 +408,6 @@ let
         default_grantee=", default"
       fi
       sed "s/__DEFAULT_GRANTEE__/$default_grantee/" /run/secrets/clickhouse-access.sql | ch --multiquery
-
-      # configure_vyos_observations.yml. 17 is a bare CREATE TABLE (it fails on
-      # a second run under the playbook); applied only while its table is absent.
-      apply "${playbook}/clickhouse/09-vyos-observations.sql"
-      if [ "$(ch --format TSVRaw --query "EXISTS TABLE network.router_config_snapshots")" = 0 ]; then
-        apply "${playbook}/clickhouse/17-router-config-snapshots.sql"
-      fi
-      apply "${playbook}/clickhouse/18-router-config-declared.sql"
-      echo "reconciled"
     '';
   };
 
@@ -477,11 +463,13 @@ in
       volumes = [
         "${defaultDisk}:/var/lib/clickhouse"
         "${telemetryDisk}:${telemetryDisk}"
-        "${initdb}:/docker-entrypoint-initdb.d:ro"
-        "${playbook}/clickhouse-config.d/aether-system-logs.xml:/etc/clickhouse-server/config.d/aether-system-logs.xml:ro"
-        "${playbook}/clickhouse-config.d/aether-telemetry-storage.xml:/etc/clickhouse-server/config.d/aether-telemetry-storage.xml:ro"
-        "${playbook}/clickhouse-users.d/aether-default-profile.xml:/etc/clickhouse-server/users.d/aether-default-profile.xml:ro"
-      ];
+        "${playbook + "/clickhouse-config.d/aether-system-logs.xml"}:/etc/clickhouse-server/config.d/aether-system-logs.xml:ro"
+        "${playbook + "/clickhouse-config.d/aether-telemetry-storage.xml"}:/etc/clickhouse-server/config.d/aether-telemetry-storage.xml:ro"
+        "${playbook + "/clickhouse-users.d/aether-default-profile.xml"}:/etc/clickhouse-server/users.d/aether-default-profile.xml:ro"
+      ] ++ lib.optional rehearsal "${initdb}:/docker-entrypoint-initdb.d:ro";
+      # Wait 120s for a clean ClickHouse shutdown before SIGKILL (the first
+      # deploy still stops the previously running container with its 10s limit).
+      stopTimeout = 120;
       # What the rootless pod inherited on VM 1003.
       ulimits = [ "nofile=524288:524288" ];
       podmanArgs = [ "--network=host" ];
@@ -490,6 +478,8 @@ in
       Restart = "on-failure";
       RestartSec = "30s";
       TimeoutStartSec = "300s";
+      # Longer than containerConfig.stopTimeout (120s) so podman finishes first.
+      TimeoutStopSec = "150s";
       ExecStartPre = [ "${waitForSecret "/run/secrets/clickhouse.env"}" ] ++ lib.optional (!rehearsal) "${dataGuard}";
     };
     unitConfig = {
@@ -503,7 +493,7 @@ in
   };
 
   systemd.services.clickhouse-reconcile = {
-    description = "Reconcile ClickHouse schema and access (on demand only)";
+    description = "Reconcile ClickHouse access (on demand only)";
     after = [ "clickhouse.service" "vault-agent.service" ];
     requires = [ "clickhouse.service" ];
     serviceConfig = {
@@ -512,5 +502,5 @@ in
     };
   };
 
-  environment.systemPackages = [ reconcile ];
+  environment.systemPackages = [ reconcile migrationRunner ];
 }

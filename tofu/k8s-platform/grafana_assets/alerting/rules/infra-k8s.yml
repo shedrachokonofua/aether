@@ -811,12 +811,12 @@ groups:
           description: ClickHouse cannot see kube-state-metrics namespace labels; ksm, otel-cluster, central OTel, or the ClickHouse ingest path may be down
 
       - uid: otel-ingest-refused
-        title: Central OTel Ingest Refused
+        title: OTel Receiver Refused Telemetry
         condition: C
         data:
           - refId: A
             relativeTimeRange:
-              from: 300
+              from: 21900
               to: 0
             datasourceUid: clickhouse
             model:
@@ -829,7 +829,185 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT toFloat64(sum(delta) / 300) AS value FROM (SELECT arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE MetricName IN ('otelcol_receiver_refused_metric_points','otelcol_receiver_refused_log_records','otelcol_receiver_refused_spans') AND Attributes['receiver'] IN ('otlp','prometheus') AND TimeUnix > now() - INTERVAL 300 SECOND GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix) HAVING count() > 0
+                WITH series AS (
+                  SELECT
+                    ServiceName AS service_name,
+                    ResourceAttributes['service.instance.id'] AS instance_id,
+                    ResourceAttributes['host.name'] AS host_name,
+                    Attributes['host_name'] AS attr_host_name,
+                    Attributes['node'] AS attr_node,
+                    ResourceAttributes['k8s.node.name'] AS k8s_node_name,
+                    Attributes['pod'] AS attr_pod,
+                    ResourceAttributes['k8s.pod.name'] AS k8s_pod_name,
+                    Attributes['collector'] AS attr_collector,
+                    Attributes['receiver'] AS raw_receiver,
+                    coalesce(nullIf(Attributes['receiver'], ''), 'unknown') AS receiver,
+                    multiIf(
+                      MetricName = 'otelcol_receiver_refused_metric_points', 'metric_points',
+                      MetricName = 'otelcol_receiver_refused_log_records', 'log_records',
+                      'spans'
+                    ) AS signal,
+                    countIf(TimeUnix <= now() - INTERVAL 300 SECOND) > 0 AS has_baseline,
+                    argMaxIf(Value, TimeUnix, TimeUnix <= now() - INTERVAL 300 SECOND) AS baseline_val,
+                    arrayMap(
+                      p -> p.2,
+                      arrayDistinct(
+                        arraySort(
+                          groupArrayIf((TimeUnix, Value), TimeUnix > now() - INTERVAL 300 SECOND)
+                        )
+                      )
+                    ) AS win_vals,
+                    minIf(TimeUnix, TimeUnix > now() - INTERVAL 300 SECOND) AS first_win_ts
+                  FROM otel.otel_metrics_sum
+                  WHERE MetricName IN (
+                      'otelcol_receiver_refused_metric_points',
+                      'otelcol_receiver_refused_log_records',
+                      'otelcol_receiver_refused_spans'
+                    )
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix >= now() - INTERVAL 21900 SECOND
+                    AND TimeUnix <= now()
+                  GROUP BY
+                    ServiceName,
+                    MetricName,
+                    ResourceAttributes['service.instance.id'],
+                    ResourceAttributes['host.name'],
+                    ResourceAttributes['k8s.node.name'],
+                    ResourceAttributes['k8s.pod.name'],
+                    Attributes
+                  HAVING countIf(TimeUnix > now() - INTERVAL 300 SECOND) > 0
+                ),
+                candidate_novel AS (
+                  SELECT DISTINCT service_name, raw_receiver
+                  FROM series
+                  WHERE has_baseline = 0
+                ),
+                up_obs AS (
+                  SELECT
+                    ServiceName AS service_name,
+                    ResourceAttributes['service.instance.id'] AS instance_id,
+                    ResourceAttributes['host.name'] AS host_name,
+                    ResourceAttributes['k8s.node.name'] AS k8s_node_name,
+                    ResourceAttributes['k8s.pod.name'] AS k8s_pod_name,
+                    toUInt8(1) AS has_up,
+                    min(TimeUnix) AS min_up_ts
+                  FROM otel.otel_metrics_gauge
+                  WHERE MetricName = 'up'
+                    AND Value = 1
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix >= now() - INTERVAL 21900 SECOND
+                    AND TimeUnix <= now()
+                    AND ServiceName IN (SELECT service_name FROM candidate_novel)
+                  GROUP BY
+                    service_name,
+                    instance_id,
+                    host_name,
+                    k8s_node_name,
+                    k8s_pod_name
+                ),
+                accepted_obs AS (
+                  SELECT
+                    ServiceName AS service_name,
+                    ResourceAttributes['service.instance.id'] AS instance_id,
+                    ResourceAttributes['host.name'] AS host_name,
+                    ResourceAttributes['k8s.node.name'] AS k8s_node_name,
+                    ResourceAttributes['k8s.pod.name'] AS k8s_pod_name,
+                    Attributes['receiver'] AS raw_receiver,
+                    multiIf(
+                      MetricName = 'otelcol_receiver_accepted_metric_points', 'metric_points',
+                      MetricName = 'otelcol_receiver_accepted_log_records', 'log_records',
+                      'spans'
+                    ) AS signal,
+                    toUInt8(1) AS has_accepted,
+                    min(TimeUnix) AS min_accepted_ts
+                  FROM otel.otel_metrics_sum
+                  WHERE MetricName IN (
+                      'otelcol_receiver_accepted_metric_points',
+                      'otelcol_receiver_accepted_log_records',
+                      'otelcol_receiver_accepted_spans'
+                    )
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix >= now() - INTERVAL 21900 SECOND
+                    AND TimeUnix <= now()
+                    AND ServiceName IN (SELECT service_name FROM candidate_novel)
+                    AND Attributes['receiver'] IN (SELECT raw_receiver FROM candidate_novel)
+                  GROUP BY
+                    service_name,
+                    instance_id,
+                    host_name,
+                    k8s_node_name,
+                    k8s_pod_name,
+                    raw_receiver,
+                    signal
+                ),
+                deltas AS (
+                  SELECT
+                    coalesce(
+                      nullIf(
+                        arrayStringConcat(
+                          arrayDistinct(arrayFilter(x -> x != '', [
+                            coalesce(
+                              nullIf(s.host_name, ''),
+                              nullIf(s.attr_host_name, ''),
+                              nullIf(s.attr_node, ''),
+                              nullIf(s.k8s_node_name, ''),
+                              ''
+                            ),
+                            s.service_name,
+                            coalesce(
+                              nullIf(s.instance_id, ''),
+                              nullIf(s.attr_pod, ''),
+                              nullIf(s.k8s_pod_name, ''),
+                              nullIf(s.attr_collector, ''),
+                              ''
+                            )
+                          ])),
+                          '/'
+                        ),
+                        ''
+                      ),
+                      'unknown'
+                    ) AS collector,
+                    s.receiver AS receiver,
+                    s.signal AS signal,
+                    if(
+                      s.has_baseline = 1,
+                      arrayConcat([s.baseline_val], s.win_vals),
+                      if(
+                        -- Require companion evidence from an earlier collection, not the same OTLP export.
+                        (u.has_up = 1 AND u.min_up_ts < s.first_win_ts)
+                          OR (ao.has_accepted = 1 AND ao.min_accepted_ts < s.first_win_ts - INTERVAL 10 SECOND),
+                        arrayConcat([toFloat64(0)], s.win_vals),
+                        s.win_vals
+                      )
+                    ) AS seq,
+                    arraySum(
+                      arrayMap(
+                        (d, x) -> if(d < 0, x, d),
+                        arraySlice(arrayDifference(seq), 2),
+                        arraySlice(seq, 2)
+                      )
+                    ) AS delta
+                  FROM series AS s
+                  LEFT JOIN up_obs AS u
+                    ON s.service_name = u.service_name
+                   AND s.instance_id = u.instance_id
+                   AND s.host_name = u.host_name
+                   AND s.k8s_node_name = u.k8s_node_name
+                   AND s.k8s_pod_name = u.k8s_pod_name
+                  LEFT JOIN accepted_obs AS ao
+                    ON s.service_name = ao.service_name
+                   AND s.instance_id = ao.instance_id
+                   AND s.host_name = ao.host_name
+                   AND s.k8s_node_name = ao.k8s_node_name
+                   AND s.k8s_pod_name = ao.k8s_pod_name
+                   AND s.raw_receiver = ao.raw_receiver
+                   AND s.signal = ao.signal
+                )
+                SELECT collector, receiver, signal, toFloat64(sum(delta)) AS value
+                FROM deltas
+                GROUP BY collector, receiver, signal
+                HAVING value > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -856,9 +1034,237 @@ groups:
           channel: page
         annotations:
           runbook_url: 'https://grafana.home.shdr.ch/d/otel-correlation-health/otel-correlation-coverage-and-health'
-          evidence_cmd: 'task ctl -- coverage && ssh monitoring-stack "journalctl -u otel-central -n 100 --no-pager"'
-          summary: Central OTel collector is refusing ingest
-          description: Receiver refused counters (memory_limiter downstream) are increasing — OTLP ingest is being rejected and dashboards fed through the collector are silently gapping. Check otelcol heap/RSS on monitoring-stack.
+          evidence_cmd: 'task ctl -- coverage'
+          summary: 'OTel receiver {{ $labels.receiver }} on {{ $labels.collector }} refused {{ $labels.signal }} ({{ $values.B.Value | printf "%.0f" }} in 5m)'
+          description: 'Collector {{ $labels.collector }} receiver {{ $labels.receiver }} refused {{ $labels.signal }} in the last 5 minutes (for example from backpressure or memory_limiter). Telemetry through this receiver is being dropped. Check logs and resource limits for {{ $labels.collector }}.'
+
+      - uid: otel-exporter-enqueue-failed
+        title: OTel Exporter Enqueue Failed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 21900
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                WITH series AS (
+                  SELECT
+                    ServiceName AS service_name,
+                    ResourceAttributes['service.instance.id'] AS instance_id,
+                    ResourceAttributes['host.name'] AS host_name,
+                    Attributes['host_name'] AS attr_host_name,
+                    Attributes['node'] AS attr_node,
+                    ResourceAttributes['k8s.node.name'] AS k8s_node_name,
+                    Attributes['pod'] AS attr_pod,
+                    ResourceAttributes['k8s.pod.name'] AS k8s_pod_name,
+                    Attributes['collector'] AS attr_collector,
+                    Attributes['exporter'] AS raw_exporter,
+                    coalesce(nullIf(Attributes['exporter'], ''), 'unknown') AS exporter,
+                    multiIf(
+                      MetricName = 'otelcol_exporter_enqueue_failed_metric_points', 'metric_points',
+                      MetricName = 'otelcol_exporter_enqueue_failed_log_records', 'log_records',
+                      'spans'
+                    ) AS signal,
+                    countIf(TimeUnix <= now() - INTERVAL 300 SECOND) > 0 AS has_baseline,
+                    argMaxIf(Value, TimeUnix, TimeUnix <= now() - INTERVAL 300 SECOND) AS baseline_val,
+                    arrayMap(
+                      p -> p.2,
+                      arrayDistinct(
+                        arraySort(
+                          groupArrayIf((TimeUnix, Value), TimeUnix > now() - INTERVAL 300 SECOND)
+                        )
+                      )
+                    ) AS win_vals,
+                    minIf(TimeUnix, TimeUnix > now() - INTERVAL 300 SECOND) AS first_win_ts
+                  FROM otel.otel_metrics_sum
+                  WHERE MetricName IN (
+                      'otelcol_exporter_enqueue_failed_metric_points',
+                      'otelcol_exporter_enqueue_failed_log_records',
+                      'otelcol_exporter_enqueue_failed_spans'
+                    )
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix >= now() - INTERVAL 21900 SECOND
+                    AND TimeUnix <= now()
+                  GROUP BY
+                    ServiceName,
+                    MetricName,
+                    ResourceAttributes['service.instance.id'],
+                    ResourceAttributes['host.name'],
+                    ResourceAttributes['k8s.node.name'],
+                    ResourceAttributes['k8s.pod.name'],
+                    Attributes
+                  HAVING countIf(TimeUnix > now() - INTERVAL 300 SECOND) > 0
+                ),
+                candidate_novel AS (
+                  SELECT DISTINCT service_name, raw_exporter
+                  FROM series
+                  WHERE has_baseline = 0
+                ),
+                up_obs AS (
+                  SELECT
+                    ServiceName AS service_name,
+                    ResourceAttributes['service.instance.id'] AS instance_id,
+                    ResourceAttributes['host.name'] AS host_name,
+                    ResourceAttributes['k8s.node.name'] AS k8s_node_name,
+                    ResourceAttributes['k8s.pod.name'] AS k8s_pod_name,
+                    toUInt8(1) AS has_up,
+                    min(TimeUnix) AS min_up_ts
+                  FROM otel.otel_metrics_gauge
+                  WHERE MetricName = 'up'
+                    AND Value = 1
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix >= now() - INTERVAL 21900 SECOND
+                    AND TimeUnix <= now()
+                    AND ServiceName IN (SELECT service_name FROM candidate_novel)
+                  GROUP BY
+                    service_name,
+                    instance_id,
+                    host_name,
+                    k8s_node_name,
+                    k8s_pod_name
+                ),
+                sent_obs AS (
+                  SELECT
+                    ServiceName AS service_name,
+                    ResourceAttributes['service.instance.id'] AS instance_id,
+                    ResourceAttributes['host.name'] AS host_name,
+                    ResourceAttributes['k8s.node.name'] AS k8s_node_name,
+                    ResourceAttributes['k8s.pod.name'] AS k8s_pod_name,
+                    Attributes['exporter'] AS raw_exporter,
+                    multiIf(
+                      MetricName = 'otelcol_exporter_sent_metric_points', 'metric_points',
+                      MetricName = 'otelcol_exporter_sent_log_records', 'log_records',
+                      'spans'
+                    ) AS signal,
+                    toUInt8(1) AS has_sent,
+                    min(TimeUnix) AS min_sent_ts
+                  FROM otel.otel_metrics_sum
+                  WHERE MetricName IN (
+                      'otelcol_exporter_sent_metric_points',
+                      'otelcol_exporter_sent_log_records',
+                      'otelcol_exporter_sent_spans'
+                    )
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix >= now() - INTERVAL 21900 SECOND
+                    AND TimeUnix <= now()
+                    AND ServiceName IN (SELECT service_name FROM candidate_novel)
+                    AND Attributes['exporter'] IN (SELECT raw_exporter FROM candidate_novel)
+                  GROUP BY
+                    service_name,
+                    instance_id,
+                    host_name,
+                    k8s_node_name,
+                    k8s_pod_name,
+                    raw_exporter,
+                    signal
+                ),
+                deltas AS (
+                  SELECT
+                    coalesce(
+                      nullIf(
+                        arrayStringConcat(
+                          arrayDistinct(arrayFilter(x -> x != '', [
+                            coalesce(
+                              nullIf(s.host_name, ''),
+                              nullIf(s.attr_host_name, ''),
+                              nullIf(s.attr_node, ''),
+                              nullIf(s.k8s_node_name, ''),
+                              ''
+                            ),
+                            s.service_name,
+                            coalesce(
+                              nullIf(s.instance_id, ''),
+                              nullIf(s.attr_pod, ''),
+                              nullIf(s.k8s_pod_name, ''),
+                              nullIf(s.attr_collector, ''),
+                              ''
+                            )
+                          ])),
+                          '/'
+                        ),
+                        ''
+                      ),
+                      'unknown'
+                    ) AS collector,
+                    s.exporter AS exporter,
+                    s.signal AS signal,
+                    if(
+                      s.has_baseline = 1,
+                      arrayConcat([s.baseline_val], s.win_vals),
+                      if(
+                        -- Require companion evidence from an earlier collection, not the same OTLP export.
+                        (u.has_up = 1 AND u.min_up_ts < s.first_win_ts)
+                          OR (so.has_sent = 1 AND so.min_sent_ts < s.first_win_ts - INTERVAL 10 SECOND),
+                        arrayConcat([toFloat64(0)], s.win_vals),
+                        s.win_vals
+                      )
+                    ) AS seq,
+                    arraySum(
+                      arrayMap(
+                        (d, x) -> if(d < 0, x, d),
+                        arraySlice(arrayDifference(seq), 2),
+                        arraySlice(seq, 2)
+                      )
+                    ) AS delta
+                  FROM series AS s
+                  LEFT JOIN up_obs AS u
+                    ON s.service_name = u.service_name
+                   AND s.instance_id = u.instance_id
+                   AND s.host_name = u.host_name
+                   AND s.k8s_node_name = u.k8s_node_name
+                   AND s.k8s_pod_name = u.k8s_pod_name
+                  LEFT JOIN sent_obs AS so
+                    ON s.service_name = so.service_name
+                   AND s.instance_id = so.instance_id
+                   AND s.host_name = so.host_name
+                   AND s.k8s_node_name = so.k8s_node_name
+                   AND s.k8s_pod_name = so.k8s_pod_name
+                   AND s.raw_exporter = so.raw_exporter
+                   AND s.signal = so.signal
+                )
+                SELECT collector, exporter, signal, toFloat64(sum(delta)) AS value
+                FROM deltas
+                GROUP BY collector, exporter, signal
+                HAVING value > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: critical
+          channel: page
+        annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/otel-correlation-health/otel-correlation-coverage-and-health'
+          evidence_cmd: 'task ctl -- coverage'
+          summary: 'OTel exporter {{ $labels.exporter }} on {{ $labels.collector }} failed to enqueue {{ $labels.signal }} ({{ $values.B.Value | printf "%.0f" }} in 5m)'
+          description: 'Collector {{ $labels.collector }} exporter {{ $labels.exporter }} failed to enqueue {{ $labels.signal }} in the last 5 minutes (for example because the sending queue is full). Telemetry for this exporter is being dropped. Check exporter queue state, downstream availability, and logs for {{ $labels.collector }}.'
 
       # The metric is in otel_metrics_sum, in the same ClickHouse, but has its own
       # exporter queue, so it still arrives when only log inserts fail. Quietest 2-3 min
@@ -934,7 +1340,7 @@ groups:
               editorType: sql
               rawSql: |
                 -- A failure counter first appears with its first failures: count that first value too.
-                SELECT toFloat64(sum(delta) / 300) AS value FROM (SELECT if(min(TimeUnix) = StartTimeUnix, argMin(Value, TimeUnix), 0) + arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE MetricName IN ('otelcol_exporter_send_failed_metric_points','otelcol_exporter_send_failed_log_records','otelcol_exporter_send_failed_spans','otelcol_exporter_enqueue_failed_metric_points','otelcol_exporter_enqueue_failed_log_records','otelcol_exporter_enqueue_failed_spans') AND Attributes['exporter']='clickhouse/otel' AND TimeUnix > now() - INTERVAL 300 SECOND GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix) HAVING count() > 0
+                SELECT toFloat64(sum(delta) / 300) AS value FROM (SELECT if(min(TimeUnix) = StartTimeUnix, argMin(Value, TimeUnix), 0) + arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta FROM otel.otel_metrics_sum WHERE MetricName IN ('otelcol_exporter_send_failed_metric_points','otelcol_exporter_send_failed_log_records','otelcol_exporter_send_failed_spans') AND Attributes['exporter']='clickhouse/otel' AND TimeUnix > now() - INTERVAL 300 SECOND GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix) HAVING count() > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -963,7 +1369,7 @@ groups:
           runbook_url: 'https://grafana.home.shdr.ch/d/otel-correlation-health/otel-correlation-coverage-and-health'
           evidence_cmd: 'task ctl -- coverage && ssh monitoring-stack "journalctl -u otel-central -n 100 --no-pager"'
           summary: OTel ClickHouse exporter is dropping telemetry
-          description: The clickhouse/otel exporter has dropped batches in the last 5 minutes because retries ran out (10 minutes) or its queue is full. Telemetry in ClickHouse is gapping. Check ClickHouse availability and the collector exporter send-failed/queue metrics.
+          description: The clickhouse/otel exporter has failed to send batches in the last 5 minutes after retries ran out (10 minutes). Telemetry in ClickHouse is gapping. Check ClickHouse availability and the collector exporter send-failed metrics.
 
       - uid: otel-profiler-memory-refusals
         title: OTel Profiler Memory Refusals

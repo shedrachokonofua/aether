@@ -35,8 +35,8 @@ locals {
   # slot-<n> containers, daimyo-exec Landlock wrapper, vfs materialization),
   # git proxy on its own `git` port 8082, lease push fence, requestApproval
   # machine action; SandboxClass CRD gains runtimeClassName + swarm; migrations 0129-0133.
-  daimyo_chart_release = "adfc9da31418700eacdbf789febad6db46021c8d"
-  daimyo_crd_release   = "387400b73765f73d70182e8f099f9d6db69bcfaf"
+  daimyo_chart_release = "e9dc5603ba2f32890f324e44ca319635ef679968"
+  daimyo_crd_release   = "e9dc5603ba2f32890f324e44ca319635ef679968"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -557,7 +557,7 @@ locals {
   # workspace whose save keeps failing is archived and freed (0148), starts queue for room and a slot
   # is held for a turn (0149), harness load is counted only when a pool recruits. To go back, pin
   # sha256:a5dcb7f1 with migrate.enabled=false: its migrate hook does not know 0148-0149.
-  daimyo_server_tag = "sha256:a5cb9f64060e912ee1b93891f62c4f74ffb407a75a1d0e956b010573e391ae93"
+  daimyo_server_tag = "sha256:fa81b7cecda67b7b5bc3343730cdbfb7234291ac66a87aef329b1e0b84fc0b3f"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -627,7 +627,7 @@ locals {
   # db63656d writes compressed, indexed journals. Keep compatible readers on rollback.
   # 43e81c72 (main pipeline 28993, build:daimyo-server job 109632): swarm_item_get, paged
   # swarm_item_list and data store tools on /daimyo/mcp.
-  daimyo_sidecar_tag = "sha256:82034b6ff48f0e9005c41d3bf97c2455e95288167668551d94581b7b66d26aaf"
+  daimyo_sidecar_tag = "sha256:2df2190bd54b726b9bc30e5bacf8d0e81f9220a1bbf31cea9deb44775fe35a97"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1660,8 +1660,9 @@ resource "helm_release" "daimyo" {
 
   values = [yamlencode({
     fullnameOverride = "daimyo"
-    # An update starts a third server, and three pass the database's limit of 100 connections.
-    # Until that limit is higher, set this to 1 with a new image, then back to 2.
+    # An update starts a third server beside these two and runs the migration:
+    # about 114 database connections at most. daimyo-pg allows 160 (2026-12-23,
+    # see postgresql.parameters below), so keep this at 2 for a new image.
     replicaCount     = 2
     imagePullSecrets = [{ name = kubernetes_secret_v1.daimyo_registry.metadata[0].name }]
     image = {
@@ -2018,9 +2019,11 @@ resource "helm_release" "daimyo" {
         # 2Gi limit, 768Mi request (2026-11-28; were 1Gi/384Mi): daimyo-pg-1
         # had restarted 78 times in 22 days, and a parallel scan of the 4 GB
         # audit table killed the postmaster, failing over to the replica.
+        # 3Gi limit (2026-12-23; was 2Gi): max_connections rose from 100 to 160,
+        # and each connection is a backend that uses memory under this limit.
         resources = {
           requests = { cpu = "300m", memory = "768Mi" }
-          limits   = { memory = "2Gi" }
+          limits   = { memory = "3Gi" }
         }
         # Commits stalled for seconds on WAL fsync over Ceph RBD (2026-11-01:
         # IO:WalSync waits up to 0.85 s, engine pool timeouts). Timing feeds
@@ -2032,8 +2035,14 @@ resource "helm_release" "daimyo" {
         # address no pod owned. They held the server's advisory leader locks
         # (config controller, outbox, adoption), so no live replica reconciled
         # anything new, and with them a rollout's surge replica passed
-        # max_connections (100). The defaults probe after 2 h idle; these drop
+        # max_connections (then 100). The defaults probe after 2 h idle; these drop
         # a dead client in about 90 s. Reloadable; new connections only.
+        #
+        # max_connections 160 (2026-12-23; was the default 100): rollouts used up
+        # every slot, and locks and requests failed with error 53300. A server
+        # pools at most 33 connections; two servers plus leader locks reach about
+        # 80, and a rollout's third server and migration about 114. Postgres keeps
+        # 3 for superusers. Restart only, same switchover as shared_buffers.
         #
         # Idle-in-transaction timeout & Ceph-RBD tuning (2026-12-13): a wedged
         # daimyo-server pod held an uncommitted `SELECT ... FROM swarms FOR UPDATE`
@@ -2051,6 +2060,7 @@ resource "helm_release" "daimyo" {
         # commit_delay so concurrent commits share one flush. No durability change.
         postgresql = merge(try(local.pg19_cluster_overrides["daimyo"].postgresql, {}), {
           parameters = merge(local.pg19_configs["daimyo"].parameters, {
+            max_connections                     = "160"
             track_wal_io_timing                 = "on"
             tcp_keepalives_idle                 = "60"
             tcp_keepalives_interval             = "10"
@@ -2872,6 +2882,21 @@ resource "kubectl_manifest" "daimyo_org" {
       # the month's spend passed $300. The per-agent budgetUsd caps still apply.
       each.key == "personal" ? {} : { budget = { monthlyUsd = 500 } },
       contains(local.daimyo_litellm_team_orgs, each.key) ? { litellm = { team = each.key } } : {},
+      contains(["personal", "seven30"], each.key) ? {
+        # Step 3 of docs/ops/lease-groups-rollout.md (Decision #3: 5+2, no +30 reserve).
+        # Lowered cicada-agents 1000 -> 10 after 3h50m+ clean soak (2026-12-25).
+        # NEVER remove while Cicada >= f56de036 runs (use capacity = 1000 to disable).
+        leaseGroups = {
+          cicada-triage         = { capacity = 5, projects = ["cicada"] }
+          cicada-investigations = { capacity = 5, projects = ["cicada"] }
+          cicada-intents = {
+            capacity = 5
+            projects = ["cicada"]
+            overflow = { capacity = 2, priorities = [1, 2] }
+          }
+          cicada-agents = { capacity = 10, projects = ["cicada"], lifetime = "turn" }
+        }
+      } : {},
       each.key == "seven30" ? {
         issuers = concat([
           {

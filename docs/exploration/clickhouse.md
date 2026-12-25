@@ -1,6 +1,6 @@
 # ClickHouse Exploration
 
-> 2026-10-13: The telemetry design/current-state claims below were superseded by the ClickStack migration; see [current monitoring](../monitoring.md) and `../../ansible/playbooks/monitoring_stack/clickhouse/20-otel-schema.sql`.
+> 2026-10-13: The telemetry design/current-state claims below were superseded by the ClickStack migration; see [current monitoring](../monitoring.md) and `../../clickhouse/20-otel-schema.sql`.
 
 Exploration of ClickHouse as a columnar analytics database for high-volume log storage and long-term metrics retention.
 
@@ -861,7 +861,7 @@ LIMIT 20;
 
 1. ✅ Monitoring stack already at 16GB RAM, 256GB disk
 2. ✅ ClickHouse container added to monitoring-stack pod (`ansible/playbooks/monitoring_stack/site.yml`)
-3. ✅ SQL init scripts created for typed tables + MVs (`ansible/playbooks/monitoring_stack/clickhouse/01-04`)
+3. ✅ SQL init scripts created for typed tables + MVs (`clickhouse/01-04`)
 4. ✅ Zeek log rotation added to `nix/hosts/oracle/ids-stack.nix`
 5. ✅ OTEL config updated to route Zeek logs to ClickHouse (`otel_config.yml`)
 6. ✅ IDS dashboard updated with ClickHouse panels for Zeek analytics
@@ -872,7 +872,7 @@ Added Suricata to ClickHouse due to slow Loki queries causing CPU spikes on dash
 
 **What was done:**
 
-1. ✅ Suricata SQL init scripts created (`ansible/playbooks/monitoring_stack/clickhouse/05-08`):
+1. ✅ Suricata SQL init scripts created (`clickhouse/05-08`):
    - `05-suricata-ingest.sql` — Null engine ingest table
    - `06-suricata-typed-tables.sql` — alert, flow, dns, http, tls, anomaly tables
    - `07-suricata-materialized-views.sql` — MVs to transform EVE JSON

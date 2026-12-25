@@ -6,6 +6,8 @@
   hosts: monitoring-stack
   gather_facts: false
   vars:
+    # Canonical ClickHouse SQL (repo-root clickhouse/), shared with the NixOS host.
+    clickhouse_sql_dir: "{{ playbook_dir }}/../../../clickhouse"
     clickhouse_admin_user: aether
   roles:
     - common
@@ -21,7 +23,7 @@
 
     - name: Stage VyOS observation ClickHouse schema
       ansible.builtin.copy:
-        src: "{{ playbook_dir }}/clickhouse/09-vyos-observations.sql"
+        src: "{{ clickhouse_sql_dir }}/09-vyos-observations.sql"
         dest: /home/aether/clickhouse/init/09-vyos-observations.sql
         mode: "0644"
 
@@ -57,7 +59,7 @@
 
     - name: Stage router config-snapshot ClickHouse schema
       ansible.builtin.copy:
-        src: "{{ playbook_dir }}/clickhouse/17-router-config-snapshots.sql"
+        src: "{{ clickhouse_sql_dir }}/17-router-config-snapshots.sql"
         dest: /home/aether/clickhouse/init/17-router-config-snapshots.sql
         mode: "0644"
 
@@ -80,7 +82,7 @@
 
     - name: Stage router config-declared ClickHouse schema
       ansible.builtin.copy:
-        src: "{{ playbook_dir }}/clickhouse/18-router-config-declared.sql"
+        src: "{{ clickhouse_sql_dir }}/18-router-config-declared.sql"
         dest: /home/aether/clickhouse/init/18-router-config-declared.sql
         mode: "0644"
 

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Entry point of the separately approved image bootstrap. The existing
+# /config/vyos-exporter/install-systemd.sh boot hook delegates here instead
+# of unconditionally restarting the host exporter. Never run from yuba plan.
+set -euo pipefail
+[[ $EUID == 0 && -s /usr/share/vyos/version.json ]]
+root=/config/vyos-exporter
+cd "$root/container"
+sha256sum --check --strict SHA256SUMS
+# Preserve the existing fallback release, private config and least-privilege
+# sudoers. Abort before changing anything on a different or incomplete image.
+cmp -s vyos-exporter-linux-amd64 "$root/bin/vyos-exporter"
+cmp -s kea-helper-linux-amd64 "$root/bin/kea-helper"
+[[ -f "$root/config.toml" && -s "$root/vyos-exporter.service" ]]
+visudo -cf "$root/vyos-exporter.sudoers"
+getent group vyos-exporter-container >/dev/null || groupadd --gid 65532 vyos-exporter-container
+[[ $(getent group vyos-exporter-container | cut -d: -f3) == 65532 ]]
+getent group vyos-exporter >/dev/null || groupadd --system vyos-exporter
+id -u vyos-exporter >/dev/null 2>&1 ||
+    useradd --system --gid vyos-exporter --home-dir "$root" --shell /usr/sbin/nologin vyos-exporter
+usermod -a -G vyattacfg vyos-exporter
+
+install -D -m 0755 vyos-exporter-linux-amd64 /usr/local/bin/vyos-exporter
+install -D -m 0755 kea-helper-linux-amd64 /usr/libexec/vyos-exporter/kea-helper
+install -D -m 0755 vyos-sources "$root/bin/vyos-sources"
+install -m 0440 "$root/vyos-exporter.sudoers" /etc/sudoers.d/vyos-exporter
+chown root:vyos-exporter "$root/config.toml"
+chmod 0640 "$root/config.toml"
+for dir in state observations; do
+    [[ -d "$root/$dir" ]] || install -d -m 0750 -o vyos-exporter -g vyos-exporter "$root/$dir"
+done
+units=/etc/systemd/system
+install -m 0644 "$root/vyos-exporter.service" vyos-exporter-sources.service vyos-exporter-fallback.path "$units/"
+install -D -m 0644 legacy-fallback.conf "$units/vyos-exporter.service.d/legacy-fallback.conf"
+install -D -m 0644 activate-container.conf "$units/vyos-container-vyos-exporter.service.d/activate-container.conf"
+systemctl daemon-reload
+systemctl enable --now vyos-exporter-sources.service vyos-exporter-fallback.path
+systemctl enable vyos-exporter.service
+if [[ ! -e /run/containers/systemd/vyos-container-vyos-exporter.container ]]; then
+    systemctl start vyos-exporter.service
+fi

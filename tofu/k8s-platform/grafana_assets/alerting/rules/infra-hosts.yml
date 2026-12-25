@@ -482,6 +482,9 @@ groups:
         for: 5m
         labels:
           severity: warning
+          # "$$" keeps Grafana's provisioning from expanding "$labels" as an
+          # environment variable. An empty channel keeps the standard route.
+          channel: '{{ if eq $$labels.host_name "intrusion-detection-stack" }}page{{ end }}'
         annotations:
           summary: "VM hostmetrics missing for {{ $labels.host_name }}"
           description: "Root filesystem telemetry was present in the last hour but has been absent for 15 minutes"

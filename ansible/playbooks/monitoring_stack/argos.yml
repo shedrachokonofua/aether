@@ -115,7 +115,7 @@
 
 - name: Copy Argos schema into the mounted ClickHouse init directory
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/clickhouse/10-argos-schema.sql"
+    src: "{{ clickhouse_sql_dir }}/10-argos-schema.sql"
     dest: /home/aether/clickhouse/init/10-argos-schema.sql
     owner: aether
     group: aether

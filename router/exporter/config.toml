@@ -1,0 +1,36 @@
+[router]
+instance = "router"
+state_directory = "/var/lib/vyos-exporter/state"
+max_concurrent_operations = 2
+
+[server]
+listen = "127.0.0.1:9612"
+shutdown_timeout = "10s"
+
+[sources]
+sudo_path = "/usr/bin/sudo"
+
+[observations]
+enabled = true
+directory = "/var/lib/vyos-exporter/observations"
+staging_suffix = ".tmp"
+sealed_suffix = ".ndjson"
+max_records_per_file = 5000
+max_open_duration = "30s"
+emergency_max_bytes = 1073741824
+emergency_max_age = "30d"
+
+[collectors.connectivity]
+wan_interfaces = ["pppoe0"]
+
+[collectors.services]
+enabled = false
+services = []
+optional_services = []
+
+[collectors.suricata]
+enabled = false
+interface = "eth1"
+
+[collectors.system]
+persistent_filesystems = ["/config", "/var/log"]

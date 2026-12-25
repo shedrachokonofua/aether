@@ -14,6 +14,9 @@
     #   4. Flip gates.otlp_authn_live / otlp_tls_live in config/updates.yml
     otlp_ingest_authn_enabled: false
     otlp_ingest_tls_enabled: false
+    # Canonical ClickHouse SQL (repo-root clickhouse/), shared with the NixOS
+    # host. The init copy takes the whole directory: keep it to *.sql only.
+    clickhouse_sql_dir: "{{ playbook_dir }}/../../../clickhouse"
     clickhouse_admin_user: aether
     clickhouse_grafana_user: grafana_readonly
     clickhouse_grafana_role: grafana_readonly_role
@@ -26,9 +29,9 @@
       - estate_updates
       - metatron
     # Preserve the final newline: immutable migration ledger checksum.
-    estate_scan_schema_checksum: "{{ lookup('file', playbook_dir ~ '/clickhouse/11-estate-scan-schema.sql', rstrip=False) | hash('sha256') }}"
-    estate_scan_inventory_schema_checksum: "{{ lookup('file', playbook_dir ~ '/clickhouse/12-estate-scan-inventory.sql', rstrip=False) | hash('sha256') }}"
-    estate_scan_service_observations_checksum: "{{ lookup('file', playbook_dir ~ '/clickhouse/19-estate-scan-service-observations.sql', rstrip=False) | hash('sha256') }}"
+    estate_scan_schema_checksum: "{{ lookup('file', clickhouse_sql_dir ~ '/11-estate-scan-schema.sql', rstrip=False) | hash('sha256') }}"
+    estate_scan_inventory_schema_checksum: "{{ lookup('file', clickhouse_sql_dir ~ '/12-estate-scan-inventory.sql', rstrip=False) | hash('sha256') }}"
+    estate_scan_service_observations_checksum: "{{ lookup('file', clickhouse_sql_dir ~ '/19-estate-scan-service-observations.sql', rstrip=False) | hash('sha256') }}"
     estate_scan_clickhouse_user: estate_scan
     estate_scan_clickhouse_role: estate_scan_writer_role
     argos_version: "857c94e60d71ae90d70f05a21b570fcdf0bc89e9"
@@ -36,7 +39,7 @@
     argos_binary_sha256: "dfd105d156e4c1cfe68dd07bcfafe7bed7be857a2a27a75da13a6a13c09819df"
     # Preserve the final newline: this is the exact SHA-256 Argos and operators
     # use for the immutable migration ledger, not Ansible's trimmed file lookup.
-    argos_schema_checksum: "{{ lookup('file', playbook_dir ~ '/clickhouse/10-argos-schema.sql', rstrip=False) | hash('sha256') }}"
+    argos_schema_checksum: "{{ lookup('file', clickhouse_sql_dir ~ '/10-argos-schema.sql', rstrip=False) | hash('sha256') }}"
     argos_clickhouse_user: argos
     argos_clickhouse_role: argos_detector_role
     # A10 uses the 60-second measured Zeek acknowledgement-to-typed-row SLO.
@@ -339,7 +342,7 @@
 
     - name: Copy ClickHouse init scripts
       copy:
-        src: ./clickhouse/
+        src: "{{ clickhouse_sql_dir }}/"
         dest: ./clickhouse/init/
         mode: "0644"
       # Carries the exporter tags too: the labeling tasks below run under those
@@ -665,7 +668,7 @@
     # Init scripts are not rerun on existing volumes; reconcile after readiness.
     - name: Copy and label ClickHouse telemetry schema
       ansible.builtin.copy:
-        src: ./clickhouse/20-otel-schema.sql
+        src: "{{ clickhouse_sql_dir }}/20-otel-schema.sql"
         dest: /home/aether/clickhouse/init/20-otel-schema.sql
         mode: "0644"
         setype: container_file_t
@@ -697,7 +700,7 @@
     # without the rest of the stack.
     - name: Copy and label Zeek typed tables schema
       ansible.builtin.copy:
-        src: ./clickhouse/02-typed-tables.sql
+        src: "{{ clickhouse_sql_dir }}/02-typed-tables.sql"
         dest: /home/aether/clickhouse/init/02-typed-tables.sql
         mode: "0644"
         setype: container_file_t
@@ -720,7 +723,7 @@
     # views on otel.otel_logs (so this must follow the telemetry schema).
     - name: Copy and label host auth events schema
       ansible.builtin.copy:
-        src: ./clickhouse/21-host-auth-events.sql
+        src: "{{ clickhouse_sql_dir }}/21-host-auth-events.sql"
         dest: /home/aether/clickhouse/init/21-host-auth-events.sql
         mode: "0644"
         setype: container_file_t
@@ -744,7 +747,7 @@
     # schema). Own tag so it can be applied without the rest of the stack.
     - name: Copy and label router firewall events schema
       ansible.builtin.copy:
-        src: ./clickhouse/22-router-firewall-events.sql
+        src: "{{ clickhouse_sql_dir }}/22-router-firewall-events.sql"
         dest: /home/aether/clickhouse/init/22-router-firewall-events.sql
         mode: "0644"
         setype: container_file_t
@@ -765,7 +768,7 @@
 
     - name: Copy and label tailnet gateway flows schema
       ansible.builtin.copy:
-        src: ./clickhouse/23-tailnet-gateway-flows.sql
+        src: "{{ clickhouse_sql_dir }}/23-tailnet-gateway-flows.sql"
         dest: /home/aether/clickhouse/init/23-tailnet-gateway-flows.sql
         mode: "0644"
         setype: container_file_t
@@ -791,7 +794,7 @@
     # be applied without the rest of the stack.
     - name: Copy and label address identity schema
       ansible.builtin.copy:
-        src: ./clickhouse/24-address-identity.sql
+        src: "{{ clickhouse_sql_dir }}/24-address-identity.sql"
         dest: /home/aether/clickhouse/init/24-address-identity.sql
         mode: "0644"
         setype: container_file_t
@@ -815,7 +818,7 @@
     # config/updates.yml policy rows, and status_current view.
     - name: Copy and label estate updates schema
       ansible.builtin.copy:
-        src: ./clickhouse/26-estate-updates.sql
+        src: "{{ clickhouse_sql_dir }}/26-estate-updates.sql"
         dest: /home/aether/clickhouse/init/26-estate-updates.sql
         mode: "0644"
         setype: container_file_t
@@ -840,7 +843,7 @@
     # 26-estate-updates.sql because v_rewind_coverage reads estate_updates.
     - name: Copy and label Metatron schema
       ansible.builtin.copy:
-        src: ./clickhouse/27-metatron.sql
+        src: "{{ clickhouse_sql_dir }}/27-metatron.sql"
         dest: /home/aether/clickhouse/init/27-metatron.sql
         mode: "0644"
         setype: container_file_t
@@ -864,7 +867,7 @@
     # non-PQC wire views. Runs after 27-metatron.sql.
     - name: Copy and label Metatron Zeek PQC & enrichment schema
       ansible.builtin.copy:
-        src: ./clickhouse/28-metatron-zeek-pqc-enrichment.sql
+        src: "{{ clickhouse_sql_dir }}/28-metatron-zeek-pqc-enrichment.sql"
         dest: /home/aether/clickhouse/init/28-metatron-zeek-pqc-enrichment.sql
         mode: "0644"
         setype: container_file_t

@@ -8,12 +8,19 @@
 # 3. Extracts otelcol-k8s from local.otel_image digest via crane.
 # 4. Runs otelcol-k8s validate on the rendered node config with harmless
 #    placeholders for /hostfs and the service account token.
-# 5. Runs two negative controls that must fail validation:
+# 5. Runs three negative controls that must fail validation:
 #    - unknown k8sattributes metadata field
 #    - invalid statement in transform/obi_client_address
-# 6. Starts 0.167.0 with the rendered transform/obi_client_address processor,
-#    sends four OTLP spans, and asserts all four arrive with only the incoming
-#    OBI server span carrying network.peer.address rewritten.
+#    - invalid condition in filter/obi_db_http
+# 6. Runs Collector 0.167.0 against an isolated OTLP sink:
+#    - baseline (no filter): all 5 marked filter-control spans arrive
+#    - rendered filter/obi_db_http: only the false OBI SERVER HTTP port-5432
+#      POST /v1/goals span disappears; all 4 retention controls arrive
+#    - rendered filter/obi_db_http + transform/obi_client_address: all 4
+#      existing client-address spans arrive with only incoming-obi-server rewritten
+# 7. Sends fake OTLP log records through the rendered transform/redact_pod_env
+#    and asserts every body exactly. The same records sent without the processor
+#    must keep their fake values.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -60,8 +67,10 @@ python3 --version
 curl --version | head -n 1
 
 echo "=== Extract repo values via tofu console ==="
-EVAL_DIR="$TMP/eval"
-mkdir -p "$EVAL_DIR"
+# Mirror the module's depth so ../../config/vm.yml resolves to the checkout's copy.
+EVAL_DIR="$TMP/tofu/k8s-platform"
+mkdir -p "$EVAL_DIR" "$TMP/config"
+cp "$(dirname "$OTEL_TF")/../../config/vm.yml" "$TMP/config/vm.yml"
 
 awk '
   /^locals \{/ { in_locals = 1; count++ }
@@ -152,9 +161,17 @@ test -s "$TMP/node-config.yaml"
 # Confirm the expected contract fields are present in the rendered output.
 yq -e '.processors.k8sattributes.extract.metadata | contains(["k8s.pod.ip"])' "$TMP/node-config.yaml" >/dev/null
 yq -e '.service.pipelines.traces.processors[-1] == "transform/obi_client_address"' "$TMP/node-config.yaml" >/dev/null
+yq -o=json '.service.pipelines.traces.processors' "$TMP/node-config.yaml" \
+  | jq -e '. == ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_traces", "filter/obi_db_http", "transform/obi_client_address"]' >/dev/null
+yq -e '.processors."filter/obi_db_http".error_mode == "ignore"' "$TMP/node-config.yaml" >/dev/null
+yq -e '.processors."filter/obi_db_http".traces.span | length == 1' "$TMP/node-config.yaml" >/dev/null
 yq -e '.processors."transform/k8s_labels".metric_statements[0].statements | contains(["delete_key(attributes, \"k8s.pod.ip\")"])' "$TMP/node-config.yaml" >/dev/null
 yq -e '.processors."transform/k8s_otlp_metrics".metric_statements[0].statements | contains(["delete_key(attributes, \"k8s.pod.ip\")"])' "$TMP/node-config.yaml" >/dev/null
 yq -e '.processors."transform/obi_client_address".error_mode == "ignore"' "$TMP/node-config.yaml" >/dev/null
+yq -e '.processors."transform/redact_pod_env".error_mode == "ignore"' "$TMP/node-config.yaml" >/dev/null
+yq -e '[.service.pipelines | to_entries | .[] | select(.value.processors | contains(["transform/redact_pod_env"])) | .key] | join(",") == "logs"' \
+  "$TMP/node-config.yaml" >/dev/null
+echo "PASS: only the node logs pipeline uses transform/redact_pod_env"
 echo "PASS: rendered node config from chart ${CHART_VERSION} with presets and contract fields"
 
 echo "=== Extract collector binary from local.otel_image digest ==="
@@ -180,7 +197,8 @@ esac
 echo "image_entrypoint=${ENTRYPOINT}"
 
 crane export --platform "$IMAGE_PLATFORM" "$IMAGE_REF" "$TMP/rootfs.tar"
-BIN_MEMBER="$(tar -tf "$TMP/rootfs.tar" | awk -v rel="$BIN_REL" '$0 == rel || $0 == "./" rel { print; exit }')"
+# Read the full listing so tar does not receive SIGPIPE (exit 141) under pipefail.
+BIN_MEMBER="$(tar -tf "$TMP/rootfs.tar" | awk -v rel="$BIN_REL" '!found && ($0 == rel || $0 == "./" rel) { print; found = 1 }')"
 if [ -z "$BIN_MEMBER" ]; then
   echo "FAIL: entrypoint binary ${BIN_REL} not found in image tarball" >&2
   exit 1
@@ -266,26 +284,63 @@ fi
 echo "PASS: negative control 2 rejected invalid transform/obi_client_address statement (exit ${NEG2_RC})"
 printf 'negative_control_2_error=%s\n' "$(printf '%s' "$NEG2_OUT" | tr '\n' ' ')"
 
-echo "=== Runtime check: four OTLP spans through rendered transform/obi_client_address ==="
-PORTS="$(python3 -c '
+echo "=== Negative control 3: invalid filter/obi_db_http span condition ==="
+yq '.processors."filter/obi_db_http".traces.span = ["invalid_ottl_condition("]' \
+  "$TMP/node-config.yaml" > "$TMP/neg-invalid-filter.yaml"
+yq -e '.processors."filter/obi_db_http".traces.span[0] == "invalid_ottl_condition("' \
+  "$TMP/neg-invalid-filter.yaml" >/dev/null
+
+set +e
+NEG3_OUT="$(validate_node_config "$TMP/neg-invalid-filter.yaml" 2>&1)"
+NEG3_RC=$?
+set -e
+if [ "$NEG3_RC" -eq 0 ]; then
+  echo "FAIL: negative control 3 (invalid filter/obi_db_http condition) unexpectedly passed validate" >&2
+  exit 1
+fi
+echo "PASS: negative control 3 rejected invalid filter/obi_db_http condition (exit ${NEG3_RC})"
+printf 'negative_control_3_error=%s\n' "$(printf '%s' "$NEG3_OUT" | tr '\n' ' ')"
+
+# Run a single OTLP JSON batch through an isolated collector instance and sink.
+# Sets the OTLP receiver and otlphttp exporter endpoints in the caller's config
+# YAML, validates it, posts to /v1/<signal> (traces by default, or logs), waits
+# for expected_count spans or log records (or timeout), then stops the collector
+# so any buffered data flushes before assertions.
+run_collector_case() {
+  local label="$1"
+  local cfg_template="$2"
+  local input_json="$3"
+  local out_jsonl="$4"
+  local expected_count="$5"
+  local log_file="$6"
+  local signal="${7:-traces}"
+  local records
+  case "$signal" in
+    traces) records='.resourceSpans[]?.scopeSpans[]?.spans[]?' ;;
+    logs)   records='.resourceLogs[]?.scopeLogs[]?.logRecords[]?' ;;
+  esac
+
+  local ports otlp_port sink_port cfg_file ready code received
+  ports="$(python3 -c '
 import socket
 s1 = socket.socket(); s1.bind(("127.0.0.1", 0))
 s2 = socket.socket(); s2.bind(("127.0.0.1", 0))
 print(s1.getsockname()[1], s2.getsockname()[1])
 s1.close(); s2.close()
 ')"
-OTLP_PORT="${PORTS%% *}"
-SINK_PORT="${PORTS##* }"
+  otlp_port="${ports%% *}"
+  sink_port="${ports##* }"
 
-BATCHES_FILE="$TMP/received-batches.jsonl"
-: > "$BATCHES_FILE"
+  : > "$out_jsonl"
+  : > "$log_file"
 
-python3 - "$SINK_PORT" "$BATCHES_FILE" <<'PY' &
+  python3 - "$sink_port" "$out_jsonl" "/v1/${signal}" <<'PY' &
 import http.server
 import sys
 
 port = int(sys.argv[1])
 out_path = sys.argv[2]
+signal_path = sys.argv[3]
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def _read_body(self):
@@ -307,7 +362,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self._read_body()
-        if self.path == "/v1/traces" and body:
+        if self.path == signal_path and body:
             with open(out_path, "a", encoding="utf-8") as f:
                 f.write(body.replace("\n", " ") + "\n")
                 f.flush()
@@ -324,51 +379,276 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 PY
-SINK_PID=$!
+  SINK_PID=$!
 
-# Copy the rendered processor verbatim; only receivers, exporter, and telemetry are test wiring.
-PROC_YAML="$TMP/obi-processor.yaml"
-yq '.processors."transform/obi_client_address"' "$TMP/node-config.yaml" > "$PROC_YAML"
-OTLP_ENDPOINT="127.0.0.1:${OTLP_PORT}" SINK_ENDPOINT="http://127.0.0.1:${SINK_PORT}" PROC_FILE="$PROC_YAML" \
-  yq -n '
-    .receivers.otlp.protocols.http.endpoint = strenv(OTLP_ENDPOINT) |
-    .processors."transform/obi_client_address" = load(strenv(PROC_FILE)) |
-    .exporters.otlphttp.endpoint = strenv(SINK_ENDPOINT) |
-    .exporters.otlphttp.encoding = "json" |
-    .exporters.otlphttp.compression = "none" |
-    .exporters.otlphttp.sending_queue.enabled = false |
-    .exporters.otlphttp.retry_on_failure.enabled = false |
-    .service.telemetry.logs.level = "warn" |
-    .service.telemetry.metrics.level = "none" |
-    .service.pipelines.traces.receivers = ["otlp"] |
-    .service.pipelines.traces.processors = ["transform/obi_client_address"] |
-    .service.pipelines.traces.exporters = ["otlphttp"]
-  ' > "$TMP/runtime-config.yaml"
+  cfg_file="$TMP/runtime-${label}.yaml"
+  OTLP_ENDPOINT="127.0.0.1:${otlp_port}" SINK_ENDPOINT="http://127.0.0.1:${sink_port}" \
+    yq '
+      .receivers.otlp.protocols.http.endpoint = strenv(OTLP_ENDPOINT) |
+      .exporters.otlphttp.endpoint = strenv(SINK_ENDPOINT)
+    ' "$cfg_template" > "$cfg_file"
 
-"$COLLECTOR_BIN" validate --config="$TMP/runtime-config.yaml"
-"$COLLECTOR_BIN" --config="$TMP/runtime-config.yaml" > "$TMP/collector.log" 2>&1 &
-COLLECTOR_PID=$!
+  "$COLLECTOR_BIN" validate --config="$cfg_file"
+  "$COLLECTOR_BIN" --config="$cfg_file" > "$log_file" 2>&1 &
+  COLLECTOR_PID=$!
 
-# Wait for the OTLP HTTP receiver to bind (bounded loop).
-READY=0
-for _ in $(seq 1 30); do
-  if ! kill -0 "$COLLECTOR_PID" 2>/dev/null; then
-    echo "FAIL: collector exited before binding OTLP HTTP listener" >&2
-    cat "$TMP/collector.log" >&2
+  ready=0
+  for _ in $(seq 1 30); do
+    if ! kill -0 "$COLLECTOR_PID" 2>/dev/null; then
+      echo "FAIL: [${label}] collector exited before binding OTLP HTTP listener" >&2
+      cat "$log_file" >&2
+      exit 1
+    fi
+    code="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${otlp_port}/v1/${signal}" || true)"
+    if [ "$code" = "405" ] || [ "$code" = "400" ] || [ "$code" = "415" ]; then
+      ready=1
+      break
+    fi
+    sleep 0.5
+  done
+  if [ "$ready" -ne 1 ]; then
+    echo "FAIL: [${label}] collector did not bind http://127.0.0.1:${otlp_port}/v1/${signal} in time" >&2
+    cat "$log_file" >&2
     exit 1
   fi
-  CODE="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${OTLP_PORT}/v1/traces" || true)"
-  if [ "$CODE" = "405" ] || [ "$CODE" = "400" ] || [ "$CODE" = "415" ]; then
-    READY=1
-    break
+
+  curl -fsS -X POST "http://127.0.0.1:${otlp_port}/v1/${signal}" \
+    -H 'Content-Type: application/json' \
+    --data-binary "@$input_json" >/dev/null
+
+  received=0
+  for _ in $(seq 1 40); do
+    received="$(jq -s "[.[] | ${records}] | length" "$out_jsonl" 2>/dev/null || echo 0)"
+    if [ "$received" -ge "$expected_count" ]; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  # Stop collector first so any buffered state flushes before stopping the sink.
+  kill -TERM "$COLLECTOR_PID" 2>/dev/null || true
+  wait "$COLLECTOR_PID" 2>/dev/null || true
+  COLLECTOR_PID=""
+  kill -TERM "$SINK_PID" 2>/dev/null || true
+  wait "$SINK_PID" 2>/dev/null || true
+  SINK_PID=""
+
+  if [ -s "$log_file" ]; then
+    echo "--- ${label} collector log ---"
+    cat "$log_file"
+    echo "--- end ${label} collector log ---"
   fi
-  sleep 0.5
-done
-if [ "$READY" -ne 1 ]; then
-  echo "FAIL: collector did not bind http://127.0.0.1:${OTLP_PORT}/v1/traces in time" >&2
-  cat "$TMP/collector.log" >&2
+}
+
+extract_spans_json() {
+  local out_jsonl="$1"
+  jq -s '
+    [.[] | .resourceSpans[]?.scopeSpans[]?.spans[]?]
+    | map({
+        spanId: .spanId,
+        name: .name,
+        kind: .kind,
+        attrs: ((.attributes // []) | map({(.key): (.value.stringValue // .value.intValue // null)}) | add // {})
+      })
+  ' "$out_jsonl"
+}
+
+FILTER_PROC_YAML="$TMP/obi-db-http-filter.yaml"
+CLIENT_ADDR_PROC_YAML="$TMP/obi-client-address.yaml"
+yq '.processors."filter/obi_db_http"' "$TMP/node-config.yaml" > "$FILTER_PROC_YAML"
+yq '.processors."transform/obi_client_address"' "$TMP/node-config.yaml" > "$CLIENT_ADDR_PROC_YAML"
+
+cat > "$TMP/filter-traces.json" <<'EOF'
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {"key": "telemetry.distro.name", "value": {"stringValue": "opentelemetry-ebpf-instrumentation"}}
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {"name": "ci-probe"},
+          "spans": [
+            {
+              "traceId": "a0000000000000000000000000000001",
+              "spanId": "a000000000000001",
+              "name": "POST /v1/goals",
+              "kind": 2,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "http.request.method", "value": {"stringValue": "POST"}},
+                {"key": "network.peer.port", "value": {"intValue": "5432"}}
+              ]
+            },
+            {
+              "traceId": "a0000000000000000000000000000002",
+              "spanId": "a000000000000002",
+              "name": "POST /v1/goals",
+              "kind": 2,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "http.request.method", "value": {"stringValue": "POST"}},
+                {"key": "network.peer.port", "value": {"intValue": "49152"}}
+              ]
+            },
+            {
+              "traceId": "a0000000000000000000000000000003",
+              "spanId": "a000000000000003",
+              "name": "GET /cache",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "http.request.method", "value": {"stringValue": "GET"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "a0000000000000000000000000000004",
+              "spanId": "a000000000000004",
+              "name": "SELECT goals",
+              "kind": 2,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "db.system.name", "value": {"stringValue": "postgresql"}},
+                {"key": "network.peer.port", "value": {"intValue": "5432"}}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "resource": {
+        "attributes": [
+          {"key": "telemetry.distro.name", "value": {"stringValue": "opentelemetry-sdk-go"}}
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {"name": "ci-probe"},
+          "spans": [
+            {
+              "traceId": "a0000000000000000000000000000005",
+              "spanId": "a000000000000005",
+              "name": "POST /v1/goals",
+              "kind": 2,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "http.request.method", "value": {"stringValue": "POST"}},
+                {"key": "network.peer.port", "value": {"intValue": "5432"}}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+EOF
+
+echo "=== Runtime check 1 (false-success baseline): 5 marked filter spans without filter ==="
+yq -n '
+  .exporters.otlphttp.encoding = "json" |
+  .exporters.otlphttp.compression = "none" |
+  .exporters.otlphttp.sending_queue.enabled = false |
+  .exporters.otlphttp.retry_on_failure.enabled = false |
+  .service.telemetry.logs.level = "warn" |
+  .service.telemetry.metrics.level = "none" |
+  .service.pipelines.traces.receivers = ["otlp"] |
+  .service.pipelines.traces.processors = [] |
+  .service.pipelines.traces.exporters = ["otlphttp"]
+' > "$TMP/cfg-filter-baseline.yaml"
+
+run_collector_case "filter-baseline" "$TMP/cfg-filter-baseline.yaml" "$TMP/filter-traces.json" "$TMP/filter-baseline.jsonl" 5 "$TMP/filter-baseline.log"
+BASELINE_JSON="$(extract_spans_json "$TMP/filter-baseline.jsonl")"
+BASELINE_IDS="$(jq -c 'map(.spanId) | sort' <<<"$BASELINE_JSON")"
+echo "filter_baseline_spans=${BASELINE_JSON}"
+echo "filter_baseline_span_ids=${BASELINE_IDS}"
+
+if ! jq -e '
+  (map(.spanId) | sort) == [
+    "a000000000000001",
+    "a000000000000002",
+    "a000000000000003",
+    "a000000000000004",
+    "a000000000000005"
+  ]
+  and ((map(select(.spanId == "a000000000000001"))[0].attrs["network.peer.port"] | tostring) == "5432")
+  and (map(select(.spanId == "a000000000000001"))[0].attrs["http.request.method"] == "POST")
+' <<<"$BASELINE_JSON" >/dev/null; then
+  echo "FAIL: baseline run did not export all 5 marked spans" >&2
+  cat "$TMP/filter-baseline.jsonl" >&2
   exit 1
 fi
+echo "PASS: baseline exported all 5 marked spans including false span a000000000000001"
+
+echo "=== Runtime check 2 (active filter): rendered filter/obi_db_http drops only false span ==="
+FILTER_FILE="$FILTER_PROC_YAML" yq -n '
+  .processors."filter/obi_db_http" = load(strenv(FILTER_FILE)) |
+  .exporters.otlphttp.encoding = "json" |
+  .exporters.otlphttp.compression = "none" |
+  .exporters.otlphttp.sending_queue.enabled = false |
+  .exporters.otlphttp.retry_on_failure.enabled = false |
+  .service.telemetry.logs.level = "warn" |
+  .service.telemetry.metrics.level = "none" |
+  .service.pipelines.traces.receivers = ["otlp"] |
+  .service.pipelines.traces.processors = ["filter/obi_db_http"] |
+  .service.pipelines.traces.exporters = ["otlphttp"]
+' > "$TMP/cfg-filter-active.yaml"
+
+run_collector_case "filter-active" "$TMP/cfg-filter-active.yaml" "$TMP/filter-traces.json" "$TMP/filter-active.jsonl" 4 "$TMP/filter-active.log"
+FILTERED_JSON="$(extract_spans_json "$TMP/filter-active.jsonl")"
+FILTERED_IDS="$(jq -c 'map(.spanId) | sort' <<<"$FILTERED_JSON")"
+echo "filter_active_spans=${FILTERED_JSON}"
+echo "filter_active_span_ids=${FILTERED_IDS}"
+
+if ! jq -e '
+  (map(.spanId) | sort) == [
+    "a000000000000002",
+    "a000000000000003",
+    "a000000000000004",
+    "a000000000000005"
+  ]
+  and (map(select(.spanId == "a000000000000001")) | length == 0)
+  and ((map(select(.spanId == "a000000000000002"))[0].attrs["network.peer.port"] | tostring) == "49152")
+  and ((map(select(.spanId == "a000000000000003"))[0].attrs["network.peer.port"] | tostring) == "6379")
+  and ((map(select(.spanId == "a000000000000004"))[0].attrs["network.peer.port"] | tostring) == "5432")
+  and ((map(select(.spanId == "a000000000000004"))[0].attrs | has("http.request.method")) | not)
+  and ((map(select(.spanId == "a000000000000005"))[0].attrs["network.peer.port"] | tostring) == "5432")
+' <<<"$FILTERED_JSON" >/dev/null; then
+  echo "FAIL: active filter assertions did not match expected span IDs" >&2
+  cat "$TMP/filter-active.jsonl" >&2
+  exit 1
+fi
+echo "PASS: dropped false OBI SERVER HTTP span a000000000000001 (POST /v1/goals, peer port 5432)"
+echo "PASS: retained a000000000000002 (OBI SERVER HTTP, peer port 49152)"
+echo "PASS: retained a000000000000003 (OBI CLIENT HTTP, peer port 6379)"
+echo "PASS: retained a000000000000004 (DB span, peer port 5432, no http.request.method)"
+echo "PASS: retained a000000000000005 (non-OBI SERVER HTTP, peer port 5432)"
+
+echo "=== Runtime check 3: client-address spans through filter/obi_db_http + transform/obi_client_address ==="
+FILTER_FILE="$FILTER_PROC_YAML" PROC_FILE="$CLIENT_ADDR_PROC_YAML" yq -n '
+  .processors."filter/obi_db_http" = load(strenv(FILTER_FILE)) |
+  .processors."transform/obi_client_address" = load(strenv(PROC_FILE)) |
+  .exporters.otlphttp.encoding = "json" |
+  .exporters.otlphttp.compression = "none" |
+  .exporters.otlphttp.sending_queue.enabled = false |
+  .exporters.otlphttp.retry_on_failure.enabled = false |
+  .service.telemetry.logs.level = "warn" |
+  .service.telemetry.metrics.level = "none" |
+  .service.pipelines.traces.receivers = ["otlp"] |
+  .service.pipelines.traces.processors = ["filter/obi_db_http", "transform/obi_client_address"] |
+  .service.pipelines.traces.exporters = ["otlphttp"]
+' > "$TMP/runtime-config.yaml"
+
+BATCHES_FILE="$TMP/received-batches.jsonl"
 
 cat > "$TMP/input-traces.json" <<'EOF'
 {
@@ -452,41 +732,9 @@ cat > "$TMP/input-traces.json" <<'EOF'
 }
 EOF
 
-curl -fsS -X POST "http://127.0.0.1:${OTLP_PORT}/v1/traces" \
-  -H 'Content-Type: application/json' \
-  --data-binary "@$TMP/input-traces.json" >/dev/null
+run_collector_case "client-address" "$TMP/runtime-config.yaml" "$TMP/input-traces.json" "$BATCHES_FILE" 4 "$TMP/collector.log"
 
-RECEIVED=0
-for _ in $(seq 1 40); do
-  RECEIVED="$(jq -s '[.[] | .resourceSpans[]?.scopeSpans[]?.spans[]?] | length' "$BATCHES_FILE" 2>/dev/null || echo 0)"
-  if [ "$RECEIVED" -ge 4 ]; then
-    break
-  fi
-  sleep 0.5
-done
-
-# Stop collector so any buffered state flushes before final assertions.
-kill -TERM "$COLLECTOR_PID" 2>/dev/null || true
-wait "$COLLECTOR_PID" 2>/dev/null || true
-COLLECTOR_PID=""
-kill -TERM "$SINK_PID" 2>/dev/null || true
-wait "$SINK_PID" 2>/dev/null || true
-SINK_PID=""
-
-if [ -s "$TMP/collector.log" ]; then
-  echo "--- collector log ---"
-  cat "$TMP/collector.log"
-  echo "--- end collector log ---"
-fi
-
-RESULT_JSON="$(jq -s '
-  [.[] | .resourceSpans[]?.scopeSpans[]?.spans[]?]
-  | map({
-      name: .name,
-      kind: .kind,
-      attrs: ((.attributes // []) | map({(.key): (.value.stringValue // null)}) | add // {})
-    })
-' "$BATCHES_FILE")"
+RESULT_JSON="$(extract_spans_json "$BATCHES_FILE")"
 
 echo "observed_spans=${RESULT_JSON}"
 
@@ -516,3 +764,116 @@ echo "PASS: span 2 outgoing-obi-client client.address=caller.example (unchanged)
 echo "PASS: span 3 other-sdk-server client.address=other.example (unchanged)"
 echo "PASS: span 4 incoming-obi-server-no-peer client.address=no-peer.example (unchanged, no network.peer.address)"
 echo "PASS: all 4 spans arrived and only incoming-obi-server changed"
+
+echo "=== Runtime check: fake pod specs through rendered transform/redact_pod_env ==="
+# Every value that must be masked holds the marker FAKE; kept text never does.
+# "want" is the input with each literal value set to ****, so names, Secret
+# references and JSON structure must survive byte for byte.
+jq -n '
+  def mask: (.. | objects | select(has("name") and has("value")) | .value) = "****";
+  def spec: {env: [
+    {name: "PLAIN", value: "FAKE-not-real"},
+    {name: "QUOTES", value: "FAKE \"quoted\" FAKE-tail"},
+    {name: "BACKSLASHES", value: "FAKE\\path\\\"FAKE-tail\\"},
+    {name: "NEWLINES", value: "FAKE-line1\nFAKE-line2\tFAKE-tab"},
+    {name: "EMPTY", value: ""},
+    {name: "NAME\"QUOTE", value: "FAKE-quoted-name"},
+    {name: "NAME\\SLASH\\", value: "FAKE-slashed-name"},
+    {name: "REF", valueFrom: {secretKeyRef: {name: "s", key: "k"}}},
+    {name: "LAST", value: "FAKE-{\"name\":\"x\",\"value\":\"FAKE-inner\"}"}
+  ]};
+  def annotated: {
+    metadata: {annotations: {"kubectl.kubernetes.io/last-applied-configuration": ((spec | tojson) + "\n")}},
+    spec: spec
+  };
+  def annotated_want:
+    annotated
+    | .metadata.annotations[] |= ((fromjson | mask | tojson) + "\n")
+    | .spec |= mask;
+  def text($case; $body; $want):
+    {case: $case, body: {stringValue: $body}, want: {stringValue: $want}};
+  def same($case; $body): text($case; $body; $body);
+  "I0101 00:00:00.000000 1 reconciler.go:1] \"Waiting for detach\" pod=" as $prefix
+  | [
+      text("json"; spec | tojson; spec | mask | tojson),
+      text("annotation"; annotated | tojson; annotated_want | tojson),
+      text("annotation-only"; {a: (spec | tojson)} | tojson; {a: (spec | mask | tojson)} | tojson),
+      text("prefixed"; $prefix + (spec | tojson); $prefix + (spec | mask | tojson)),
+      text("cut-off"; "{\"env\":[{\"name\":\"A\",\"value\":\"FAKE-cut"; "{\"env\":[{\"name\":\"A\",\"value\":\"****"),
+      text("cut-off-nested";
+        {a: ({env: [{name: "A", value: "FAKE\"cut"}]} | tojson)} | tojson | .[:index("cut")];
+        {a: ({env: [{name: "A", value: "****"}]} | tojson)} | tojson | .[:index("****") + 4]),
+      # Go writes < as \u003c, which jq does not.
+      text("unicode-name";
+        "{\"env\":[{\"name\":\"A\\u003cB\",\"value\":\"FAKE\"}]}";
+        "{\"env\":[{\"name\":\"A\\u003cB\",\"value\":\"****\"}]}"),
+      text("unicode-name-nested";
+        "{\"a\":\"{\\\"env\\\":[{\\\"name\\\":\\\"A\\\\u003cB\\\",\\\"value\\\":\\\"FAKE\\\"}]}\"}";
+        "{\"a\":\"{\\\"env\\\":[{\\\"name\\\":\\\"A\\\\u003cB\\\",\\\"value\\\":\\\"****\\\"}]}\"}"),
+      same("secret-ref"; {env: [{name: "A", valueFrom: {secretKeyRef: {name: "s", key: "k"}}}]} | tojson),
+      same("no-env"; {labels: [{name: "a", value: "kept"}]} | tojson),
+      same("ordinary"; "volume env detach: name=a value=kept \"quoted\" \\ $1"),
+      ({kvlistValue: {values: [{key: "env", value: {stringValue: "{\"env\":[{\"name\":\"A\",\"value\":\"kept\"}]}"}}]}} as $map
+        | {case: "non-string", body: $map, want: $map})
+    ]
+' > "$TMP/log-cases.json"
+jq '{resourceLogs: [{scopeLogs: [{logRecords: map({
+      body: .body,
+      attributes: [{key: "case", value: {stringValue: .case}}]
+    })}]}]}' "$TMP/log-cases.json" > "$TMP/input-logs.json"
+LOG_COUNT="$(jq length "$TMP/log-cases.json")"
+
+# observed_bodies BATCHES -> {case: body}
+observed_bodies() {
+  jq -s '[.[] | .resourceLogs[]?.scopeLogs[]?.logRecords[]?
+    | {key: (.attributes[] | select(.key == "case") | .value.stringValue), value: .body}]
+    | {count: length, bodies: from_entries}' "$1"
+}
+
+# assert_bodies BATCHES FIELD: every record arrived once with the FIELD body.
+assert_bodies() {
+  local observed
+  observed="$(observed_bodies "$1")"
+  if ! jq -e --argjson observed "$observed" --arg field "$2" '
+    $observed.count == length
+    and $observed.bodies == (map({key: .case, value: .[$field]}) | from_entries)
+  ' "$TMP/log-cases.json" >/dev/null; then
+    echo "FAIL: log bodies differ from the expected ${2} bodies" >&2
+    printf 'observed=%s\n' "$observed" >&2
+    exit 1
+  fi
+}
+
+yq -n '
+  .exporters.otlphttp.encoding = "json" |
+  .exporters.otlphttp.compression = "none" |
+  .exporters.otlphttp.sending_queue.enabled = false |
+  .exporters.otlphttp.retry_on_failure.enabled = false |
+  .service.telemetry.logs.level = "warn" |
+  .service.telemetry.metrics.level = "none" |
+  .service.pipelines.logs.receivers = ["otlp"] |
+  .service.pipelines.logs.processors = [] |
+  .service.pipelines.logs.exporters = ["otlphttp"]
+' > "$TMP/cfg-logs-control.yaml"
+NODE_CONFIG="$TMP/node-config.yaml" yq '
+  .processors."transform/redact_pod_env" = (load(strenv(NODE_CONFIG)) | .processors."transform/redact_pod_env") |
+  .service.pipelines.logs.processors = ["transform/redact_pod_env"]
+' "$TMP/cfg-logs-control.yaml" > "$TMP/cfg-logs-masked.yaml"
+
+run_collector_case "logs-control" "$TMP/cfg-logs-control.yaml" "$TMP/input-logs.json" "$TMP/control-logs.jsonl" "$LOG_COUNT" "$TMP/logs-control.log" logs
+assert_bodies "$TMP/control-logs.jsonl" body
+grep -q FAKE "$TMP/control-logs.jsonl"
+echo "PASS: without the processor all ${LOG_COUNT} records keep their fake values"
+
+run_collector_case "logs-masked" "$TMP/cfg-logs-masked.yaml" "$TMP/input-logs.json" "$TMP/masked-logs.jsonl" "$LOG_COUNT" "$TMP/logs-masked.log" logs
+assert_bodies "$TMP/masked-logs.jsonl" want
+if grep -q FAKE "$TMP/masked-logs.jsonl"; then
+  echo "FAIL: a fake value remains after transform/redact_pod_env" >&2
+  exit 1
+fi
+observed_bodies "$TMP/masked-logs.jsonl" | jq -e '.bodies
+  | (.json.stringValue | fromjson),
+    (.annotation.stringValue | fromjson | .metadata.annotations[] | fromjson),
+    (."annotation-only".stringValue | fromjson | .a | fromjson)
+  | type == "object"' >/dev/null
+echo "PASS: no fake value remains; JSON and annotations parse; names, Secret references and control bodies are unchanged"

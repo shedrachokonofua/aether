@@ -200,16 +200,16 @@ groups:
               conditions:
                 - evaluator:
                     type: gt
-                    params: [60]
+                    params: [15]
               refId: C
         noDataState: Alerting
         execErrState: Error
-        for: 15m
+        for: 5m
         labels:
           severity: warning
         annotations:
           summary: "Suricata ClickHouse pipeline is stale"
-          description: "No Suricata flow rows have landed in ClickHouse for more than 60 minutes"
+          description: "No Suricata flow rows have landed in ClickHouse for more than 15 minutes"
 
       - uid: ids-zeek-pipeline-stalled
         title: IDS Zeek Pipeline Stalled
@@ -230,6 +230,7 @@ groups:
               rawSql: |
                 SELECT if(count() = 0, 999999, dateDiff('minute', max(Timestamp), now())) AS value
                 FROM zeek.conn
+                WHERE sensor = 'ids-stack-ens19' AND Timestamp > now() - INTERVAL 1 HOUR
               queryType: sql
               editorType: sql
               refId: A
@@ -248,16 +249,16 @@ groups:
               conditions:
                 - evaluator:
                     type: gt
-                    params: [60]
+                    params: [15]
               refId: C
         noDataState: Alerting
         execErrState: Error
-        for: 15m
+        for: 5m
         labels:
           severity: warning
         annotations:
           summary: "Zeek ClickHouse pipeline is stale"
-          description: "No Zeek conn rows have landed in ClickHouse for more than 60 minutes"
+          description: "No Zeek conn rows from the main capture sensor (ids-stack-ens19) have landed in ClickHouse for more than 15 minutes"
 
       # A10 ships Argos alerts paused. A11 removes isPaused only after the
       # dashboard-only bootstrap and restart-recovery observations are reviewed.

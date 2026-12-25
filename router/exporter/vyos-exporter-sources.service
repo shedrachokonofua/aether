@@ -1,0 +1,16 @@
+[Unit]
+Description=Read-only VyOS sources for the exporter container
+After=local-fs.target
+
+[Service]
+User=vyos-exporter
+Group=vyos-exporter-container
+SupplementaryGroups=vyattacfg
+UMask=0027
+ExecStartPre=+/usr/bin/install -d -m 0750 -o vyos-exporter -g vyos-exporter-container /config/vyos-exporter/container-input /var/log/vyos-exporter
+ExecStart=/config/vyos-exporter/bin/vyos-sources serve
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

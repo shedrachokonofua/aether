@@ -1,0 +1,11 @@
+[Unit]
+Description=Restore the host exporter when VyOS removes its container unit
+
+[Path]
+# Podman stops the container before deleting its Quadlet. A stop hook runs
+# too early. The host service's condition checks the path after deletion.
+PathChanged=/run/containers/systemd
+Unit=vyos-exporter.service
+
+[Install]
+WantedBy=multi-user.target

@@ -907,6 +907,92 @@ let
     echo "vault-agent has not rendered ${file}" >&2
     exit 1
   '';
+
+  # Collector 0.167.0 runs `DESC TABLE "otel"."otel_logs"` once at exporter
+  # start (exporter/clickhouseexporter/exporter_logs.go and internal/clickhouse.go).
+  # If that query fails, it logs "schema detection failed", starts anyway, and
+  # omits EventName until the next restart. /ping returning Ok. is not enough.
+  # Trade-off: while ClickHouse is down at collector start, intake stays closed
+  # and senders can drop data during a long outage.
+  waitForClickHouse = envFile: pkgs.writeShellScript "wait-for-clickhouse-otel-logs" ''
+    set -uo pipefail
+
+    env_file=${lib.escapeShellArg envFile}
+    url="http://127.0.0.1:${toString ports.clickhouse}/"
+    # 145s leaves headroom under the 150s wall-clock cap (120s secret wait + gate < TimeoutStartSec=300s).
+    deadline=145
+    interval=2
+    max_probe=5
+
+    start_ts=$(${pkgs.coreutils}/bin/date +%s)
+
+    pw=""
+    if [ -r "$env_file" ]; then
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+          CLICKHOUSE_PASSWORD=*) pw="''${line#CLICKHOUSE_PASSWORD=}" ;;
+        esac
+      done < "$env_file"
+    fi
+
+    if [ -z "$pw" ]; then
+      elapsed=$(( $(${pkgs.coreutils}/bin/date +%s) - start_ts ))
+      echo "clickhouse not ready after ''${elapsed}s" >&2
+      exit 1
+    fi
+
+    # Escape backslash and double quote for curl --config - on stdin so the
+    # password never appears in process arguments, the Nix store, or the journal.
+    pw_escaped="''${pw//\\/\\\\}"
+    pw_escaped="''${pw_escaped//\"/\\\"}"
+
+    while true; do
+      elapsed=$(( $(${pkgs.coreutils}/bin/date +%s) - start_ts ))
+      remaining=$(( deadline - elapsed ))
+      if [ "$remaining" -le 0 ]; then
+        break
+      fi
+
+      probe_timeout=$max_probe
+      if [ "$remaining" -lt "$probe_timeout" ]; then
+        probe_timeout=$remaining
+      fi
+
+      if out=$(
+        printf 'header = "X-ClickHouse-User: aether"\nheader = "X-ClickHouse-Key: %s"\n' "$pw_escaped" \
+          | ${pkgs.curl}/bin/curl -fsS \
+              --connect-timeout "$probe_timeout" \
+              --max-time "$probe_timeout" \
+              --config - \
+              --data-binary 'DESCRIBE TABLE otel.otel_logs FORMAT TSVRaw' \
+              "$url" 2>/dev/null
+      ); then
+        while IFS=$'\t' read -r col _; do
+          if [ "$col" = "EventName" ]; then
+            elapsed=$(( $(${pkgs.coreutils}/bin/date +%s) - start_ts ))
+            echo "clickhouse ready: otel.otel_logs has EventName after ''${elapsed}s"
+            exit 0
+          fi
+        done <<< "$out"
+      fi
+
+      elapsed=$(( $(${pkgs.coreutils}/bin/date +%s) - start_ts ))
+      remaining=$(( deadline - elapsed ))
+      if [ "$remaining" -le 0 ]; then
+        break
+      fi
+
+      sleep_for=$interval
+      if [ "$remaining" -lt "$sleep_for" ]; then
+        sleep_for=$remaining
+      fi
+      ${pkgs.coreutils}/bin/sleep "$sleep_for"
+    done
+
+    elapsed=$(( $(${pkgs.coreutils}/bin/date +%s) - start_ts ))
+    echo "clickhouse not ready after ''${elapsed}s" >&2
+    exit 1
+  '';
 in
 {
   options.aether.monitoring-stack = {
@@ -1237,7 +1323,10 @@ in
         Restart = "on-failure";
         RestartSec = "30s";
         TimeoutStartSec = "300s";
-        ExecStartPre = [ "${waitForSecret "/run/secrets/otel-central.env"}" ];
+        ExecStartPre = [
+          "${waitForSecret "/run/secrets/otel-central.env"}"
+          "${waitForClickHouse "/run/secrets/otel-central.env"}"
+        ];
       };
       unitConfig = {
         Description = "Central OpenTelemetry Collector";

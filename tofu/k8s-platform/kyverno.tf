@@ -865,7 +865,7 @@ resource "kubectl_manifest" "kyverno_ceph_pv_retain_cel" {
         "policies.kyverno.io/title"       = "Retain Reclaim on Ceph PVs CEL"
         "policies.kyverno.io/category"    = "Storage"
         "policies.kyverno.io/subject"     = "PersistentVolume"
-        "policies.kyverno.io/description" = "CEL replacement for mutating dynamically-provisioned Ceph PersistentVolumes to Retain. Sandbox-tier namespaces are exempt: their workspaces are ephemeral."
+        "policies.kyverno.io/description" = "CEL replacement for mutating dynamically-provisioned Ceph PersistentVolumes to Retain. Sandbox-tier namespaces are exempt: their workspaces are ephemeral. kubevuln scratch volumes are exempt too."
       }
     }
     spec = {
@@ -900,6 +900,14 @@ resource "kubectl_manifest" "kyverno_ceph_pv_retain_cel" {
         {
           name       = "not-ephemeral-namespace"
           expression = "!has(object.spec.claimRef) || !has(object.spec.claimRef.namespace) || !(object.spec.claimRef.namespace in ${jsonencode(local.ceph_pv_retain_exempt_namespaces)})"
+        },
+        # kubevuln's /tmp is an ephemeral claim (<pod>-tmp-dir) holding only
+        # scan scratch data, so its volume keeps the class default, Delete.
+        # Retain would leak one disk image per replaced pod. The rest of the
+        # kubescape namespace (kubescape-storage) still gets Retain.
+        {
+          name       = "not-kubevuln-scratch"
+          expression = "!(has(object.spec.claimRef) && has(object.spec.claimRef.namespace) && has(object.spec.claimRef.name) && object.spec.claimRef.namespace == \"kubescape\" && object.spec.claimRef.name.startsWith(\"kubevuln-\") && object.spec.claimRef.name.endsWith(\"-tmp-dir\"))"
         },
       ]
       mutations = [{

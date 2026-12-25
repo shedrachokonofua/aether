@@ -1,0 +1,294 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/shedrachokonofua/yuba/main/schemas/yuba.schema.json
+#
+# Preview-only Yuba declarations for NixOS hosts, ClickHouse migrations (Goose)
+# and the router (VyOS). Kept separate from yuba.yml because pinned Yuba 8256654
+# selects stacks with no ledger entry and skips `apply_enabled: false` only
+# during `apply`, not during `plan`. Putting these stacks in yuba.yml breaks
+# `yuba plan --changed` (it builds every NixOS closure and fails immediately on
+# Goose/VyOS stacks that have no pinned SSH host_key).
+#
+# Use `YUBA_CONFIG=yuba.preview.yml yuba select <files>` to check selection.
+# All stacks have `apply_enabled: false`: task configure:<host> and the existing
+# playbooks still deploy those targets, and manual-deploy-required in
+# .gitlab-ci.yml still covers their files.
+#
+# Before a stack moves into yuba.yml with `apply_enabled: true`, it needs an
+# external `probe`, a `host_key` read over a trusted path (never a placeholder,
+# and never the first answer of an ssh-keyscan) and a real apply whose probes
+# passed. `ssh_ca_fingerprint` is the user CA in nix/hosts/step-ca/certs.
+#
+# Limitation on Yuba 8256654: internal/config/config.go supports only literal
+# strings and ${ENV_VAR} expansion (no inventory lookup), and VyOS.Validate
+# requires a literal IP/hostname whenever env vars are unset. Addresses below
+# repeat config/vm.yml; scripts/check-yuba-ci.bb fails when they differ.
+# morpheus has no stack: it accepts no SSH and upgrades itself.
+version: 1
+repo_id: aether
+
+ledger:
+  backend: s3
+  bucket: ${YUBA_LEDGER_BUCKET}
+  region: us-east-1
+  prefix: yuba/
+  sse_kms_key_id: ${YUBA_LEDGER_KMS_KEY}
+
+stacks:
+  metatron-vantage:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      metatron-vantage:
+        address: root@10.0.2.13
+        ssh_ca_fingerprint: &user-ca SHA256:JskKeBkj9bY+XCydy3lNzTCd1UkWIyqJgzaSLqdW7Qk
+    watch:
+      # Every host evaluates the flake, its modules, the facts and the user CA.
+      - &nixos-shared "{\
+          flake.nix,flake.lock,config/vm.yml,\
+          nix/lib/**,nix/modules/**,\
+          nix/hosts/step-ca/certs/ssh_user_ca_key.pub}"
+      - "nix/hosts/metatron-vantage/**"
+      - "nix/hosts/estate-scanner/**"
+      - "config/ssh/kestra-estate-scanner.pub"
+
+  bastion:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      bastion:
+        address: root@10.0.2.10
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/bastion/**"
+
+  nix-builder:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      nix-builder:
+        address: root@10.0.2.12
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/nix-builder/**"
+
+  network-file-server:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      network-file-server:
+        address: root@10.0.2.4
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/network-file-server/**"
+
+  step-ca:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      step-ca:
+        address: root@192.168.2.235
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/step-ca/**"
+      - "config/authorized_keys"
+
+  iot-management-stack:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      iot-management-stack:
+        address: root@10.0.3.9
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/iot-management-stack/**"
+
+  openbao:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      openbao:
+        address: root@10.0.2.9
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/openbao/**"
+      - "config/openbao-aws.json"
+
+  keycloak:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      keycloak:
+        address: root@10.0.2.8
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/keycloak/**"
+
+  seaweedfs:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      seaweedfs:
+        address: root@10.0.2.11
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/seaweedfs/**"
+
+  # The Yuba runner itself. Local for the same reason as core.
+  management-stack:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    run: local
+    hosts:
+      management-stack:
+        address: root@192.168.2.241
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/management-stack/**"
+
+  ids-stack:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      ids-stack:
+        address: root@10.0.2.7
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/ids-stack/**"
+      # facts.k8s and facts.network
+      - "tofu/home/talos_cluster.tf"
+      - "ansible/playbooks/home_router/configure_router.yml"
+
+  monitoring-stack:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      monitoring-stack:
+        address: root@10.0.2.3
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/monitoring-stack/**"
+      - "clickhouse/**"
+      - "config/otel-collector-image.txt"
+      - "config/tenants.yml"
+      - "config/updates.yml"
+      - "ansible/playbooks/monitoring_stack/clickhouse/**"
+      - "ansible/playbooks/monitoring_stack/clickhouse-config.d/**"
+      - "ansible/playbooks/monitoring_stack/clickhouse-users.d/**"
+      - "ansible/playbooks/monitoring_stack/blackbox.yml"
+      - "ansible/playbooks/monitoring_stack/argos/**"
+
+  notifications-stack:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      notifications-stack:
+        address: root@10.0.2.6
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/notifications-stack/**"
+
+  adguard:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      adguard:
+        address: root@192.168.2.236
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/adguard/**"
+      - "nix/hosts/common/**"
+      - "config/adguard-settings.json"
+      - "config/technitium-settings.json"
+      - "scripts/technitium-apply.sh"
+
+  # Holds the resolver VIP, so its peer always goes first.
+  adguard-secondary:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    depends_on: [adguard]
+    hosts:
+      adguard-secondary:
+        address: root@192.168.2.237
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/adguard-secondary/**"
+      - "nix/hosts/common/**"
+      - "config/adguard-settings.json"
+      - "config/technitium-settings.json"
+      - "scripts/technitium-apply.sh"
+
+  home-gateway-stack:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      home-gateway-stack:
+        address: root@10.0.2.2
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/home-gateway-stack/**"
+      - "ansible/playbooks/home_gateway_stack/caddy/Caddyfile.j2"
+      - "ansible/playbooks/home_gateway_stack/unifi/init-mongo.sh"
+
+  # Goose runs on the host from its activated closure, so monitoring-stack always
+  # goes first. Rolling the host back does not undo DDL.
+  clickhouse:
+    engine: goose
+    apply_enabled: false
+    dir: clickhouse
+    depends_on: [monitoring-stack]
+    goose:
+      host: monitoring-stack
+    watch:
+      - "clickhouse/**"
+      - "ansible/playbooks/monitoring_stack/clickhouse/**"
+      - "nix/hosts/monitoring-stack/clickhouse.nix"
+      - "nix/hosts/monitoring-stack/clickhouse-goose.sh"
+
+  # Offline until the owner authorizes the cutover: with no host_key here or in
+  # YUBA_VYOS_HOST_KEY, Yuba refuses to connect. Repeat the exporter rollback
+  # drill first: the rehearsal has no record of how the 2026-12-24 17:23:06 UTC
+  # one ended.
+  router:
+    engine: vyos
+    apply_enabled: false
+    dir: .
+    vyos:
+      address: aether@10.0.2.1
+      user_ca: nix/hosts/step-ca/certs/ssh_user_ca_key.pub
+      render: [./router/render]
+      probe: [./router/probe]
+    watch:
+      - "router/**"
+      - "nix/hosts/step-ca/certs/ssh_user_ca_key.pub"
+      - "config/vm.yml"
+      - "config/otel-collector-image.txt"

@@ -237,7 +237,7 @@ policy `eol:`), registry tag → digest resolution, CISA KEV and EPSS feeds.
 
 ### 7.5 ClickHouse — `estate_updates`
 
-New file `ansible/playbooks/monitoring_stack/clickhouse/20-estate-updates.sql`,
+New file `clickhouse/20-estate-updates.sql`,
 same reconcile pattern as `09-vyos-observations.sql`:
 
 | Table | Key | Retention |

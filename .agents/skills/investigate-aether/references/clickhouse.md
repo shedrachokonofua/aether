@@ -100,5 +100,5 @@ StatusCode`. Trace coverage is application opt-in; absence is a coverage gap,
 not proof of no traffic.
 
 Sources: central OTel collector config, ClickStack DDL in
-`ansible/playbooks/monitoring_stack/clickhouse/`, and
+`clickhouse/`, and
 `tofu/home/kubernetes/grafana/` provisioning.

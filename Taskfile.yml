@@ -1110,7 +1110,16 @@ tasks:
           REMOTE_BUILD_PATH: /root/aether-build-monitoring-stack
           FLAKE_TARGET: monitoring-stack
   configure:monitoring-stack-schema:
-    desc: Reconcile ClickHouse schema and access on the NixOS monitoring stack (the playbook's clickhouse tags)
+    desc: Disabled — forward ClickHouse schema migrations are gated on Goose rollout (use configure:monitoring-stack-access for grants/users only)
+    cmds:
+      - |
+        echo "ERROR: configure:monitoring-stack-schema is disabled." >&2
+        echo "clickhouse-reconcile.service now reconciles access (grants/users) only and does not apply schema migrations." >&2
+        echo "Forward schema migrations live in clickhouse/migrations/ for Goose (apply_enabled: false pending rollout)." >&2
+        echo "For access reconciliation only, run: task configure:monitoring-stack-access" >&2
+        exit 1
+  configure:monitoring-stack-access:
+    desc: Reconcile ClickHouse access grants and users on the NixOS monitoring stack (does not apply schema migrations)
     vars:
       TARGET_IP:
         sh: echo "${TARGET_IP:-$(yq '.monitoring_stack.ip' config/vm.yml)}"

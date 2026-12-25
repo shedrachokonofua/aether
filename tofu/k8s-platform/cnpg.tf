@@ -93,6 +93,10 @@ resource "helm_release" "cnpg_barman_cloud" {
       requests = { cpu = "50m", memory = "64Mi" }
       limits   = { cpu = "250m", memory = "256Mi" }
     }
+
+    # With one copy the leader lock protects nothing, and the plugin exits when
+    # it cannot renew it during a control plane timeout.
+    additionalArgs = ["--leader-elect=false"]
   })]
 }
 

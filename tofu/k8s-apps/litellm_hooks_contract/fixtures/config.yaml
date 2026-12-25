@@ -142,6 +142,16 @@ model_list:
       api_base: http://127.0.0.1:9000/v1
       api_key: test-key
     model_info: {mode: responses}
+  # ChatGPT/Codex Responses leg for prompt-cacheable developer-system rewriting.
+  # lab.sh builds a fake unsigned JWT carrying chatgpt_account_id so
+  # Authenticator never reads disk (and no JWT literal trips secret scanners).
+  - model_name: "test/chatgpt-astra"
+    litellm_params:
+      model: chatgpt/test-chatgpt-astra
+      api_base: http://127.0.0.1:9000
+      api_key: os.environ/CHATGPT_TEST_API_KEY
+      allowed_openai_params: ["reasoning_effort"]
+    model_info: {system_as_string: true, mode: responses, supports_native_streaming: true, supported_openai_params: [prompt_cache_key, reasoning_effort, tools, tool_choice, parallel_tool_calls, stream, max_tokens, max_completion_tokens, extra_headers]}
   # Cache-policy, session-header, Z.AI dialect, and content-filter dialect legs.
   - model_name: "moira/dialect-filter"
     litellm_params:

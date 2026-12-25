@@ -1,0 +1,3 @@
+interfaces wireguard wg20 private-key
+interfaces wireguard wg20 peer link-personal public-key
+interfaces wireguard wg20 peer link-personal preshared-key

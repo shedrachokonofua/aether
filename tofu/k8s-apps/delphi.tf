@@ -224,7 +224,7 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
     spec = {
       instances             = 2
       primaryUpdateMethod   = "switchover"
-      primaryUpdateStrategy = "unsupervised"
+      primaryUpdateStrategy = "supervised" # Hold only during the placement rollout.
       smartShutdownTimeout  = local.cnpg_smart_shutdown_timeout
       enablePDB             = !local.cnpg_node_maintenance
       imageName             = lookup(local.aether_postgres_images, "delphi", "${local.gitlab_registry_host}/so/delphi/postgres:18.6-pgts1.6.1")

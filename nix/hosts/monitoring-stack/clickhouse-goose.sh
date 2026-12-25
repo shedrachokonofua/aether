@@ -1,0 +1,148 @@
+# shellcheck shell=bash
+# The Nix wrapper fixes bundle, dataRoot, credential, port and the container
+# commands. SSH supplies only a phase and the reviewed checksums/versions.
+set -euo pipefail
+umask 077
+: "${bundle:?}" "${dataRoot:?}" "${credential:?}" "${port:?}"
+export LC_ALL=C
+# Consume the request before Podman can attach to SSH stdin.
+if [[ $1 != observe ]]; then
+  read -r expected_cli expected_hash expected_version target
+fi
+exec < /dev/null
+cd "$bundle"
+# FD 9 is held by the NixOS activation guard across this exec.
+exec 8< "$dataRoot"
+flock -nx 8
+history_file="$dataRoot/yuba-goose.sha256"
+table=yuba_goose_version
+migrations=(migrations/*.sql)
+for i in "${!migrations[@]}"; do
+  [[ ${migrations[i]} =~ ^migrations/([0-9]{3})_[a-z][a-z0-9_]*\.sql$ ]]
+  (( 10#${BASH_REMATCH[1]} == 47 + i ))
+done
+[[ ${migrations[0]} == migrations/047_baseline.sql ]]
+last_file=${migrations[-1]##*/}
+last=$((10#${last_file%%_*}))
+manifest=$(sha256sum "${migrations[@]}" checks/sample.sql | sha256sum | cut -d' ' -f1)
+cli=$(goose -version)
+cli=${cli##* }
+[[ $cli =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+
+# Status and version in Goose may *create* the history table. Observation uses
+# only read-only queries, including before the first migration on an old host.
+query() { ch --readonly 1 --format TSVRaw --query "$1"; }
+observe_history() {
+  current=0
+  local exists rows line n f i=0
+  exists=$(query "EXISTS TABLE default.$table")
+  if [[ $exists == 1 ]]; then
+    rows=$(query "SELECT version_id, is_applied FROM default.$table ORDER BY version_id")
+    # Goose inserts an initial 0. Require a complete, unique, forward prefix.
+    while IFS= read -r line; do
+      if (( i == 0 )); then
+        n=0
+      else
+        f=${migrations[i-1]##*/}
+        n=$((10#${f%%_*}))
+      fi
+      [[ $line == "$n"$'\t'1 ]]
+      current=$n
+      ((++i))
+    done <<< "$rows"
+  else
+    [[ $exists == 0 ]]
+  fi
+
+  # Keep only file hashes beside the data disk, independent of host rollback.
+  # Goose stores version numbers but has no migration-content checksums. Seal
+  # the candidate before up so an interrupted DDL can retry only identical SQL.
+  if [[ -e $history_file ]]; then
+    local count
+    count=$(wc -l < "$history_file")
+    (( count >= i - 1 && count <= ${#migrations[@]} && count > 0 ))
+    sha256sum "${migrations[@]:0:count}" | cmp -s - "$history_file"
+  else
+    (( current == 0 ))
+  fi
+  if (( current == 0 )); then
+    ch --readonly 1 --multiquery < migrations/047_baseline.sql > /dev/null
+  fi
+}
+
+# Parse the candidate with the server distribution's own SQL formatter first.
+# Only the reviewed forward forms used by this stack are permitted. In
+# particular, there is no arbitrary up/down, data rewrite or destructive DDL.
+preflight() {
+  goose -env none -dir migrations validate > /dev/null
+  local f
+  for f in "${migrations[@]}"; do
+    format_sql < "$f" | awk '
+      /^$/ || /^;$/ || /^SELECT throwIf\(/ || /^CREATE FUNCTION IF NOT EXISTS / { next }
+      /^ALTER TABLE [a-z_]+\.[a-z_]+ \(MODIFY QUERY SELECT / { if (!index($0, "), (")) next }
+      /^ALTER TABLE [a-z_]+\.[a-z_]+ \(ADD COLUMN IF NOT EXISTS / {
+        gsub(/, \(ADD COLUMN IF NOT EXISTS /, "")
+        if (!index($0, ", (")) next
+      }
+      { exit 1 }
+    '
+  done
+}
+
+run_goose() {
+  local encoded url
+  encoded=$(sed -n 's/^CLICKHOUSE_PASSWORD=//p' "$credential" | jq -Rr @uri)
+  [[ -n $encoded && $encoded != *$'\n'* ]]
+  url="clickhouse://aether:$encoded@127.0.0.1:$port/default"
+  if [[ $1 == status ]]; then
+    url+='?readonly=1'
+  fi
+  GOOSE_DRIVER=clickhouse GOOSE_DBSTRING="$url" \
+    goose -env none -table "$table" -dir migrations -timeout 5m "$@"
+}
+
+# The last view can be newer than every event when status finishes. Give
+# ingest a bounded window, retrying only the specific missing-row check.
+# Query errors, schema drift and mask failures stop immediately.
+sample() {
+  local delay result
+  for delay in 0 1 2 4 8 15; do
+    if (( delay )); then sleep "$delay"; fi
+    if result=$(ch --readonly 1 --max_threads 1 --max_execution_time 15 --max_rows_to_read 100000 \
+        --multiquery < checks/sample.sql 2>&1 > /dev/null); then
+      return 0
+    fi
+    [[ $result == *"DB::Exception: no post-migration "*" sample:"* ]] || return 1
+  done
+  return 1
+}
+
+observe_history
+if [[ $1 == observe ]]; then
+  printf 'v1 %s %s %s\n' "$cli" "$manifest" "$current"
+  exit 0
+fi
+[[ $cli == "$expected_cli" && $manifest == "$expected_hash" && $current == "$expected_version" && $last == "$target" ]]
+
+case "$1" in
+  up)
+    (( current < last ))
+    preflight
+    sha256sum "${migrations[@]}" > "$history_file.new"
+    mv -f "$history_file.new" "$history_file"
+    run_goose up-to "$last" >&2
+    observe_history
+    ;;
+  status)
+    (( current == last ))
+    result=$(run_goose status 2>&1)
+    [[ $result != *Pending* && $result == *"$last_file"* ]]
+    ;;
+  sample)
+    (( current == last ))
+    sample
+    ;;
+  *) exit 2 ;;
+esac
+(( current == last ))
+printf 'ok %d\n' "$current"

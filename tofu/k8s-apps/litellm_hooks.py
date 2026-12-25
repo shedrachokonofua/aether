@@ -2611,3 +2611,119 @@ def _install_multimodal_rerank_query() -> None:
 
 
 _install_multimodal_rerank_query()
+
+
+_CHATGPT_MINIMAL_INSTRUCTIONS = "You are a helpful assistant."
+
+
+def _chatgpt_minimal_instructions() -> str:
+    return os.getenv("CHATGPT_DEFAULT_INSTRUCTIONS") or _CHATGPT_MINIMAL_INSTRUCTIONS
+
+
+def _install_chatgpt_cacheable_system_prompt() -> None:
+    """Move ChatGPT/Codex caller `instructions` into `input[0]` as a `developer` item.
+
+    ChatGPT's Codex backend (`chatgpt.com/backend-api/codex/responses`) does not
+    cache the top-level `instructions` field across turns: on Turn 2+ every token
+    in `instructions` — both LiteLLM's 7.5 KB `CHATGPT_DEFAULT_INSTRUCTIONS`
+    Codex CLI preamble (~1,627 tokens) and the caller's system prompt hoisted by
+    LiteLLM's chat-to-responses bridge — is re-processed uncached. On live
+    `chatgpt/gpt-6.3-astra` probes (2026-12-24), sending the system prompt in
+    `instructions` yielded 0.0% cache hit on Turn 2, moving it to `role: developer`
+    with the default Codex preamble left all 1,627 preamble tokens uncached
+    (72.9%), and moving it to `role: developer` with minimal `instructions`
+    achieved 99.3-99.5% cache hit (13 uncached tokens, with tools + developer +
+    history all cached).
+
+    Upstream `BerriAI/litellm` (checked through v1.116.0-rc.1 / main 2026-12-24)
+    still prepends `CHATGPT_DEFAULT_INSTRUCTIONS` onto `instructions` and leaves
+    hoisted system prompts there.
+
+    For non-Responses-Lite requests without `previous_response_id`:
+    - Moves any non-empty caller `instructions` into `input[0]` as a Responses
+      `{"type": "message", "role": "developer", "content": [{"type": "input_text",
+      "text": ...}]}` item (preserving subsequent developer/system/user order).
+    - Sets top-level `instructions` to `CHATGPT_DEFAULT_INSTRUCTIONS` (if set in
+      env) or `"You are a helpful assistant."` (~6 tokens; verified HTTP 200 on
+      gpt-6.3-astra, gpt-6.2-sol, and gpt-6.1-terra).
+
+    Re-check this patch point when bumping the LiteLLM image; drop it once
+    upstream places ChatGPT caller system prompts in `developer` input items and
+    stops prepending the Codex CLI preamble.
+    """
+    from litellm.llms.chatgpt.responses.transformation import (
+        ChatGPTResponsesAPIConfig,
+        is_codex_responses_lite_request,
+    )
+
+    orig = ChatGPTResponsesAPIConfig.transform_responses_api_request
+    if getattr(orig, "_aether_cacheable_system_prompt", False):
+        return
+
+    def transform_responses_api_request(
+        self: Any,
+        model: str,
+        input: Any,
+        response_api_optional_request_params: dict[str, Any],
+        litellm_params: Any,
+        headers: dict[str, Any],
+    ) -> dict[str, Any]:
+        if is_codex_responses_lite_request(headers or {}):
+            return orig(
+                self,
+                model,
+                input,
+                response_api_optional_request_params,
+                litellm_params,
+                headers,
+            )
+
+        minimal = _chatgpt_minimal_instructions()
+        params = response_api_optional_request_params
+        raw_instructions = params.get("instructions") if isinstance(params, dict) else None
+        has_prev_id = bool(params.get("previous_response_id")) if isinstance(params, dict) else False
+
+        next_input = input
+        next_params = params
+        if (
+            isinstance(raw_instructions, str)
+            and raw_instructions.strip()
+            and raw_instructions != minimal
+            and not has_prev_id
+        ):
+            dev_item: dict[str, Any] = {
+                "type": "message",
+                "role": "developer",
+                "content": [{"type": "input_text", "text": raw_instructions}],
+            }
+            if isinstance(input, str):
+                next_input = [dev_item, {"role": "user", "content": input}]
+            elif isinstance(input, dict):
+                next_input = [dev_item, input]
+            elif isinstance(input, (list, tuple)):
+                next_input = [dev_item, *input]
+            elif input is None:
+                next_input = [dev_item]
+            else:
+                next_input = [dev_item, *input]
+            next_params = {k: v for k, v in params.items() if k != "instructions"}
+
+        payload = orig(
+            self,
+            model,
+            next_input,
+            next_params,
+            litellm_params,
+            headers,
+        )
+        if not has_prev_id:
+            payload["instructions"] = minimal
+        return payload
+
+    transform_responses_api_request._aether_cacheable_system_prompt = True  # type: ignore[attr-defined]
+    ChatGPTResponsesAPIConfig.transform_responses_api_request = (  # type: ignore[method-assign]
+        transform_responses_api_request
+    )
+
+
+_install_chatgpt_cacheable_system_prompt()

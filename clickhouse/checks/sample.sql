@@ -1,0 +1,56 @@
+-- All reads are bounded. Never send a raw event or an HTTP field to Yuba.
+SELECT throwIf(count() != 6, 'unexpected alert column types')
+FROM system.columns
+WHERE database = 'suricata' AND table = 'alert' AND (name, type) IN (
+    ('tx_id', 'Nullable(UInt64)'), ('tx_guessed', 'Bool'), ('http_url', 'String'),
+    ('http_hostname', 'String'), ('http_http_method', 'LowCardinality(String)'), ('xff', 'String')
+);
+
+-- ClickHouse may inline SQL UDFs into create_table_query.
+SELECT throwIf(count() != 3, 'ingestion view no longer matches the migration')
+FROM system.tables
+WHERE engine = 'MaterializedView' AND (
+    (database = 'suricata' AND name = 'alert_mv'
+        AND (position(create_table_query, 'mask_http_target') > 0 OR position(create_table_query, '<redacted>') > 0)
+        AND position(create_table_query, 'xff') > 0
+        AND position(create_table_query, 'tx_guessed') > 0)
+    OR (database = 'suricata' AND name = 'http_mv'
+        AND (position(create_table_query, 'mask_http_target') > 0 OR position(create_table_query, '<redacted>') > 0))
+    OR (database = 'zeek' AND name = 'ssh_mv'
+        AND position(create_table_query, '^ssh') > 0)
+);
+
+SELECT throwIf(mask_http_target('GET', 'HTTP/1.1', '/test?token=fixture') != '/test?token=<redacted>'
+    OR mask_http_target('', '', '/unknown') != '<nonstandard>', 'HTTP masking failed');
+
+-- A historical row predating an updated projection cannot prove fresh ingest.
+-- Goose records timestamps to whole seconds. Wait for an event at least one
+-- full clock boundary past the corresponding migration, excluding future rows.
+-- Read the newest matching row via the leading Timestamp primary key.
+SELECT throwIf(uniqExact(tuple(tx_id, tx_guessed, http_url, http_hostname, http_http_method, xff, community_id)) != 1,
+    'no post-migration Suricata alert sample')
+FROM (
+    SELECT tx_id, tx_guessed, http_url, http_hostname, http_http_method, xff, community_id
+    FROM suricata.alert
+    WHERE Timestamp >= (SELECT tstamp + INTERVAL 1 SECOND FROM default.yuba_goose_version WHERE version_id = 49 AND is_applied = 1)
+      AND Timestamp <= now64(9)
+    ORDER BY Timestamp DESC LIMIT 1
+);
+
+SELECT throwIf(uniqExact(tuple(http_url, http_hostname, http_http_method)) != 1, 'no post-migration Suricata HTTP sample')
+FROM (
+    SELECT http_url, http_hostname, http_http_method
+    FROM suricata.http
+    WHERE Timestamp >= (SELECT tstamp + INTERVAL 1 SECOND FROM default.yuba_goose_version WHERE version_id = 50 AND is_applied = 1)
+      AND Timestamp <= now64(9)
+    ORDER BY Timestamp DESC LIMIT 1
+);
+
+SELECT throwIf(uniqExact(tuple(uid, hassh_server, community_id)) != 1, 'no post-migration Zeek SSH sample')
+FROM (
+    SELECT uid, hassh_server, community_id
+    FROM zeek.ssh
+    WHERE Timestamp >= (SELECT tstamp + INTERVAL 1 SECOND FROM default.yuba_goose_version WHERE version_id = 51 AND is_applied = 1)
+      AND Timestamp <= now64(9)
+    ORDER BY Timestamp DESC LIMIT 1
+);

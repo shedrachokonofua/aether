@@ -76,7 +76,11 @@ resource "helm_release" "kubescape" {
       sbomScanner = { enabled = true, resources = { requests = { cpu = "50m", memory = "64Mi" }, limits = { cpu = "1", memory = "4Gi" } } }
     }
     kubevuln = { gomemlimitPercentage = 0.8, resources = { requests = { cpu = "50m", memory = "256Mi" }, limits = { cpu = "2", memory = "2Gi" } } }
-    storage  = { gomemlimitPercentage = 0.8, resources = { requests = { cpu = "100m", memory = "400Mi" }, limits = { cpu = "1500m", memory = "1500Mi" } } }
+    storage = {
+      gomemlimitPercentage = 0.8, resources = { requests = { cpu = "100m", memory = "400Mi" }, limits = { cpu = "1500m", memory = "1500Mi" } }
+      # The chart default (500000 bytes) rejects larger VEX documents with HTTP 413.
+      kindQueues = { openvulnerabilityexchangecontainers = { maxObjectSize = 6291456 } }
+    }
   })]
 }
 

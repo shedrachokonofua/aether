@@ -3,6 +3,8 @@
   (:require [babashka.fs :as fs]
             [babashka.process :as proc]
             [cheshire.core :as json]
+            [clj-yaml.core :as yaml]
+            [clojure.set :as set]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing run-tests]]))
 
@@ -41,6 +43,154 @@
       (let [history (slurp (str (first (fs/glob dir ".local/state/yuba/*.jsonl"))))]
         (is (= 5 (count (str/split-lines history))))
         (is (not (str/includes? history "never-record-this")))))))
+
+;; Stack selection and the manual gate, read from yuba.yml, yuba.preview.yml and .gitlab-ci.yml.
+(def active-stacks (:stacks (yaml/parse-string (slurp "yuba.yml"))))
+(def preview-stacks (:stacks (yaml/parse-string (slurp "yuba.preview.yml"))))
+(def stacks (merge active-stacks preview-stacks))
+(def ci (yaml/parse-string (slurp ".gitlab-ci.yml")))
+(def vm (yaml/parse-string (slurp "config/vm.yml")))
+(def tracked
+  (str/split-lines (:out (proc/shell {:out :string} "git" "ls-files"))))
+(def tofu-stacks #{:identity :core :k8s-platform :k8s-apps :kestra-flows})
+;; Stacks whose real apply and probes have passed. Add one here in the same
+;; change that sets its apply_enabled and takes it out of the manual gate.
+(def verified #{})
+(def new-stacks (remove (comp tofu-stacks key) stacks))
+(def hosts (into {} (filter #(= "nixos" (:engine (val %))) stacks)))
+
+(def glob->regex
+  "Covers the glob forms that yuba.yml, yuba.preview.yml and the CI `changes` lists use."
+  (memoize
+   (fn [glob]
+     (re-pattern
+      (str/replace glob #"\*\*/|\*\*|\*|\{|\}|,|[^*{},]+"
+                   #(get {"**/" "(?:.*/)?" "**" ".*" "*" "[^/]*" "{" "(?:" "}" ")" "," "|"}
+                         % (java.util.regex.Pattern/quote %)))))))
+(defn matches? [globs file] (boolean (some #(re-matches (glob->regex %) file) globs)))
+(defn select [& files]
+  (set (for [[name {:keys [watch]}] stacks :when (some #(matches? watch %) files)] name)))
+(defn ci-changes [job] (mapcat :changes (get-in ci [job :rules])))
+(defn gated? [& files] (boolean (some #(matches? (ci-changes :manual-deploy-required) %) files)))
+(defn auto-applied? [name]
+  (let [{:keys [engine run apply_enabled]} (stacks name)]
+    (and (not= run "local") (or (= engine "tofu") apply_enabled))))
+
+(deftest stacks-stay-gated
+  (is (set/subset? tofu-stacks (set (keys active-stacks))))
+  (is (empty? (set/intersection (set (keys active-stacks)) (set (keys preview-stacks))))
+      "active and preview configs must not declare the same stack")
+  (doseq [[name _] active-stacks]
+    (is (or (tofu-stacks name) (contains? verified name))
+        (str name " must stay in yuba.preview.yml until verified so yuba plan --changed works")))
+  (doseq [[name stack] new-stacks]
+    (is (= (contains? verified name) (:apply_enabled stack)) name))
+  (testing "a runner never applies to itself"
+    (is (= "local" (:run (:core stacks)) (:run (:management-stack stacks)))))
+  (testing "yuba.yml and yuba.preview.yml decide what may deploy"
+    (is (matches? (ci-changes :owner-approval) "yuba.yml"))
+    (is (matches? (ci-changes :owner-approval) "yuba.preview.yml"))))
+
+(deftest hosts-match-the-flake-and-the-inventory
+  (let [flake (set (map (comp keyword second)
+                        (re-seq #"(?m)^\s*\./nix/hosts/([a-z0-9-]+)$" (slurp "flake.nix"))))
+        address {:metatron-vantage [:estate_scanner :ip]
+                 :network-file-server [:nfs :ip :vyos]
+                 :management-stack [:management_stack :ip :gigahub]}]
+    (is (= flake (conj (set (keys hosts)) :morpheus)))
+    (doseq [[name stack] hosts
+            :let [path (address name [(keyword (str/replace (clojure.core/name name) "-" "_")) :ip])]]
+      (is (= [name] (keys (:hosts stack))) "one host per stack")
+      (is (= (str "root@" (get-in vm path)) (get-in stack [:hosts name :address])) name))
+    (is (= (str "aether@" (get-in vm [:management_stack :gateway :vyos]))
+           (get-in stacks [:router :vyos :address])))))
+
+(deftest selection
+  (let [all-hosts (set (keys hosts))]
+    (doseq [[label files expected]
+            [["one host" ["nix/hosts/keycloak/default.nix"] #{:keycloak}]
+             ["a module that another host imports" ["nix/hosts/estate-scanner/aether-scan.bb"] #{:metatron-vantage}]
+             ["shared Nix inputs" ["flake.lock"] all-hosts]
+             ["shared facts" ["nix/lib/facts.nix"] all-hosts]
+             ["shared modules" ["nix/modules/base.nix"] all-hosts]
+             ["user CA" ["nix/hosts/step-ca/certs/ssh_user_ca_key.pub"] (conj all-hosts :router)]
+             ["inventory" ["config/vm.yml"] (conj all-hosts :router :identity :core)]
+             ["migration with its host" ["clickhouse/migrations/047_baseline.sql"] #{:monitoring-stack :clickhouse}]
+             ["migration helper" ["nix/hosts/monitoring-stack/clickhouse-goose.sh"] #{:monitoring-stack :clickhouse}]
+             ["legacy schema path" ["ansible/playbooks/monitoring_stack/clickhouse/48-x.sql"] #{:monitoring-stack :clickhouse}]
+             ["host without migrations" ["nix/hosts/monitoring-stack/exporters.nix"] #{:monitoring-stack}]
+             ["technitium pair" ["config/technitium-settings.json"] #{:adguard :adguard-secondary}]
+             ["technitium module" ["nix/hosts/common/technitium-resolver.nix"] #{:adguard :adguard-secondary}]
+             ["router" ["router/config.set"] #{:router}]
+             ["collector image" ["config/otel-collector-image.txt"] #{:monitoring-stack :router}]
+             ["existing Tofu stack" ["tofu/k8s-apps/litellm.tf"] #{:k8s-apps}]
+             ["unrelated" ["README.md" "docs/yuba.md"] #{}]
+             ["unknown" ["nix/hosts/not-a-host/default.nix"] #{}]
+             ["mixed" ["tofu/k8s-apps/litellm.tf" "router/config.set" "README.md"] #{:k8s-apps :router}]]]
+      (testing label (is (= expected (apply select files)))))))
+
+(deftest order
+  (is (= ["adguard"] (get-in stacks [:adguard-secondary :depends_on])))
+  (is (= ["monitoring-stack"] (get-in stacks [:clickhouse :depends_on]))))
+
+(deftest watch-globs-are-real
+  (doseq [[name {:keys [watch]}] new-stacks
+          glob watch
+          ;; Moved to clickhouse/. A branch from before the move can bring it back.
+          :when (not= glob "ansible/playbooks/monitoring_stack/clickhouse/**")]
+    (is (some #(matches? [glob] %) tracked) (str name " watches no file with " glob))))
+
+(defn resolve-from [file path]
+  (str (fs/relativize (fs/cwd) (fs/normalize (fs/absolutize (fs/path (fs/parent file) path))))))
+(defn nix-inputs
+  "Tracked files that a Nix file reads by path. A directory counts whole, unless
+  the file only appends names to the variable it is bound to."
+  [file]
+  (let [code (str/replace (slurp file) #"(?m)^\s*#.*$" "")
+        joined (for [[_ v path] (re-seq #"(\w+)\s*=\s*((?:\.\./)+[\w./-]+);" code)
+                     [_ tail] (re-seq (re-pattern (str "\\b" v " \\+ \"(/[^\"]+)\"")) code)]
+                 [path (str path tail)])
+        paths (concat (map second joined)
+                      (remove (set (map first joined))
+                              (re-seq #"(?<![\w/.])\.{1,2}/[\w./-]+" code)))]
+    (for [path (map #(resolve-from file %) paths)
+          t tracked
+          :when (or (= t path) (str/starts-with? t (str path "/")))]
+      t)))
+
+(deftest hosts-watch-what-their-nix-files-read
+  (is (some #{"clickhouse/migrations/047_baseline.sql"}
+            (nix-inputs "nix/hosts/monitoring-stack/clickhouse.nix")))
+  (doseq [[name {:keys [watch]}] hosts
+          file (filter #(and (str/starts-with? % "nix/hosts/") (str/ends-with? % ".nix")
+                             (matches? watch %)) tracked)
+          :let [facts (set (map second (re-seq #"\bfacts\.(k8s|network|ssh_authorized_keys)" (slurp file))))]
+          input (concat (nix-inputs file)
+                        (keep {"k8s" "tofu/home/talos_cluster.tf"
+                               "network" "ansible/playbooks/home_router/configure_router.yml"
+                               "ssh_authorized_keys" "config/authorized_keys"} facts))]
+    (is (matches? watch input) (str name " reads " input " through " file))))
+
+(deftest manual-gate-covers-every-unapplied-stack
+  (let [unapplied (remove auto-applied? (keys stacks))]
+    (is (= (set unapplied) (conj (set (map key new-stacks)) :core)))
+    (is (empty? (for [file tracked
+                      :when (and (some #(matches? (:watch (stacks %)) file) unapplied)
+                                 (not (gated? file)))]
+                  file))))
+  (testing "hosts without a stack"
+    (is (gated? "nix/hosts/morpheus/default.nix"))
+    (is (gated? "nix/hosts/not-a-host/default.nix")))
+  (testing "an auto-applied change does not hide an unapplied one"
+    (is (gated? "tofu/k8s-apps/litellm.tf" "clickhouse/migrations/047_baseline.sql")))
+  (testing "auto-applied and unrelated changes stay free"
+    (is (not (gated? "tofu/k8s-apps/litellm.tf" "README.md")))))
+
+(deftest this-check-runs-when-its-inputs-change
+  (is (empty? (for [file tracked
+                    :when (and (some #(matches? (:watch (val %)) file) new-stacks)
+                               (not (matches? (ci-changes :yuba-validate) file)))]
+                file))))
 
 (let [{:keys [fail error]} (run-tests 'check-yuba-ci)]
   (System/exit (if (zero? (+ fail error)) 0 1)))

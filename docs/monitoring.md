@@ -28,7 +28,7 @@ and a verified receiver. See [deployment dependencies](#talos-kubelet-cpu-profil
 The NixOS host is declared in `nix/hosts/monitoring-stack/`. Collector routing
 and scrape jobs live in `collector.nix`. All central collectors and the local profile
 converter use the image pinned in `config/otel-collector-image.txt`.
-`clickhouse.nix` reconciles the SQL in `ansible/playbooks/monitoring_stack/clickhouse/`.
+`clickhouse.nix` reconciles the SQL in the repo-root `clickhouse/` directory.
 
 ### Data Retention
 
@@ -57,8 +57,8 @@ the archive contains 40,386,780 samples in 854 gzip objects (117,373,223 bytes).
 The `otel` tables use storage policy `telemetry`, rooted at
 `/var/lib/telemetry/clickhouse`; `config/vm.yml` declares a 2 TiB telemetry disk.
 DDL and storage configuration live in
-`ansible/playbooks/monitoring_stack/clickhouse/20-otel-schema.sql` and
-`clickhouse-config.d/aether-telemetry-storage.xml` in the same playbook directory.
+`clickhouse/20-otel-schema.sql` and
+`ansible/playbooks/monitoring_stack/clickhouse-config.d/aether-telemetry-storage.xml`.
 
 Tempo, GreptimeDB, Janus, VM Grafana, Prometheus, and Loki have been removed.
 GreptimeDB's archive bucket is retained, not an active telemetry archive;
@@ -403,8 +403,11 @@ capture total. Do not add pprof and eBPF estimates together. They can overlap.
 **Deployment dependencies**
 
 Provision the writer through core first. Run `task configure:monitoring-stack`
-and `task configure:monitoring-stack-schema` and verify access with each reader
-role. Check the certificate identity on port 14319 before enabling agents.
+and `task configure:monitoring-stack-access` (access grants/users only; forward
+ClickHouse schema migrations live in `clickhouse/migrations/` and remain gated
+on Goose rollout, so `task configure:monitoring-stack-schema` fails closed) and
+verify access with each reader role. Check the certificate identity on port
+14319 before enabling agents.
 In k8s-platform, `otel_profiling_pki_ready` requests the client certificate.
 Set core's `talos_ebpf_profiling_ready` and then k8s-platform's
 `otel_profiling_ready` together in the same maintenance window. Both switches
@@ -709,7 +712,7 @@ Every host ships its `sshd`, `sshd-session`, `sudo` and `su` journal entries:
   journal.
 
 Two materialized views on `otel.otel_logs`
-(`ansible/playbooks/monitoring_stack/clickhouse/21-host-auth-events.sql`) fill
+(`clickhouse/21-host-auth-events.sql`) fill
 small tables at insert time, because a raw body scan over a useful baseline is
 too slow for an alert rule (about 17s for 7 days through the read-only
 identity):

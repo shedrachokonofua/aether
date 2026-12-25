@@ -7,7 +7,7 @@
 #     -> ClickHouse otel.otel_logs (ResourceAttributes['log.source'] = 'macos_lulu')
 #
 # Consumed by ClickHouse view `metatron.v_macos_endpoint_events`
-# (ansible/playbooks/monitoring_stack/clickhouse/28-metatron-zeek-pqc-enrichment.sql).
+# (clickhouse/28-metatron-zeek-pqc-enrichment.sql).
 
 receivers:
   filelog/macos_santa:

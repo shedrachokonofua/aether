@@ -1,0 +1,98 @@
+#!/usr/bin/env bb
+;; No shell evaluation, controller credentials or router access. Only public
+;; inventory facts and a narrow list of native nodes to retain on the router.
+(require '[cheshire.core :as json]
+         '[clj-yaml.core :as yaml]
+         '[clojure.set :as sets]
+         '[clojure.string :as str])
+
+(defn ensure! [ok reason]
+  (when-not ok
+    (binding [*out* *err*] (println reason))
+    (System/exit 2)))
+
+(defn lines [file]
+  (remove #(or (str/blank? %) (str/starts-with? % "#"))
+          (str/split-lines (slurp file))))
+
+(def facts (yaml/parse-string (slurp "config/vm.yml")))
+(def personal? (true? (get-in facts [:home_router :personal_wg_enabled])))
+(def otel-version
+  (second (re-find #":([0-9]+\.[0-9]+\.[0-9]+)@sha256:[0-9a-f]{64}$"
+                   (str/trim (slurp "config/otel-collector-image.txt")))))
+(defn fact [[_ k]]
+  (let [v (case k
+            "otel_version" otel-version
+            "filer_grpc" (+ 10000 (get-in facts [:seaweedfs :ports :filer]))
+            (get-in {:vm facts} (map keyword (str/split k #"\."))))]
+    (ensure! (cond
+               (= k "otel_version") (some? v)
+               (or (= k "filer_grpc") (str/includes? k ".ports."))
+               (and (int? v) (<= 1 v 65535))
+               :else (and (string? v)
+                          (re-matches #"[0-9]{1,3}(?:\.[0-9]{1,3}){3}" v)
+                          (every? #(<= 0 (parse-long %) 255) (str/split v #"\."))))
+             (str "Missing or invalid public router fact " k))
+    (str v)))
+
+(defn declarations [extension]
+  (concat (lines (str "router/config." extension))
+          (when personal? (lines (str "router/personal." extension)))))
+
+(def commands
+  (mapv #(str/replace % #"@\{([a-z0-9_.]+)\}" fact) (declarations "set")))
+(ensure! (every? #(and (str/starts-with? % "set ")
+                       (not (re-find #"@\{|\{\{|[\r\n\u0000]" %))) commands)
+         "Invalid or unresolved VyOS declaration")
+(ensure! (= (count commands) (count (distinct commands))) "Duplicate VyOS declaration")
+(def config {:commands commands
+             :require (vec (declarations "require"))
+             :preserve (vec (lines "router/preserve"))})
+
+;; Compare the already-redacted ClickHouse snapshot offline. Like
+;; scripts/router-drift.py, ignore quoting and whitespace differences. Never
+;; print a line, including on parse failure. A snapshot with an unredacted
+;; credential is invalid, including the older encrypted-password leak.
+(defn norm [s]
+  (-> s (str/replace #"['\"]" "") (str/replace #"\s+" " ") str/trim))
+(defn under? [node line]
+  (let [path (str "set " node)]
+    (or (= path line) (str/starts-with? line (str path " ")))))
+(defn category [line]
+  (case (second (str/split line #" "))
+    "system" "system" "service" "service" "interfaces" "interfaces"
+    "container" (cond (under? "container name vyos-exporter" line) "exporter"
+                      (under? "container name otel-collector" line) "collector"
+                      :else "other-container")
+    "protocols" "protocols" "firewall" "firewall" "nat" "nat" "other"))
+(defn parity! [snapshot]
+  (let [raw (str/split-lines (slurp snapshot))
+        live (set (map norm raw))
+        wanted (set (map norm commands))
+        paths (concat (:require config) (:preserve config))
+        inherited? (fn [line] (some #(under? % line) paths))
+        absent (remove (fn [p] (some #(under? p %) live)) (:require config))
+        missing (sets/difference wanted live)
+        extra (remove inherited? (sets/difference live wanted))
+        credential #" (?:authentication (?:username|password)|encrypted-password|plaintext-password|private-key|preshared-key|pre-shared-secret|public-keys \S+ key) "]
+    (ensure! (and (seq raw) (= (count live) (count raw))
+                  (every? #(str/starts-with? % "set ") raw))
+             "Expected a nonempty snapshot of unique VyOS set commands")
+    (ensure! (every? #(or (not (re-find credential %)) (str/ends-with? % " <redacted>")) live)
+             "Unsafe snapshot: credentials must be redacted at source")
+    (println (json/generate-string
+              {:snapshot (count live)
+               :declared (count wanted)
+               :matched (count (sets/intersection wanted live))
+               :retained (count (filter inherited? (sets/difference live wanted)))
+               :missing_required (count absent)
+               :missing (frequencies (map category missing))
+               :undeclared (frequencies (map category extra))}))
+    (when (or (seq missing) (seq extra) (seq absent))
+      (System/exit 1))))
+
+(cond
+  (empty? *command-line-args*) (println (json/generate-string config))
+  (and (= 2 (count *command-line-args*)) (= "--parity" (first *command-line-args*)))
+  (parity! (second *command-line-args*))
+  :else (ensure! false "Usage: router/render [--parity sanitized-snapshot.set]"))

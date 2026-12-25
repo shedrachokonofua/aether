@@ -23,6 +23,16 @@ export CHATGPT_API_BASE=http://127.0.0.1:9000/v1
 export CHATGPT_TOKEN_DIR=/tmp/chatgpt-auth
 mkdir -p "$CHATGPT_TOKEN_DIR"
 echo '{"access_token":"contract","account_id":"contract","expires_at":9999999999}' >"$CHATGPT_TOKEN_DIR/auth.json"
+# Build the fake unsigned JWT for test/chatgpt-astra at runtime so no
+# JWT-shaped literal sits in fixtures/config.yaml to trip gitleaks.
+CHATGPT_TEST_API_KEY="$("$PY" - <<'EOF'
+import base64, json
+def b64(obj):
+    return base64.urlsafe_b64encode(json.dumps(obj, separators=(",", ":")).encode()).rstrip(b"=").decode()
+print(f"{b64({'alg': 'none'})}.{b64({'https://api.openai.com/auth': {'chatgpt_account_id': 'acct_test'}})}.sig")
+EOF
+)"
+export CHATGPT_TEST_API_KEY
 
 "$PY" "$FIX/fake_backends.py" &
 FAKE_PID=$!

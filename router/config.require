@@ -1,0 +1,19 @@
+interfaces pppoe pppoe0 authentication username
+interfaces pppoe pppoe0 authentication password
+interfaces wireguard wg10 private-key
+interfaces wireguard wg10 peer aws address
+interfaces wireguard wg10 peer aws public-key
+interfaces wireguard wg10 peer aws preshared-key
+interfaces wireguard wg11 private-key
+interfaces wireguard wg11 peer gcp address
+interfaces wireguard wg11 peer gcp public-key
+interfaces wireguard wg11 peer gcp preshared-key
+interfaces wireguard wg12 private-key
+interfaces wireguard wg12 peer oci address
+interfaces wireguard wg12 peer oci public-key
+interfaces wireguard wg12 peer oci preshared-key
+# Provisioned by the image. Refuse replacement if the admin or either
+# management interface has gone missing.
+system login user aether
+interfaces ethernet eth0 address
+interfaces ethernet eth1 address

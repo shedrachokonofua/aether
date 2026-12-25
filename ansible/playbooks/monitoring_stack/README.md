@@ -59,12 +59,14 @@ untouched. No task deletes the archived bucket.
 
 ## ClickHouse schema
 
+- The canonical SQL is the repo-root `clickhouse/` directory, shared with
+  `nix/hosts/monitoring-stack/clickhouse.nix`. Keep it to `*.sql` files only.
 - `clickhouse/*.sql` is copied to the host `clickhouse/init/` and mounted as `/docker-entrypoint-initdb.d` (runs only on empty data volumes).
 - Live migrations that must not re-run on greenfield init live in `clickhouse-migrations/` (e.g. `09-zeek-conn-ingested-at.sql`). Apply those manually with `clickhouse-client` per the file runbook and `docs/monitoring.md`.
 - `clickhouse/10-argos-schema.sql` is the accepted Argos `001_initial` schema. The
   `argos` task reapplies its idempotent DDL and records the immutable checksum in
   `argos.schema_migrations`; it must not be edited after first application.
-- `estate_scan` ClickHouse schema in `ansible/playbooks/monitoring_stack/clickhouse/11-estate-scan-schema.sql`; apply with `task configure:estate-scan-schema` (also reconciles the `estate_scan` writer role/user).
+- `estate_scan` ClickHouse schema in `clickhouse/11-estate-scan-schema.sql`; apply with `task configure:estate-scan-schema` (also reconciles the `estate_scan` writer role/user).
 - Writer password on the guest: `task configure:estate-scanner-credentials`.
   After first application the `001_initial` checksum is immutable.
 - `clickhouse/20-otel-schema.sql` owns `otel.otel_logs` (120 days),

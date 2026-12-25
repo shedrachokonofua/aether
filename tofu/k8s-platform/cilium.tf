@@ -93,7 +93,7 @@ resource "helm_release" "cilium" {
       # /var/run/cilium/hubble/k8s-flows.log on each node (tmpfs; at most
       # 3 x 10 MB); the node OTel collector tails the file (otel_collector.tf)
       # and the monitoring stack aggregates per minute
-      # (ansible/playbooks/monitoring_stack/clickhouse/29-k8s-flows.sql).
+      # (clickhouse/29-k8s-flows.sql).
       # Recording only: nothing here allows or denies traffic.
       #
       # Kept: new TCP connections (SYN, not a reply), non-reply UDP flow
