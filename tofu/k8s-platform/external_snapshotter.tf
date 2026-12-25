@@ -152,19 +152,21 @@ locals {
             spec = merge(yamldecode(manifest).spec.template.spec, {
               containers = [
                 for container in yamldecode(manifest).spec.template.spec.containers :
-                merge(container, container.name == "snapshot-controller" ? {
-                  # Upstream ships --v=5, which logs every object on each 15m resync
-                  # (82k lines/h at 582 snapshots). Errors log at any level.
-                  args = [for arg in try(container.args, []) : startswith(arg, "--v=") ? "--v=2" : arg]
-                  # 30d: ARM-pool p95 35Mi, fleet max 46Mi, ARM-pool CPU p50 3m.
-                  # Overlay upstream manifests to add snapshot-controller resources without replacing other fields.
-                  resources = merge(try(container.resources, {}), {
-                    requests = merge(try(container.resources.requests, {}), {
-                      cpu    = "10m"
-                      memory = "48Mi"
+                merge(container, {
+                  for k, v in {
+                    # Upstream ships --v=5, which logs every object on each 15m resync
+                    # (82k lines/h at 582 snapshots). Errors log at any level.
+                    args = [for arg in try(container.args, []) : startswith(arg, "--v=") ? "--v=2" : arg]
+                    # 30d: ARM-pool p95 35Mi, fleet max 46Mi, ARM-pool CPU p50 3m.
+                    # Overlay upstream manifests to add snapshot-controller resources without replacing other fields.
+                    resources = merge(try(container.resources, {}), {
+                      requests = merge(try(container.resources.requests, {}), {
+                        cpu    = "10m"
+                        memory = "48Mi"
+                      })
                     })
-                  })
-                } : {})
+                  } : k => v if container.name == "snapshot-controller"
+                })
               ]
             })
           })
