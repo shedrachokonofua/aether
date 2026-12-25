@@ -5,7 +5,7 @@ Augur publishes findings to NATS and shows them in a private web UI. Grafana kee
 ## Data flow
 
 1. The Rust service reads ClickHouse metrics, logs, traces, Kubernetes events, CPU profiles, flows and address declarations. The application user can write only in the `augur` database. Startup migrations create the analytical tables and views. The raw gauge, sum, histogram, log and trace tables require explicit `augur_rows` policies in addition to SELECT. Before trusting coverage, compare counts over the same completed interval under the Augur identity and the Grafana reader. A successful empty query can indicate missing row access.
-2. A single scorer keeps its state and outbox in SQLite on a 48 GiB Ceph RBD volume. It calls the private PyTorch worker. The worker can learn online and discover relationships from live traffic before an offline bundle exists. Its checkpoints use a separate RBD volume.
+2. One Rust scorer runs with the ML worker, trainer and training queue disabled. It refreshes statistical baselines in the background and publishes only complete snapshots.
 3. The publisher sends live episode transitions to `augur.episodes.v1` on the `AUGUR` JetStream stream in the `EVENTS` account. It uses a step-ca client certificate and records delivery after acknowledgement. Replay and synthetic events stay local.
 4. The home gateway authenticates admins at [Augur](https://augur.home.shdr.ch). The Kubernetes gateway sends `/v1` and `/readyz` to Rust and the rest to Pop. The UI reads the API directly, so an episode in the UI alone does not prove NATS delivery.
 
@@ -19,11 +19,17 @@ The scorer can reconstruct earlier windows from retained ClickHouse telemetry wh
 
 ## Placement and training
 
-The always-on worker requests one shared NVIDIA slot and prefers `talos-smith` (GTX 1660 SUPER). Kubernetes can place it on another GPU node. A slot does not reserve a fixed amount of VRAM. Check the assigned node and the worker's CUDA startup check.
+The optional ML worker requests one shared NVIDIA slot and prefers `talos-smith` (GTX 1660 SUPER). Kubernetes can place it on another GPU node. A slot does not reserve a fixed amount of VRAM. Check the assigned node and the worker's CUDA startup check.
 
-The trainer is a persistent Deployment pinned to `talos-neo` (RTX PRO 6000). It holds one Kubernetes GPU slot even while idle. The API requests training on demand over a private service. All three pods share the `augur-models` CephFS claim for frozen datasets and versioned bundles. The optional one-shot training Job stays disabled.
+When enabled, the trainer is a persistent Deployment pinned to `talos-neo` (RTX PRO 6000). It holds one Kubernetes GPU slot even while idle. The API requests training on demand over a private service. All three pods share the `augur-models` CephFS claim for frozen datasets and versioned bundles. The optional one-shot training Job stays disabled.
 
 The scorer starts without a pretrained bundle. Once enough history is available the trainer can fit a candidate and compare it with the incumbent on withheld data. An inconclusive or worse result leaves the serving model in place. After promotion or rollback, check the active bundle in `/v1/models` and confirm the worker has loaded it. Verify the same digest after a restart. Model changes do not modify Grafana or alert delivery.
+
+## Load on ClickHouse
+
+To protect shared storage, `tofu/k8s-apps/augur.tf` limits memory, threads and bandwidth for the Augur ClickHouse user. It disables automatic aggregation, sort and join spills and sets hourly read and write quotas. The background refresh backs off. Scoring uses a recent snapshot or reports a coverage gap. After the hourly quota runs out, every Augur query fails until the interval ends.
+
+`augur.enabled` in that file turns the detector off and keeps its volume, secrets and routes. To stop it at once, run `kubectl -n augur scale deploy/augur --replicas=0`, then set `augur.enabled = false`, because the next Helm upgrade would start it again. The worker and the trainer above are switched separately.
 
 ## JetStream capacity
 
@@ -31,8 +37,8 @@ The shared EVENTS account allows 13 GiB. When sizing it, count the GITLAB stream
 
 ## Release and verification
 
-- [Augur CI](https://gitlab.home.shdr.ch/so/augur/-/pipelines) builds the two images and OCI chart and publishes the UI to Pop. Pin the full release commit and both image digests together in `tofu/k8s-apps/augur.tf`.
+- [Augur CI](https://gitlab.home.shdr.ch/so/augur/-/pipelines) builds the two images and OCI chart and publishes the UI to Pop. Pin the full release commit and the image digest it built together in `tofu/k8s-apps/augur.tf`.
 - Review the `k8s-platform` plan for the namespace and NATS permissions, then `k8s-apps` for the scoped database user, certificates, storage and chart. Apply in that order through the approved Aether workflow. Deploy the home gateway with `task configure:home-gateway-stack` for route changes.
-- Verify all three pods and their placement with `kubectl -n augur get pods -o wide` in context `admin@aether-k8s`. Check the certificate and HTTPRoute conditions. An unauthenticated browser should reach sign-in.
-- From an authenticated session check `/readyz` twice. Verify that `last_cutoff` advances, `worker_degraded` is false, `nats.connected` is true and neither outbox builds up retries. Check `/v1/coverage` for source and learning gaps. HTTP 200 alone is insufficient.
+- Verify the single Rust scorer and the PostgreSQL primary with `kubectl -n augur get pods -o wide` in context `admin@aether-k8s`. Check the certificate and HTTPRoute conditions. An unauthenticated browser should reach sign-in.
+- From an authenticated session check `/readyz` twice. Verify that `last_cutoff` advances, `nats.connected` is true and neither outbox builds up retries. Check `/v1/coverage` for source and learning gaps. HTTP 200 alone is insufficient.
 - After a real episode transition, compare `/v1/episode-events` with `nats.published_total` and the outbox. An idle fleet can legitimately have zero deliveries. Keep live alarms independent when investigating missing predictions or a delivery backlog.

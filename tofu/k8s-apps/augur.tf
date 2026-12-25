@@ -1,7 +1,9 @@
 # Augur owns the chart, analytics schema and live event publisher. Aether
 # owns credentials, event permissions, storage, placement and routing.
 locals {
-  augur_release   = "4b421c60cf3f14b97b0fdcc14e7c4658cc714698"
+  augur_release = "0f3d0646a3f3cc4a78a8a56418fb2d8eddcef66e"
+  # The image that release built. Move both together.
+  augur_image     = "sha256:35ea4e20877f75b50b5650a37a922d53c03fe43fbde4642a4d4d72344ddd8786"
   augur_namespace = lookup(local.namespaces, "augur", "augur")
   augur_cnpg      = "augur-cnpg"
   augur_db_name   = "augur"
@@ -22,6 +24,33 @@ locals {
     "otel.profile_cpu_by_workload", "otel.profile_fleet_stacks",
     "aether.k8s_flows", "network.address_declared", "system.databases",
   ])
+  # Disable automatic aggregation, sort and hash join spills on shared storage.
+  # Keep the fold's lower memory/thread overrides legal. Zero means unlimited
+  # for memory and temporary storage, so use a positive temporary-file fuse.
+  augur_clickhouse_limits = {
+    settings = <<-SQL
+      ALTER USER augur SETTINGS
+        max_threads = 2 MIN 1 MAX 2,
+        max_memory_usage = 2500000000 MIN 1 MAX 2500000000,
+        max_memory_usage_for_user = 3500000000 READONLY,
+        max_bytes_before_external_group_by = 0 READONLY,
+        max_bytes_ratio_before_external_group_by = 0 READONLY,
+        max_bytes_before_external_sort = 0 READONLY,
+        max_bytes_ratio_before_external_sort = 0 READONLY,
+        max_bytes_before_external_join = 0 READONLY,
+        max_bytes_ratio_before_external_join = 0 READONLY,
+        join_algorithm = 'direct,parallel_hash,hash' READONLY,
+        max_temporary_data_on_disk_size_for_user = 1 READONLY,
+        max_local_read_bandwidth = 100000000 READONLY,
+        max_local_write_bandwidth = 20000000 READONLY,
+        cancel_http_readonly_queries_on_client_close = 1 MIN 1 MAX 1
+    SQL
+    quota    = <<-SQL
+      CREATE QUOTA OR REPLACE augur_hourly KEYED BY user_name
+        FOR INTERVAL 1 hour MAX read_bytes = 300000000000, written_bytes = 15000000000
+        TO augur
+    SQL
+  }
 }
 
 resource "random_password" "augur_clickhouse" {
@@ -57,6 +86,30 @@ resource "terraform_data" "augur_clickhouse" {
     environment = {
       ADMIN_CH_PASS = local.secrets["clickhouse.password"]
       PW_HASH       = sha256(random_password.augur_clickhouse.result)
+    }
+  }
+}
+
+resource "terraform_data" "augur_clickhouse_limits" {
+  triggers_replace = [terraform_data.augur_clickhouse.id, local.augur_clickhouse_limits]
+
+  provisioner "local-exec" {
+    interpreter = ["bash", "-c"]
+    command     = <<-EOT
+      set -euo pipefail
+      for sql in "$SETTINGS" "$QUOTA"; do
+        response=$(curl --fail --silent --show-error --user "aether:$ADMIN_CH_PASS" \
+          --data-binary "$sql" "${local.augur_clickhouse_url}/?wait_end_of_query=1")
+        if [[ -n "$response" ]]; then
+          echo "Unexpected ClickHouse response while installing Augur limits" >&2
+          exit 1
+        fi
+      done
+    EOT
+    environment = {
+      ADMIN_CH_PASS = local.secrets["clickhouse.password"]
+      SETTINGS      = local.augur_clickhouse_limits.settings
+      QUOTA         = local.augur_clickhouse_limits.quota
     }
   }
 }
@@ -364,6 +417,7 @@ resource "kubectl_manifest" "augur_cnpg" {
 resource "helm_release" "augur" {
   depends_on = [
     terraform_data.augur_otel_rows,
+    terraform_data.augur_clickhouse_limits,
     kubectl_manifest.augur_nats_cert,
     kubectl_manifest.augur_api_ingress,
     kubectl_manifest.augur_cnpg,
@@ -386,15 +440,12 @@ resource "helm_release" "augur" {
     gateway          = { enabled = true, name = "main-gateway", namespace = "default" }
     pop              = { namespace = local.pop_namespace, createReferenceGrant = true }
     augur = {
-      # Paused since 2026-12-23: its closed-hour cache rebuild outlasts its own
-      # client timeout and retries forever, loading the SSD that ClickHouse
-      # shares with talos-niobe's etcd. Turn on once that rebuild is fixed.
+      # Verify the limits through the scorer account before starting the detector.
       enabled = false
       image = {
         repository = "${local.gitlab_registry_host}/so/augur/augur"
-        tag        = "main"
-        digest     = ""
-        pullPolicy = "Always"
+        digest     = local.augur_image
+        pullPolicy = "IfNotPresent"
       }
       auth = { mode = "proxy", proxyHeader = "X-Forwarded-User" }
       mcp = {
@@ -478,10 +529,7 @@ resource "helm_release" "augur" {
   })]
 }
 
-# Opt the chart-produced Deployment into aether-k8s-roller so pushes to
-# so/augur/augur:main roll automatically without manual digest bumps. Uses
-# server-side apply on its own field manager so roller's rollout annotations
-# never fight OpenTofu.
+# Augur runs the digest pinned above, so aether-k8s-roller leaves it alone.
 resource "kubernetes_annotations" "augur_roller" {
   for_each = toset(["augur"])
 
@@ -496,7 +544,7 @@ resource "kubernetes_annotations" "augur_roller" {
   }
 
   annotations = {
-    "roller.aether.sh/enabled" = "true"
+    "roller.aether.sh/enabled" = "false"
   }
 
   field_manager = "roller-optin"
