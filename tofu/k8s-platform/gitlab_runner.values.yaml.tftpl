@@ -178,8 +178,12 @@ runners:
           ip = "10.0.2.2"
           hostnames = ["gitlab.home.shdr.ch", "registry.gitlab.home.shdr.ch"]
 
-        # Not talos-niobe: its CI disk is on the same SSD as its etcd, so job
-        # writes slow etcd down.
+        # talos-niobe left the etcd quorum when talos-oracle replaced it, so CI
+        # jobs may schedule there again. Keep talos-neo and talos-trinity in
+        # the required set until worker capacity (niobe + smith) or build-vm
+        # can absorb 8 concurrent jobs and 6-CPU rust-test overwrites, and
+        # strongly prefer non-control-plane workers so CI writes stop starving
+        # etcd.
         [runners.kubernetes.affinity]
           [runners.kubernetes.affinity.node_affinity]
             [runners.kubernetes.affinity.node_affinity.required_during_scheduling_ignored_during_execution]
@@ -187,7 +191,14 @@ runners:
                 [[runners.kubernetes.affinity.node_affinity.required_during_scheduling_ignored_during_execution.node_selector_terms.match_expressions]]
                   key = "kubernetes.io/hostname"
                   operator = "In"
-                  values = ["talos-trinity", "talos-neo", "talos-smith"]
+                  values = ["talos-niobe", "talos-smith", "talos-neo", "talos-trinity"]
+
+            [[runners.kubernetes.affinity.node_affinity.preferred_during_scheduling_ignored_during_execution]]
+              weight = 100
+              [runners.kubernetes.affinity.node_affinity.preferred_during_scheduling_ignored_during_execution.preference]
+                [[runners.kubernetes.affinity.node_affinity.preferred_during_scheduling_ignored_during_execution.preference.match_expressions]]
+                  key = "node-role.kubernetes.io/control-plane"
+                  operator = "DoesNotExist"
 
         # The runner ignored topology_spread_constraints in the job TOML.
         # Prefer hosts with fewer CI jobs while preserving all eight slots

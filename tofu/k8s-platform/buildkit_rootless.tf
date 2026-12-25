@@ -1,8 +1,9 @@
 # =============================================================================
 # GitLab CI Rootless BuildKit Daemon Pool (SG-E2)
 # =============================================================================
-# Dedicated rootless `moby/buildkit:rootless` StatefulSet scheduled across ALL
-# four x86 CI nodes (talos-neo, talos-trinity, talos-niobe, talos-smith) —
+# Dedicated rootless `moby/buildkit:rootless` StatefulSet scheduled across the
+# non-control-plane x86 CI workers (talos-niobe, talos-smith) — keeping image
+# build writes off etcd voters (talos-neo, talos-trinity, talos-oracle) — and
 # strictly ZERO Kata and ZERO new VMs (Barnacle #11).
 #
 # Security model:
@@ -20,7 +21,7 @@ locals {
   buildkit_service_name     = "buildkitd"
   buildkit_headless_service = "buildkitd-headless"
   buildkit_port             = 1234
-  buildkit_x86_nodes        = ["talos-neo", "talos-trinity", "talos-niobe", "talos-smith"]
+  buildkit_x86_nodes        = ["talos-niobe", "talos-smith"]
 }
 
 # --- cert-manager mTLS PKI (dedicated BuildKit CA inside gitlab-runner) ------
@@ -257,7 +258,7 @@ resource "kubernetes_service_v1" "buildkitd" {
   }
 }
 
-# --- Rootless BuildKit StatefulSet (4 replicas: 1 per x86 CI node) -----------
+# --- Rootless BuildKit StatefulSet (2 replicas: 1 per x86 worker node) -------
 
 resource "kubectl_manifest" "buildkitd_statefulset" {
   depends_on = [
