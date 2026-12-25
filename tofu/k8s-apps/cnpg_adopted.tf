@@ -118,6 +118,17 @@ resource "kubectl_manifest" "litellm_cnpg_cluster" {
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
       imageName            = "ghcr.io/cloudnative-pg/postgresql:18.4"
+      # Keep this 200 GiB primary off the 4 GB ARM Pis: with no spec.resources,
+      # LimitRanger injects 256Mi per container (512Mi total), which clears
+      # aether-k8s-arch-labeler's MAX_MEMORY_REQUEST=512Mi and pulls the pod
+      # onto the ARM pool (exitCode 137 / 174 restarts on talos-tank).
+      # Requesting 1Gi exceeds that cap (and arm-pool-guardrails' 512Mi limit)
+      # so unlabeled-off-arm-pool keeps it on amd64; 4Gi bounds memory spikes
+      # (~267Mi RSS steady-state, with headroom for vacuum/checkpoints on 200 GiB).
+      resources = {
+        requests = { cpu = "250m", memory = "1Gi" }
+        limits   = { cpu = "2", memory = "4Gi" }
+      }
       storage = {
         # Expanded after WAL-space exhaustion on 2026-11-08 while S3 archiving
         # was failing. Headroom does not repair the archive destination.
