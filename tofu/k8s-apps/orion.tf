@@ -368,6 +368,7 @@ resource "kubectl_manifest" "orion_cnpg_cluster" {
       instances             = 2
       primaryUpdateMethod   = "switchover"
       primaryUpdateStrategy = "supervised" # Hold only during the placement rollout.
+      priorityClassName     = "aether-app"
       smartShutdownTimeout  = local.cnpg_smart_shutdown_timeout
       enablePDB             = !local.cnpg_node_maintenance
       # Postgres 18 with pg_textsearch (BM25) and pgvector, built from Orion's
@@ -376,6 +377,11 @@ resource "kubectl_manifest" "orion_cnpg_cluster" {
       # needs both images on the same OS. Collation is C, so no reindex.
       imageName        = lookup(local.aether_postgres_images, "orion", "registry.gitlab.home.shdr.ch/so/orion/postgres:18.6-pgts1.5.1")
       imagePullSecrets = [{ name = kubernetes_secret_v1.orion_gitlab_registry.metadata[0].name }]
+      affinity = merge(local.off_arm_pool, {
+        enablePodAntiAffinity = true
+        podAntiAffinityType   = "required"
+        topologyKey           = "kubernetes.io/hostname"
+      })
       postgresql = {
         shared_preload_libraries = local.pg19_configs["orion"].shared_preload_libraries
         parameters = merge({
