@@ -35,8 +35,8 @@ locals {
   # slot-<n> containers, daimyo-exec Landlock wrapper, vfs materialization),
   # git proxy on its own `git` port 8082, lease push fence, requestApproval
   # machine action; SandboxClass CRD gains runtimeClassName + swarm; migrations 0129-0133.
-  daimyo_chart_release = "e9dc5603ba2f32890f324e44ca319635ef679968"
-  daimyo_crd_release   = "e9dc5603ba2f32890f324e44ca319635ef679968"
+  daimyo_chart_release = "69e0c4bf3a94441201ff53c28ecfd2e7915fe9b5"
+  daimyo_crd_release   = "69e0c4bf3a94441201ff53c28ecfd2e7915fe9b5"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -557,7 +557,10 @@ locals {
   # workspace whose save keeps failing is archived and freed (0148), starts queue for room and a slot
   # is held for a turn (0149), harness load is counted only when a pool recruits. To go back, pin
   # sha256:a5dcb7f1 with migrate.enabled=false: its migrate hook does not know 0148-0149.
-  daimyo_server_tag = "sha256:fa81b7cecda67b7b5bc3343730cdbfb7234291ac66a87aef329b1e0b84fc0b3f"
+  # 69e0c4bf (main pipeline 31882, build:daimyo-server job 119166): MR !120 resting->waiting
+  # cap-bypass fix (lease_groups), SSE NUL replacement, VFS hash fix, swarm sandbox status,
+  # optional mcp.onDemand CRD/compiler support. Zero migrations since e9dc5603 (latest 0151).
+  daimyo_server_tag = "sha256:2252d450323606f55a3f58179bab01ffe6200ee6211ef734394ddbcdb3ab87fc"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -627,7 +630,8 @@ locals {
   # db63656d writes compressed, indexed journals. Keep compatible readers on rollback.
   # 43e81c72 (main pipeline 28993, build:daimyo-server job 109632): swarm_item_get, paged
   # swarm_item_list and data store tools on /daimyo/mcp.
-  daimyo_sidecar_tag = "sha256:2df2190bd54b726b9bc30e5bacf8d0e81f9220a1bbf31cea9deb44775fe35a97"
+  # 69e0c4bf (main pipeline 31882, build:daimyo-server job 119166): journal edits keeping size+mtime.
+  daimyo_sidecar_tag = "sha256:f81dd506cb3eeaadb3fbb8a0c4c1e4b26957beaae2d2692ab4c381f8e2dca1cb"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
