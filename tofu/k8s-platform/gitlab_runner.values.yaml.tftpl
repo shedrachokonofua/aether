@@ -1,8 +1,13 @@
 gitlabUrl: ${gitlab_url}
-# Eight concurrent jobs (one per manager). Raised from four on 2026-11-22: a
-# job at the 95th percentile waited 24 minutes for a slot and ran for 21
-# (docs/worklogs/ci-performance-2026-11.md).
-replicas: 8
+# Interim right-size 8 -> 4 via var.gitlab_runner_replicas after so/aether!417.
+# Lower to 2 once remaining #110 consumers (so/cicada !158, so/orion
+# quality-gate/secret_detection, so/ci-templates, stale MRs) and build-vm (!381)
+# cut over, then set server-side GitLab runner settings (ignored in Helm values
+# when using authentication tokens):
+#   tags:         ["k8s-kvm", "daimyo-conformance", "k8s-incluster"]
+#   run_untagged: false
+# Scope: deskplane KVM, daimyo-conformance Kata, and in-cluster-only deploy/DNS jobs.
+replicas: ${replicas}
 concurrent: 1
 checkInterval: 3
 priorityClassName: ${priority_class_name}
@@ -60,6 +65,9 @@ runners:
         "TMPDIR=/ci/tmp",
         "CACHE_COMPRESSION_FORMAT=tarzstd",
         "CACHE_COMPRESSION_LEVEL=fastest",
+        # CUTOVER: once buildkitd_scale_to_zero = true (post Workstream B/C
+        # pilot cutover), remove the BUILDKIT_* env vars below and the
+        # buildkit-client-certs volume mount at the bottom of this file.
         "BUILDKIT_HOST=tcp://buildkitd.${namespace}.svc.cluster.local:1234",
         "BUILDCTL_CONNECT_RETRIES_MAX=5",
         "BUILDKIT_TLS_CA_CERT=/etc/buildkit/certs/ca.crt",
@@ -179,11 +187,13 @@ runners:
           hostnames = ["gitlab.home.shdr.ch", "registry.gitlab.home.shdr.ch"]
 
         # talos-niobe left the etcd quorum when talos-oracle replaced it, so CI
-        # jobs may schedule there again. Keep talos-neo and talos-trinity in
-        # the required set until worker capacity (niobe + smith) or build-vm
-        # can absorb 8 concurrent jobs and 6-CPU rust-test overwrites, and
-        # strongly prefer non-control-plane workers so CI writes stop starving
-        # etcd.
+        # jobs may schedule there again (!439). Keep talos-neo and talos-trinity
+        # in the required set until worker capacity (niobe + smith) or build-vm
+        # can absorb remaining #110 concurrency and 6-CPU rust-test overwrites,
+        # and strongly prefer non-control-plane workers so CI writes stop
+        # starving etcd. Optional talos-neo drop is applied by gitlab_runner.tf
+        # when var.ci_drop_talos_neo = true (kept as a literal TOML array here
+        # so scripts/check-runner-cache.sh parses cleanly).
         [runners.kubernetes.affinity]
           [runners.kubernetes.affinity.node_affinity]
             [runners.kubernetes.affinity.node_affinity.required_during_scheduling_ignored_during_execution]

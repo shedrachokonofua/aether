@@ -1,13 +1,58 @@
 # =============================================================================
 # GitLab Runner - Kubernetes CI Pool (Unprivileged + Rootless BuildKit)
 # =============================================================================
-# Kubernetes executor for all GitLab CI workloads. Container image builds talk
-# over mTLS to the rootless `buildkitd` StatefulSet (`buildkit_rootless.tf`),
-# hardware-accelerated KVM jobs opt into `devic.es/kvm: 1` via the
-# `gitlab-runner-kvm-device` Kyverno MutatingPolicy, and Daimyo conformance
-# runs unprivileged against the isolated `daimyo-conformance` Kata namespace.
+# Interim right-size `8 -> 4` (controlled by `var.gitlab_runner_replicas`) now
+# that `so/aether` (`!417`) and `main` pipelines for `so/daimyo`, `so/metatron`,
+# `so/assay`, and `so/orion` image/chart jobs run on `build-stack-*` runners.
+# Keep 4 replicas until remaining `#110` consumers (`so/cicada` main pending
+# `!158`, `so/orion` `quality-gate`/`secret_detection`, `so/ci-templates`, and
+# stale MR branches) finish cutting over and `build-vm` (`!381`) lands; then
+# lower `var.gitlab_runner_replicas` `4 -> 2` and set server-side GitLab tags
+# on the glrt-... runner object (NOT in Helm values):
+#   tags: ["k8s-kvm", "daimyo-conformance", "k8s-incluster"]
+#   run_untagged: false
+# so only deskplane KVM (`so/deskplane`), daimyo-conformance Kata
+# (`seven30/ivy`), and in-cluster-only deploy/DNS jobs (`so/aether` runner
+# `#111`, `so/shdrch` in-cluster `comfyui` DNS) remain on Kubernetes. Preflight
+# verified zero active repos (of 103) use `privileged: true` or `docker:dind`.
+#
+# Preserves `!439`:
+#   - `talos-niobe` stays enabled (replaced in etcd quorum by `talos-oracle`).
+#   - Job pods strongly prefer non-control-plane workers (`weight = 100`).
+#   - `buildkitd` stays on `["talos-niobe", "talos-smith"]` (2 replicas), off
+#     etcd voters (`talos-neo`, `talos-trinity`, `talos-oracle`), with
+#     scale-to-zero (`2 -> 0`) gated behind `var.buildkitd_scale_to_zero`.
+#   - Optional `talos-neo` job-pod drop is wired via `var.ci_drop_talos_neo`.
+#
+# Container image builds talk over mTLS to the rootless `buildkitd` StatefulSet
+# (`buildkit_rootless.tf`), hardware-accelerated KVM jobs opt into
+# `devic.es/kvm: 1` via the `gitlab-runner-kvm-device` Kyverno MutatingPolicy,
+# and Daimyo conformance runs unprivileged against the isolated
+# `daimyo-conformance` Kata namespace.
 # Executor runs with `privileged = false`.
 # This release only consumes the runner authentication token.
+
+variable "gitlab_runner_replicas" {
+  type        = number
+  default     = 4
+  description = "K8s gitlab-runner manager replicas (interim 8 -> 4 after so/aether!417; lower to 2 once remaining #110 consumers and build-vm !381 cut over)."
+  validation {
+    condition     = var.gitlab_runner_replicas >= 1 && var.gitlab_runner_replicas <= 8
+    error_message = "gitlab_runner_replicas must be between 1 and 8."
+  }
+}
+
+variable "ci_drop_talos_neo" {
+  type        = bool
+  default     = false
+  description = "Optional: drop talos-neo from K8s gitlab-runner job-pod scheduling (keeps talos-niobe, talos-smith, and talos-trinity)."
+}
+
+variable "buildkitd_scale_to_zero" {
+  type        = bool
+  default     = false
+  description = "GATE: set true ONLY after Workstream B/C pilot cutover completes on build-vm to scale the K8s buildkitd StatefulSet from 2 to 0 replicas."
+}
 
 locals {
   gitlab_runner_namespace       = "gitlab-runner"
@@ -15,6 +60,10 @@ locals {
   gitlab_runner_secret_name     = "gitlab-runner-k8s-auth"
   gitlab_runner_auth_token      = local.secrets["gitlab.runner_k8s_token"]
   gitlab_runner_service_account = "gitlab-runner-k8s"
+  # Keep talos-niobe enabled per !439 (left etcd quorum for talos-oracle).
+  # Set var.ci_drop_talos_neo = true to keep talos-neo clear of K8s CI job pods
+  # once build-vm runs alongside talos-neo on host neo.
+  ci_x86_nodes = var.ci_drop_talos_neo ? ["talos-niobe", "talos-smith", "talos-trinity"] : ["talos-niobe", "talos-smith", "talos-neo", "talos-trinity"]
 }
 
 
@@ -49,14 +98,22 @@ resource "helm_release" "gitlab_runner" {
   wait             = true
   timeout          = 300
 
-  values = [templatefile("${path.module}/gitlab_runner.values.yaml.tftpl", {
-    gitlab_url           = "https://gitlab.home.shdr.ch/"
-    namespace            = module.namespace["gitlab-runner"].name
-    runner_secret_name   = kubernetes_secret_v1.gitlab_runner_auth.metadata[0].name
-    service_account_name = local.gitlab_runner_service_account
-    runner_app_label     = local.gitlab_runner_release_name
-    priority_class_name  = local.aether_priority_classes.batch
-  })]
+  # Replace keeps the raw .tftpl valid TOML for scripts/check-runner-cache.sh
+  # while wiring var.ci_drop_talos_neo into job-pod affinity (manager affinity
+  # stays across all four x86 nodes with zero CI disk IO per !439).
+  values = [replace(
+    templatefile("${path.module}/gitlab_runner.values.yaml.tftpl", {
+      gitlab_url           = "https://gitlab.home.shdr.ch/"
+      namespace            = module.namespace["gitlab-runner"].name
+      runner_secret_name   = kubernetes_secret_v1.gitlab_runner_auth.metadata[0].name
+      service_account_name = local.gitlab_runner_service_account
+      runner_app_label     = local.gitlab_runner_release_name
+      priority_class_name  = local.aether_priority_classes.batch
+      replicas             = var.gitlab_runner_replicas
+    }),
+    "[\"talos-niobe\", \"talos-smith\", \"talos-neo\", \"talos-trinity\"]",
+    jsonencode(local.ci_x86_nodes),
+  )]
 }
 
 # Inject `devic.es/kvm: 1` (from generic-device-plugin) into the `build`

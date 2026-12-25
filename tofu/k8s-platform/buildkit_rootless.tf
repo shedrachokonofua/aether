@@ -3,8 +3,11 @@
 # =============================================================================
 # Dedicated rootless `moby/buildkit:rootless` StatefulSet scheduled across the
 # non-control-plane x86 CI workers (talos-niobe, talos-smith) — keeping image
-# build writes off etcd voters (talos-neo, talos-trinity, talos-oracle) — and
-# strictly ZERO Kata and ZERO new VMs (Barnacle #11).
+# build writes off etcd voters (talos-neo, talos-trinity, talos-oracle) per
+# !439. Scale-to-zero (2 -> 0 post-cutover) is gated behind
+# `var.buildkitd_scale_to_zero` (default: false) — DO NOT set true before
+# Workstream B/C pilot cutover completes on build-vm!
+# Strictly ZERO Kata and ZERO new VMs (Barnacle #11).
 #
 # Security model:
 #   - hostUsers: false (K8s 1.33+ user namespaces), privileged: false,
@@ -258,7 +261,7 @@ resource "kubernetes_service_v1" "buildkitd" {
   }
 }
 
-# --- Rootless BuildKit StatefulSet (2 replicas: 1 per x86 worker node) -------
+# --- Rootless BuildKit StatefulSet (2 -> 0 when buildkitd_scale_to_zero) -----
 
 resource "kubectl_manifest" "buildkitd_statefulset" {
   depends_on = [
@@ -282,8 +285,10 @@ resource "kubectl_manifest" "buildkitd_statefulset" {
       }
     }
     spec = {
-      serviceName         = local.buildkit_headless_service
-      replicas            = length(local.buildkit_x86_nodes)
+      serviceName = local.buildkit_headless_service
+      # GATE: var.buildkitd_scale_to_zero defaults to false; flip to true ONLY
+      # after Workstream B/C pilot cutover completes on build-vm.
+      replicas            = var.buildkitd_scale_to_zero ? 0 : length(local.buildkit_x86_nodes)
       podManagementPolicy = "Parallel"
       selector = {
         matchLabels = {
