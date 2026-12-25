@@ -13,6 +13,7 @@ stages:
 # repeat them each time main moves.
 mr-pipeline:
   stage: test
+  tags: [build-stack-light]
   image: alpine:3.21
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -27,6 +28,7 @@ mr-pipeline:
 # memory limit. Jobs with no KUBERNETES_CPU_REQUEST get the manager's 128Mi.
 litellm-hooks-contract:
   stage: test
+  tags: [build-stack-medium]
   image:
     name: ghcr.io/berriai/litellm:v1.112.1@sha256:2a7674629d3fe9307c7906a2d72488de6a875e27228fbe0332756753ec4d24b2
     entrypoint: [""]
@@ -55,6 +57,7 @@ litellm-hooks-contract:
 # passes here, and the next MR that touches a listed file fails instead.
 yuba-validate:
   stage: test
+  tags: [build-stack-medium]
   image: nixos/nix:2.36.0
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
@@ -117,6 +120,7 @@ yuba-validate:
 # revision: deploy it there before you merge a yuba.yml that needs it.
 yuba-config-loads:
   stage: test
+  tags: [build-stack-medium]
   image: nixos/nix:2.36.0
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
@@ -143,6 +147,7 @@ yuba-config-loads:
 # contacts the router.
 router-validate:
   stage: test
+  tags: [build-stack-medium]
   image: nixos/nix:2.36.0
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
@@ -162,6 +167,7 @@ router-validate:
 # MR pipelines check formatting, lockfile-consistent init, and schema for k8s-apps without credentials or state.
 k8s-apps-tofu-validate:
   stage: test
+  tags: [build-stack-medium]
   image: nixos/nix:2.36.0
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -189,6 +195,7 @@ k8s-apps-tofu-validate:
 # asserting it, because later bases already include the exclusion.
 capacity-large-slot-sql:
   stage: test
+  tags: [build-stack-medium]
   image: nixos/nix:2.36.0
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -316,6 +323,7 @@ capacity-large-slot-sql:
 # already include the fix.
 delphi-alert-sql:
   stage: test
+  tags: [build-stack-medium]
   image: nixos/nix:2.36.0
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -333,6 +341,7 @@ delphi-alert-sql:
 # discovery response. Uses the same image digest as notifications-stack.
 apprise-matrix-requests-measure:
   stage: test
+  tags: [build-stack-light]
   image:
     name: docker.io/caronc/apprise:2.2.0@sha256:8a7654c329ce3821848b8052ba915bcf5a3e02dd3ce817c8fa1427fb60bdeae7
     entrypoint: [""]
@@ -351,6 +360,7 @@ apprise-matrix-requests-measure:
 # if the provider registry is unreachable.
 k8s-platform-tofu-validate:
   stage: test
+  tags: [build-stack-medium]
   image: nixos/nix:2.36.0
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -365,7 +375,7 @@ k8s-platform-tofu-validate:
   script:
     - |
       set -eu
-      sh scripts/ci-nix-run.sh bash opentofu kubernetes-helm crane yq-go jq curl gnutar gzip gawk gnused coreutils findutils python3 -- bash -c '
+      sh scripts/ci-nix-run.sh bash opentofu kubernetes-helm crane yq-go jq curl gnutar gzip gawk gnused coreutils findutils python3 openssl -- bash -c '
         set -euo pipefail
         tofu -chdir=tofu/k8s-platform fmt -check -recursive -diff
         echo "PASS: tofu fmt -check -recursive -diff (tofu/k8s-platform)"
@@ -443,6 +453,7 @@ k8s-platform-tofu-validate:
 # label (infra-hosts.yml, infra-security.yml).
 grafana-alerts-test:
   stage: test
+  tags: [build-stack-heavy]
   image:
     name: grafana/grafana:13.4.0
     entrypoint: [""]
@@ -481,6 +492,7 @@ grafana-alerts-test:
 # a stand-in file store. The report is a supplementary record for the owner.
 siren-caddy-test:
   stage: test
+  tags: [build-stack-medium]
   image: nixos/nix:2.36.0
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -535,6 +547,7 @@ siren-caddy-test:
 # and post-merge follow-up reminders appear in `manual-deploy-pending` on `main`.
 manual-deploy-required:
   stage: test
+  tags: [build-stack-light]
   image: alpine:3.21
   allow_failure: true
   rules:
@@ -564,6 +577,7 @@ manual-deploy-required:
 # Cicada starts this job; it can also be started here.
 owner-approval:
   stage: test
+  tags: [build-stack-light]
   image: alpine:3.21
   allow_failure: false
   rules:
@@ -668,6 +682,7 @@ yuba-apply:
 #   offsite-bundle  uploads a full-history git bundle to the offsite S3 bucket
 .on-main-push:
   stage: publish
+  tags: [build-stack-protected]
   image: nixos/nix:2.36.0
   needs: []
   rules:

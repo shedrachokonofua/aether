@@ -7,7 +7,7 @@
 # 2. Renders the Helm chart (including all presets) via helm template.
 # 3. Extracts otelcol-k8s from local.otel_image digest via crane.
 # 4. Runs otelcol-k8s validate on the rendered node config with harmless
-#    placeholders for /hostfs and the service account token.
+#    placeholders for /hostfs, the service account token, and a throwaway CA cert.
 # 5. Runs three negative controls that must fail validation:
 #    - unknown k8sattributes metadata field
 #    - invalid statement in transform/obi_client_address
@@ -30,6 +30,7 @@ TMP="$(mktemp -d)"
 CREATED_HOSTFS=0
 CREATED_SA_DIR=0
 CREATED_SA_TOKEN=0
+CREATED_SA_CA=0
 COLLECTOR_PID=""
 SINK_PID=""
 
@@ -42,6 +43,9 @@ cleanup() {
   if [ -n "$SINK_PID" ] && kill -0 "$SINK_PID" 2>/dev/null; then
     kill -TERM "$SINK_PID" 2>/dev/null || true
     wait "$SINK_PID" 2>/dev/null || true
+  fi
+  if [ "$CREATED_SA_CA" -eq 1 ]; then
+    rm -f /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
   fi
   if [ "$CREATED_SA_TOKEN" -eq 1 ]; then
     rm -f /var/run/secrets/kubernetes.io/serviceaccount/token
@@ -65,6 +69,7 @@ yq --version
 jq --version
 python3 --version
 curl --version | head -n 1
+openssl version
 
 echo "=== Extract repo values via tofu console ==="
 # Mirror the module's depth so ../../config/vm.yml resolves to the checkout's copy.
@@ -225,14 +230,29 @@ if [ ! -e /hostfs ]; then
 fi
 SA_DIR="/var/run/secrets/kubernetes.io/serviceaccount"
 SA_TOKEN="${SA_DIR}/token"
-if [ ! -e "$SA_TOKEN" ]; then
+SA_CA="${SA_DIR}/ca.crt"
+if [ ! -e "$SA_TOKEN" ] || [ ! -e "$SA_CA" ]; then
   if [ ! -d "$SA_DIR" ]; then
     mkdir -p "$SA_DIR"
     CREATED_SA_DIR=1
   fi
-  printf 'ci-placeholder-token\n' > "$SA_TOKEN"
-  CREATED_SA_TOKEN=1
-  echo "placeholder: created ${SA_TOKEN}"
+  if [ ! -e "$SA_TOKEN" ]; then
+    printf 'ci-placeholder-token\n' > "$SA_TOKEN"
+    CREATED_SA_TOKEN=1
+    echo "placeholder: created ${SA_TOKEN}"
+  fi
+  if [ ! -e "$SA_CA" ]; then
+    if ! openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+      -nodes -days 1 -subj "/CN=ci-placeholder-ca" \
+      -addext "basicConstraints=critical,CA:TRUE" \
+      -keyout "$TMP/ca.key" -out "$SA_CA" 2>"$TMP/openssl.err"; then
+      cat "$TMP/openssl.err" >&2
+      exit 1
+    fi
+    rm -f "$TMP/ca.key"
+    CREATED_SA_CA=1
+    echo "placeholder: created ${SA_CA}"
+  fi
 fi
 
 # Provide placeholder env vars referenced by the rendered config.
