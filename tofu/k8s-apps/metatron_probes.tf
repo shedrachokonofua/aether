@@ -75,7 +75,9 @@ resource "helm_release" "kubescape" {
       resources   = { requests = { cpu = "100m", memory = "128Mi" }, limits = { cpu = "2", memory = "2Gi" } }
       sbomScanner = { enabled = true, resources = { requests = { cpu = "50m", memory = "64Mi" }, limits = { cpu = "1", memory = "4Gi" } } }
     }
-    kubevuln = { gomemlimitPercentage = 0.8, resources = { requests = { cpu = "50m", memory = "256Mi" }, limits = { cpu = "2", memory = "2Gi" } } }
+    # kubevuln unpacks large images in /tmp, so /tmp is a Ceph volume that lives as long as the pod.
+    # The scan limits are untested starting values. The chart also gives both size limits to node-agent.
+    kubevuln = { gomemlimitPercentage = 0.8, resources = { requests = { cpu = "50m", memory = "256Mi" }, limits = { cpu = "2", memory = "2Gi" } }, tmpDirPersistence = { enabled = true, ephemeral = true, storageClassName = local.platform_cfg.storage_class_ceph_rbd, accessModes = ["ReadWriteOnce"], size = "50Gi" }, config = { maxImageSize = 21474836480, maxSBOMSize = 33554432, scanTimeout = "20m" } }
     storage = {
       gomemlimitPercentage = 0.8, resources = { requests = { cpu = "100m", memory = "400Mi" }, limits = { cpu = "1500m", memory = "1500Mi" } }
       # The chart default (500000 bytes) rejects larger VEX documents with HTTP 413.
