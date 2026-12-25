@@ -258,6 +258,16 @@ resource "helm_release" "trivy_operator" {
         requests = { cpu = "25m", memory = "640Mi" }
         limits   = { cpu = "1", memory = "2Gi" }
       }
+      # Built-in trivy-server (StatefulSet/trivy-server) hit its 1Gi chart default
+      # memory limit and OOMKilled on 2026-12-24T13:08:10Z (exitCode 137; 7d pod
+      # working set peaked at 794.2 MiB between 30s scrapes, avg 61-99 MiB, p95
+      # 107-216 MiB). Keep the 200m/512Mi chart default requests explicit.
+      server = {
+        resources = {
+          requests = { cpu = "200m", memory = "512Mi" }
+          limits   = { cpu = "1", memory = "2Gi" }
+        }
+      }
     }
   })]
 }

@@ -3,9 +3,12 @@
 # =============================================================================
 # Runs as a Kubernetes CronJob scanning all GitLab `so/*` repositories
 # (`requireConfig = "optional"`). Holds a Maintainer-scoped GitLab group access
-# token so minor/patch/pin/digest MRs automerge via GitLab MWPS once CI passes;
-# major bumps stay manual, and `so/aether` pins `automerge = false` in its own
-# `renovate.json` so live infrastructure changes always get human review.
+# token so minor/patch/pin/digest MRs automerge once Renovate sees passing CI
+# (`platformAutomerge = false` avoids GitLab MWPS merging before CI starts on
+# repos without `only_allow_merge_if_pipeline_succeeds = true`, e.g.
+# `so/molecule!55`); major bumps stay manual, and `so/aether` pins
+# `automerge = false` in its own `renovate.json` so live infrastructure changes
+# always get human review.
 #
 # Secret prerequisites:
 #   kv/aether/kubernetes/renovate/gitlab  ->  { token = "<glpat-...>" } (manual in OpenBao)
@@ -196,6 +199,12 @@ resource "kubernetes_config_map_v1" "renovate_config" {
         prHourlyLimit: 5,
         rebaseWhen: 'conflicted',
         stopUpdatingLabel: 'stop-updating',
+        // Never delegate automerge to GitLab MWPS: on repos where
+        // only_allow_merge_if_pipeline_succeeds is false, GitLab merges right
+        // after a rebase push before the new pipeline exists (so/molecule!55).
+        // With platformAutomerge: false (and default ignoreTests: false),
+        // Renovate verifies green CI on the exact head SHA before merging.
+        platformAutomerge: false,
 
         // Ecosystems
         nix: { enabled: true },
@@ -204,7 +213,7 @@ resource "kubernetes_config_map_v1" "renovate_config" {
           schedule: ['before 6am on monday'],
           automerge: true,
           automergeType: 'pr',
-          platformAutomerge: true,
+          platformAutomerge: false,
         },
         gitlabci: {
           registryAliases: {
@@ -248,13 +257,13 @@ resource "kubernetes_config_map_v1" "renovate_config" {
             minimumReleaseAgeBehaviour: 'timestamp-required',
           },
           {
-            description: 'Group & automerge non-major updates per manager once CI passes (so/aether overrides automerge to false)',
+            description: 'Group & automerge non-major updates per manager once Renovate sees CI pass (never via GitLab MWPS; so/aether overrides automerge to false)',
             matchUpdateTypes: ['minor', 'patch', 'pin', 'digest', 'pinDigest'],
             groupName: 'all non-major ({{manager}}) updates',
             groupSlug: 'all-minor-patch-{{manager}}',
             automerge: true,
             automergeType: 'pr',
-            platformAutomerge: true,
+            platformAutomerge: false,
             prPriority: 5,
           },
           {
