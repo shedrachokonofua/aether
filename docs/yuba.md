@@ -22,7 +22,7 @@ Aether uses [yuba](https://github.com/shedrachokonofua/yuba) (pinned in [`flake.
 
 ### Preview-only stacks
 
-[`yuba.preview.yml`](../yuba.preview.yml) declares one `nixos` stack for each NixOS host that accepts SSH, the `clickhouse` stack (`goose`) and the `router` stack (`vyos`). All have `apply_enabled: false`, so `task configure:<host>` and the existing playbooks still deploy those targets, and the `manual-deploy-required` job still covers their files. `morpheus` has no stack: it accepts no SSH and upgrades itself.
+[`yuba.preview.yml`](../yuba.preview.yml) declares one `nixos` stack for each NixOS host that accepts SSH, the `clickhouse` stack (`goose`) and the `router` stack (`vyos`). All have `apply_enabled: false`, so `task configure:<host>` and the existing playbooks still deploy those targets. The non-blocking `manual-deploy-required` (pre-merge MR warning) and `manual-deploy-pending` (post-merge `main` reminder) jobs still cover their files, while `owner-approval` gates `router/**/*`, `ansible/playbooks/home_router/**/*`, and `secrets/**/*`. `morpheus` has no stack: it accepts no SSH and upgrades itself.
 
 They live in `yuba.preview.yml` rather than `yuba.yml` because pinned Yuba `8256654` selects stacks without ledger entries and skips `apply_enabled: false` only during `apply`, not during `plan`. Declaring them in `yuba.yml` breaks `yuba plan --changed` for unrelated OpenTofu stacks (it attempts to build all 16 NixOS closures and fails immediately on `clickhouse` and `router`, which have no pinned SSH `host_key`).
 

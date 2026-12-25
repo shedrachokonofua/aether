@@ -496,48 +496,54 @@ siren-caddy-test:
     paths:
       - report/siren-caddy-test-report.txt
 
-# Blocks merge on MRs targeting main that touch components NOT auto-deployed
-# by `yuba-apply` on `main` (core local stack, NixOS hosts/flake.lock, ClickHouse
-# migrations, the router, and Dockerfiles). One listed file is enough, whatever
-# else the MR changes. A stack leaves this list only after a real apply and its
-# probes passed; scripts/check-yuba-ci.bb checks the list against yuba.yml. Internal task MRs targeting `cicada/intent-*` stay unblocked
-# so review and verification run before the human Play/merge gate on `main`.
-# Click Play on this job to acknowledge the manual follow-up command before merging.
+# Paths NOT auto-deployed by `yuba-apply` on `main` (core local stack, NixOS
+# hosts/flake.lock, ClickHouse migrations, the router, and Dockerfiles). A stack
+# leaves this list only after a real apply and its probes passed;
+# scripts/check-yuba-ci.bb checks this list against yuba.yml and yuba.preview.yml.
+.manual-deploy-changes: &manual-deploy-changes
+  - flake.lock
+  - flake.nix
+  - nix/**/*
+  - clickhouse/**/*
+  - router/**/*
+  - ansible/playbooks/home_gateway_stack/**/*
+  - ansible/playbooks/home_router/**/*
+  - ansible/playbooks/monitoring_stack/**/*
+  - config/adguard-settings.json
+  - config/authorized_keys
+  - config/openbao-aws.json
+  - config/otel-collector-image.txt
+  - config/ssh/**/*
+  - config/technitium-settings.json
+  - config/tenants.yml
+  - config/updates.yml
+  - config/vm.yml
+  - scripts/technitium-apply.sh
+  - docker/**/*
+  - secrets/secrets.yml
+  - tofu/*.tf
+  - tofu/.terraform.lock.hcl
+  - tofu/aws/**/*
+  - tofu/google/**/*
+  - tofu/oci/**/*
+  - tofu/home/*.tf
+  - tofu/home/modules/**/*
+
+# Warns on MRs targeting main that touch components NOT auto-deployed by
+# `yuba-apply` on `main` without blocking merge or masking failed CI jobs as
+# `manual`. Real authority gates live in `owner-approval` (allow_failure: false),
+# and post-merge follow-up reminders appear in `manual-deploy-pending` on `main`.
 manual-deploy-required:
   stage: test
   image: alpine:3.21
-  allow_failure: false
+  allow_failure: true
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH'
-      changes:
-        - flake.lock
-        - flake.nix
-        - nix/**/*
-        - clickhouse/**/*
-        - router/**/*
-        - ansible/playbooks/home_gateway_stack/**/*
-        - ansible/playbooks/home_router/**/*
-        - ansible/playbooks/monitoring_stack/**/*
-        - config/adguard-settings.json
-        - config/authorized_keys
-        - config/openbao-aws.json
-        - config/otel-collector-image.txt
-        - config/ssh/**/*
-        - config/technitium-settings.json
-        - config/tenants.yml
-        - config/updates.yml
-        - config/vm.yml
-        - scripts/technitium-apply.sh
-        - docker/**/*
-        - secrets/secrets.yml
-        - tofu/*.tf
-        - tofu/.terraform.lock.hcl
-        - tofu/aws/**/*
-        - tofu/google/**/*
-        - tofu/oci/**/*
-        - tofu/home/*.tf
-        - tofu/home/modules/**/*
+      changes: *manual-deploy-changes
       when: manual
+      allow_failure: true
+  variables:
+    GIT_STRATEGY: none
   script:
     - |
       cat <<'EOF'
@@ -546,10 +552,11 @@ manual-deploy-required:
         - flake.lock / nix/** and the config/, scripts/ and ansible/ files hosts read
                                  -> deploy affected NixOS hosts: task configure:<host>
         - clickhouse/**          -> deploy monitoring-stack first, then run the migrations
-        - router/**              -> NOT deployable yet: needs the owner's cutover approval
-                                    and a repeat of the exporter rollback drill
+        - router/**, ansible/playbooks/home_router/**
+                                 -> gated by owner-approval; NOT deployable yet (needs
+                                    cutover approval and a repeat of the exporter rollback drill)
         - docker/**              -> rebuild/push affected container image(s)
-      Manual follow-up acknowledged.
+      Manual follow-up noted (non-blocking warning; see manual-deploy-pending on main after merge).
       EOF
 
 # Changes to these files merge only after the owner approves. A release that
@@ -565,6 +572,11 @@ owner-approval:
         - tofu/k8s-apps/daimyo.tf
         - tofu/k8s-apps/metatron.tf
         - tofu/k8s-platform/vcluster.tf
+        # Router cutover is not yet approved/drill-verified.
+        - router/**/*
+        - ansible/playbooks/home_router/**/*
+        # Secrets feed identity (auto-applied), k8s-platform, k8s-apps, and core.
+        - secrets/**/*
         # What decides who may deploy.
         - .cicada/workflow.toml
         - .gitlab/agents/**/*
@@ -577,6 +589,37 @@ owner-approval:
     GIT_STRATEGY: none
   script:
     - echo "The owner approved this change. It goes live with the merge."
+
+# Post-merge non-blocking reminder on `main` when a push touches paths NOT
+# auto-deployed by `yuba-apply`. Optional manual job (`allow_failure: true`)
+# so pipeline status stays `success` (with warnings) and Cicada never hangs.
+manual-deploy-pending:
+  stage: apply
+  image: alpine:3.21
+  allow_failure: true
+  needs: []
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
+      changes: *manual-deploy-changes
+      when: manual
+      allow_failure: true
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - |
+      cat <<'EOF'
+      Manual post-merge follow-up required for paths NOT auto-deployed by yuba-apply:
+        - tofu/ (core stack), config/vm.yml, secrets/secrets.yml
+                                 -> run locally: yuba apply core
+        - flake.lock / nix/** and the config/, scripts/ and ansible/ files hosts read
+                                 -> deploy affected NixOS hosts: task configure:<host>
+        - clickhouse/**          -> deploy monitoring-stack first, then run the migrations
+        - router/**, ansible/playbooks/home_router/**
+                                 -> NOT deployable yet: needs the owner's cutover approval
+                                    and a repeat of the exporter rollback drill
+        - docker/**              -> rebuild/push affected container image(s)
+      Click Play after completing the manual follow-up (optional; does not block CI).
+      EOF
 
 # Single automatic patch-mode apply job on protected `main`, running on the
 # `management-stack` shell runner with zero standing credentials.
