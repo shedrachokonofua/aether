@@ -16,9 +16,9 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  cicada_release      = "47171a55f028b4014e738182c847a147aeb4e74f"
+  cicada_release      = "a9b299b26895ca0fc62314b04687dc8c89b1fe1d"
   cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest = "sha256:3a72fa973598e7c1a4c3ef334feb719571000817edaa305c3a95df39f8201780"
+  cicada_image_digest = "sha256:a1e3fd5c008a4fd68e1480011de02eaa7bee1f0cbc5fdd0dff082f964643ab77"
   cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
