@@ -256,7 +256,7 @@ resource "helm_release" "trivy_operator" {
       # Scan containers must request more than the 512Mi ARM-pool cap (aether-k8s-arch-labeler MAX_MEMORY_REQUEST and Kyverno arm-pool-guardrails, kyverno.tf:649) so scan pods are pinned to amd64. With a 1Mi request they were placed on 2.5 GiB Pi nodes, where a jellyfin scan peaked at 732 MiB and drove Talos PSI OOM sweeps that killed cilium-agent, cilium-envoy and ceph-csi (talos-mouse 2026-12-14 11:39 UTC).
       resources = {
         requests = { cpu = "25m", memory = "640Mi" }
-        limits   = { cpu = "1", memory = "1Gi" }
+        limits   = { cpu = "1", memory = "2Gi" }
       }
     }
   })]

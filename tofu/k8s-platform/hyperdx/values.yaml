@@ -25,7 +25,7 @@ hyperdx:
         memory: 512Mi
       limits:
         cpu: "1"
-        memory: 1Gi
+        memory: 2Gi
 mongodb:
   enabled: true
   spec:
@@ -44,15 +44,19 @@ mongodb:
                     memory: 512Mi
                   limits:
                     cpu: "1"
-                    memory: 1Gi
+                    memory: 1536Mi
               - name: mongodb-agent
+                readinessProbe:
+                  timeoutSeconds: 5
+                  periodSeconds: 15
+                  failureThreshold: 40
                 resources:
                   requests:
                     cpu: 50m
                     memory: 128Mi
                   limits:
                     cpu: 500m
-                    memory: 256Mi
+                    memory: 512Mi
         # Omit storageClassName to select the cluster default class.
         volumeClaimTemplates:
           - metadata:

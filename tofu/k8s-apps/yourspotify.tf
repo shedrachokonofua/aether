@@ -95,13 +95,15 @@ resource "kubernetes_stateful_set_v1" "yourspotify_mongo" {
 
           resources {
             requests = { cpu = "100m", memory = "768Mi" }
-            limits   = { cpu = "1", memory = "1Gi" }
+            limits   = { cpu = "1", memory = "1536Mi" }
           }
 
           readiness_probe {
             exec { command = ["mongosh", "--eval", "db.adminCommand('ping')"] }
             initial_delay_seconds = 10
-            period_seconds        = 10
+            period_seconds        = 20
+            timeout_seconds       = 5
+            failure_threshold     = 3
           }
         }
 
