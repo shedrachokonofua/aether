@@ -345,6 +345,20 @@ locals {
       receivers = {
         jaeger = null
         zipkin = null
+        # Trivy scan jobs return their report to the operator as bzip2+base64 on
+        # stdout (scanJob.compressLogs), up to 458k lines/h. Drop only those
+        # lines; scan failures print plain text and are kept. The preset's
+        # operators list is replaced, so its container parser is repeated here.
+        filelog = {
+          operators = [
+            { id = "container-parser", type = "container", max_log_size = 102400 },
+            {
+              id   = "drop-trivy-report-payload"
+              type = "filter"
+              expr = "resource[\"k8s.namespace.name\"] == \"${local.trivy_operator_namespace}\" and resource[\"k8s.pod.name\"] startsWith \"scan-vulnerabilityreport-\" and body matches \"^[A-Za-z0-9+/]+={0,2}$\""
+            },
+          ]
+        }
         otlp = {
           protocols = {
             grpc = { endpoint = "0.0.0.0:4317" }

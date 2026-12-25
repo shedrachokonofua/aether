@@ -84,11 +84,12 @@ awk '
 ' "$OTEL_TF" > "$EVAL_DIR/locals.tf"
 
 cat > "$EVAL_DIR/stubs.tf" <<'EOF'
-# Stand-ins for the two locals declared outside otel_collector.tf so tofu
+# Stand-ins for the locals declared outside otel_collector.tf so tofu
 # console can evaluate local.otel_daemonset_values without remote state.
 locals {
   cluster_name              = "ci-cluster"
   node_agent_priority_class = "aether-node-agent"
+  trivy_operator_namespace  = "trivy-system"
 }
 EOF
 
