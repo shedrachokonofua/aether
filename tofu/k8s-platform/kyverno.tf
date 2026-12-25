@@ -47,7 +47,46 @@ resource "helm_release" "kyverno" {
     }
 
     admissionController = {
-      replicas = 1
+      # Minimum HA count recommended by Kyverno (chart 3.10.0 / v1.20). Only the
+      # leader holds the lease for management tasks (cert rotation, webhook
+      # configs); all replicas serve admission webhooks concurrently. With the
+      # chart's maxUnavailable "40%" (floor=1 at 3 replicas) and PDB
+      # minAvailable=2, a single drain or lease-loss exit keeps webhooks up.
+      replicas = 3
+      # Keep admission replicas off the 2.5 GiB Raspberry Pi ARM nodes (90-103%
+      # memory used; kyverno is exempt from arm-pool-guardrails). Preserve
+      # global.nodeSelector's kubernetes.io/os=linux because setting
+      # admissionController.nodeSelector overrides the chart fallback.
+      nodeSelector = {
+        "kubernetes.io/os"   = "linux"
+        "kubernetes.io/arch" = "amd64"
+      }
+      # Replace chart default preferred anti-affinity with required so replicas
+      # cannot colocate on one node. Explicitly clear preferred so Helm does not
+      # merge the chart default back in.
+      podAntiAffinity = {
+        preferredDuringSchedulingIgnoredDuringExecution = []
+        requiredDuringSchedulingIgnoredDuringExecution = [
+          {
+            labelSelector = {
+              matchExpressions = [
+                {
+                  key      = "app.kubernetes.io/component"
+                  operator = "In"
+                  values   = ["admission-controller"]
+                }
+              ]
+            }
+            topologyKey = "kubernetes.io/hostname"
+          }
+        ]
+      }
+      # Chart 3.10.0 auto-enables a PDB when replicas > 1 (default minAvailable: 1).
+      # Set minAvailable: 2 so voluntary drains never drop us back to a single pod.
+      podDisruptionBudget = {
+        enabled      = true
+        minAvailable = 2
+      }
       rbac = {
         clusterRole = {
           extraResources = [
