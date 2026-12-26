@@ -180,9 +180,9 @@ locals {
     amd64 = "5168a3da88af9f39b12096e2686416f09f306b7320559b757fe5fca0d5d8e468"
     arm64 = "9a1e548f071eebad6404fbf9bec867bd2be3f378234cd9fbbaac563b99d31a58"
   }
-  # linux/amd64 image published by so/yuba CI (6c25b12, pipeline 32663, job 123132)
+  # linux/amd64 image published by so/yuba CI (d52e08e, pipeline 32670, job 123165)
   # via Dockerfile.mcp (static CGO_ENABLED=0 yuba binary + supergateway@4.2.1).
-  mcp_yuba_ro_image = "registry.gitlab.home.shdr.ch/so/yuba/mcp@sha256:a8737285b55272b10492fd5fc349f5956c95fdb652b6d408a9d4d80d35ee1ff2"
+  mcp_yuba_ro_image = "registry.gitlab.home.shdr.ch/so/yuba/mcp@sha256:b361f33aa51bb6c185a7c6816c0ab6e6eb2af73f058adfababacc4bc4488c516"
   mcp_yuba_ro_config = yamlencode({
     version = 1
     repo_id = "aether"
