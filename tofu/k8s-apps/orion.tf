@@ -367,7 +367,7 @@ resource "kubectl_manifest" "orion_cnpg_cluster" {
       # Orion offline until the node and Ceph RBD mount recover.
       instances             = 2
       primaryUpdateMethod   = "switchover"
-      primaryUpdateStrategy = "supervised" # Hold only during the placement rollout.
+      primaryUpdateStrategy = "unsupervised"
       priorityClassName     = "aether-app"
       smartShutdownTimeout  = local.cnpg_smart_shutdown_timeout
       enablePDB             = !local.cnpg_node_maintenance
