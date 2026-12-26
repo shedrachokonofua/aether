@@ -2,8 +2,8 @@ apiVersion: 1
 
 # Daimyo publishes its events from a PostgreSQL outbox to JetStream. On
 # 2026-12-23 the `personal` account was full from about 20:05 UTC, NATS refused
-# every event and nobody was told. The first rule says that events are not
-# getting through, the second that the store is about to fill up.
+# every event and nobody was told. Monitor publishing failures, permanent
+# drops and the storage limit that can prevent delivery.
 groups:
   - orgId: 1
     name: Daimyo Events
@@ -29,7 +29,18 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT org, min(v) AS value FROM (SELECT Attributes['org'] AS org, toStartOfMinute(TimeUnix) AS t, max(Value) AS v FROM otel.otel_metrics_gauge WHERE MetricName = 'daimyo_outbox_failing_rows' AND TimeUnix > now() - INTERVAL 15 MINUTE GROUP BY org, t) GROUP BY org HAVING count() >= 10
+                SELECT org, min(v) AS value
+                FROM (
+                  SELECT Attributes['org'] AS org, toStartOfMinute(TimeUnix) AS t,
+                         max(Value) AS v, max(TimeUnix) AS latest
+                  FROM otel.otel_metrics_gauge
+                  WHERE MetricName = 'daimyo_outbox_failing_rows'
+                    AND TimeUnix > now() - INTERVAL 15 MINUTE AND TimeUnix <= now()
+                    AND Attributes['org'] != 'qa' AND bitAnd(Flags, 1) = 0
+                  GROUP BY org, t
+                )
+                GROUP BY org
+                HAVING count() >= 10 AND max(latest) >= now() - INTERVAL 5 MINUTE
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -55,8 +66,69 @@ groups:
           severity: critical
           domain: ai
         annotations:
-          summary: "Events of org {{ $labels.org }} have failed to publish for 15 minutes"
+          summary: "{{ $labels.org }}: events unsent 15 min. See outbox.last_error"
           description: "Nothing is lost while the rows wait in the outbox, but triggers, Orion and Metatron get them late. The metric counts the rows that were tried, not all that wait: SELECT org_id, count(*) FROM outbox WHERE dead_at IS NULL GROUP BY 1. The cause is in the rows: SELECT last_error, count(*) FROM outbox WHERE attempts > 0 AND dead_at IS NULL GROUP BY 1. If NATS says resource limits exceeded, the org's account is full: see events_nats_daimyo_org_max_file."
+
+      # Compare each replica with its last real reading before we sum increases.
+      # After 24 hours without data, a returning series counts as new.
+      - uid: daimyo-outbox-dropped
+        title: Daimyo events — dropped for good
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 86400
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT org, sum(if(Value < previous, Value, Value - previous)) AS value
+                FROM (
+                  SELECT Attributes['org'] AS org, TimeUnix, Value,
+                         lagInFrame(Value, 1, 0) OVER (
+                           PARTITION BY org, mapSort(Attributes), mapSort(ResourceAttributes)
+                           ORDER BY TimeUnix ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
+                         ) AS previous
+                  FROM otel.otel_metrics_sum
+                  WHERE MetricName = 'daimyo_outbox_dead_rows_total'
+                    AND TimeUnix >= now() - INTERVAL 24 HOUR AND TimeUnix <= now()
+                    AND Attributes['org'] != 'qa' AND bitAnd(Flags, 1) = 0
+                )
+                WHERE TimeUnix > now() - INTERVAL 15 MINUTE
+                GROUP BY org
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: OK
+        for: 0s
+        labels:
+          severity: warning
+          domain: ai
+        annotations:
+          summary: "{{ $labels.org }}: events dropped for good. See outbox.last_error"
+          description: "Daimyo will not retry these events. Read last_error on the outbox rows for {{ $labels.org }} where dead_at IS NOT NULL."
 
       # On 2026-12-23 this level was passed 13 hours before the account was full.
       # Every account on aether-nats, not only Daimyo's: a full one refuses
