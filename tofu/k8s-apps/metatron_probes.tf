@@ -79,8 +79,10 @@ resource "helm_release" "kubescape" {
       sbomScanner = { enabled = true, resources = { requests = { cpu = "50m", memory = "64Mi" }, limits = { cpu = "1", memory = "4Gi" } } }
     }
     # kubevuln unpacks large images in /tmp, so /tmp is a Ceph volume that lives as long as the pod.
-    # The scan limits are untested starting values. The chart also gives both size limits to node-agent.
-    kubevuln = { gomemlimitPercentage = 0.8, resources = { requests = { cpu = "50m", memory = "256Mi" }, limits = { cpu = "2", memory = "2Gi" } }, tmpDirPersistence = { enabled = true, ephemeral = true, storageClassName = local.platform_cfg.storage_class_ceph_rbd, accessModes = ["ReadWriteOnce"], size = "50Gi" }, config = { maxImageSize = 21474836480, maxSBOMSize = 33554432, scanTimeout = "20m" } }
+    # maxSBOMSize matches the storage server's default limit for one sbomsyfts object
+    # (chart 1.42.0 values.yaml, storage.kindQueues: 100,000,000 bytes).
+    # These limits are not tested under load. The chart also gives both size limits to node-agent.
+    kubevuln = { gomemlimitPercentage = 0.8, resources = { requests = { cpu = "50m", memory = "256Mi" }, limits = { cpu = "2", memory = "4Gi" } }, tmpDirPersistence = { enabled = true, ephemeral = true, storageClassName = local.platform_cfg.storage_class_ceph_rbd, accessModes = ["ReadWriteOnce"], size = "50Gi" }, config = { maxImageSize = 21474836480, maxSBOMSize = 100000000, scanTimeout = "20m" } }
     storage = {
       gomemlimitPercentage = 0.8, resources = { requests = { cpu = "100m", memory = "400Mi" }, limits = { cpu = "1500m", memory = "1500Mi" } }
       # Drop computed virtual lists (generatednetworkpolicies, configurationscansummaries,
