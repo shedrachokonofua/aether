@@ -46,6 +46,7 @@ locals {
       tmdb          = 8006
       trivy         = 8019
       yourspotify   = 8015
+      yuba-ro       = 8020
     },
     local.mcp_google_maps ? { google-maps = 8004 } : {},
   )
@@ -179,6 +180,47 @@ locals {
     amd64 = "5168a3da88af9f39b12096e2686416f09f306b7320559b757fe5fca0d5d8e468"
     arm64 = "9a1e548f071eebad6404fbf9bec867bd2be3f378234cd9fbbaac563b99d31a58"
   }
+  # linux/amd64 image published by so/yuba CI (6c25b12, pipeline 32663, job 123132)
+  # via Dockerfile.mcp (static CGO_ENABLED=0 yuba binary + supergateway@4.2.1).
+  mcp_yuba_ro_image = "registry.gitlab.home.shdr.ch/so/yuba/mcp@sha256:a8737285b55272b10492fd5fc349f5956c95fdb652b6d408a9d4d80d35ee1ff2"
+  mcp_yuba_ro_config = yamlencode({
+    version = 1
+    repo_id = "aether"
+    ledger = {
+      backend        = "s3"
+      bucket         = "$${YUBA_LEDGER_BUCKET}"
+      region         = "us-east-1"
+      prefix         = "yuba/"
+      sse_kms_key_id = "$${YUBA_LEDGER_KMS_KEY}"
+    }
+    stacks = {
+      identity = {
+        engine    = "tofu"
+        dir       = "tofu/identity"
+        state_key = "identity.tfstate"
+      }
+      core = {
+        engine    = "tofu"
+        dir       = "tofu"
+        state_key = "terraform.tfstate"
+      }
+      k8s-platform = {
+        engine    = "tofu"
+        dir       = "tofu/k8s-platform"
+        state_key = "k8s-platform.tfstate"
+      }
+      k8s-apps = {
+        engine    = "tofu"
+        dir       = "tofu/k8s-apps"
+        state_key = "k8s-apps.tfstate"
+      }
+      kestra-flows = {
+        engine    = "tofu"
+        dir       = "tofu/home/kestra-flows"
+        state_key = "kestra-flows.tfstate"
+      }
+    }
+  })
 }
 
 resource "kubernetes_secret_v1" "mcp" {
@@ -3040,6 +3082,260 @@ resource "kubernetes_deployment_v1" "mcp_trivy" {
           name = "tmp"
           empty_dir {
             size_limit = "1Gi"
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      # Kyverno sets priorityClassName from the namespace's tier.
+      spec[0].template[0].spec[0].priority_class_name,
+    ]
+  }
+}
+
+# =============================================================================
+# yuba-ro — read-only Yuba deployment ledger MCP server (so/yuba `yuba mcp`)
+# =============================================================================
+# Gives authorized Meridian callers (Builder, Decision, Lead, Investigator,
+# Verifier, Releaser) live stack status, leases, WIP ownership, resource
+# provenance, and run records without handing out AWS credentials or *.tfstate
+# access. Defense-in-depth across three layers:
+#   1. IAM user `aether-yuba-ro-mcp` (bootstrap/cf/yuba-ro-mcp.yaml):
+#      s3:ListBucket (yuba/* prefix only), s3:GetObject on yuba/* ONLY (never
+#      *.tfstate), kms:Decrypt scoped to bucket encryption context, zero writes.
+#   2. Meridian `only` allowlist: yuba_status, yuba_provenance, yuba_runs
+#      (omits yuba_check_branch because the pod has no git clone).
+#   3. Hardened non-root pod (65532:65532), readOnlyRootFilesystem, zero K8s
+#      API token, pod-scoped CiliumNetworkPolicy (ingress ONLY from Meridian;
+#      egress ONLY kube-dns + public internet TCP/443).
+#
+# Secret `mcp/yuba-ro` is seeded out-of-band by bootstrap/provision-yuba-ro-mcp.sh
+# so neither bucket/KMS ARNs nor AWS credentials ever enter this public repo.
+
+resource "kubernetes_config_map_v1" "mcp_yuba_ro_config" {
+  metadata {
+    name      = "yuba-ro-config"
+    namespace = local.mcp_namespace
+    labels    = { app = "yuba-ro" }
+  }
+
+  data = {
+    "yuba.yml" = local.mcp_yuba_ro_config
+  }
+}
+
+resource "kubernetes_manifest" "mcp_yuba_ro_cilium_network" {
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "yuba-ro"
+      namespace = local.mcp_namespace
+      labels    = { app = "yuba-ro" }
+    }
+    spec = {
+      endpointSelector = { matchLabels = { app = "yuba-ro" } }
+      enableDefaultDeny = {
+        ingress = true
+        egress  = true
+      }
+      ingress = [{
+        fromEndpoints = [{
+          matchLabels = {
+            "io.kubernetes.pod.namespace" = local.meridian_namespace
+            "app.kubernetes.io/name"      = "meridian"
+          }
+        }]
+        toPorts = [{
+          ports = [{ port = tostring(local.mcp_port["yuba-ro"]), protocol = "TCP" }]
+        }]
+      }]
+      egress = [
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = "kube-system"
+              "k8s-app"                     = "kube-dns"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "UDP" },
+              { port = "53", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          toCIDRSet = [{
+            cidr = "0.0.0.0/0"
+            except = [
+              "10.0.0.0/8",
+              "100.64.0.0/10",
+              "169.254.0.0/16",
+              "172.16.0.0/12",
+              "192.168.0.0/16",
+            ]
+          }]
+          toPorts = [{
+            ports = [{ port = "443", protocol = "TCP" }]
+          }]
+        },
+      ]
+    }
+  }
+}
+
+resource "kubernetes_deployment_v1" "mcp_yuba_ro" {
+  depends_on = [
+    kubernetes_config_map_v1.mcp_yuba_ro_config,
+    kubernetes_manifest.mcp_yuba_ro_cilium_network,
+    kubernetes_secret_v1.mcp_gitlab_registry,
+  ]
+
+  metadata {
+    name      = "yuba-ro"
+    namespace = local.mcp_namespace
+    labels    = { app = "yuba-ro" }
+  }
+
+  spec {
+    replicas = 1
+
+    selector {
+      match_labels = { app = "yuba-ro" }
+    }
+
+    template {
+      metadata {
+        labels = { app = "yuba-ro" }
+        annotations = {
+          "aether.shdr.ch/config-sha" = sha256(local.mcp_yuba_ro_config)
+        }
+      }
+
+      spec {
+        automount_service_account_token = false
+        enable_service_links            = false
+
+        node_selector = {
+          "kubernetes.io/arch" = "amd64"
+        }
+
+        image_pull_secrets {
+          name = kubernetes_secret_v1.mcp_gitlab_registry.metadata[0].name
+        }
+
+        security_context {
+          run_as_non_root = true
+          run_as_user     = 65532
+          run_as_group    = 65532
+          fs_group        = 65532
+          seccomp_profile {
+            type = "RuntimeDefault"
+          }
+        }
+
+        container {
+          name              = "yuba-ro"
+          image             = local.mcp_yuba_ro_image
+          image_pull_policy = "IfNotPresent"
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            run_as_non_root            = true
+            run_as_user                = 65532
+            run_as_group               = 65532
+            capabilities { drop = ["ALL"] }
+          }
+
+          port {
+            container_port = local.mcp_port["yuba-ro"]
+            name           = "yuba-ro-mcp"
+          }
+
+          env_from {
+            secret_ref {
+              name = "yuba-ro"
+            }
+          }
+
+          env {
+            name  = "YUBA_CONFIG"
+            value = "/etc/yuba/yuba.yml"
+          }
+
+          env {
+            name  = "HOME"
+            value = "/tmp"
+          }
+
+          env {
+            name  = "TMPDIR"
+            value = "/tmp"
+          }
+
+          volume_mount {
+            name       = "config"
+            mount_path = "/etc/yuba"
+            read_only  = true
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+
+          readiness_probe {
+            http_get {
+              path = "/healthz"
+              port = local.mcp_port["yuba-ro"]
+            }
+            initial_delay_seconds = 3
+            period_seconds        = 10
+            failure_threshold     = 6
+          }
+
+          liveness_probe {
+            http_get {
+              path = "/healthz"
+              port = local.mcp_port["yuba-ro"]
+            }
+            initial_delay_seconds = 10
+            period_seconds        = 30
+            failure_threshold     = 5
+          }
+
+          resources {
+            requests = {
+              cpu    = "25m"
+              memory = "64Mi"
+            }
+            limits = {
+              cpu    = "500m"
+              memory = "256Mi"
+            }
+          }
+        }
+
+        volume {
+          name = "config"
+          config_map {
+            name = kubernetes_config_map_v1.mcp_yuba_ro_config.metadata[0].name
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "32Mi"
           }
         }
       }

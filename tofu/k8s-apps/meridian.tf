@@ -85,6 +85,7 @@ locals {
     tmdb          = "Films and shows: details, cast, trending."
     trivy         = "Read-only container image vulnerability scanning against public registries (scan_image, findings_list, findings_get, trivy_version)."
     yourspotify   = "Spotify listening history and statistics."
+    yuba-ro       = "Read-only Yuba deployment ledger state for so/aether stacks: last mainline/applied SHA, active leases, WIP owner/age, targeted debt, resource provenance, and recent run records (no tfstate, no writes)."
   }
   # Of such a server's tools, the ones served, where that is not all of them.
   meridian_mcp_only = {
@@ -143,6 +144,13 @@ locals {
       "findings_list",
       "findings_get",
       "trivy_version",
+    ]
+    # Ledger-only read tools. Omit yuba_check_branch because the pod has no
+    # local git clone.
+    yuba-ro = [
+      "yuba_status",
+      "yuba_provenance",
+      "yuba_runs",
     ]
     # The read tools. Not served: the account writes (update_user_settings,
     # rename_account, generate_public_share_link, revoke_public_access) and
@@ -449,17 +457,17 @@ locals {
       "daimyo/inquest-telemetry" = ["clickstack", "turmeric", "metatron", "k8s-ro"]
       "daimyo/inquest-code"      = ["sourcegull", "osprey"]
       # so/cicada: Molecule Swarm roles — remote so/skills + diagram-design + scoped read-only telemetry/code.
-      "daimyo/builder"      = ["so-skills", "sourcegull", "trivy", "osprey"]
-      "daimyo/builder-agy"  = ["so-skills", "sourcegull", "trivy", "osprey"]
+      "daimyo/builder"      = ["so-skills", "sourcegull", "trivy", "osprey", "yuba-ro"]
+      "daimyo/builder-agy"  = ["so-skills", "sourcegull", "trivy", "osprey", "yuba-ro"]
       "daimyo/reviewer"     = ["so-skills", "diagram-skills", "sourcegull", "osprey"]
       "daimyo/triage"       = ["so-skills", "augur-skills", "diagram-skills", "clickstack", "turmeric", "augur", "metatron"]
-      "daimyo/decision"     = ["so-skills", "sourcegull", "clickstack", "turmeric", "trivy", "osprey"]
+      "daimyo/decision"     = ["so-skills", "sourcegull", "clickstack", "turmeric", "trivy", "osprey", "yuba-ro"]
       "daimyo/designer"     = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "osprey"]
-      "daimyo/lead"         = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "osprey"]
-      "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy", "osprey"]
-      "daimyo/verifier"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy", "osprey"]
+      "daimyo/lead"         = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "osprey", "yuba-ro"]
+      "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
+      "daimyo/verifier"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
       # Checks each release before it merges and once it is live, as verifier did.
-      "daimyo/releaser" = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy", "osprey"]
+      "daimyo/releaser" = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
       "daimyo/metatron-recon"    = ["sourcegull"]
       "daimyo/metatron-appsec"   = ["sourcegull", "deskplane"]

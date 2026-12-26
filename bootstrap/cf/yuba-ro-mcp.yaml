@@ -1,0 +1,69 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Least-privilege read-only IAM user for the in-cluster yuba-ro MCP server
+  (mcp namespace behind Meridian). Grants S3 ListBucket (yuba/* prefix only),
+  S3 GetObject on yuba/* ONLY (never *.tfstate), and KMS Decrypt on the
+  ledger KMS key scoped to the bucket's S3 SSE-KMS Bucket Key encryption
+  context. Zero write permissions and zero DynamoDB permissions.
+
+Parameters:
+  pStateBucket:
+    Type: String
+    Description: S3 bucket holding OpenTofu state files and the yuba/ CAS ledger
+  pKmsKeyArn:
+    Type: String
+    Description: KMS key ARN encrypting the OpenTofu state bucket and yuba/ ledger
+  pLedgerPrefix:
+    Type: String
+    Default: "yuba/"
+    Description: Key prefix of the yuba CAS ledger inside pStateBucket
+
+Resources:
+  rYubaRoMcpUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: aether-yuba-ro-mcp
+      Policies:
+        - PolicyName: yuba-ledger-readonly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListLedgerPrefixOnly
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                Resource: !Sub "arn:aws:s3:::${pStateBucket}"
+                Condition:
+                  StringLike:
+                    s3:prefix:
+                      - !Sub "${pLedgerPrefix}*"
+              - Sid: ReadLedgerObjectsOnly
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: !Sub "arn:aws:s3:::${pStateBucket}/${pLedgerPrefix}*"
+              - Sid: DecryptLedgerObjectsOnly
+                Effect: Allow
+                Action:
+                  - kms:Decrypt
+                Resource: !Ref pKmsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:EncryptionContext:aws:s3:arn:
+                      - !Sub "arn:aws:s3:::${pStateBucket}"
+                  StringLike:
+                    kms:ViaService:
+                      - !Sub "s3.${AWS::Region}.amazonaws.com"
+      Tags:
+        - Key: Project
+          Value: aether
+        - Key: Component
+          Value: yuba-ro-mcp
+
+Outputs:
+  UserName:
+    Description: Read-only IAM user name for yuba-ro MCP server
+    Value: !Ref rYubaRoMcpUser
+  UserArn:
+    Description: Read-only IAM user ARN for yuba-ro MCP server
+    Value: !GetAtt rYubaRoMcpUser.Arn
