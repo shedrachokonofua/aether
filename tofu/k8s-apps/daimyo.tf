@@ -40,7 +40,7 @@ locals {
   # !148 (SkillRouter outer timeout headroom) + molecule!68-!71 (pin 43818cad).
   # 2e0aa4d0 (main pipeline 32781): intent-order turn ordering (migration 0162),
   # workflow event output release (38e9c59c), ci-cargo.sh /ci/tmp fix (3489a12).
-  daimyo_chart_release = "c9e53e0d81194b08f8fd3031d97339b5bcbc4293"
+  daimyo_chart_release = "0bbbda3910f5214ba45478505dddbc6436f399a2"
   daimyo_crd_release   = "2e0aa4d0d439196e5453c7a7b61b2a10404fd98d"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
@@ -577,7 +577,7 @@ locals {
   # Zero new migrations; zero CRD changes. Pairs with so/cicada!182 operations[].deadline.
   # fd80464f (main pipeline 32632, build:daimyo-server 122994, native 122993 incl. daimyo-exec v2).
   # 2e0aa4d0 (main pipeline 32781, build:daimyo-server 123623, native 123622).
-  daimyo_server_tag = "sha256:1e7d90ac9dcc1807360511f7e3e63fe57830e4f48a147a8fc8f068a6336704c6"
+  daimyo_server_tag = "sha256:35ad0a9250674a4fdda3f1b3b936f8ca3969e4e36e3f56dc71ac504a85d3987a"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
