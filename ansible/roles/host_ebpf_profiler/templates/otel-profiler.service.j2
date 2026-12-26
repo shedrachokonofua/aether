@@ -7,13 +7,14 @@ ConditionPathExists={{ host_ebpf_profiler_cert_file }}
 ConditionPathExists={{ host_ebpf_profiler_key_file }}
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=all
 Restart=on-failure
 RestartSec=15s
 MemoryMax={{ host_ebpf_profiler_memory_max }}
 CPUQuota={{ host_ebpf_profiler_cpu_quota }}
 ExecStartPre=-{{ host_ebpf_profiler_container_runtime }} rm -f {{ host_ebpf_profiler_container_name }}
-ExecStart={{ host_ebpf_profiler_container_runtime }} run --rm --replace --name {{ host_ebpf_profiler_container_name }} \
+ExecStart={{ host_ebpf_profiler_container_runtime }} run -d --sdnotify=conmon --rm --replace --name {{ host_ebpf_profiler_container_name }} \
   --pid=host \
   --network=host \
   --read-only \
