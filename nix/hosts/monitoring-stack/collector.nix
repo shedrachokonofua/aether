@@ -1053,6 +1053,7 @@ in
           "home-gateway-stack.home.shdr.ch"
           "intrusion-detection-stack.home.shdr.ch"
           "nix-builder.home.shdr.ch"
+          "build-stack.home.shdr.ch"
           "management-stack.home.shdr.ch"
           "iot-management-stack.home.shdr.ch"
           "notifications-stack.home.shdr.ch"
