@@ -1,9 +1,9 @@
 # Augur owns the chart, analytics schema and live event publisher. Aether
 # owns credentials, event permissions, storage, placement and routing.
 locals {
-  augur_release = "b3d1f9c3f83d96d82b20b2323e38dd6a4a034709"
+  augur_release = "28d120699d2d99121fcba67654497d2189ef2cc5"
   # The image that release built. Move both together.
-  augur_image     = "sha256:39aba35f74b613643695b34a2c082aeabd61ca86a707776922f01fc7271e9b06"
+  augur_image     = "sha256:d61e32267ac4a2caa474f0983f2ca5d7f0d4ec280543ae0089f6494b18991219"
   augur_namespace = lookup(local.namespaces, "augur", "augur")
   augur_cnpg      = "augur-cnpg"
   augur_db_name   = "augur"
@@ -441,7 +441,7 @@ resource "helm_release" "augur" {
     pop              = { namespace = local.pop_namespace, createReferenceGrant = true }
     augur = {
       # Verify the limits through the scorer account before starting the detector.
-      enabled = false
+      enabled = true
       image = {
         repository = "${local.gitlab_registry_host}/so/augur/augur"
         digest     = local.augur_image
