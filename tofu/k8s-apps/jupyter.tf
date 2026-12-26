@@ -52,7 +52,7 @@ resource "kubernetes_persistent_volume_claim_v1" "jupyter_workspace" {
     storage_class_name = local.platform_cfg.storage_class_ceph_rbd
 
     resources {
-      requests = { storage = "20Gi" }
+      requests = { storage = "40Gi" }
     }
   }
 }

@@ -39,6 +39,7 @@ KNOWN_NATIVE_SDK_WORKLOADS: dict[tuple[str, str], dict[str, str]] = {
     ("assay", "assay-worker"): {"language": "nodejs", "sdk": "opentelemetry-js", "evidence": "OTEL_EXPORTER_OTLP_ENDPOINT + tofu/k8s-apps/assay.tf"},
     ("cicada", "cicada"): {"language": "rust", "sdk": "opentelemetry-rust", "evidence": "Live spans in otel_traces (scope: cicada)"},
     ("cloud-audit", "vigil"): {"language": "go/rust", "sdk": "opentelemetry", "evidence": "OTEL_RESOURCE_ATTRIBUTES + tofu/k8s-platform/cloud_audit.tf"},
+    ("colony-dev", "colonyd"): {"language": "detected-via-env", "sdk": "opentelemetry-otlp", "evidence": "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"},
     ("daimyo-memory-eval", "memory-eval"): {"language": "python/rust", "sdk": "opentelemetry-otlp", "evidence": "OTEL_EXPORTER_OTLP_ENDPOINT in tofu/k8s-apps/daimyo_memory_eval.tf"},
     ("daimyo-memory-eval", "memory-eval-longmemeval"): {"language": "python/rust", "sdk": "opentelemetry-otlp", "evidence": "OTEL_EXPORTER_OTLP_ENDPOINT in tofu/k8s-apps/daimyo_memory_eval.tf"},
     ("daimyo-system", "daimyo-molecule"): {"language": "rust", "sdk": "opentelemetry-rust", "evidence": "Live spans in otel_traces (scope: daimyo-molecule, Kata guest)"},

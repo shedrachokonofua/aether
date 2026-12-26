@@ -14,8 +14,8 @@
 #     minimal Linux capability set checked by OBI v1.0.1 `pkg/obi/os.go`.
 #   - Zero `/run/containerd/containerd.sock` hostPath mount so Tetragon never
 #     alerts on container runtime socket access.
-#   - Explicit exclusion rules derived directly from `config/observability-inventory.yaml`
-#     covering ALL 30 native-SDK workloads, observability/system/platform/sandbox
+#   - Explicit exclusion rules aligned with `config/observability-inventory.yaml`
+#     covering all native-SDK workloads, observability/system/platform/sandbox
 #     namespaces, databases/appliances, CronJobs/Jobs, and `vc-seven30` tenant
 #     boundaries, backed by OBI's behavioral OTLP exporter detector as defense in
 #     depth (zero double-instrumentation).
@@ -118,11 +118,13 @@ locals {
     "daimyo-dev",
   ]
 
-  # Authoritative exclusion list of ALL 30 native-SDK workloads derived from
-  # `config/observability-inventory.yaml` (`native_sdk: true`). Enforced by
-  # `scripts/test-obi-and-operator-config.py` so no native-SDK workload can ever
-  # be double-instrumented by OBI, even when sharing a namespace with eligible
-  # opaque workloads (e.g., `siren/lute` vs `siren/lute-browser`).
+  # Authoritative exclusion list of all native-SDK workloads, kept in sync
+  # with `config/observability-inventory.yaml` (`native_sdk: true` and
+  # `native_sdk_exclusion_list`) and `KNOWN_NATIVE_SDK_WORKLOADS` in
+  # `scripts/generate-observability-inventory.py` (no Python IaC test scripts
+  # per AGENTS.md rule 8). Prevents double-instrumentation even when sharing a
+  # namespace with eligible opaque workloads (e.g., `siren/lute` vs
+  # `siren/lute-browser`).
   otel_obi_excluded_native_sdk_workloads = [
     { namespace = "acta", kind = "Deployment", name = "acta" },
     { namespace = "assay", kind = "Deployment", name = "assay-api" },

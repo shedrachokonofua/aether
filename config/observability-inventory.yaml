@@ -4558,6 +4558,66 @@ kubernetes_workloads:
     1 server span with correct service.namespace/service.name/k8s.pod.uid, matching TraceId+SpanId in otel_logs, kubeletstats+app
     metrics, and eBPF CPU samples under active load.
 - category: first_party_app
+  desired_replicas: 2
+  exposure: internal
+  hostnames:
+  - delphi.home.shdr.ch
+  iac_files:
+  - tofu/k8s-apps/delphi.tf
+  - tofu/k8s-apps/acta.tf
+  - tofu/k8s-apps/cnpg_backups.tf
+  - tofu/k8s-apps/daimyo.tf
+  - tofu/k8s-apps/meridian.tf
+  - tofu/k8s-apps/mnemo.tf
+  - tofu/k8s-apps/orion.tf
+  - tofu/k8s-apps/osprey.tf
+  - tofu/k8s-apps/pg19_bm25.tf
+  - tofu/k8s-apps/pharos.tf
+  - tofu/k8s-apps/pop.tf
+  - tofu/k8s-apps/pop_messaging.tf
+  - tofu/k8s-apps/x_bridge.tf
+  - tofu/k8s-platform/otel_obi.tf
+  iac_stack: k8s-apps
+  id: delphi/Deployment/delphi
+  images:
+  - registry.gitlab.home.shdr.ch/so/delphi/delphi
+  k8s_namespace: delphi
+  kind: Deployment
+  name: delphi
+  native_sdk: true
+  native_sdk_details:
+    evidence: OTEL_EXPORTER_OTLP_ENDPOINT in tofu/k8s-apps/delphi.tf
+    language: go
+    sdk: opentelemetry-go (otelhttp)
+  obi_operator_excluded: true
+  obi_operator_exclusion_reason: Already instrumented with opentelemetry-go (otelhttp) (go); do not inject OBI or OTel Operator.
+  owner: aether
+  running_pods: 2
+  runtime_class: default
+  service_name: delphi
+  service_namespace: delphi
+  signals:
+    logs:
+      path: container stdout/stderr via otel-daemonset filelog
+      reason: ''
+      status: expected
+    metrics:
+      path: kubeletstats + k8s_cluster via otel-daemonset/otel-cluster
+      reason: ''
+      status: expected
+    profiles:
+      path: 19 Hz host eBPF CPU via otel-profiler (otel.profile_cpu_by_workload)
+      reason: ''
+      status: expected
+    traces:
+      path: Native OTLP export (opentelemetry-go (otelhttp) (go)) -> otel-daemonset
+      reason: ''
+      status: expected
+  tier: app
+  verification_test: Send a read-only request with W3C traceparent (plus an unparented request) to the service endpoint; verify
+    1 server span with correct service.namespace/service.name/k8s.pod.uid, matching TraceId+SpanId in otel_logs, kubeletstats+app
+    metrics, and eBPF CPU samples under active load.
+- category: first_party_app
   desired_replicas: 1
   exposure: internal
   hostnames: *id018
@@ -5441,6 +5501,53 @@ kubernetes_workloads:
       status: expected
     traces:
       path: Native OTLP export (opentelemetry-js (SvelteKit) (nodejs)) -> otel-daemonset
+      reason: ''
+      status: expected
+  tier: app
+  verification_test: Send a read-only request with W3C traceparent (plus an unparented request) to the service endpoint; verify
+    1 server span with correct service.namespace/service.name/k8s.pod.uid, matching TraceId+SpanId in otel_logs, kubeletstats+app
+    metrics, and eBPF CPU samples under active load.
+- category: first_party_app
+  desired_replicas: 1
+  exposure: none
+  hostnames: []
+  iac_files:
+  - tofu/k8s-apps/osprey.tf
+  - tofu/k8s-platform/otel_obi.tf
+  iac_stack: k8s-apps
+  id: osprey/Deployment/osprey
+  images:
+  - registry.gitlab.home.shdr.ch/so/osprey
+  k8s_namespace: osprey
+  kind: Deployment
+  name: osprey
+  native_sdk: true
+  native_sdk_details:
+    evidence: OTEL_EXPORTER_OTLP_ENDPOINT in tofu/k8s-apps/osprey.tf
+    language: go
+    sdk: opentelemetry-go (otelhttp)
+  obi_operator_excluded: true
+  obi_operator_exclusion_reason: Already instrumented with opentelemetry-go (otelhttp) (go); do not inject OBI or OTel Operator.
+  owner: aether
+  running_pods: 1
+  runtime_class: default
+  service_name: osprey
+  service_namespace: osprey
+  signals:
+    logs:
+      path: container stdout/stderr via otel-daemonset filelog
+      reason: ''
+      status: expected
+    metrics:
+      path: kubeletstats + k8s_cluster via otel-daemonset/otel-cluster
+      reason: ''
+      status: expected
+    profiles:
+      path: 19 Hz host eBPF CPU via otel-profiler (otel.profile_cpu_by_workload)
+      reason: ''
+      status: expected
+    traces:
+      path: Native OTLP export (opentelemetry-go (otelhttp) (go)) -> otel-daemonset
       reason: ''
       status: expected
   tier: app
@@ -14249,6 +14356,12 @@ native_sdk_exclusion_list:
   language: rust
   name: daimyo-server
   sdk: opentelemetry-rust
+- evidence: OTEL_EXPORTER_OTLP_ENDPOINT in tofu/k8s-apps/delphi.tf
+  k8s_namespace: delphi
+  kind: Deployment
+  language: go
+  name: delphi
+  sdk: opentelemetry-go (otelhttp)
 - evidence: Live spans in otel_traces + OTEL_EXPORTER_OTLP_ENDPOINT
   k8s_namespace: deskplane
   kind: Deployment
@@ -14267,6 +14380,24 @@ native_sdk_exclusion_list:
   language: java
   name: kestra-standalone
   sdk: opentelemetry-java (Micronaut)
+- evidence: 'Live spans in otel_traces (scope: litellm) + tofu/k8s-apps/litellm.tf'
+  k8s_namespace: litellm
+  kind: Deployment
+  language: python
+  name: litellm
+  sdk: opentelemetry-python (litellm)
+- evidence: 'Live spans in otel_traces (scope: moira) + tofu/k8s-apps/litellm.tf'
+  k8s_namespace: litellm
+  kind: Deployment
+  language: rust
+  name: moira
+  sdk: opentelemetry-rust (moira)
+- evidence: OTEL_EXPORTER_OTLP_ENDPOINT + tofu/k8s-apps/litellm.tf
+  k8s_namespace: litellm
+  kind: Deployment
+  language: rust
+  name: moira-poller
+  sdk: opentelemetry-rust (moira)
 - evidence: Live spans in otel_traces + OTEL_EXPORTER_OTLP_ENDPOINT
   k8s_namespace: meridian
   kind: Deployment
@@ -14285,12 +14416,24 @@ native_sdk_exclusion_list:
   language: go
   name: ncps
   sdk: opentelemetry-go (otelchi/otelsql/otelhttp)
+- evidence: Live spans in otel_traces + tofu/k8s-apps/openwebui.tf
+  k8s_namespace: openwebui
+  kind: Deployment
+  language: python
+  name: openwebui
+  sdk: opentelemetry-python (fastapi/sqlalchemy)
 - evidence: 'Live spans in otel_traces (scope: sveltekit + @opentelemetry/instrumentation-*)'
   k8s_namespace: orion
   kind: Deployment
   language: nodejs
   name: orion
   sdk: opentelemetry-js (SvelteKit)
+- evidence: OTEL_EXPORTER_OTLP_ENDPOINT in tofu/k8s-apps/osprey.tf
+  k8s_namespace: osprey
+  kind: Deployment
+  language: go
+  name: osprey
+  sdk: opentelemetry-go (otelhttp)
 - evidence: 'Live spans in otel_traces (scope: daimyo-sidecar, Kata guest)'
   k8s_namespace: personal-tasks
   kind: KataSandbox
@@ -15749,7 +15892,7 @@ summary:
       daemonset_agent: 18
       database_or_appliance: 38
       dynamic_or_ephemeral: 2
-      first_party_app: 39
+      first_party_app: 41
       kata_microvm_guest: 4
       platform_controller: 62
       third_party_app: 67
@@ -15757,15 +15900,15 @@ summary:
     cnpg_clusters: 22
     cronjobs: 31
     daemonsets: 18
-    deployments: 170
+    deployments: 172
     kata_running_pods: 5
     live_namespaces: 89
-    native_sdk_count: 30
-    obi_excluded_count: 217
+    native_sdk_count: 36
+    obi_excluded_count: 223
     running_pods_total: 398
     statefulsets: 13
     static_pod_groups: 3
-    total_workloads: 306
+    total_workloads: 308
     unowned_or_dynamic_count: 10
     vcluster_running_pods: 48
     vcluster_synced_workloads: 45

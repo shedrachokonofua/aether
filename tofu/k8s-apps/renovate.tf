@@ -110,7 +110,7 @@ resource "kubernetes_persistent_volume_claim_v1" "renovate_cache" {
     storage_class_name = local.platform_cfg.storage_class_ceph_rbd
     resources {
       requests = {
-        storage = "20Gi"
+        storage = "40Gi"
       }
     }
   }
@@ -392,8 +392,52 @@ resource "kubernetes_cron_job_v1" "renovate" {
               command = ["/bin/sh", "-eu", "-c"]
               args = [
                 <<-SH
-                  mkdir -p /cache/home/.config/nix /cache/base /cache/renovate /tmp/ca
-                  cp /etc/renovate/nix.conf /cache/home/.config/nix/nix.conf
+                  mkdir -p /tmp/home/.config/nix /cache/base /cache/renovate /tmp/ca
+                  # Reclaim legacy persisted HOME (moved to ephemeral /tmp/home); u+w handles read-only caches (e.g. Go modules).
+                  if [ -d /cache/home ]; then
+                    echo "Reclaiming legacy /cache/home"
+                    du -sh /cache/home 2>/dev/null || true
+                    chmod -R u+w /cache/home 2>/dev/null || true
+                    rm -rf /cache/home
+                  fi
+                  # Prune repo clones not fetched in >14 days (deleted/renamed/archived repos).
+                  if [ -d /cache/base/repos ]; then
+                    find /cache/base/repos -type d -name .git -prune | while IFS= read -r gitdir; do
+                      marker="$gitdir/FETCH_HEAD"
+                      [ -e "$marker" ] || marker="$gitdir/HEAD"
+                      if [ -e "$marker" ] && [ -n "$(find "$marker" -maxdepth 0 -mtime +14 2>/dev/null)" ]; then
+                        repo_dir="$${gitdir%/.git}"
+                        case "$repo_dir" in
+                          /cache/base/repos/*)
+                            echo "Pruning stale repo clone: $repo_dir"
+                            chmod -R u+w "$repo_dir" 2>/dev/null || true
+                            rm -rf "$repo_dir"
+                            ;;
+                        esac
+                      fi
+                    done
+                  fi
+                  # Keep >=30% PVC headroom even if repo clones or cacache grow past TTL.
+                  cache_pct="$(df -Pk /cache | awk 'NR==2 {sub(/%$/, "", $5); print $5}')"
+                  echo "renovate-cache before run: $${cache_pct}% used"
+                  du -sh /cache/base /cache/renovate 2>/dev/null || true
+                  if [ "$${cache_pct:-0}" -ge 70 ]; then
+                    echo "renovate-cache >= 70% ($${cache_pct}%); resetting /cache/base"
+                    chmod -R u+w /cache/base 2>/dev/null || true
+                    rm -rf /cache/base
+                    mkdir -p /cache/base
+                    cache_pct="$(df -Pk /cache | awk 'NR==2 {sub(/%$/, "", $5); print $5}')"
+                    echo "renovate-cache after /cache/base reset: $${cache_pct}% used"
+                  fi
+                  if [ "$${cache_pct:-0}" -ge 70 ]; then
+                    echo "renovate-cache still >= 70% ($${cache_pct}%); resetting /cache/renovate"
+                    chmod -R u+w /cache/renovate 2>/dev/null || true
+                    rm -rf /cache/renovate
+                    mkdir -p /cache/renovate
+                    cache_pct="$(df -Pk /cache | awk 'NR==2 {sub(/%$/, "", $5); print $5}')"
+                    echo "renovate-cache after /cache/renovate reset: $${cache_pct}% used"
+                  fi
+                  cp /etc/renovate/nix.conf /tmp/home/.config/nix/nix.conf
                   cat /etc/ssl/certs/ca-certificates.crt /etc/renovate-ca/ca.crt > /tmp/ca/ca-certificates.crt
                   export PATH="/tools:$PATH"
                   export SSL_CERT_FILE=/tmp/ca/ca-certificates.crt
@@ -406,7 +450,7 @@ resource "kubernetes_cron_job_v1" "renovate" {
 
               env {
                 name  = "HOME"
-                value = "/cache/home"
+                value = "/tmp/home"
               }
               env {
                 name  = "RENOVATE_BASE_DIR"
@@ -485,7 +529,7 @@ resource "kubernetes_cron_job_v1" "renovate" {
                 requests = {
                   cpu               = "250m"
                   memory            = "512Mi"
-                  ephemeral-storage = "2Gi"
+                  ephemeral-storage = "4Gi"
                 }
                 limits = {
                   cpu    = "2"
@@ -528,8 +572,9 @@ resource "kubernetes_cron_job_v1" "renovate" {
             }
             volume {
               name = "tmp"
+              # /tmp holds ephemeral HOME toolchain caches (npm/go/cargo/nix) for one full ~60-repo pass; sized with headroom after 4Gi filled on 2026-12-13 (so/incidents#825).
               empty_dir {
-                size_limit = "4Gi"
+                size_limit = "12Gi"
               }
             }
           }

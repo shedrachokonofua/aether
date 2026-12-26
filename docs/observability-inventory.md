@@ -7,9 +7,9 @@
 
 | Domain | Count | Breakdown |
 | --- | ---: | --- |
-| Kubernetes live workloads | 306 | 170 Deployments, 13 StatefulSets, 18 DaemonSets, 31 CronJobs, 22 CNPG Clusters, 3 StaticPod groups, 45 vCluster synced workloads |
+| Kubernetes live workloads | 308 | 172 Deployments, 13 StatefulSets, 18 DaemonSets, 31 CronJobs, 22 CNPG Clusters, 3 StaticPod groups, 45 vCluster synced workloads |
 | Kubernetes running pods | 398 | Across 89 namespaces (5 Kata microVM pods, 48 `vc-seven30` pods) |
-| Native OTel SDK workloads (OBI/Operator excluded) | 30 | Total OBI/Operator excluded workloads: 217 |
+| Native OTel SDK workloads (OBI/Operator excluded) | 36 | Total OBI/Operator excluded workloads: 223 |
 | Non-K8s & node hosts | 39 | 5 Proxmox hypervisors, 10 shared-kernel LXCs, 7 NixOS KVM VMs, 1 Fedora KVM VM (`gitlab`), 1 VyOS router (`router`), 4 Cloud VMs (incl. `morpheus` airgap), 8 Talos K8s nodes, 3 ephemeral/harness entries |
 | Newly discovered / guest / dynamic / unowned items | 10 | Tracked explicitly in dedicated section below |
 
@@ -25,7 +25,7 @@ Every instrumented logical service in Aether must emit bounded, standard OpenTel
 
 | Category | Count | Metrics | Logs | Traces | Profiles (CPU) | Unavailable / Partial Signal Rationale |
 | --- | ---: | --- | --- | --- | --- | --- |
-| First-party apps (`first_party_app`) | 39 | Expected | Expected | Native SDK (or Track E gap) | Expected (19 Hz eBPF) | Apps without native OTLP today are tracked for Track E native SDK adoption rather than blind sidecar injection. |
+| First-party apps (`first_party_app`) | 41 | Expected | Expected | Native SDK (or Track E gap) | Expected (19 Hz eBPF) | Apps without native OTLP today are tracked for Track E native SDK adoption rather than blind sidecar injection. |
 | Third-party apps (`third_party_app`) | 67 | Expected | Expected | Gateway + Track D OBI/Operator (or native SDK) | Expected (19 Hz eBPF) | Uninstrumented third-party apps lack native spans until Track C edge spans and Track D OBI/Operator rollout. |
 | Databases & appliances (`database_or_appliance`) | 38 | Expected | Expected | **Unavailable** (caller client spans only) | Expected (19 Hz eBPF) | Postgres, Redis, MongoDB, Meilisearch, NATS, BuildKit, ClamAV do not emit server traces; trace latency from callers. |
 | Platform controllers (`platform_controller`) | 62 | Expected | Expected | **Unavailable** (unless native SDK) | Expected (19 Hz eBPF) | Core K8s control plane & operators excluded from auto-injection to preserve cluster stability. |
@@ -51,13 +51,19 @@ Choose **one** primary trace producer per application boundary. The following wo
 | `daimyo-memory-eval` | `memory-eval-longmemeval` | `CronJob` | `python/rust` | opentelemetry-otlp — OTEL_EXPORTER_OTLP_ENDPOINT in tofu/k8s-apps/daimyo_memory_eval.tf |
 | `daimyo-system` | `daimyo-molecule` | `StatefulSet` | `rust` | opentelemetry-rust — Live spans in otel_traces (scope: daimyo-molecule, Kata guest) |
 | `daimyo-system` | `daimyo-server` | `Deployment` | `rust` | opentelemetry-rust — Live spans in otel_traces (scope: daimyo-server) |
+| `delphi` | `delphi` | `Deployment` | `go` | opentelemetry-go (otelhttp) — OTEL_EXPORTER_OTLP_ENDPOINT in tofu/k8s-apps/delphi.tf |
 | `deskplane` | `deskplane-mcp` | `Deployment` | `python` | opentelemetry-python + fastmcp — Live spans in otel_traces + OTEL_EXPORTER_OTLP_ENDPOINT |
 | `hyperdx` | `hyperdx` | `Deployment` | `nodejs` | opentelemetry-js (hdx-oss-api) — Live spans in otel_traces + tofu/k8s-platform/hyperdx/values.yaml |
 | `kestra` | `kestra-standalone` | `Deployment` | `java` | opentelemetry-java (Micronaut) — Live spans in otel_traces (scope: io.micronaut.http.server) |
+| `litellm` | `litellm` | `Deployment` | `python` | opentelemetry-python (litellm) — Live spans in otel_traces (scope: litellm) + tofu/k8s-apps/litellm.tf |
+| `litellm` | `moira` | `Deployment` | `rust` | opentelemetry-rust (moira) — Live spans in otel_traces (scope: moira) + tofu/k8s-apps/litellm.tf |
+| `litellm` | `moira-poller` | `Deployment` | `rust` | opentelemetry-rust (moira) — OTEL_EXPORTER_OTLP_ENDPOINT + tofu/k8s-apps/litellm.tf |
 | `meridian` | `meridian` | `Deployment` | `rust/ts` | opentelemetry-otlp — Live spans in otel_traces + OTEL_EXPORTER_OTLP_ENDPOINT |
 | `mnemo` | `mnemo` | `Deployment` | `elixir/erlang` | opentelemetry_{phoenix,ecto,oban} — Live spans in otel_traces + tofu/k8s-apps/mnemo.tf |
 | `nix-cache` | `ncps` | `Deployment` | `go` | opentelemetry-go (otelchi/otelsql/otelhttp) — Live spans in otel_traces (scope: github.com/kalbasit/ncps/*) |
+| `openwebui` | `openwebui` | `Deployment` | `python` | opentelemetry-python (fastapi/sqlalchemy) — Live spans in otel_traces + tofu/k8s-apps/openwebui.tf |
 | `orion` | `orion` | `Deployment` | `nodejs` | opentelemetry-js (SvelteKit) — Live spans in otel_traces (scope: sveltekit + @opentelemetry/instrumentation-*) |
+| `osprey` | `osprey` | `Deployment` | `go` | opentelemetry-go (otelhttp) — OTEL_EXPORTER_OTLP_ENDPOINT in tofu/k8s-apps/osprey.tf |
 | `personal-tasks` | `daimyo-task-sandbox` | `KataSandbox` | `rust` | opentelemetry-rust (daimyo-sidecar) — Live spans in otel_traces (scope: daimyo-sidecar, Kata guest) |
 | `pop` | `hostgroup-pop` | `Deployment` | `rust` | opentelemetry-rust (wash-runtime) — Live spans in otel_traces (scope: runtime) + OTEL_EXPORTER_OTLP_ENDPOINT |
 | `pop` | `pop-api` | `Deployment` | `rust` | opentelemetry-rust — Live spans in otel_traces (scope: pop) + OTEL_EXPORTER_OTLP_ENDPOINT |
@@ -137,6 +143,7 @@ Choose **one** primary trace producer per application boundary. The following wo
 | `claude` | `Deployment` | `claude-bridge` | `aether` (`k8s-apps`) | 1 | No | No | `E/E/G/E` | `tofu/k8s-apps/claude.tf` |
 | `colony-dev` | `Deployment` | `colonyd` | `colony` (`unowned`) | 0 | Yes | Yes | `E/E/E/E` | `unowned` |
 | `daimyo-memory-eval` | `Deployment` | `memory-eval-issuer` | `daimyo` (`k8s-apps`) | 1 | No | No | `E/E/G/E` | `tofu/k8s-apps/daimyo_memory_eval.tf` |
+| `delphi` | `Deployment` | `delphi` | `aether` (`k8s-apps`) | 2 | Yes | Yes | `E/E/E/E` | `tofu/k8s-apps/delphi.tf`, `tofu/k8s-platform/otel_obi.tf` |
 | `deskplane` | `Deployment` | `deskplane-controller` | `aether` (`k8s-apps`) | 1 | No | No | `E/E/G/E` | `tofu/k8s-apps/daimyo.tf`, `tofu/k8s-apps/deskplane.tf` |
 | `deskplane` | `Deployment` | `deskplane-mcp` | `aether` (`k8s-apps`) | 1 | Yes | Yes | `E/E/E/E` | `tofu/k8s-apps/daimyo.tf`, `tofu/k8s-apps/deskplane.tf` |
 | `deskplane` | `Deployment` | `deskplane-serve` | `aether` (`k8s-apps`) | 1 | No | No | `E/E/G/E` | `tofu/k8s-apps/daimyo.tf`, `tofu/k8s-apps/deskplane.tf` |
@@ -156,6 +163,7 @@ Choose **one** primary trace producer per application boundary. The following wo
 | `muse` | `Deployment` | `muse-bridge` | `aether` (`k8s-apps`) | 1 | No | No | `E/E/G/E` | `tofu/k8s-apps/muse.tf` |
 | `open-design` | `Deployment` | `open-design` | `aether` (`k8s-apps`) | 1 | No | No | `E/E/G/E` | `tofu/k8s-apps/open_design.tf` |
 | `orion` | `Deployment` | `orion` | `aether` (`k8s-apps`) | 1 | Yes | Yes | `E/E/E/E` | `tofu/k8s-apps/orion.tf` |
+| `osprey` | `Deployment` | `osprey` | `aether` (`k8s-apps`) | 1 | Yes | Yes | `E/E/E/E` | `tofu/k8s-apps/osprey.tf`, `tofu/k8s-platform/otel_obi.tf` |
 | `pharos` | `Deployment` | `pharos` | `aether` (`k8s-apps`) | 1 | No | No | `E/E/G/E` | `tofu/k8s-apps/pharos.tf`, `tofu/k8s-apps/cnpg_backups.tf` |
 | `pop` | `Deployment` | `pop-api` | `aether` (`k8s-apps`) | 2 | Yes | Yes | `E/E/E/E` | `tofu/k8s-apps/cnpg_backups.tf`, `tofu/k8s-apps/metatron.tf` |
 | `pop` | `Deployment` | `pop-origin` | `aether` (`k8s-apps`) | 2 | Yes | Yes | `E/E/E/E` | `tofu/k8s-apps/cnpg_backups.tf`, `tofu/k8s-apps/metatron.tf` |

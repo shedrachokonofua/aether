@@ -183,6 +183,11 @@ locals {
           "delete_key(attributes, \"gen_ai.input.messages\")",
           "delete_key(attributes, \"gen_ai.output.messages\")",
           "delete_key(attributes, \"gen_ai.tool.call.arguments\")",
+          # Defensively drop raw SQL text on OBI spans so future OBI defaults or
+          # upgrades cannot export unparameterized bind values (inventory forbids
+          # sql_literals). OBI v1.0.1 currently omits these keys live.
+          "delete_key(attributes, \"db.query.text\") where resource.attributes[\"telemetry.distro.name\"] == \"opentelemetry-ebpf-instrumentation\"",
+          "delete_key(attributes, \"db.statement\") where resource.attributes[\"telemetry.distro.name\"] == \"opentelemetry-ebpf-instrumentation\"",
         ]
       }]
     }
