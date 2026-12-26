@@ -16,9 +16,9 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  cicada_release      = "eddb8225b9e3423f5764b958ec0123d155aa1c19"
+  cicada_release      = "13d77bcf194d367c3e528ca4219b067dd5ae275f"
   cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest = "sha256:a4b76def5d48366ac3a87235d4f7b75dbc8f663575c9fadec7735e4de0397fb1"
+  cicada_image_digest = "sha256:3301e64c2cb5a0496b1acd72c2366489f4960a17b439d41f55dd014a23dc91a4"
   cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -641,10 +641,10 @@ resource "helm_release" "cicada_daimyo" {
       }
       sandboxes = {
         builder = {
-          image = "${local.cicada_registry_host}/so/cicada/design@sha256:8f073ace64e1e5685ad134b169a316253f91aa8799dc98375cb42ce09dfbc59c"
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:c8681c1d4902e62a7eac7d4154db53a53e2bdea5de53e2ea7270faa4402d98d3"
         }
         design = {
-          image = "${local.cicada_registry_host}/so/cicada/design@sha256:8f073ace64e1e5685ad134b169a316253f91aa8799dc98375cb42ce09dfbc59c"
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:c8681c1d4902e62a7eac7d4154db53a53e2bdea5de53e2ea7270faa4402d98d3"
         }
       }
       cedarPolicies = {
