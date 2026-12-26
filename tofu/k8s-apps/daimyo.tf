@@ -40,7 +40,7 @@ locals {
   # !148 (SkillRouter outer timeout headroom) + molecule!68-!71 (pin 43818cad).
   # 2e0aa4d0 (main pipeline 32781): intent-order turn ordering (migration 0162),
   # workflow event output release (38e9c59c), ci-cargo.sh /ci/tmp fix (3489a12).
-  daimyo_chart_release = "2e0aa4d0d439196e5453c7a7b61b2a10404fd98d"
+  daimyo_chart_release = "c9e53e0d81194b08f8fd3031d97339b5bcbc4293"
   daimyo_crd_release   = "2e0aa4d0d439196e5453c7a7b61b2a10404fd98d"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
@@ -577,7 +577,7 @@ locals {
   # Zero new migrations; zero CRD changes. Pairs with so/cicada!182 operations[].deadline.
   # fd80464f (main pipeline 32632, build:daimyo-server 122994, native 122993 incl. daimyo-exec v2).
   # 2e0aa4d0 (main pipeline 32781, build:daimyo-server 123623, native 123622).
-  daimyo_server_tag = "sha256:d963f4f752e2a23ef93b9045f26b573ee2e73d8ade1b0ba239978c8d9e7d0b8f"
+  daimyo_server_tag = "sha256:1e7d90ac9dcc1807360511f7e3e63fe57830e4f48a147a8fc8f068a6336704c6"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -655,7 +655,7 @@ locals {
   # b695ae7d (main pipeline 32360, build:daimyo-sidecar job 121648): rebuild from main (!139
   # only touches crates/daimyo-engine/src/session/mod.rs and tests/sessions.rs).
   # fd80464f (main pipeline 32632, build:daimyo-sidecar 122996).
-  daimyo_sidecar_tag = "sha256:bc7c862672ef101666e2987f7ca5c2903faf195e53e1b942793c88ff04ede66e"
+  daimyo_sidecar_tag = "sha256:88d91ae2cba58459d85553b36db010dc858f8af2fac5b412120a74ebd2b03696"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1496,7 +1496,7 @@ locals {
   # fd80464f (main pipeline 32632, build:daimyo-molecule 122997, molecule pin 43818cad):
   # molecule!68-!71 (K=2 skill routing, compaction recovery, progress nudge, lossless sandbox)
   # + !148 (SkillRouter timeout headroom) + verified molecule-agent.sha256 from image.
-  daimyo_molecule_tag             = "sha256:0acee2c025d0232843ab97c2913deca9023af34299441f943c8f54be0ad4ce9d"
+  daimyo_molecule_tag             = "sha256:46e4eadb8171ba5d0e17fa6d885c380c6e01b64ddd251b9a851d2f1bccb1ad78"
   daimyo_molecule_agent_component = "molecule-agent@sha256:0a2a6699cf9ba2e74a92bdbf47a928be1f33e66df45243c915461f5c658b3a8a"
 }
 

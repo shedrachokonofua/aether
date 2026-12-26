@@ -20,10 +20,10 @@ locals {
   # plan_rejected (fixes Daimyo 64 KiB item description limit), exposes optional
   # intents_get(ask), preserves rule+draftAsk on short retry, and picks up
   # 2f7e87c6 (intent-445 role text updates).
-  cicada_release        = "263a7060ac6abe964d2a82753180ab9ff665a534"
-  cicada_daimyo_release = "263a7060ac6abe964d2a82753180ab9ff665a534"
+  cicada_release        = "b859d9b5517282d2d199735745b68b7ab111a9df"
+  cicada_daimyo_release = "b859d9b5517282d2d199735745b68b7ab111a9df"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:65651968993ae01f86185024237693148c08bdd2fba05a500bd3e5267a585fd1"
+  cicada_image_digest   = "sha256:48a1634757ab6b96ff2f1eb53e376739dcc6b6641ca2edce4e86f0eef433ef8f"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
