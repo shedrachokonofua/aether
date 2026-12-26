@@ -182,10 +182,11 @@ locals {
   }
   # linux/amd64 image published by so/yuba CI (d52e08e, pipeline 32670, job 123165)
   # via Dockerfile.mcp (static CGO_ENABLED=0 yuba binary + supergateway@4.2.1).
-  mcp_yuba_ro_image = "registry.gitlab.home.shdr.ch/so/yuba/mcp@sha256:b361f33aa51bb6c185a7c6816c0ab6e6eb2af73f058adfababacc4bc4488c516"
+  mcp_yuba_ro_image  = "registry.gitlab.home.shdr.ch/so/yuba/mcp@sha256:b361f33aa51bb6c185a7c6816c0ab6e6eb2af73f058adfababacc4bc4488c516"
+  mcp_yuba_ro_source = yamldecode(file("${path.module}/../../yuba.yml"))
   mcp_yuba_ro_config = yamlencode({
     version = 1
-    repo_id = "aether"
+    repo_id = local.mcp_yuba_ro_source.repo_id
     ledger = {
       backend        = "s3"
       bucket         = "$${YUBA_LEDGER_BUCKET}"
@@ -194,31 +195,16 @@ locals {
       sse_kms_key_id = "$${YUBA_LEDGER_KMS_KEY}"
     }
     stacks = {
-      identity = {
-        engine    = "tofu"
-        dir       = "tofu/identity"
-        state_key = "identity.tfstate"
-      }
-      core = {
-        engine    = "tofu"
-        dir       = "tofu"
-        state_key = "terraform.tfstate"
-      }
-      k8s-platform = {
-        engine    = "tofu"
-        dir       = "tofu/k8s-platform"
-        state_key = "k8s-platform.tfstate"
-      }
-      k8s-apps = {
-        engine    = "tofu"
-        dir       = "tofu/k8s-apps"
-        state_key = "k8s-apps.tfstate"
-      }
-      kestra-flows = {
-        engine    = "tofu"
-        dir       = "tofu/home/kestra-flows"
-        state_key = "kestra-flows.tfstate"
-      }
+      for name, st in local.mcp_yuba_ro_source.stacks : name => merge(
+        { engine = st.engine },
+        can(st.dir) ? { dir = st.dir } : {},
+        can(st.state_key) ? { state_key = st.state_key } : {},
+        can(st.depends_on) ? { depends_on = st.depends_on } : {},
+        can(st.apply_enabled) ? { apply_enabled = st.apply_enabled } : {},
+        can(st.flake) ? { flake = st.flake } : {},
+        can(st.hosts) ? { hosts = st.hosts } : {},
+        can(st.goose) ? { goose = st.goose } : {},
+      )
     }
   })
 }
