@@ -35,8 +35,8 @@ locals {
   # slot-<n> containers, daimyo-exec Landlock wrapper, vfs materialization),
   # git proxy on its own `git` port 8082, lease push fence, requestApproval
   # machine action; SandboxClass CRD gains runtimeClassName + swarm; migrations 0129-0133.
-  daimyo_chart_release = "69e0c4bf3a94441201ff53c28ecfd2e7915fe9b5"
-  daimyo_crd_release   = "69e0c4bf3a94441201ff53c28ecfd2e7915fe9b5"
+  daimyo_chart_release = "403fa66cbd35aec1c32f9e4d278e9b0c8b663bdb"
+  daimyo_crd_release   = "403fa66cbd35aec1c32f9e4d278e9b0c8b663bdb"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -560,7 +560,11 @@ locals {
   # 69e0c4bf (main pipeline 31882, build:daimyo-server job 119166): MR !120 resting->waiting
   # cap-bypass fix (lease_groups), SSE NUL replacement, VFS hash fix, swarm sandbox status,
   # optional mcp.onDemand CRD/compiler support. Zero migrations since e9dc5603 (latest 0151).
-  daimyo_server_tag = "sha256:2252d450323606f55a3f58179bab01ffe6200ee6211ef734394ddbcdb3ab87fc"
+  # 403fa66c (main pipeline 32195, build:daimyo-server job 120790): !133 flat_view partial indexes
+  # and redundant-query/pool-hop cuts (concurrent migrations 0152-0156, -- no-transaction),
+  # !134 exclude group waiters from wait_edges + fallback turn fairness keys, !135 CI move to
+  # build-stack-protected, and 8de7cbd9 swarm metadata.attribution propagation onto gen_ai.model spans.
+  daimyo_server_tag = "sha256:2b76c10d7bbcb3842564ffefca3faadd61ef50c5a7428be42d9a70267459254c"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -631,7 +635,9 @@ locals {
   # 43e81c72 (main pipeline 28993, build:daimyo-server job 109632): swarm_item_get, paged
   # swarm_item_list and data store tools on /daimyo/mcp.
   # 69e0c4bf (main pipeline 31882, build:daimyo-server job 119166): journal edits keeping size+mtime.
-  daimyo_sidecar_tag = "sha256:f81dd506cb3eeaadb3fbb8a0c4c1e4b26957beaae2d2692ab4c381f8e2dca1cb"
+  # 403fa66c (main pipeline 32195, build:daimyo-sidecar job 120792): rebuild from main with
+  # 8de7cbd9 metadata.attribution contract/telemetry support.
+  daimyo_sidecar_tag = "sha256:a9260ac3db5776a8cac7953d0c4dedb5d6081918da9a9c291f67931cbf8c46e1"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -2887,17 +2893,12 @@ resource "kubectl_manifest" "daimyo_org" {
       each.key == "personal" ? {} : { budget = { monthlyUsd = 500 } },
       contains(local.daimyo_litellm_team_orgs, each.key) ? { litellm = { team = each.key } } : {},
       contains(["personal", "seven30"], each.key) ? {
-        # Step 3 of docs/ops/lease-groups-rollout.md (Decision #3: 5+2, no +30 reserve).
         # Lowered cicada-agents 1000 -> 10 after 3h50m+ clean soak (2026-12-25).
-        # NEVER remove while Cicada >= f56de036 runs (use capacity = 1000 to disable).
+        # Removed cicada-intents and cicada-investigations after so/cicada cd525d27 (!178)
+        # stopped using them; keep cicada-triage and cicada-agents intact
+        # (use capacity = 1000 to disable).
         leaseGroups = {
-          cicada-triage         = { capacity = 5, projects = ["cicada"] }
-          cicada-investigations = { capacity = 5, projects = ["cicada"] }
-          cicada-intents = {
-            capacity = 5
-            projects = ["cicada"]
-            overflow = { capacity = 2, priorities = [1, 2] }
-          }
+          cicada-triage = { capacity = 5, projects = ["cicada"] }
           cicada-agents = { capacity = 10, projects = ["cicada"], lifetime = "turn" }
         }
       } : {},
