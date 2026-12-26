@@ -20,6 +20,16 @@ WHERE engine = 'MaterializedView' AND (
         AND position(create_table_query, '^ssh') > 0)
 );
 
+-- Verify the tailnet attribution view definition without scanning event tables
+-- past the helper's bounded row limit.
+SELECT throwIf(count() != 1, 'tailnet attribution view no longer matches the migration')
+FROM system.tables
+WHERE engine = 'View'
+  AND database = 'aether'
+  AND name = 'tailnet_attributed_conn'
+  AND position(create_table_query, 'replaceRegexpOne(toString(z.id_resp_h), ''^::ffff:'', '''')') > 0
+  AND position(create_table_query, 'replaceRegexpOne(toString(z.id_orig_h), ''^::ffff:'', '''') = ''10.0.2.2''') > 0;
+
 SELECT throwIf(mask_http_target('GET', 'HTTP/1.1', '/test?token=fixture') != '/test?token=<redacted>'
     OR mask_http_target('', '', '/unknown') != '<nonstandard>', 'HTTP masking failed');
 

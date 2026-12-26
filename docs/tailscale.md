@@ -198,6 +198,65 @@ live until the deploy steps run.
 - **`aether.tailnet_attributed_conn(from, to)`** joins Zeek connections the
   admin subnet router masqueraded to `10.0.2.2` back to the real tailnet
   source in `aether.tailnet_gateway_flows` (destination, ports, 60 s).
+  Forward migration `clickhouse/migrations/052_tailnet_attributed_conn.sql`
+  normalizes `z.id_orig_h` and `z.id_resp_h` with
+  `replaceRegexpOne(toString(...), '^::ffff:', '')` so the view matches on
+  both IPv4 and IPv6 Zeek columns.
+
+### Release sequence for Zeek reader compatibility (`052`)
+
+The Grafana alert and dashboard changes (`infra-security.yml`,
+`ids-monitoring.json`, `security-triage.json`) ship through the approved
+`k8s-platform` Grafana release. The helper and migration bundle ship through
+the approved `monitoring-stack` NixOS activation. Do not enable preview stacks
+and do not run `task configure:monitoring-stack-schema` (disabled) or
+`clickhouse-reconcile.service` (access grants only) to deploy schema changes.
+
+An authorized operator runs these steps from the merged commit after the
+approved `monitoring-stack` activation (bundle manifest SHA-256 at this
+revision: `ff2ae9a69427ef0fe04291d5d88284dcccb8fc7f2ef83fcbbb476a77a2403409`):
+
+1. Compute the bundle manifest hash from `clickhouse/`:
+   `sha256sum migrations/*.sql checks/sample.sql | sha256sum | cut -d' ' -f1`
+2. Observe the installed helper CLI, manifest hash, and applied Goose version:
+   `ssh root@10.0.2.3 yuba-clickhouse-goose observe`
+   Expected output: `v1 <CLI> <MANIFEST> <CURRENT>`.
+   Stop if `<MANIFEST>` does not match step 1, if the helper is absent, or if
+   history check fails.
+3. If `<CURRENT>` is below `52`, apply the exact target:
+   `echo '<CLI> <MANIFEST> <CURRENT> 52' | ssh root@10.0.2.3 yuba-clickhouse-goose up`
+   Expected output: `ok 52`.
+4. Confirm no pending migrations remain:
+   `echo '<CLI> <MANIFEST> 52 52' | ssh root@10.0.2.3 yuba-clickhouse-goose status`
+   Expected output: `ok 52`.
+5. Run the bounded post-migration check:
+   `echo '<CLI> <MANIFEST> 52 52' | ssh root@10.0.2.3 yuba-clickhouse-goose sample`
+   Expected output: `ok 52`.
+
+An approved apply from baseline `0` or an older version can run these
+migrations in order:
+
+- `047_baseline.sql`: verifies the existing `01`–`47` catalog and five legacy
+  ledger checksums without replaying historical DDL (live status unverified).
+- `048_web_masking.sql`: installs HTTP secret-masking functions from `!275`
+  (live status unverified).
+- `049_suricata_alert.sql`: adds HTTP/`xff`/`tx_id` fields and updates
+  `suricata.alert_mv` from `!220` and `!224` (live status unverified).
+- `050_suricata_http.sql`: masks future `suricata.http_mv` rows from `!275`
+  (live status unverified).
+- `051_zeek_ssh.sql`: includes rotated Zeek SSH logs in `zeek.ssh_mv` from
+  `!248` (live status unverified).
+- `052_tailnet_attributed_conn.sql`: replaces `aether.tailnet_attributed_conn`
+  with IPv4/IPv6-compatible `::ffff:` stripping while keeping the 60-second
+  window (pending until applied).
+
+Do not confuse unmerged branches that also claim `052`: `!393` (intent 286,
+`052_ztunnel_flow_view.sql`) and `!415` (intent 145, `052_zeek_http_masking.sql`)
+are not on `main` at this revision. If another migration lands on `main`
+before merge, rebase, renumber, and rerun the rehearsal before applying.
+If DDL stops before Goose records `52`, fix the cause and repeat step 3 with
+the identical sealed migration bytes. NixOS rollback does not undo ClickHouse
+DDL.
 - The `cloud_audit` OAuth client gains `logs:configuration:read` and
   `logs:network:read` (updated in place; the secret does not change), and
   `tailscale_tailnet_settings.this` turns network flow logging on.

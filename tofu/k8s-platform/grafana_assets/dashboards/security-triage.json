@@ -651,7 +651,7 @@
             "type": "grafana-clickhouse-datasource",
             "uid": "clickhouse"
           },
-          "rawSql": "SELECT Timestamp as time, note, msg, toString(src) as source_ip, toString(dst) as dest_ip FROM zeek.notice WHERE Timestamp >= now() - INTERVAL 1 HOUR ORDER BY Timestamp DESC LIMIT 50",
+          "rawSql": "SELECT Timestamp as time, note, msg, replaceRegexpOne(toString(src), '^::ffff:', '') as source_ip, replaceRegexpOne(toString(dst), '^::ffff:', '') as dest_ip FROM zeek.notice WHERE Timestamp >= now() - INTERVAL 1 HOUR ORDER BY Timestamp DESC LIMIT 50",
           "refId": "A",
           "format": 1
         }

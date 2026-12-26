@@ -689,7 +689,7 @@
             "type": "grafana-clickhouse-datasource",
             "uid": "clickhouse"
           },
-          "rawSql": "SELECT toString(id_orig_h) as source_ip, count() as connections, sum(orig_bytes) as bytes_sent FROM zeek.conn WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY id_orig_h ORDER BY connections DESC LIMIT 20",
+          "rawSql": "SELECT replaceRegexpOne(toString(id_orig_h), '^::ffff:', '') as source_ip, count() as connections, sum(orig_bytes) as bytes_sent FROM zeek.conn WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY id_orig_h ORDER BY connections DESC LIMIT 20",
           "refId": "A",
           "format": 1
         }
@@ -737,7 +737,7 @@
             "type": "grafana-clickhouse-datasource",
             "uid": "clickhouse"
           },
-          "rawSql": "SELECT toString(id_resp_h) as dest_ip, count() as connections, sum(resp_bytes) as bytes_received FROM zeek.conn WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY id_resp_h ORDER BY connections DESC LIMIT 20",
+          "rawSql": "SELECT replaceRegexpOne(toString(id_resp_h), '^::ffff:', '') as dest_ip, count() as connections, sum(resp_bytes) as bytes_received FROM zeek.conn WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY id_resp_h ORDER BY connections DESC LIMIT 20",
           "refId": "A",
           "format": 1
         }
@@ -819,7 +819,7 @@
             "type": "grafana-clickhouse-datasource",
             "uid": "clickhouse"
           },
-          "rawSql": "SELECT Timestamp as time, name, source, toString(id_orig_h) as src_ip, toString(id_resp_h) as dst_ip FROM zeek.weird WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 100",
+          "rawSql": "SELECT Timestamp as time, name, source, replaceRegexpOne(toString(id_orig_h), '^::ffff:', '') as src_ip, replaceRegexpOne(toString(id_resp_h), '^::ffff:', '') as dst_ip FROM zeek.weird WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 100",
           "refId": "A",
           "format": 1
         }
@@ -907,7 +907,7 @@
             "type": "grafana-clickhouse-datasource",
             "uid": "clickhouse"
           },
-          "rawSql": "SELECT Timestamp as time, query, qtype_name as type, id_orig_h as client, rcode_name as result FROM zeek.dns WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 100",
+          "rawSql": "SELECT Timestamp as time, query, qtype_name as type, replaceRegexpOne(toString(id_orig_h), '^::ffff:', '') as client, rcode_name as result FROM zeek.dns WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 100",
           "refId": "A",
           "format": 1
         }
@@ -1090,7 +1090,7 @@
             "type": "grafana-clickhouse-datasource",
             "uid": "clickhouse"
           },
-          "rawSql": "SELECT Timestamp as time, server_name as host, version, cipher, id_orig_h as client FROM zeek.ssl WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 100",
+          "rawSql": "SELECT Timestamp as time, server_name as host, version, cipher, replaceRegexpOne(toString(id_orig_h), '^::ffff:', '') as client FROM zeek.ssl WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 100",
           "refId": "A",
           "format": 1
         }
@@ -1216,7 +1216,7 @@
             "type": "grafana-clickhouse-datasource",
             "uid": "clickhouse"
           },
-          "rawSql": "SELECT Timestamp as time, status_code, method, host, uri, user_agent, id_orig_h as client FROM zeek.http WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 100",
+          "rawSql": "SELECT Timestamp as time, status_code, method, host, uri, user_agent, replaceRegexpOne(toString(id_orig_h), '^::ffff:', '') as client FROM zeek.http WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 100",
           "refId": "A",
           "format": 1
         }
@@ -1308,7 +1308,7 @@
             "type": "grafana-clickhouse-datasource",
             "uid": "clickhouse"
           },
-          "rawSql": "SELECT toString(id_orig_h) as client, toString(id_resp_h) as server, count() as connections FROM zeek.ssh WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY id_orig_h, id_resp_h ORDER BY connections DESC LIMIT 20",
+          "rawSql": "SELECT replaceRegexpOne(toString(id_orig_h), '^::ffff:', '') as client, replaceRegexpOne(toString(id_resp_h), '^::ffff:', '') as server, count() as connections FROM zeek.ssh WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY id_orig_h, id_resp_h ORDER BY connections DESC LIMIT 20",
           "refId": "A",
           "format": 1
         }
@@ -1340,7 +1340,7 @@
             "type": "grafana-clickhouse-datasource",
             "uid": "clickhouse"
           },
-          "rawSql": "SELECT Timestamp as time, toString(id_orig_h) as client, toString(id_resp_h) as server, direction, client as client_version, auth_success FROM zeek.ssh WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 50",
+          "rawSql": "SELECT Timestamp as time, replaceRegexpOne(toString(id_orig_h), '^::ffff:', '') as client, replaceRegexpOne(toString(id_resp_h), '^::ffff:', '') as server, direction, client as client_version, auth_success FROM zeek.ssh WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 50",
           "refId": "A",
           "format": 1
         }
@@ -1588,7 +1588,7 @@
             "type": "grafana-clickhouse-datasource",
             "uid": "clickhouse"
           },
-          "rawSql": "SELECT Timestamp as time, note, msg, toString(src) as source_ip, toString(dst) as dest_ip FROM zeek.notice WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 50",
+          "rawSql": "SELECT Timestamp as time, note, msg, replaceRegexpOne(toString(src), '^::ffff:', '') as source_ip, replaceRegexpOne(toString(dst), '^::ffff:', '') as dest_ip FROM zeek.notice WHERE Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 50",
           "refId": "A",
           "format": 1
         }

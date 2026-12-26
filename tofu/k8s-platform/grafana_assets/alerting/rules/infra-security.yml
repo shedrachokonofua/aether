@@ -1241,12 +1241,12 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT toString(id_orig_h) AS src, toString(id_resp_h) AS dst, toFloat64(count()) AS value
+                SELECT replaceRegexpOne(toString(id_orig_h), '^::ffff:', '') AS src, replaceRegexpOne(toString(id_resp_h), '^::ffff:', '') AS dst, toFloat64(count()) AS value
                 FROM zeek.conn
                 WHERE Timestamp > now() - INTERVAL 1 HOUR
-                  AND startsWith(toString(id_orig_h), '10.0.5.')
-                  AND (startsWith(toString(id_resp_h), '10.0.') OR startsWith(toString(id_resp_h), '192.168.2.'))
-                  AND NOT startsWith(toString(id_resp_h), '10.0.5.')
+                  AND startsWith(replaceRegexpOne(toString(id_orig_h), '^::ffff:', ''), '10.0.5.')
+                  AND (startsWith(replaceRegexpOne(toString(id_resp_h), '^::ffff:', ''), '10.0.') OR startsWith(replaceRegexpOne(toString(id_resp_h), '^::ffff:', ''), '192.168.2.'))
+                  AND NOT startsWith(replaceRegexpOne(toString(id_resp_h), '^::ffff:', ''), '10.0.5.')
                   AND resp_pkts > 0
                   AND NOT (proto = 'tcp' AND NOT startsWith(history,'S') AND NOT startsWith(history,'^h') AND id_orig_p < 32768 AND id_resp_p >= 32768)
                 GROUP BY src, dst

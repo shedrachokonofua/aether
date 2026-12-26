@@ -16,9 +16,11 @@ No production release or live probe has been run as part of this rehearsal.
   atomically with Goose's version insert.
 - 048 installs and checks the masking functions from !275. 049 combines
   !220 and !224 into one `suricata.alert_mv` update. 050 masks future HTTP
-  events. 051 handles rotated Zeek SSH logs from !248. Retain the producer
-  changes from the IDS MRs. Their older SQL and playbook diffs would conflict
-  with these migrations.
+  events. 051 handles rotated Zeek SSH logs from !248. 052 replaces
+  `aether.tailnet_attributed_conn` with IPv4/IPv6-compatible `::ffff:`
+  normalization while keeping the 60-second attribution window. Retain the
+  producer changes from the IDS MRs. Their older SQL and playbook diffs would
+  conflict with these migrations.
 - A change to the SQL or sample checks needs a matching NixOS activation.
   Observation uses read-only queries. A successful migration requires
   separate `goose_apply`, `goose_status` and `goose_sample` receipts. After a
@@ -47,12 +49,32 @@ nix develop --command nix shell --impure --expr '
 ' --command bash clickhouse/tests/rehearse.sh
 ```
 
-The script starts a disposable loopback server, checks its data directory
-before writing, and reconstructs all 232 objects from the original SQL. It
-omits retired objects, drops, TTL rewrites, backfills and access changes.
-Dictionary reads target the disposable instance. It uses local equivalents
-of the two container commands. The guest's Podman wiring, credentials, disk
-contents, actual live row samples and Cicada receipts still need proof.
+The script starts isolated loopback ClickHouse servers, checks their data
+directories before writing, and reconstructs all 232 objects from the
+original SQL. It omits retired objects, drops, TTL rewrites, backfills and
+access changes. Dictionary reads target the disposable instance. It derives
+the final migration version, expected history count, and temporary
+interruption successor (`final + 1`) from `clickhouse/migrations/*.sql`. It
+rehearses both fresh baseline adoption (`0 -> final`) and an upgrade from
+`051` through all intervening versions (`051 -> final`). It checks
+`aether.tailnet_attributed_conn` on both IPv4 and IPv6 `zeek.conn` schemas
+(inside and outside the 60-second window, plus native IPv6 preservation) and
+drops the disposable `zeek.conn_hourly` view only when swapping the test
+`zeek.conn` table to IPv6. It uses local equivalents of the two container
+commands. The guest's Podman wiring, credentials, disk contents, actual live
+row samples and Cicada receipts still need proof.
+
+Release instructions and the exact `yuba-clickhouse-goose` operator sequence
+(`observe`, `up`, `status`, `sample`) live in `docs/tailscale.md`. Do not
+enable preview stacks, and do not use `task configure:monitoring-stack-schema`
+(disabled) or `clickhouse-reconcile.service` (access grants only) to deploy
+schema migrations.
+
+Note: `flake.nix` does not pin `clickhouse`, so supply ClickHouse `26.8.55.16`
+on `PATH` alongside the Nix-provided `goose` (`3.30.0`) and `util-linux`
+(`flock`). The GitHub `goose` `v3.30.0` release prints `goose version: v3.30.0`
+instead of Nixpkgs' `goose version: 3.30.0`, so standalone runs using the
+GitHub binary need a `-version` shim stripping the leading `v`.
 
 ## Evidence from 2026-12-24
 
@@ -78,9 +100,40 @@ Killed Goose after committed test DDL. Version stayed at 51. Retry converged to 
 Altered applied migration refused.
 ```
 
-Migration 52 exists solely in a temporary test copy. A separate local
+In the 2026-12-24 run above, migration 52 existed solely in a temporary test
+copy. Migration `052_tailnet_attributed_conn.sql` is now part of the bundle,
+and `rehearse.sh` creates the temporary interruption migration at
+`final + 1` (`053` on this revision). A separate 2026-12-24 local
 integration check passed the Yuba adapter through a stand-in SSH transport
 to the same helper. With no qualifying sample it recorded
 `goose_apply=succeeded goose_status=succeeded goose_sample=failed`. After the
 sample arrived, the retry recorded only
 `goose_status=succeeded goose_sample=succeeded`.
+
+## Evidence from 2026-12-25 (`052_tailnet_attributed_conn.sql`)
+
+Tested on official Linux AMD64 ClickHouse `26.8.55.16` (SHA-512 verified) and
+official Goose `v3.30.0` (SHA-256 verified, with a local `-version` shim
+stripping the leading `v` to match Nixpkgs `3.30.0`). Bundle manifest SHA-256:
+`ff2ae9a69427ef0fe04291d5d88284dcccb8fc7f2ef83fcbbb476a77a2403409`.
+
+```text
+Disposable ClickHouse 26.8.55.16, goose version: 3.30.0
+Integrated sequence: 0,47,48,49,50,51,52 (final=52, temp_successor=53)
+Baseline guard rejects missing history. Observe made no version table.
+Applied versions 0,47,48,49,50,51,52
+NixOS activation lock retained through database helper.
+Historical rows alone failed the sample proof.
+232 before and after, only aether.tailnet_attributed_conn,suricata.alert,suricata.alert_mv,suricata.http_mv,zeek.ssh_mv changed. Old alert preserved.
+Delayed fresh events verified without another migration attempt.
+No replays. Stale plan, already-current up and mismatched probe targets rejected.
+Concurrent host lock blocked.
+Tailnet attribution verified on IPv4 schema (inside/outside 60s window, closest skew, non-gateway source).
+Schema verification failure stopped immediately.
+All negative preflight forms rejected before Goose could record 53.
+Killed Goose after committed view replacement. Version stayed at 52. Retry converged to 53 once.
+Altered applied migration refused.
+Altered baseline migration refused.
+Tailnet attribution verified on IPv6 schema (mapped IPv4, native IPv6, inside/outside 60s window).
+Upgrade from 051 converged to identical history (0,47,48,49,50,51,52) and passed IPv4/IPv6 attribution.
+```

@@ -84,6 +84,11 @@ preflight() {
         gsub(/, \(ADD COLUMN IF NOT EXISTS /, "")
         if (!index($0, ", (")) next
       }
+      /^CREATE OR REPLACE VIEW aether\.tailnet_attributed_conn AS SELECT [^;]+;?$/ {
+        rest = substr($0, 8)
+        if (rest !~ /(^|[^A-Za-z0-9_])(CREATE|DROP|TRUNCATE|DELETE|ALTER|INSERT|GRANT|REVOKE|SETTINGS|DEFINER|SQL SECURITY|UNION|FORMAT|INTO)([^A-Za-z0-9_]|$)/ &&
+            tolower($0) !~ /[^a-z0-9_](url|remote|remotesecure|s3|file|hdfs|mysql|postgresql|jdbc|odbc|executable|cluster|input)\(/) next
+      }
       { exit 1 }
     '
   done
