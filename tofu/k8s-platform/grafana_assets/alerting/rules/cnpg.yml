@@ -1,0 +1,1034 @@
+apiVersion: 1
+
+# Shared platform CloudNativePG runtime health & Kubernetes PVC disk-fill rules.
+# Auto-discovers every CNPG cluster and every mounted PVC across all namespaces.
+# Queries filter Attributes['namespace'] != '' AND Attributes['pod'] != '' to
+# exclude the internal vCluster double-scrape of postgres-seven30, and filter
+# Attributes['container'] = 'postgres' for container memory so sidecars such
+# as plugin-barman-cloud can never mask Postgres saturation.
+groups:
+  - orgId: 1
+    name: CloudNativePG & PVC Health
+    folder: Alerts
+    interval: 1m
+    rules:
+      - uid: cnpg-connections-warning
+        title: CNPG Connections High (>75%)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                WITH conns AS (
+                  SELECT ns, cluster, pod, sum(v) AS total_conns
+                  FROM (
+                    SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,
+                           Attributes['datname'] AS db, Attributes['usename'] AS u,
+                           Attributes['application_name'] AS app, Attributes['state'] AS st,
+                           argMax(Value, TimeUnix) AS v
+                    FROM otel.otel_metrics_gauge
+                    WHERE ServiceName = 'cnpg' AND MetricName = 'cnpg_backends_total'
+                      AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                      AND TimeUnix > now() - INTERVAL 5 MINUTE
+                    GROUP BY ns, cluster, pod, db, u, app, st
+                  )
+                  GROUP BY ns, cluster, pod
+                ),
+                maxc AS (
+                  SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,
+                         argMax(Value, TimeUnix) AS max_connections
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'cnpg' AND MetricName = 'cnpg_pg_settings_setting'
+                    AND Attributes['name'] = 'max_connections'
+                    AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                    AND TimeUnix > now() - INTERVAL 10 MINUTE
+                  GROUP BY ns, cluster, pod
+                )
+                SELECT c.ns AS namespace, c.cluster AS cluster, c.pod AS pod,
+                       round(100.0 * c.total_conns / nullIf(m.max_connections, 0), 1) AS value
+                FROM conns c
+                INNER JOIN maxc m ON c.ns = m.ns AND c.cluster = m.cluster AND c.pod = m.pod
+                WHERE m.max_connections > 0
+                  AND (100.0 * c.total_conns / m.max_connections) > 75
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [75]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          domain: database
+        annotations:
+          summary: "CNPG connections above 75% on {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "{{ $values.B.Value | printf \"%.1f\" }}% of max_connections are in use on {{ $labels.namespace }}/{{ $labels.cluster }} ({{ $labels.pod }}). Check client pool sizes and rolling-deploy surges."
+
+      - uid: cnpg-connections-critical
+        title: CNPG Connections Critical (>90%)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                WITH conns AS (
+                  SELECT ns, cluster, pod, sum(v) AS total_conns
+                  FROM (
+                    SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,
+                           Attributes['datname'] AS db, Attributes['usename'] AS u,
+                           Attributes['application_name'] AS app, Attributes['state'] AS st,
+                           argMax(Value, TimeUnix) AS v
+                    FROM otel.otel_metrics_gauge
+                    WHERE ServiceName = 'cnpg' AND MetricName = 'cnpg_backends_total'
+                      AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                      AND TimeUnix > now() - INTERVAL 5 MINUTE
+                    GROUP BY ns, cluster, pod, db, u, app, st
+                  )
+                  GROUP BY ns, cluster, pod
+                ),
+                maxc AS (
+                  SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,
+                         argMax(Value, TimeUnix) AS max_connections
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'cnpg' AND MetricName = 'cnpg_pg_settings_setting'
+                    AND Attributes['name'] = 'max_connections'
+                    AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                    AND TimeUnix > now() - INTERVAL 10 MINUTE
+                  GROUP BY ns, cluster, pod
+                )
+                SELECT c.ns AS namespace, c.cluster AS cluster, c.pod AS pod,
+                       round(100.0 * c.total_conns / nullIf(m.max_connections, 0), 1) AS value
+                FROM conns c
+                INNER JOIN maxc m ON c.ns = m.ns AND c.cluster = m.cluster AND c.pod = m.pod
+                WHERE m.max_connections > 0
+                  AND (100.0 * c.total_conns / m.max_connections) > 90
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [90]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: critical
+          channel: page
+          domain: database
+        annotations:
+          summary: "CNPG connections above 90% on {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "{{ $values.B.Value | printf \"%.1f\" }}% of max_connections are in use on {{ $labels.namespace }}/{{ $labels.cluster }} ({{ $labels.pod }}). New client connections are at immediate risk of exhaustion."
+
+      - uid: cnpg-idle-in-transaction-long
+        title: CNPG Idle In Transaction >30s
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,
+                       max(Value) AS value
+                FROM otel.otel_metrics_gauge
+                WHERE ServiceName = 'cnpg'
+                  AND MetricName = 'cnpg_backends_max_tx_duration_seconds'
+                  AND Attributes['state'] LIKE 'idle in transaction%'
+                  AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                  AND TimeUnix > now() - INTERVAL 5 MINUTE
+                GROUP BY namespace, cluster, pod
+                HAVING value > 30
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [30]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          domain: database
+        annotations:
+          summary: "CNPG idle-in-transaction session >30s on {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "Longest idle-in-transaction duration reached {{ $values.B.Value | printf \"%.1f\" }}s on {{ $labels.namespace }}/{{ $labels.cluster }} ({{ $labels.pod }}). Open idle transactions block vacuum and hold locks."
+
+      - uid: cnpg-backends-waiting
+        title: CNPG Backends Waiting
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,
+                       argMax(Value, TimeUnix) AS value
+                FROM otel.otel_metrics_gauge
+                WHERE ServiceName = 'cnpg'
+                  AND MetricName = 'cnpg_backends_waiting_total'
+                  AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                  AND TimeUnix > now() - INTERVAL 5 MINUTE
+                GROUP BY namespace, cluster, pod
+                HAVING value > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          domain: database
+        annotations:
+          summary: "CNPG backends waiting on {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "{{ $values.B.Value | printf \"%.0f\" }} backends are currently waiting on {{ $labels.namespace }}/{{ $labels.cluster }} ({{ $labels.pod }}). Inspect pg_stat_activity and pg_locks."
+
+      - uid: cnpg-replication-lag-high
+        title: CNPG Replication Lag >30s
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,
+                       toFloat64(argMaxIf(Value, TimeUnix, MetricName = 'cnpg_pg_replication_lag')) AS value
+                FROM otel.otel_metrics_gauge
+                WHERE ServiceName = 'cnpg'
+                  AND MetricName IN ('cnpg_pg_replication_lag', 'cnpg_pg_replication_in_recovery')
+                  AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                  AND TimeUnix > now() - INTERVAL 5 MINUTE
+                GROUP BY namespace, cluster, pod
+                HAVING argMaxIf(Value, TimeUnix, MetricName = 'cnpg_pg_replication_in_recovery') = 1 AND value > 30
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [30]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          domain: database
+        annotations:
+          summary: "CNPG replica lag >30s on {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "Standby {{ $labels.namespace }}/{{ $labels.cluster }} ({{ $labels.pod }}) lags {{ $values.B.Value | printf \"%.1f\" }}s behind primary."
+
+      - uid: cnpg-replica-disconnected
+        title: CNPG Standby WAL Receiver Down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,
+                       toFloat64(argMaxIf(Value, TimeUnix, MetricName = 'cnpg_pg_replication_is_wal_receiver_up')) AS value
+                FROM otel.otel_metrics_gauge
+                WHERE ServiceName = 'cnpg'
+                  AND MetricName IN ('cnpg_pg_replication_is_wal_receiver_up', 'cnpg_pg_replication_in_recovery')
+                  AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                  AND TimeUnix > now() - INTERVAL 5 MINUTE
+                GROUP BY namespace, cluster, pod
+                HAVING argMaxIf(Value, TimeUnix, MetricName = 'cnpg_pg_replication_in_recovery') = 1 AND value = 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: critical
+          channel: page
+          domain: database
+        annotations:
+          summary: "CNPG standby disconnected on {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "WAL receiver is down on standby {{ $labels.namespace }}/{{ $labels.cluster }} ({{ $labels.pod }}). Replication has stopped."
+
+      - uid: cnpg-critical-single-instance
+        title: CNPG Critical Cluster Single Instance (SPOF)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                SELECT p.ns AS namespace, p.cluster AS cluster, nc.backup AS backup, toFloat64(p.healthy_pods) AS value
+                FROM (
+                  SELECT ns, cluster, countIf(up = 1) AS healthy_pods
+                  FROM (
+                    SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,
+                           argMax(Value, TimeUnix) AS up
+                    FROM otel.otel_metrics_gauge
+                    WHERE ServiceName = 'cnpg' AND MetricName = 'cnpg_collector_up'
+                      AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                      AND TimeUnix > now() - INTERVAL 5 MINUTE
+                    GROUP BY ns, cluster, pod
+                  )
+                  GROUP BY ns, cluster
+                ) AS p
+                INNER JOIN aether.namespace_contract AS nc ON nc.namespace = p.ns AND nc.backup = 'critical'
+                WHERE p.healthy_pods < 2
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [2]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        labels:
+          severity: warning
+          channel: digest
+          domain: database
+        annotations:
+          summary: "Critical CNPG cluster has <2 healthy instances: {{ $labels.namespace }}/{{ $labels.cluster }}"
+          description: "{{ $labels.namespace }}/{{ $labels.cluster }} is in a backup=critical namespace with only {{ $values.B.Value | printf \"%.0f\" }} healthy instance(s). Raise spec.instances to >=2 to eliminate SPOF."
+
+      - uid: cnpg-deadlocks-detected
+        title: CNPG Deadlocks Detected
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod, Attributes['datname'] AS datname,
+                       sum(delta) AS value
+                FROM (
+                  SELECT Attributes, StartTimeUnix,
+                         arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
+                  FROM otel.otel_metrics_sum
+                  WHERE ServiceName = 'cnpg' AND MetricName = 'cnpg_pg_stat_database_deadlocks'
+                    AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                    AND TimeUnix > now() - INTERVAL 15 MINUTE
+                  GROUP BY ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix
+                )
+                GROUP BY namespace, cluster, pod, datname
+                HAVING value > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          domain: database
+        annotations:
+          summary: "CNPG deadlocks detected in {{ $labels.namespace }}/{{ $labels.cluster }}/{{ $labels.datname }}"
+          description: "{{ $values.B.Value | printf \"%.0f\" }} deadlock(s) occurred in the last 15m on {{ $labels.pod }}. Review Postgres logs for lock-ordering cycles."
+
+      - uid: cnpg-rollback-ratio-high
+        title: CNPG Rollback Ratio >1%
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,
+                       toFloat64(round(100.0 * sumIf(delta, MetricName = 'cnpg_pg_stat_database_xact_rollback') / nullIf(sum(delta), 0), 2)) AS value
+                FROM (
+                  SELECT MetricName, Attributes, StartTimeUnix,
+                         arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
+                  FROM otel.otel_metrics_sum
+                  WHERE ServiceName = 'cnpg'
+                    AND MetricName IN ('cnpg_pg_stat_database_xact_commit', 'cnpg_pg_stat_database_xact_rollback')
+                    AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                    AND TimeUnix > now() - INTERVAL 1 HOUR
+                  GROUP BY MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix
+                )
+                GROUP BY namespace, cluster, pod
+                HAVING sum(delta) >= 5000 AND value > 1
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [1]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        labels:
+          severity: warning
+          domain: database
+        annotations:
+          summary: "CNPG rollback ratio >1% on {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "{{ $values.B.Value | printf \"%.2f\" }}% of transactions rolled back over the last hour on {{ $labels.namespace }}/{{ $labels.cluster }} ({{ $labels.pod }}, floor >=5,000 tx/h)."
+
+      - uid: cnpg-xid-age-warning
+        title: CNPG XID/MXID Age >500M
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                SELECT ns AS namespace, cluster, pod, max(v) AS value
+                FROM (
+                  SELECT MetricName, Attributes['namespace'] AS ns, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod, Attributes['datname'] AS datname,
+                         argMax(Value, TimeUnix) AS v
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'cnpg'
+                    AND MetricName IN ('cnpg_pg_database_xid_age', 'cnpg_pg_database_mxid_age')
+                    AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                    AND TimeUnix > now() - INTERVAL 10 MINUTE
+                  GROUP BY MetricName, ns, cluster, pod, datname
+                )
+                GROUP BY namespace, cluster, pod
+                HAVING value > 500000000
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [500000000]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        labels:
+          severity: warning
+          domain: database
+        annotations:
+          summary: "CNPG XID/MXID age >500M on {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "Maximum XID/MXID age reached {{ $values.B.Value | printf \"%.0f\" }} on {{ $labels.namespace }}/{{ $labels.cluster }} ({{ $labels.pod }}). Check autovacuum progress and long-running transactions."
+
+      - uid: cnpg-xid-age-critical
+        title: CNPG XID/MXID Age >1B
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                SELECT ns AS namespace, cluster, pod, max(v) AS value
+                FROM (
+                  SELECT MetricName, Attributes['namespace'] AS ns, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod, Attributes['datname'] AS datname,
+                         argMax(Value, TimeUnix) AS v
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'cnpg'
+                    AND MetricName IN ('cnpg_pg_database_xid_age', 'cnpg_pg_database_mxid_age')
+                    AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                    AND TimeUnix > now() - INTERVAL 10 MINUTE
+                  GROUP BY MetricName, ns, cluster, pod, datname
+                )
+                GROUP BY namespace, cluster, pod
+                HAVING value > 1000000000
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [1000000000]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        labels:
+          severity: critical
+          channel: page
+          domain: database
+        annotations:
+          summary: "CNPG XID/MXID wraparound risk (>1B) on {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "Maximum XID/MXID age reached {{ $values.B.Value | printf \"%.0f\" }} on {{ $labels.namespace }}/{{ $labels.cluster }} ({{ $labels.pod }}). Immediate vacuum/freeze intervention required."
+
+      - uid: cnpg-checkpoint-requested-spike
+        title: CNPG Requested Checkpoint Ratio >50%
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,
+                       toFloat64(round(100.0 * sumIf(delta, MetricName = 'cnpg_pg_stat_checkpointer_checkpoints_req') / nullIf(sum(delta), 0), 1)) AS value
+                FROM (
+                  SELECT MetricName, Attributes, StartTimeUnix,
+                         arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
+                  FROM otel.otel_metrics_sum
+                  WHERE ServiceName = 'cnpg'
+                    AND MetricName IN ('cnpg_pg_stat_checkpointer_checkpoints_timed', 'cnpg_pg_stat_checkpointer_checkpoints_req')
+                    AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
+                    AND TimeUnix > now() - INTERVAL 1 HOUR
+                  GROUP BY MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix
+                )
+                GROUP BY namespace, cluster, pod
+                HAVING sum(delta) >= 4 AND value > 50
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [50]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        labels:
+          severity: warning
+          domain: database
+        annotations:
+          summary: "CNPG requested checkpoints >50% on {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "{{ $values.B.Value | printf \"%.1f\" }}% of checkpoints in the last hour were requested rather than timed on {{ $labels.namespace }}/{{ $labels.cluster }} ({{ $labels.pod }}). Consider raising max_wal_size or checking forced backups."
+
+      - uid: cnpg-postgres-memory-working-set-high
+        title: CNPG Postgres Working Set Memory >85%
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                WITH mem AS (
+                  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod,
+                         argMaxIf(Value, TimeUnix, MetricName = 'container_memory_working_set_bytes') AS ws_b,
+                         argMaxIf(Value, TimeUnix, MetricName = 'container_spec_memory_limit_bytes') AS lim_b
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'kubelet-cadvisor'
+                    AND MetricName IN ('container_memory_working_set_bytes', 'container_spec_memory_limit_bytes')
+                    AND Attributes['container'] = 'postgres'
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                  GROUP BY ns, pod
+                )
+                SELECT ns AS namespace, pod,
+                       round(100.0 * ws_b / nullIf(lim_b, 0), 1) AS value
+                FROM mem
+                WHERE lim_b > 0 AND (100.0 * ws_b / lim_b) > 85
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [85]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          domain: database
+        annotations:
+          summary: "CNPG postgres working set >85% of limit on {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "Container postgres (excluding plugin-barman-cloud) working set is {{ $values.B.Value | printf \"%.1f\" }}% of its memory limit on {{ $labels.namespace }}/{{ $labels.pod }}."
+
+      - uid: cnpg-postgres-memory-cgroup-saturated
+        title: CNPG Postgres Cgroup Memory >95%
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                WITH mem AS (
+                  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod,
+                         argMaxIf(Value, TimeUnix, MetricName = 'container_memory_usage_bytes') AS use_b,
+                         argMaxIf(Value, TimeUnix, MetricName = 'container_spec_memory_limit_bytes') AS lim_b
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'kubelet-cadvisor'
+                    AND MetricName IN ('container_memory_usage_bytes', 'container_spec_memory_limit_bytes')
+                    AND Attributes['container'] = 'postgres'
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                  GROUP BY ns, pod
+                )
+                SELECT ns AS namespace, pod,
+                       round(100.0 * use_b / nullIf(lim_b, 0), 1) AS value
+                FROM mem
+                WHERE lim_b > 0 AND (100.0 * use_b / lim_b) > 95
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [95]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        labels:
+          severity: warning
+          domain: database
+        annotations:
+          summary: "CNPG postgres cgroup memory >95% of limit on {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "Container postgres total cgroup memory usage (including page cache) is {{ $values.B.Value | printf \"%.1f\" }}% of its limit on {{ $labels.namespace }}/{{ $labels.pod }}. Sustained saturation drives page-cache thrashing and memory.events.max pressure."
+
+      - uid: k8s-pvc-usage-warning
+        title: Kubernetes PVC Usage >=85%
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                WITH pvc_map AS (
+                  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod, Attributes['volume'] AS vol, Attributes['persistentvolumeclaim'] AS pvc
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'kube-state-metrics'
+                    AND MetricName = 'kube_pod_spec_volumes_persistentvolumeclaims_info'
+                    AND TimeUnix > now() - INTERVAL 10 MINUTE
+                  GROUP BY ns, pod, vol, pvc
+                ),
+                vol_stats AS (
+                  SELECT ResourceAttributes['k8s.namespace.name'] AS ns,
+                         ResourceAttributes['k8s.pod.name'] AS pod,
+                         ResourceAttributes['k8s.volume.name'] AS vol,
+                         argMaxIf(Value, TimeUnix, MetricName = 'k8s.volume.capacity') AS cap_bytes,
+                         argMaxIf(Value, TimeUnix, MetricName = 'k8s.volume.available') AS avail_bytes
+                  FROM otel.otel_metrics_gauge
+                  WHERE MetricName IN ('k8s.volume.capacity', 'k8s.volume.available')
+                    AND TimeUnix > now() - INTERVAL 10 MINUTE
+                  GROUP BY ns, pod, vol
+                )
+                SELECT m.ns AS namespace, m.pvc AS persistentvolumeclaim,
+                       round(100.0 * (1 - min(v.avail_bytes) / nullIf(max(v.cap_bytes), 0)), 1) AS value
+                FROM pvc_map m
+                INNER JOIN vol_stats v ON m.ns = v.ns AND m.pod = v.pod AND m.vol = v.vol
+                WHERE v.cap_bytes > 0
+                GROUP BY namespace, persistentvolumeclaim
+                HAVING value >= 85
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gte
+                    params: [85]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        labels:
+          severity: warning
+          domain: storage
+        annotations:
+          summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} is >=85% full"
+          description: "PersistentVolumeClaim {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} is {{ $values.B.Value | printf \"%.1f\" }}% used (k8s.volume.* joined with kube_pod_spec_volumes_persistentvolumeclaims_info)."
+
+      - uid: k8s-pvc-usage-critical
+        title: Kubernetes PVC Usage >=92%
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                WITH pvc_map AS (
+                  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod, Attributes['volume'] AS vol, Attributes['persistentvolumeclaim'] AS pvc
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'kube-state-metrics'
+                    AND MetricName = 'kube_pod_spec_volumes_persistentvolumeclaims_info'
+                    AND TimeUnix > now() - INTERVAL 10 MINUTE
+                  GROUP BY ns, pod, vol, pvc
+                ),
+                vol_stats AS (
+                  SELECT ResourceAttributes['k8s.namespace.name'] AS ns,
+                         ResourceAttributes['k8s.pod.name'] AS pod,
+                         ResourceAttributes['k8s.volume.name'] AS vol,
+                         argMaxIf(Value, TimeUnix, MetricName = 'k8s.volume.capacity') AS cap_bytes,
+                         argMaxIf(Value, TimeUnix, MetricName = 'k8s.volume.available') AS avail_bytes
+                  FROM otel.otel_metrics_gauge
+                  WHERE MetricName IN ('k8s.volume.capacity', 'k8s.volume.available')
+                    AND TimeUnix > now() - INTERVAL 10 MINUTE
+                  GROUP BY ns, pod, vol
+                )
+                SELECT m.ns AS namespace, m.pvc AS persistentvolumeclaim,
+                       round(100.0 * (1 - min(v.avail_bytes) / nullIf(max(v.cap_bytes), 0)), 1) AS value
+                FROM pvc_map m
+                INNER JOIN vol_stats v ON m.ns = v.ns AND m.pod = v.pod AND m.vol = v.vol
+                WHERE v.cap_bytes > 0
+                GROUP BY namespace, persistentvolumeclaim
+                HAVING value >= 92
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gte
+                    params: [92]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: critical
+          channel: page
+          domain: storage
+        annotations:
+          summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} is >=92% full"
+          description: "PersistentVolumeClaim {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} is {{ $values.B.Value | printf \"%.1f\" }}% used and at imminent risk of running out of space."

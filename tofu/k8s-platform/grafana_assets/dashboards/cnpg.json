@@ -1,0 +1,2173 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Shared platform CloudNativePG dashboard covering all CNPG clusters dynamically (daimyo-pg, cicada-cnpg, delphi-cnpg, litellm-cnpg, moira-cnpg, etc.). Excludes vCluster empty-namespace double scrapes and filters container='postgres' for CPU/memory.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [
+    {
+      "icon": "home",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "Home",
+      "type": "link",
+      "url": "/d/home/home"
+    },
+    {
+      "icon": "cube",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "Pod Health",
+      "type": "link",
+      "url": "/d/pod-health/pod-and-workload-health"
+    },
+    {
+      "icon": "database",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "Ceph",
+      "type": "link",
+      "url": "/d/ceph-monitoring-main/ceph"
+    }
+  ],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 100,
+      "panels": [],
+      "title": "Fleet Overview (auto-discovers all CNPG clusters)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Distinct CNPG (namespace, cluster) pairs reporting in the last 5 minutes (excludes internal vCluster double-scrape where namespace='').",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 0,
+        "y": 1
+      },
+      "id": 1,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT countDistinct(Attributes['namespace'], Attributes['cluster']) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_collector_up' AND TimeUnix > now() - INTERVAL 5 MINUTE",
+          "refId": "A"
+        }
+      ],
+      "title": "Clusters",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "CNPG pod collectors reporting cnpg_collector_up = 1.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 3,
+        "y": 1
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT countIf(up = 1) AS value FROM (SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cl, Attributes['pod'] AS pod, argMax(Value, TimeUnix) AS up FROM otel.otel_metrics_gauge WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_collector_up' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY ns, cl, pod)",
+          "refId": "A"
+        }
+      ],
+      "title": "Instances Up",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "CNPG pod collectors reporting cnpg_collector_up != 1.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 6,
+        "y": 1
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT countIf(up != 1) AS value FROM (SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cl, Attributes['pod'] AS pod, argMax(Value, TimeUnix) AS up FROM otel.otel_metrics_gauge WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_collector_up' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY ns, cl, pod)",
+          "refId": "A"
+        }
+      ],
+      "title": "Instances Down",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Highest total connections as % of max_connections across selected CNPG instances.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 75
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "unit": "percent",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 9,
+        "y": 1
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "WITH c AS (\n  SELECT ns, cl, pod, sum(v) AS tot FROM (\n    SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cl, Attributes['pod'] AS pod,\n           Attributes['datname'] AS db, Attributes['usename'] AS u, Attributes['application_name'] AS app, Attributes['state'] AS st,\n           argMax(Value, TimeUnix) AS v\n    FROM otel.otel_metrics_gauge WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_backends_total' AND TimeUnix > now() - INTERVAL 5 MINUTE\n    GROUP BY ns, cl, pod, db, u, app, st\n  ) GROUP BY ns, cl, pod\n), m AS (\n  SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cl, Attributes['pod'] AS pod, argMax(Value, TimeUnix) AS mx\n  FROM otel.otel_metrics_gauge WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_pg_settings_setting' AND Attributes['name'] = 'max_connections' AND TimeUnix > now() - INTERVAL 10 MINUTE\n  GROUP BY ns, cl, pod\n)\nSELECT coalesce(max(100.0 * c.tot / nullIf(m.mx, 0)), 0) AS value FROM c INNER JOIN m ON c.ns = m.ns AND c.cl = m.cl AND c.pod = m.pod",
+          "refId": "A"
+        }
+      ],
+      "title": "Max Conn %",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Worst replication lag across all standbys (in_recovery = 1).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 10
+              },
+              {
+                "color": "red",
+                "value": 30
+              }
+            ]
+          },
+          "unit": "s",
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 12,
+        "y": 1
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT coalesce(max(lag_s), 0) AS value FROM (\n  SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cl, Attributes['pod'] AS pod,\n         argMaxIf(Value, TimeUnix, MetricName = 'cnpg_pg_replication_in_recovery') AS in_rec,\n         argMaxIf(Value, TimeUnix, MetricName = 'cnpg_pg_replication_lag') AS lag_s\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName IN ('cnpg_pg_replication_in_recovery', 'cnpg_pg_replication_lag')\n    AND TimeUnix > now() - INTERVAL 5 MINUTE\n  GROUP BY ns, cl, pod\n  HAVING in_rec = 1\n)",
+          "refId": "A"
+        }
+      ],
+      "title": "Max Repl Lag",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Highest transaction ID age across all databases (millions; wraparound at ~2,147M).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 500
+              },
+              {
+                "color": "red",
+                "value": 1000
+              }
+            ]
+          },
+          "unit": "suffix:M",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 15,
+        "y": 1
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT coalesce(max(v) / 1e6, 0) AS value FROM (\n  SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cl, Attributes['pod'] AS pod, Attributes['datname'] AS db,\n         argMax(Value, TimeUnix) AS v\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName IN ('cnpg_pg_database_xid_age', 'cnpg_pg_database_mxid_age')\n    AND TimeUnix > now() - INTERVAL 10 MINUTE\n  GROUP BY MetricName, ns, cl, pod, db\n)",
+          "refId": "A"
+        }
+      ],
+      "title": "Max XID Age",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Highest pgdata PVC utilization via k8s.volume.* joined to kube_pod_spec_volumes_persistentvolumeclaims_info.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "unit": "percent",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 18,
+        "y": 1
+      },
+      "id": 7,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "WITH pods AS (\n  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_collector_up' AND TimeUnix > now() - INTERVAL 5 MINUTE\n  GROUP BY ns, pod\n),\nvol AS (\n  SELECT ResourceAttributes['k8s.namespace.name'] AS ns, ResourceAttributes['k8s.pod.name'] AS pod,\n         argMaxIf(Value, TimeUnix, MetricName = 'k8s.volume.capacity') AS cap_b,\n         argMaxIf(Value, TimeUnix, MetricName = 'k8s.volume.available') AS avail_b\n  FROM otel.otel_metrics_gauge\n  WHERE MetricName IN ('k8s.volume.capacity', 'k8s.volume.available')\n    AND ResourceAttributes['k8s.volume.name'] = 'pgdata'\n    AND $__conditionalAll(ResourceAttributes['k8s.namespace.name'] IN (${namespace:singlequote}), $namespace)\n    AND TimeUnix > now() - INTERVAL 10 MINUTE\n  GROUP BY ns, pod\n)\nSELECT coalesce(max(100.0 * (1 - vol.avail_b / nullIf(vol.cap_b, 0))), 0) AS value\nFROM vol INNER JOIN pods ON vol.ns = pods.ns AND vol.pod = pods.pod",
+          "refId": "A"
+        }
+      ],
+      "title": "Worst pgdata %",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Age of oldest Barman Cloud plugin backup across selected CNPG clusters.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 24
+              },
+              {
+                "color": "red",
+                "value": 26
+              }
+            ]
+          },
+          "unit": "h",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 21,
+        "y": 1
+      },
+      "id": 8,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "SELECT coalesce((toUnixTimestamp(now()) - min(ts)) / 3600, 0) AS value FROM (\n  SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cl, max(Value) AS ts\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp'\n    AND TimeUnix > now() - INTERVAL 5 MINUTE\n  GROUP BY ns, cl\n  HAVING ts > 0\n)",
+          "refId": "A"
+        }
+      ],
+      "title": "Worst Backup Age",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "id": 101,
+      "panels": [],
+      "title": "Cluster Inventory & Saturation",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "One row per CNPG instance across selected namespaces/clusters. Memory panels filter strictly on container='postgres' (never plugin-barman-cloud).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ConnPct"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 75
+                    },
+                    {
+                      "color": "red",
+                      "value": 90
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PgMemUsePct"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 80
+                    },
+                    {
+                      "color": "red",
+                      "value": 95
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PgMemWsPct"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 75
+                    },
+                    {
+                      "color": "red",
+                      "value": 85
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PgdataPct"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 80
+                    },
+                    {
+                      "color": "red",
+                      "value": 90
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "id": 9,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "sql",
+          "rawSql": "WITH\npods AS (\n  SELECT\n    Attributes['namespace'] AS ns,\n    Attributes['cluster'] AS cluster,\n    Attributes['pod'] AS pod,\n    argMaxIf(Value, TimeUnix, MetricName = 'cnpg_collector_up') AS up,\n    argMaxIf(Value, TimeUnix, MetricName = 'cnpg_pg_replication_in_recovery') AS in_recovery,\n    argMaxIf(Value, TimeUnix, MetricName = 'cnpg_pg_replication_streaming_replicas') AS streaming_replicas,\n    argMaxIf(Value, TimeUnix, MetricName = 'cnpg_pg_replication_lag') AS repl_lag_s,\n    argMaxIf(Value, TimeUnix, MetricName = 'cnpg_backends_waiting_total') AS waiting,\n    argMaxIf(Value, TimeUnix, MetricName = 'cnpg_collector_pg_wal_archive_status' AND Attributes['value'] = 'ready') AS wal_ready,\n    argMaxIf(Value, TimeUnix, MetricName = 'cnpg_collector_pg_wal_archive_status' AND Attributes['value'] = 'done') AS wal_done,\n    argMaxIf(Value, TimeUnix, MetricName = 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp') AS last_backup_ts\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster)\n    AND MetricName IN (\n      'cnpg_collector_up',\n      'cnpg_pg_replication_in_recovery',\n      'cnpg_pg_replication_streaming_replicas',\n      'cnpg_pg_replication_lag',\n      'cnpg_backends_waiting_total',\n      'cnpg_collector_pg_wal_archive_status',\n      'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp'\n    )\n    AND TimeUnix > now() - INTERVAL 5 MINUTE\n  GROUP BY ns, cluster, pod\n),\nconns AS (\n  SELECT ns, cluster, pod, sum(v) AS total_conns\n  FROM (\n    SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,\n           Attributes['datname'] AS db, Attributes['usename'] AS u,\n           Attributes['application_name'] AS app, Attributes['state'] AS st,\n           argMax(Value, TimeUnix) AS v\n    FROM otel.otel_metrics_gauge\n    WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_backends_total' AND TimeUnix > now() - INTERVAL 5 MINUTE\n    GROUP BY ns, cluster, pod, db, u, app, st\n  )\n  GROUP BY ns, cluster, pod\n),\nmaxc AS (\n  SELECT Attributes['namespace'] AS ns, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,\n         argMax(Value, TimeUnix) AS max_conns\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_pg_settings_setting'\n    AND Attributes['name'] = 'max_connections'\n    AND TimeUnix > now() - INTERVAL 10 MINUTE\n  GROUP BY ns, cluster, pod\n),\ntxage AS (\n  SELECT ns, cluster, pod,\n         maxIf(v, MetricName = 'cnpg_backends_max_tx_duration_seconds' AND state LIKE 'idle in transaction%') AS max_idle_tx_s\n  FROM (\n    SELECT MetricName, Attributes['namespace'] AS ns, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,\n           Attributes['datname'] AS db, Attributes['usename'] AS u,\n           Attributes['application_name'] AS app, Attributes['state'] AS state,\n           argMax(Value, TimeUnix) AS v\n    FROM otel.otel_metrics_gauge\n    WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_backends_max_tx_duration_seconds' AND TimeUnix > now() - INTERVAL 5 MINUTE\n    GROUP BY MetricName, ns, cluster, pod, db, u, app, state\n  )\n  GROUP BY ns, cluster, pod\n),\nxid AS (\n  SELECT ns, cluster, pod,\n         maxIf(v, MetricName = 'cnpg_pg_database_xid_age') / 1e6 AS xid_m,\n         maxIf(v, MetricName = 'cnpg_pg_database_mxid_age') / 1e6 AS mxid_m\n  FROM (\n    SELECT MetricName, Attributes['namespace'] AS ns, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,\n           Attributes['datname'] AS db, argMax(Value, TimeUnix) AS v\n    FROM otel.otel_metrics_gauge\n    WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName IN ('cnpg_pg_database_xid_age', 'cnpg_pg_database_mxid_age')\n      AND TimeUnix > now() - INTERVAL 10 MINUTE\n    GROUP BY MetricName, ns, cluster, pod, db\n  )\n  GROUP BY ns, cluster, pod\n),\nmem AS (\n  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod,\n         argMaxIf(Value, TimeUnix, MetricName = 'container_memory_usage_bytes') AS use_b,\n         argMaxIf(Value, TimeUnix, MetricName = 'container_memory_working_set_bytes') AS ws_b,\n         argMaxIf(Value, TimeUnix, MetricName = 'container_spec_memory_limit_bytes') AS lim_b\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'kubelet-cadvisor'\n    AND MetricName IN ('container_memory_usage_bytes', 'container_memory_working_set_bytes', 'container_spec_memory_limit_bytes')\n    AND Attributes['container'] = 'postgres'\n    AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace)\n    AND TimeUnix > now() - INTERVAL 5 MINUTE\n  GROUP BY ns, pod\n),\npvc_map AS (\n  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod, Attributes['volume'] AS vol, Attributes['persistentvolumeclaim'] AS pvc\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'kube-state-metrics'\n    AND MetricName = 'kube_pod_spec_volumes_persistentvolumeclaims_info'\n    AND Attributes['volume'] = 'pgdata'\n    AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace)\n    AND TimeUnix > now() - INTERVAL 10 MINUTE\n  GROUP BY ns, pod, vol, pvc\n),\npvc AS (\n  SELECT v.ns AS ns, v.pod AS pod,\n         round(100.0 * (1 - v.avail_b / nullIf(v.cap_b, 0)), 1) AS pgdata_pct\n  FROM (\n    SELECT ResourceAttributes['k8s.namespace.name'] AS ns,\n           ResourceAttributes['k8s.pod.name'] AS pod,\n           ResourceAttributes['k8s.volume.name'] AS vol,\n           argMaxIf(Value, TimeUnix, MetricName = 'k8s.volume.capacity') AS cap_b,\n           argMaxIf(Value, TimeUnix, MetricName = 'k8s.volume.available') AS avail_b\n    FROM otel.otel_metrics_gauge\n    WHERE MetricName IN ('k8s.volume.capacity', 'k8s.volume.available')\n      AND ResourceAttributes['k8s.volume.name'] = 'pgdata'\n      AND $__conditionalAll(ResourceAttributes['k8s.namespace.name'] IN (${namespace:singlequote}), $namespace)\n      AND TimeUnix > now() - INTERVAL 10 MINUTE\n    GROUP BY ns, pod, vol\n  ) v\n  INNER JOIN pvc_map m ON m.ns = v.ns AND m.pod = v.pod AND m.vol = v.vol\n)\nSELECT\n  p.ns AS Namespace,\n  p.cluster AS Cluster,\n  p.pod AS Pod,\n  if(p.in_recovery = 1, 'replica', 'primary') AS Role,\n  p.up AS Up,\n  p.streaming_replicas AS Replicas,\n  round(p.repl_lag_s, 2) AS Lag_s,\n  coalesce(c.total_conns, 0) AS Conns,\n  mc.max_conns AS MaxConns,\n  round(100.0 * c.total_conns / nullIf(mc.max_conns, 0), 1) AS ConnPct,\n  p.waiting AS Waiting,\n  round(coalesce(t.max_idle_tx_s, 0), 1) AS IdleTx_s,\n  p.wal_ready AS WalReady,\n  p.wal_done AS WalDone,\n  if(p.last_backup_ts > 0, round((toUnixTimestamp(now()) - p.last_backup_ts) / 3600, 1), NULL) AS BackupAge_h,\n  round(x.xid_m, 1) AS XID_M,\n  round(x.mxid_m, 2) AS MXID_M,\n  round(100.0 * mem.use_b / nullIf(mem.lim_b, 0), 1) AS PgMemUsePct,\n  round(100.0 * mem.ws_b / nullIf(mem.lim_b, 0), 1) AS PgMemWsPct,\n  pvc.pgdata_pct AS PgdataPct\nFROM pods p\nLEFT JOIN conns c ON p.ns = c.ns AND p.cluster = c.cluster AND p.pod = c.pod\nLEFT JOIN maxc mc ON p.ns = mc.ns AND p.cluster = mc.cluster AND p.pod = mc.pod\nLEFT JOIN txage t ON p.ns = t.ns AND p.cluster = t.cluster AND p.pod = t.pod\nLEFT JOIN xid x ON p.ns = x.ns AND p.cluster = x.cluster AND p.pod = x.pod\nLEFT JOIN mem ON p.ns = mem.ns AND p.pod = mem.pod\nLEFT JOIN pvc ON p.ns = pvc.ns AND p.pod = pvc.pod\nORDER BY p.up ASC, ConnPct DESC, PgMemUsePct DESC, p.ns, p.cluster, p.pod",
+          "refId": "A"
+        }
+      ],
+      "title": "Cluster & Instance Status",
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      },
+      "id": 102,
+      "panels": [],
+      "title": "Connections & Lock Contention",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Total connections per CNPG pod and state (active, idle, idle in transaction).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 17
+      },
+      "id": 10,
+      "interval": "1m",
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, concat(pod, ' / ', state) AS series,\n       sum(v) AS value\nFROM (\n  SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n         Attributes['pod'] AS pod, Attributes['state'] AS state,\n         Attributes['datname'] AS db, Attributes['usename'] AS u, Attributes['application_name'] AS app,\n         argMax(Value, TimeUnix) AS v\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_backends_total'\n    AND TimeUnix BETWEEN $__fromTime AND $__toTime\n  GROUP BY time, pod, state, db, u, app\n)\nGROUP BY time, series\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Connections by State",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Waiting backends (lock/IPC pressure) and longest open idle-in-transaction duration.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 17
+      },
+      "id": 11,
+      "interval": "1m",
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n       concat(Attributes['pod'], ' waiting') AS series,\n       max(Value) AS value\nFROM otel.otel_metrics_gauge\nWHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_backends_waiting_total'\n  AND TimeUnix BETWEEN $__fromTime AND $__toTime\nGROUP BY time, series\nORDER BY time",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n       concat(Attributes['pod'], ' max_idle_tx_s') AS series,\n       max(Value) AS value\nFROM otel.otel_metrics_gauge\nWHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_backends_max_tx_duration_seconds'\n  AND Attributes['state'] LIKE 'idle in transaction%'\n  AND TimeUnix BETWEEN $__fromTime AND $__toTime\nGROUP BY time, series\nORDER BY time",
+          "refId": "B"
+        }
+      ],
+      "title": "Backends Waiting & Max Idle-in-Tx Duration",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 25
+      },
+      "id": 103,
+      "panels": [],
+      "title": "Replication & WAL",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Standby lag (cnpg_pg_replication_lag) on pods in recovery.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 10
+              },
+              {
+                "color": "red",
+                "value": 30
+              }
+            ]
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 26
+      },
+      "id": 12,
+      "interval": "1m",
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n       Attributes['pod'] AS series,\n       max(Value) AS value\nFROM otel.otel_metrics_gauge\nWHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_pg_replication_lag'\n  AND TimeUnix BETWEEN $__fromTime AND $__toTime\nGROUP BY time, series\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Replication Lag (seconds)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "WAL byte generation rate (cnpg_collector_wal_bytes) and archive_status ready/done file counts.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 26
+      },
+      "id": 13,
+      "interval": "1m",
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, concat(pod, ' wal_Bps') AS series,\n       greatest(0, sum(delta) / greatest($__interval_s, 60)) AS value\nFROM (\n  SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n         Attributes['pod'] AS pod,\n         Value - lagInFrame(Value, 1, Value) OVER w AS raw_d,\n         if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_collector_wal_bytes'\n    AND TimeUnix BETWEEN $__fromTime - INTERVAL 5 MINUTE AND $__toTime\n  WINDOW w AS (PARTITION BY Attributes['namespace'], Attributes['cluster'], Attributes['pod'] ORDER BY TimeUnix)\n)\nWHERE time >= $__fromTime\nGROUP BY time, series\nORDER BY time",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n       concat(Attributes['pod'], ' archive_', Attributes['value']) AS series,\n       max(Value) AS value\nFROM otel.otel_metrics_gauge\nWHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_collector_pg_wal_archive_status'\n  AND TimeUnix BETWEEN $__fromTime AND $__toTime\nGROUP BY time, series\nORDER BY time",
+          "refId": "B"
+        }
+      ],
+      "title": "WAL Generation Rate (bytes/s) & Archive Queue",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 34
+      },
+      "id": 104,
+      "panels": [],
+      "title": "Throughput, Cache, Temp Spills & Deadlocks",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Transaction commit and rollback rates across selected CNPG instances.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 35
+      },
+      "id": 14,
+      "interval": "1m",
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, concat(pod, ' ', kind) AS series,\n       sum(delta) / greatest($__interval_s, 60) AS value\nFROM (\n  SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n         Attributes['pod'] AS pod,\n         if(MetricName = 'cnpg_pg_stat_database_xact_commit', 'commit', 'rollback') AS kind,\n         Value - lagInFrame(Value, 1, Value) OVER w AS raw_d,\n         if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName IN ('cnpg_pg_stat_database_xact_commit', 'cnpg_pg_stat_database_xact_rollback')\n    AND TimeUnix BETWEEN $__fromTime - INTERVAL 5 MINUTE AND $__toTime\n  WINDOW w AS (PARTITION BY MetricName, Attributes['namespace'], Attributes['cluster'], Attributes['pod'], Attributes['datname'], StartTimeUnix ORDER BY TimeUnix)\n)\nWHERE time >= $__fromTime\nGROUP BY time, series\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "TPS (Commits & Rollbacks / s)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Shared buffer hit ratio (blks_hit / (blks_hit + blks_read) * 100).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 35
+      },
+      "id": 15,
+      "interval": "1m",
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, pod AS series,\n       100.0 * sumIf(delta, MetricName = 'cnpg_pg_stat_database_blks_hit')\n         / nullIf(sum(delta), 0) AS value\nFROM (\n  SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n         MetricName, Attributes['pod'] AS pod,\n         Value - lagInFrame(Value, 1, Value) OVER w AS raw_d,\n         if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName IN ('cnpg_pg_stat_database_blks_hit', 'cnpg_pg_stat_database_blks_read')\n    AND TimeUnix BETWEEN $__fromTime - INTERVAL 5 MINUTE AND $__toTime\n  WINDOW w AS (PARTITION BY MetricName, Attributes['namespace'], Attributes['cluster'], Attributes['pod'], Attributes['datname'], StartTimeUnix ORDER BY TimeUnix)\n)\nWHERE time >= $__fromTime\nGROUP BY time, series\nHAVING sum(delta) > 0\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Buffer Cache Hit Ratio (%)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Disk spill bytes/s (temp_bytes) and deadlocks detected per bucket.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 35
+      },
+      "id": 16,
+      "interval": "1m",
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, concat(pod, ' temp_Bps') AS series,\n       sumIf(delta, MetricName = 'cnpg_pg_stat_database_temp_bytes') / greatest($__interval_s, 60) AS value\nFROM (\n  SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n         MetricName, Attributes['pod'] AS pod,\n         Value - lagInFrame(Value, 1, Value) OVER w AS raw_d,\n         if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_pg_stat_database_temp_bytes'\n    AND TimeUnix BETWEEN $__fromTime - INTERVAL 5 MINUTE AND $__toTime\n  WINDOW w AS (PARTITION BY MetricName, Attributes['namespace'], Attributes['cluster'], Attributes['pod'], Attributes['datname'], StartTimeUnix ORDER BY TimeUnix)\n)\nWHERE time >= $__fromTime\nGROUP BY time, series\nORDER BY time",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, concat(pod, ' deadlocks') AS series,\n       sum(delta) AS value\nFROM (\n  SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n         Attributes['pod'] AS pod,\n         Value - lagInFrame(Value, 1, Value) OVER w AS raw_d,\n         if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_pg_stat_database_deadlocks'\n    AND TimeUnix BETWEEN $__fromTime - INTERVAL 5 MINUTE AND $__toTime\n  WINDOW w AS (PARTITION BY MetricName, Attributes['namespace'], Attributes['cluster'], Attributes['pod'], Attributes['datname'], StartTimeUnix ORDER BY TimeUnix)\n)\nWHERE time >= $__fromTime\nGROUP BY time, series\nORDER BY time",
+          "refId": "B"
+        }
+      ],
+      "title": "Temp Bytes Rate & Deadlocks",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 43
+      },
+      "id": 105,
+      "panels": [],
+      "title": "Checkpoints & Transaction Wraparound",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Requested checkpoints indicate max_wal_size or explicit CHECKPOINT pressure.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 44
+      },
+      "id": 17,
+      "interval": "1m",
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT time, concat(pod, ' ', kind) AS series,\n       sum(delta) AS value\nFROM (\n  SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n         Attributes['pod'] AS pod,\n         if(MetricName = 'cnpg_pg_stat_checkpointer_checkpoints_timed', 'timed', 'requested') AS kind,\n         Value - lagInFrame(Value, 1, Value) OVER w AS raw_d,\n         if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName IN ('cnpg_pg_stat_checkpointer_checkpoints_timed', 'cnpg_pg_stat_checkpointer_checkpoints_req')\n    AND TimeUnix BETWEEN $__fromTime - INTERVAL 5 MINUTE AND $__toTime\n  WINDOW w AS (PARTITION BY MetricName, Attributes['namespace'], Attributes['cluster'], Attributes['pod'], StartTimeUnix ORDER BY TimeUnix)\n)\nWHERE time >= $__fromTime\nGROUP BY time, series\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Checkpoints (Timed vs Requested)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Maximum database XID and MXID age per CNPG pod.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 500
+              },
+              {
+                "color": "red",
+                "value": 1000
+              }
+            ]
+          },
+          "unit": "suffix:M",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 44
+      },
+      "id": 18,
+      "interval": "1m",
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n       concat(Attributes['pod'], ' ', if(MetricName = 'cnpg_pg_database_xid_age', 'xid', 'mxid')) AS series,\n       max(Value) / 1e6 AS value\nFROM otel.otel_metrics_gauge\nWHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName IN ('cnpg_pg_database_xid_age', 'cnpg_pg_database_mxid_age')\n  AND TimeUnix BETWEEN $__fromTime AND $__toTime\nGROUP BY time, series\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "XID & MXID Age (millions)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 52
+      },
+      "id": 106,
+      "panels": [],
+      "title": "Postgres Container Resources & Storage",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Strictly filters Attributes['container'] = 'postgres' (never plugin-barman-cloud sidecar).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 53
+      },
+      "id": 19,
+      "interval": "1m",
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "WITH pods AS (\n  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_collector_up' AND TimeUnix > now() - INTERVAL 1 HOUR\n  GROUP BY ns, pod\n)\nSELECT toStartOfInterval(m.TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n       concat(m.pod, ' ', m.kind) AS series,\n       avg(m.Value) AS value\nFROM (\n  SELECT TimeUnix, Attributes['namespace'] AS ns, Attributes['pod'] AS pod,\n         multiIf(\n           MetricName = 'container_memory_usage_bytes', 'usage',\n           MetricName = 'container_memory_working_set_bytes', 'working_set',\n           'limit'\n         ) AS kind,\n         Value\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'kubelet-cadvisor'\n    AND MetricName IN ('container_memory_usage_bytes', 'container_memory_working_set_bytes', 'container_spec_memory_limit_bytes')\n    AND Attributes['container'] = 'postgres'\n    AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace)\n    AND TimeUnix BETWEEN $__fromTime AND $__toTime\n) m\nINNER JOIN pods ON m.ns = pods.ns AND m.pod = pods.pod\nWHERE NOT (m.kind = 'limit' AND m.Value = 0)\nGROUP BY time, series\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Postgres Memory Usage vs Working Set vs Limit",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "Strictly filters Attributes['container'] = 'postgres'.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 53
+      },
+      "id": 20,
+      "interval": "1m",
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "WITH pods AS (\n  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_collector_up' AND TimeUnix > now() - INTERVAL 1 HOUR\n  GROUP BY ns, pod\n)\nSELECT time, m.pod AS series, sum(delta) / greatest($__interval_s, 60) AS value\nFROM (\n  SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n         Attributes['namespace'] AS ns, Attributes['pod'] AS pod,\n         Value - lagInFrame(Value, 1, Value) OVER w AS raw_d,\n         if(row_number() OVER w = 1, 0, if(raw_d < 0, Value, raw_d)) AS delta\n  FROM otel.otel_metrics_sum\n  WHERE ServiceName = 'kubelet-cadvisor'\n    AND MetricName = 'container_cpu_usage_seconds_total'\n    AND Attributes['container'] = 'postgres'\n    AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace)\n    AND TimeUnix BETWEEN $__fromTime - INTERVAL 5 MINUTE AND $__toTime\n  WINDOW w AS (PARTITION BY Attributes['namespace'], Attributes['pod'], Attributes['container'] ORDER BY TimeUnix)\n) m\nINNER JOIN pods ON m.ns = pods.ns AND m.pod = pods.pod\nWHERE time >= $__fromTime\nGROUP BY time, series\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Postgres CPU Usage (cores)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "description": "pgdata volume utilization from k8s.volume.* joined to kube_pod_spec_volumes_persistentvolumeclaims_info (native kubelet_volume_stats_* is added separately).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 53
+      },
+      "id": 21,
+      "interval": "1m",
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "sql",
+          "rawSql": "WITH pods AS (\n  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod\n  FROM otel.otel_metrics_gauge\n  WHERE ServiceName = 'cnpg' AND Attributes['namespace'] != '' AND Attributes['pod'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND $__conditionalAll(Attributes['cluster'] IN (${cluster:singlequote}), $cluster) AND MetricName = 'cnpg_collector_up' AND TimeUnix > now() - INTERVAL 1 HOUR\n  GROUP BY ns, pod\n)\nSELECT toStartOfInterval(v.TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time,\n       v.pod AS series,\n       100.0 * (1 - argMaxIf(v.Value, v.TimeUnix, v.MetricName = 'k8s.volume.available')\n         / nullIf(argMaxIf(v.Value, v.TimeUnix, v.MetricName = 'k8s.volume.capacity'), 0)) AS value\nFROM (\n  SELECT TimeUnix, MetricName,\n         ResourceAttributes['k8s.namespace.name'] AS ns,\n         ResourceAttributes['k8s.pod.name'] AS pod,\n         Value\n  FROM otel.otel_metrics_gauge\n  WHERE MetricName IN ('k8s.volume.capacity', 'k8s.volume.available')\n    AND ResourceAttributes['k8s.volume.name'] = 'pgdata'\n    AND $__conditionalAll(ResourceAttributes['k8s.namespace.name'] IN (${namespace:singlequote}), $namespace)\n    AND TimeUnix BETWEEN $__fromTime AND $__toTime\n) v\nINNER JOIN pods ON v.ns = pods.ns AND v.pod = pods.pod\nGROUP BY time, series\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "pgdata PVC Used (%)",
+      "type": "timeseries"
+    }
+  ],
+  "preload": false,
+  "refresh": "30s",
+  "schemaVersion": 40,
+  "tags": [
+    "aether",
+    "cnpg",
+    "postgres",
+    "database"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT Attributes['namespace'] AS ns FROM otel.otel_metrics_gauge WHERE ServiceName = 'cnpg' AND MetricName = 'cnpg_collector_up' AND Attributes['namespace'] != '' AND TimeUnix > now() - INTERVAL 1 HOUR ORDER BY ns",
+        "description": "Filter by Kubernetes namespace containing CNPG clusters",
+        "includeAll": true,
+        "label": "Namespace",
+        "multi": true,
+        "name": "namespace",
+        "options": [],
+        "query": "SELECT DISTINCT Attributes['namespace'] AS ns FROM otel.otel_metrics_gauge WHERE ServiceName = 'cnpg' AND MetricName = 'cnpg_collector_up' AND Attributes['namespace'] != '' AND TimeUnix > now() - INTERVAL 1 HOUR ORDER BY ns",
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT Attributes['cluster'] AS cluster FROM otel.otel_metrics_gauge WHERE ServiceName = 'cnpg' AND MetricName = 'cnpg_collector_up' AND Attributes['namespace'] != '' AND Attributes['cluster'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND TimeUnix > now() - INTERVAL 1 HOUR ORDER BY cluster",
+        "description": "Filter by CloudNativePG cluster name",
+        "includeAll": true,
+        "label": "Cluster",
+        "multi": true,
+        "name": "cluster",
+        "options": [],
+        "query": "SELECT DISTINCT Attributes['cluster'] AS cluster FROM otel.otel_metrics_gauge WHERE ServiceName = 'cnpg' AND MetricName = 'cnpg_collector_up' AND Attributes['namespace'] != '' AND Attributes['cluster'] != '' AND $__conditionalAll(Attributes['namespace'] IN (${namespace:singlequote}), $namespace) AND TimeUnix > now() - INTERVAL 1 HOUR ORDER BY cluster",
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-3h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "CloudNativePG \u2014 Clusters & Runtime Health",
+  "uid": "cnpg-platform-overview",
+  "version": 1,
+  "weekStart": ""
+}

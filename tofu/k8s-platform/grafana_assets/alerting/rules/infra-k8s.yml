@@ -2041,7 +2041,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT b.namespace AS namespace, b.cluster AS cluster, nc.backup AS backup, toFloat64(toUnixTimestamp(now()) - b.mx) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, max(Value) AS mx FROM otel.otel_metrics_gauge WHERE ServiceName = 'cnpg' AND MetricName='barman_cloud_cloudnative_pg_io_last_available_backup_timestamp' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, cluster HAVING (toUnixTimestamp(now()) - mx) > 93600) AS b INNER JOIN aether.namespace_contract AS nc ON nc.namespace = b.namespace AND nc.backup IN ('critical','standard')
+                SELECT b.namespace AS namespace, b.cluster AS cluster, nc.backup AS backup, toFloat64(toUnixTimestamp(now()) - b.mx) AS value FROM (SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, max(Value) AS mx FROM aether.alert_metrics_gauge WHERE ServiceName = 'cnpg' AND MetricName='barman_cloud_cloudnative_pg_io_last_available_backup_timestamp' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, cluster HAVING (toUnixTimestamp(now()) - mx) > 93600) AS b INNER JOIN aether.namespace_contract AS nc ON nc.namespace = b.namespace AND nc.backup IN ('critical','standard')
               refId: A
           - refId: B
             datasourceUid: __expr__

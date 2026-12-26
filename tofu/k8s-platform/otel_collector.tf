@@ -271,7 +271,7 @@ locals {
   otel_daemonset_resources = { requests = { cpu = "420m", memory = "160Mi" }, limits = { cpu = "1500m", memory = "1Gi" } }
   otel_processor_chain     = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels"]
   # A separate list: metrics pipelines share otel_processor_chain.
-  otel_daemonset_logs_processor_chain = concat(local.otel_processor_chain, ["transform/redact_pod_env"])
+  otel_daemonset_logs_processor_chain = concat(local.otel_processor_chain, ["transform/redact_pod_env", "transform/cnpg_log_severity"])
   otel_traces_processor_chain         = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_traces", "filter/obi_db_http", "transform/obi_client_address"]
   otel_otlp_metrics_processor_chain   = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_otlp_metrics"]
 }
@@ -410,6 +410,30 @@ locals {
                     action = "labeldrop"
                   }
                 ]
+              },
+              {
+                # Kubelet /metrics exposes canonical PVC-only gauges with
+                # `namespace` and `persistentvolumeclaim` labels plus exact
+                # `used_bytes`, `available_bytes`, `capacity_bytes`, and inode
+                # counts — zero emptyDir/ConfigMap/Secret noise (~42 series/node).
+                # Existing kubeletstats `k8s.volume.*` carries `k8s.volume.name`
+                # without `k8s.persistentvolumeclaim.name` or `k8s.volume.type`.
+                job_name          = "kubelet-volume-stats"
+                scrape_interval   = "60s"
+                scheme            = "https"
+                metrics_path      = "/metrics"
+                bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+                tls_config = {
+                  insecure_skip_verify = true
+                }
+                static_configs = [{
+                  targets = ["$${env:K8S_NODE_IP}:10250"]
+                }]
+                metric_relabel_configs = [{
+                  source_labels = ["__name__"]
+                  action        = "keep"
+                  regex         = "kubelet_volume_stats_(capacity_bytes|available_bytes|used_bytes|inodes|inodes_free|inodes_used)"
+                }]
               }
             ]
           }
@@ -473,6 +497,32 @@ locals {
             statements = [
               "replace_pattern(body, \"(\\\"name\\\":\\\"(?:[^\\\"\\\\\\\\]|\\\\\\\\.)*\\\",\\\"value\\\":\\\")(?:[^\\\"\\\\\\\\]|\\\\\\\\.)*\", \"$$1****\") where IsString(body) and IsMatch(body, \"\\\\\\\\?\\\"env\\\\\\\\?\\\":\\\\[\")",
               "replace_pattern(body, \"(\\\\\\\\\\\"name\\\\\\\\\\\":\\\\\\\\\\\"(?:[^\\\"\\\\\\\\]|\\\\\\\\\\\\\\\\(?:\\\\\\\\.|[^\\\"\\\\\\\\])|\\\\\\\\[^\\\"\\\\\\\\])*\\\\\\\\\\\",\\\\\\\\\\\"value\\\\\\\\\\\":\\\\\\\\\\\")(?:[^\\\"\\\\\\\\]|\\\\\\\\\\\\\\\\(?:\\\\\\\\.|[^\\\"\\\\\\\\])|\\\\\\\\[^\\\"\\\\\\\\])*\", \"$$1****\") where IsString(body) and IsMatch(body, \"\\\\\\\\?\\\"env\\\\\\\\?\\\":\\\\[\")",
+            ]
+          }]
+        }
+        # CNPG wraps PostgreSQL csvlog records as JSON with record.error_severity,
+        # leaving OTel SeverityText empty. Map PostgreSQL severities into OTel
+        # severity_text/severity_number without modifying the log body.
+        "transform/cnpg_log_severity" = {
+          error_mode = "ignore"
+          log_statements = [{
+            context = "log"
+            conditions = [
+              "resource.attributes[\"k8s.container.name\"] == \"postgres\" and IsString(body) and IsMatch(body, \"^\\\\s*\\\\{\") and IsMatch(body, \"\\\"error_severity\\\"\\\\s*:\")",
+            ]
+            statements = [
+              "merge_maps(cache, ParseJSON(body), \"upsert\")",
+              "set(cache[\"pg_sev\"], cache[\"record\"][\"error_severity\"]) where IsMap(cache[\"record\"]) and IsString(cache[\"record\"][\"error_severity\"])",
+              "set(severity_text, \"DEBUG\") where IsString(cache[\"pg_sev\"]) and IsMatch(cache[\"pg_sev\"], \"^DEBUG\")",
+              "set(severity_number, SEVERITY_NUMBER_DEBUG) where IsString(cache[\"pg_sev\"]) and IsMatch(cache[\"pg_sev\"], \"^DEBUG\")",
+              "set(severity_text, \"INFO\") where IsString(cache[\"pg_sev\"]) and (cache[\"pg_sev\"] == \"INFO\" or cache[\"pg_sev\"] == \"NOTICE\" or cache[\"pg_sev\"] == \"LOG\")",
+              "set(severity_number, SEVERITY_NUMBER_INFO) where IsString(cache[\"pg_sev\"]) and (cache[\"pg_sev\"] == \"INFO\" or cache[\"pg_sev\"] == \"NOTICE\" or cache[\"pg_sev\"] == \"LOG\")",
+              "set(severity_text, \"WARN\") where IsString(cache[\"pg_sev\"]) and cache[\"pg_sev\"] == \"WARNING\"",
+              "set(severity_number, SEVERITY_NUMBER_WARN) where IsString(cache[\"pg_sev\"]) and cache[\"pg_sev\"] == \"WARNING\"",
+              "set(severity_text, \"ERROR\") where IsString(cache[\"pg_sev\"]) and cache[\"pg_sev\"] == \"ERROR\"",
+              "set(severity_number, SEVERITY_NUMBER_ERROR) where IsString(cache[\"pg_sev\"]) and cache[\"pg_sev\"] == \"ERROR\"",
+              "set(severity_text, \"FATAL\") where IsString(cache[\"pg_sev\"]) and (cache[\"pg_sev\"] == \"FATAL\" or cache[\"pg_sev\"] == \"PANIC\")",
+              "set(severity_number, SEVERITY_NUMBER_FATAL) where IsString(cache[\"pg_sev\"]) and (cache[\"pg_sev\"] == \"FATAL\" or cache[\"pg_sev\"] == \"PANIC\")",
             ]
           }]
         }
@@ -986,6 +1036,30 @@ resource "helm_release" "otel_collector_deployment" {
                   {
                     source_labels = ["__meta_kubernetes_pod_name"]
                     target_label  = "pod"
+                  },
+                ]
+                # Keep cnpg_pg_settings_setting{name="max_connections"} for
+                # CNPG connection-% dashboards and alerts (!496); drop all other
+                # static pg_settings (~99.7%, ~45.8M rows/day) and extension
+                # update flags (~3.1M rows/day).
+                metric_relabel_configs = [
+                  {
+                    source_labels = ["__name__", "name"]
+                    separator     = ";"
+                    regex         = "cnpg_pg_settings_setting;max_connections"
+                    action        = "replace"
+                    target_label  = "__tmp_keep_setting"
+                    replacement   = "yes"
+                  },
+                  {
+                    source_labels = ["__name__", "__tmp_keep_setting"]
+                    separator     = ";"
+                    regex         = "cnpg_pg_settings_setting;|cnpg_pg_extensions_update_available;.*"
+                    action        = "drop"
+                  },
+                  {
+                    regex  = "__tmp_keep_setting"
+                    action = "labeldrop"
                   },
                 ]
               },
