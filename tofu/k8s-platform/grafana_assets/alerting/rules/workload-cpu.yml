@@ -72,9 +72,11 @@ groups:
           summary: '{{ $labels.namespace }}/{{ $labels.workload }} gained at least {{ $values.B.Value | printf "%.0f" }} mCPU on {{ $labels.node }} while CPU wait rose to at least 2x the 24h normal level and at least 10%'
           description: 'Both five-minute windows exceeded the prior 15-minute baseline by at least 250 mCPU and reached 1.5 times baseline. Node CPU wait over the last ten minutes reached at least 2x the node median baseline over the prior 24 hours (excluding the current ten-minute window) and at least the 10% floor. If a node lacks 12 hours of valid baseline buckets, the gate falls back to the 10% floor. Run task ctl -- cpu or open https://grafana.home.shdr.ch/d/incident-landing/incident-landing?var-node={{ $labels.node }}&var-namespace={{ $labels.namespace }} to correlate with deployments, batch jobs, request latency and errors before intervening. Node pressure alone cannot identify the cause.'
 
-      # nix-builder powers itself off after one idle hour (nix/hosts/nix-builder/default.nix
+      # nix-builder (VM 1033) powers itself off after one idle hour (nix/hosts/nix-builder/default.nix
       # nix-builder-idle-shutdown); suppress it only while pve_up for qemu/1033 is 0 on >=3
       # Proxmox instances, mirroring infra-hosts.yml builder_confirmed_stopped.
+      # CUTOVER: build-stack (VM 1048) is always-on and MUST NOT be suppressed here;
+      # remove the nix-builder / qemu/1033 exclusion once VM 1033 retires.
       - uid: talos-profiler-coverage-missing
         title: Talos Profiler Coverage Missing
         condition: C

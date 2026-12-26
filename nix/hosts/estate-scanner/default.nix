@@ -199,7 +199,8 @@ let
     (mkTarget "openbao" facts.vm.openbao.ip)
     (mkTarget "bastion" facts.vm.bastion.ip)
     (mkTarget "intrusion-detection-stack" facts.vm.ids_stack.ip)
-    (mkTarget "nix-builder" facts.vm.nix_builder.ip)
+    (mkTarget "nix-builder" facts.vm.nix_builder.ip) # CUTOVER: remove after VM 1033 retires.
+    (mkTarget "build-stack" facts.vm.build_stack.ip)
     (mkTarget "estate-scanner" facts.vm.estate_scanner.ip)
     (mkTarget "iot-management-stack" facts.vm.iot_management_stack.ip)
     (mkTarget "talos-trinity" facts.vm.talos_trinity.ip)

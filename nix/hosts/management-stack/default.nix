@@ -46,7 +46,8 @@ let
     "ids-stack"
     "notifications-stack"
     "seaweedfs"
-    "nix-builder"
+    "nix-builder" # CUTOVER: remove after VM 1033 retires.
+    "build-stack"
     "management-stack"
     "metatron-vantage"
     "morpheus"

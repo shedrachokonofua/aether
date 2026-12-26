@@ -106,6 +106,15 @@
             sshCaModule
           ];
         };
+        build-stack = nixos.lib.nixosSystem {
+          inherit system;
+          specialArgs = sharedSpecialArgs;
+          modules = [
+            { nixpkgs.overlays = [ otelFromPinOverlay ]; }
+            ./nix/hosts/build-stack
+            sshCaModule
+          ];
+        };
         ids-stack = nixos.lib.nixosSystem {
           inherit system;
           specialArgs = sharedSpecialArgs;

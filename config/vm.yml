@@ -325,6 +325,9 @@ ids_stack:
   ports:
     suricata_metrics: 9917
 
+# Legacy on-demand NixOS remote builder (VM 1033). Kept intact and stopped
+# (prevent_destroy = true) during Workstream A/B/C cutover to build-stack (VM 1048).
+# Do NOT remove or repurpose until build-stack is verified live.
 nix_builder:
   id: 1033
   name: "nix-builder"
@@ -334,6 +337,28 @@ nix_builder:
   memory: 8192
   disk_gb: 128
   ip: "10.0.2.12"
+  gateway: "10.0.2.1"
+  vlan: 2
+
+# Always-on NixOS 26.11 Build VM replacing nix-builder (VM 1033, 10.0.2.12)
+# side-by-side on neo (local-lvm / Samsung 9100 PRO 2TB).
+# Hosts isolated persistent Dagger engines (MR vs protected), sccache daemons,
+# thin GitLab Runner docker executors, metatron-sbomnix, and aarch64 binfmt.
+# Cutover: verify build-stack live before retiring VM 1033 (optionally migrate
+# 10.0.2.12 onto build-stack or keep 10.0.2.18 permanently).
+# Preflight: neo local-lvm has 787.46 GiB free; MemAvailable is 14.73 GiB today,
+# so boot build-stack strictly AFTER talos-oracle (1047) + talos-neo shrink.
+build_stack:
+  id: 1048
+  name: "build-stack"
+  node: "neo"
+  admin: "aether"
+  cores: 24
+  cpu_units: 512 # Lower than Proxmox default 1024 used by talos-neo
+  memory: 24576
+  disk_gb: 500
+  disk_datastore: "local-lvm"
+  ip: "10.0.2.18"
   gateway: "10.0.2.1"
   vlan: 2
 

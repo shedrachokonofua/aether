@@ -75,6 +75,20 @@ stacks:
       - *nixos-shared
       - "nix/hosts/nix-builder/**"
 
+  # Always-on successor to nix-builder (VM 1048, 10.0.2.18).
+  build-stack:
+    engine: nixos
+    apply_enabled: false
+    flake: ".#nixosConfigurations"
+    hosts:
+      build-stack:
+        address: root@10.0.2.18
+        ssh_ca_fingerprint: *user-ca
+    watch:
+      - *nixos-shared
+      - "nix/hosts/build-stack/**"
+      - "nix/hosts/nix-builder/metatron-sbomnix.nix"
+
   network-file-server:
     engine: nixos
     apply_enabled: false

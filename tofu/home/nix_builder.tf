@@ -1,3 +1,8 @@
+# Legacy NixOS remote builder (VM 1033, 10.0.2.12).
+# Retained intact and stopped (prevent_destroy = true) during cutover to
+# build-stack (tofu/home/build_stack.tf, VM 1048, 10.0.2.18). Do NOT destroy until
+# build-stack passes Workstream B/C pilot cutover and all callers flip off 10.0.2.12.
+#
 # Scoped ClickHouse credential for nix-builder's daily metatron-sbomnix timer.
 # Written under kv/aether/hosts/nix-builder/sbomnix so the nix-builder machine
 # policy (openbao_machine_auth.tf) never needs access to kv/aether/monitoring-stack.

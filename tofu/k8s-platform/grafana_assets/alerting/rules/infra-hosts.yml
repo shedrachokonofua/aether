@@ -101,6 +101,10 @@ groups:
       # only while mean available memory is at least 4,000,000,000 bytes.
       # The 4 GB floor is a chosen policy and not a measured harm point.
       # Missing or incomplete builder data keeps the 90% rule.
+      # CUTOVER: build-stack (qemu/1048, 24 GiB always-on) replaces nix-builder
+      # (qemu/1033, 8 GiB intermittent). Do NOT blindly widen this suppression
+      # to qemu/1048 — re-evaluate neo's MemAvailable headroom (after talos-neo
+      # K8s CI shrink) and alert threshold before retiring the qemu/1033 clause.
       - uid: host-high-memory
         title: Host High Memory
         condition: C
@@ -423,6 +427,58 @@ groups:
           summary: "Low root disk space on VM {{ $labels.host_name }}"
           description: 'Root filesystem free space is {{ $values.B.Value | printf "%.1f" }}%'
 
+      # Alert when build-stack's 500 GB root disk reaches 80% used (400 GB, <20% free).
+      # Budget: 75 GB Dagger MR + 25 GB Dagger protected + 45 GB sccache MR +
+      # 15 GB sccache protected + 80-140 GB Nix + 100 GB free reserve.
+      # CUTOVER: noDataState is OK while build-stack (VM 1048) is not yet provisioned;
+      # flip to NoData once build-stack is live.
+      - uid: build-stack-disk-space-high
+        title: Build VM Disk Usage Above 80%
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT f.host_name AS host_name, f.mountpoint AS mountpoint, round((1 - f.free / nullIf(t.total, 0)) * 100, 2) AS value FROM (SELECT Attributes['host_name'] AS host_name, Attributes['mountpoint'] AS mountpoint, argMax(Value, TimeUnix) AS free FROM aether.alert_metrics_sum WHERE MetricName = 'system.filesystem.usage' AND Attributes['state'] = 'free' AND Attributes['host_name'] = 'build-stack' AND Attributes['mountpoint'] = '/' AND Attributes['type'] NOT IN ('tmpfs', 'overlay', 'squashfs') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY host_name, mountpoint) AS f INNER JOIN (SELECT host_name, mountpoint, sum(v) AS total FROM (SELECT Attributes['host_name'] AS host_name, Attributes['mountpoint'] AS mountpoint, Attributes['state'] AS state, argMax(Value, TimeUnix) AS v FROM aether.alert_metrics_sum WHERE MetricName = 'system.filesystem.usage' AND Attributes['state'] IN ('used', 'free', 'reserved') AND Attributes['host_name'] = 'build-stack' AND Attributes['mountpoint'] = '/' AND Attributes['type'] NOT IN ('tmpfs', 'overlay', 'squashfs') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY host_name, mountpoint, state) GROUP BY host_name, mountpoint) AS t ON f.host_name = t.host_name AND f.mountpoint = t.mountpoint
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [80]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Build VM root disk usage is {{ $values.B.Value | printf \"%.1f\" }}% (threshold: 80% / 400 GB)"
+          description: 'build-stack (500 GB local-lvm disk on neo) crossed 80% used. Inspect Dagger MR/protected cache (75/25 GB), sccache MR/protected (45/15 GB), Nix store (min-free 80G / max-free 140G), cargo-cache timers, and docker image prune timers.'
+
+      # CUTOVER: build-stack (VM 1048) is always-on and intentionally NOT excluded
+      # below; remove the nix-builder / qemu/1033 clause once VM 1033 retires.
       - uid: vm-hostmetrics-missing
         title: VM Hostmetrics Missing
         condition: C

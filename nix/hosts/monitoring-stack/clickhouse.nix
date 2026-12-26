@@ -232,6 +232,45 @@ let
     GRANT otel_profiles_writer_role TO otel_profiles_writer;
     ALTER USER otel_profiles_writer DEFAULT ROLE otel_profiles_writer_role;
 
+    -- Least-privilege read-only telemetry identity for build-stack's adaptive
+    -- slot controller (10.0.2.18 -> :8123). Only neo CPU PSI and talos-neo
+    -- etcd WAL fsync histograms are visible; zero access to other tables or
+    -- metrics.
+    CREATE ROLE OR REPLACE build_stack_metrics_reader_role;
+    CREATE SETTINGS PROFILE OR REPLACE build_stack_metrics_reader_profile SETTINGS
+        readonly = 1 READONLY,
+        max_execution_time = 10 READONLY,
+        max_memory_usage = 500000000 READONLY,
+        max_threads = 2 READONLY,
+        max_concurrent_queries_for_user = 4 READONLY,
+        max_bytes_to_read = 500000000 READONLY,
+        max_result_rows = 1000 READONLY,
+        result_overflow_mode = 'throw' READONLY
+    TO build_stack_metrics_reader_role;
+    GRANT SELECT ON otel.otel_metrics_sum TO build_stack_metrics_reader_role;
+    GRANT SELECT ON otel.otel_metrics_histogram TO build_stack_metrics_reader_role;
+    CREATE ROW POLICY OR REPLACE build_stack_metrics_reader_sum_rows ON otel.otel_metrics_sum
+    FOR SELECT USING ServiceName = 'proxmox-hosts-node'
+      AND MetricName = 'node_pressure_cpu_waiting_seconds_total'
+      AND ResourceAttributes['service.instance.id'] = '192.168.2.205:9100'
+    TO build_stack_metrics_reader_role;
+    CREATE ROW POLICY OR REPLACE build_stack_metrics_reader_hist_rows ON otel.otel_metrics_histogram
+    FOR SELECT USING ServiceName = 'etcd'
+      AND MetricName = 'etcd_disk_wal_fsync_duration_seconds'
+      AND Attributes['node'] = 'talos-neo'
+    TO build_stack_metrics_reader_role;
+    CREATE USER IF NOT EXISTS build_stack_metrics_reader
+      IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_build_stack_metrics_reader_password"}'
+      HOST IP '${vm.build_stack.ip}' GRANTEES NONE;
+    ALTER USER build_stack_metrics_reader
+      IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "clickhouse_build_stack_metrics_reader_password"}'
+      HOST IP '${vm.build_stack.ip}' GRANTEES NONE;
+    GRANT build_stack_metrics_reader_role TO build_stack_metrics_reader;
+    ALTER USER build_stack_metrics_reader DEFAULT ROLE build_stack_metrics_reader_role;
+    CREATE QUOTA OR REPLACE build_stack_metrics_reader_quota
+    FOR INTERVAL 1 HOUR MAX queries = 1200, execution_time = 600
+    TO build_stack_metrics_reader;
+
     ${lib.concatMapStrings (tenant: let name = tenant.name; in ''
     CREATE ROLE OR REPLACE tenant_${name}_role;
     -- Only the raw tables that carry tenant row policies (otelTables). A wildcard
@@ -351,7 +390,8 @@ let
     '') otelTables}
     CREATE USER OR REPLACE metatron
       IDENTIFIED WITH sha256_hash BY '${hash "monitoring-stack" "metatron_clickhouse_password"}'
-      HOST IP '127.0.0.1', '::1', '10.0.2.2', '${vm.monitoring_stack.ip}', '${vm.nix_builder.ip}', '10.0.3.0/24', '10.244.0.0/16' GRANTEES NONE;
+      -- CUTOVER: remove vm.nix_builder.ip after VM 1033 retires.
+      HOST IP '127.0.0.1', '::1', '10.0.2.2', '${vm.monitoring_stack.ip}', '${vm.nix_builder.ip}', '${vm.build_stack.ip}', '10.0.3.0/24', '10.244.0.0/16' GRANTEES NONE;
     GRANT metatron_service_role TO metatron;
     ALTER USER metatron DEFAULT ROLE metatron_service_role;
   '';

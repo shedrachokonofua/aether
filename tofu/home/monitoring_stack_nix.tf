@@ -29,6 +29,13 @@ resource "random_password" "otel_profiles_writer" {
   special = false
 }
 
+# Read-only ClickHouse credential for build-stack's adaptive slot controller
+# (10.0.2.18 -> :8123; neo CPU PSI + talos-neo etcd WAL fsync metrics only).
+resource "random_password" "build_stack_metrics_reader" {
+  length  = 32
+  special = false
+}
+
 resource "vault_kv_secret_v2" "monitoring_stack" {
   mount = var.openbao_kv_mount_path
   name  = "aether/monitoring-stack"
@@ -38,29 +45,30 @@ resource "vault_kv_secret_v2" "monitoring_stack" {
   # clickhouse-access/otel-access.sql.j2); empty means "none".
   data_json = jsonencode(merge(
     {
-      clickhouse_profiles_writer_password       = random_password.otel_profiles_writer.result
-      clickhouse_password                       = var.secrets["clickhouse.password"]
-      clickhouse_grafana_readonly_password      = var.secrets["clickhouse.grafana_readonly_password"]
-      clickhouse_grafana_readonly_password_prev = lookup(var.secrets, "clickhouse.grafana_readonly_password_previous", "")
-      clickhouse_hyperdx_password               = var.secrets["clickhouse.hyperdx_password"]
-      clickhouse_hyperdx_password_prev          = lookup(var.secrets, "clickhouse.hyperdx_password_previous", "")
-      clickhouse_agent_reader_password          = var.secrets["clickhouse.agent_reader_password"]
-      clickhouse_agent_reader_password_prev     = lookup(var.secrets, "clickhouse.agent_reader_password_previous", "")
-      estate_scan_clickhouse_password           = var.secrets["estate_scan.clickhouse_password"]
-      metatron_clickhouse_password              = random_password.metatron_clickhouse_password.result
-      tailscale_cloud_audit_client_id           = var.cloud_audit_tailscale_client_id
-      tailscale_cloud_audit_client_secret       = var.cloud_audit_tailscale_client_secret
-      ipinfo_lite_token                         = lookup(var.secrets, "metatron.ipinfo_lite_token", "")
-      proxmox_user                              = var.secrets["proxmox.cluster_username"]
-      proxmox_token_name                        = var.secrets["proxmox.monitoring_token_id"]
-      proxmox_token_value                       = var.secrets["proxmox.monitoring_secret"]
-      pbs_user                                  = var.secrets["pbs.monitoring_user"]
-      pbs_token_name                            = var.secrets["pbs.monitoring_token_id"]
-      pbs_token_value                           = var.secrets["pbs.monitoring_secret"]
-      qss_username                              = var.secrets["qss.rack_switch.admin_user"]
-      qss_password                              = var.secrets["qss.rack_switch.admin_password"]
-      gigahub_username                          = var.secrets["gigahub.admin_username"]
-      gigahub_password                          = var.secrets["gigahub.admin_password"]
+      clickhouse_profiles_writer_password            = random_password.otel_profiles_writer.result
+      clickhouse_build_stack_metrics_reader_password = random_password.build_stack_metrics_reader.result
+      clickhouse_password                            = var.secrets["clickhouse.password"]
+      clickhouse_grafana_readonly_password           = var.secrets["clickhouse.grafana_readonly_password"]
+      clickhouse_grafana_readonly_password_prev      = lookup(var.secrets, "clickhouse.grafana_readonly_password_previous", "")
+      clickhouse_hyperdx_password                    = var.secrets["clickhouse.hyperdx_password"]
+      clickhouse_hyperdx_password_prev               = lookup(var.secrets, "clickhouse.hyperdx_password_previous", "")
+      clickhouse_agent_reader_password               = var.secrets["clickhouse.agent_reader_password"]
+      clickhouse_agent_reader_password_prev          = lookup(var.secrets, "clickhouse.agent_reader_password_previous", "")
+      estate_scan_clickhouse_password                = var.secrets["estate_scan.clickhouse_password"]
+      metatron_clickhouse_password                   = random_password.metatron_clickhouse_password.result
+      tailscale_cloud_audit_client_id                = var.cloud_audit_tailscale_client_id
+      tailscale_cloud_audit_client_secret            = var.cloud_audit_tailscale_client_secret
+      ipinfo_lite_token                              = lookup(var.secrets, "metatron.ipinfo_lite_token", "")
+      proxmox_user                                   = var.secrets["proxmox.cluster_username"]
+      proxmox_token_name                             = var.secrets["proxmox.monitoring_token_id"]
+      proxmox_token_value                            = var.secrets["proxmox.monitoring_secret"]
+      pbs_user                                       = var.secrets["pbs.monitoring_user"]
+      pbs_token_name                                 = var.secrets["pbs.monitoring_token_id"]
+      pbs_token_value                                = var.secrets["pbs.monitoring_secret"]
+      qss_username                                   = var.secrets["qss.rack_switch.admin_user"]
+      qss_password                                   = var.secrets["qss.rack_switch.admin_password"]
+      gigahub_username                               = var.secrets["gigahub.admin_username"]
+      gigahub_password                               = var.secrets["gigahub.admin_password"]
     },
     {
       for tenant in yamldecode(file("${path.module}/../../config/tenants.yml")).tenants :

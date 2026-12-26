@@ -375,6 +375,12 @@ in
       default = false;
       description = "If true, pass --buildtime to sbomnix/vulnxscan (skips realising unbuilt derivations).";
     };
+
+    secretPath = lib.mkOption {
+      type = lib.types.str;
+      default = "kv/data/aether/hosts/nix-builder/sbomnix";
+      description = "OpenBao KV v2 data path holding clickhouse_password for metatron-sbomnix.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -384,7 +390,7 @@ in
     ];
 
     aether.openbao-agent.templates."metatron-sbomnix-clickhouse.pw" = {
-      contents = ''{{ with secret "kv/data/aether/hosts/nix-builder/sbomnix" }}{{ .Data.data.clickhouse_password }}{{ end }}'';
+      contents = ''{{ with secret "${cfg.secretPath}" }}{{ .Data.data.clickhouse_password }}{{ end }}'';
       perms = "0400";
       noNewline = true;
     };

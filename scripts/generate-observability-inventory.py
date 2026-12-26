@@ -1180,6 +1180,7 @@ def build_non_k8s_host_inventory(repo_root: Path) -> tuple[list[dict[str, Any]],
                 "management_stack": "tofu/home/management_stack.tf",
                 "monitoring_stack": "tofu/home/monitoring_stack_nix.tf",
                 "nix_builder": "tofu/home/nix_builder.tf",
+                "build_stack": "tofu/home/build_stack.tf",
                 "notifications_stack": "tofu/home/notifications_stack.tf",
             }
             iac_files = ["config/vm.yml", f"nix/hosts/{nix_dir}/default.nix"]

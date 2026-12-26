@@ -329,7 +329,14 @@ targets:
     update_class: nixos-lock
     spof: false
     is_lxc: false
-    is_intermittent: true # C9: powers off after 1h idle; reports INTERMITTENT
+    is_intermittent: true # C9: legacy VM 1033 powers off after 1h idle; remove after build-stack cutover
+  build-stack:
+    platform: nixos
+    platform_target: nixos
+    update_class: nixos-lock
+    spof: false
+    is_lxc: false
+    is_intermittent: false # Always-on successor to nix-builder (VM 1048, 10.0.2.18)
   management-stack:
     platform: nixos
     platform_target: nixos

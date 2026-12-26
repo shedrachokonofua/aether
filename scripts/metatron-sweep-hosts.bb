@@ -69,7 +69,8 @@
    {:subject "management-stack"     :ip "192.168.2.241" :user "aether" :platform "nixos"  :is-lxc 0 :is-intermittent 0 :key-path "" :extra-meta {}}
    {:subject "monitoring-stack"     :ip "10.0.2.3"      :user "aether" :platform "nixos"  :is-lxc 0 :is-intermittent 0 :key-path "" :extra-meta {}}
    {:subject "network-file-server"  :ip "10.0.2.4"      :user "aether" :platform "nixos"  :is-lxc 1 :is-intermittent 0 :key-path "" :extra-meta {}}
-   {:subject "nix-builder"          :ip "10.0.2.12"     :user "aether" :platform "nixos"  :is-lxc 0 :is-intermittent 1 :key-path "" :extra-meta {}}
+   {:subject "nix-builder"          :ip "10.0.2.12"     :user "aether" :platform "nixos"  :is-lxc 0 :is-intermittent 1 :key-path "" :extra-meta {}} ;; CUTOVER: remove after VM 1033 retires.
+   {:subject "build-stack"             :ip "10.0.2.18"     :user "aether" :platform "nixos"  :is-lxc 0 :is-intermittent 0 :key-path "" :extra-meta {}}
    {:subject "notifications-stack"  :ip "10.0.2.6"      :user "aether" :platform "nixos"  :is-lxc 0 :is-intermittent 0 :key-path "" :extra-meta {}}
    {:subject "openbao"              :ip "10.0.2.9"      :user "aether" :platform "nixos"  :is-lxc 1 :is-intermittent 0 :key-path "" :extra-meta {}}
    {:subject "seaweedfs"            :ip "10.0.2.11"     :user "aether" :platform "nixos"  :is-lxc 1 :is-intermittent 0 :key-path "" :extra-meta {}}

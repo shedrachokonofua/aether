@@ -943,12 +943,16 @@ tasks:
       - task: provision:bastion
       - task: configure:bastion
   configure:nix-builder-cert:
-    desc: Reissue and install the Nix builder step-ca machine certificate
+    desc: Reissue and install the legacy Nix builder (VM 1033) step-ca machine certificate
     cmds:
       - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=nix_builder {{.CLI_ARGS}}
 
+  # CUTOVER: once build-stack (VM 1048, 10.0.2.18) is verified live, flip all
+  # BUILD_IP lookups from `.nix_builder.ip` to `.build_stack.ip` and drop the
+  # `nix:builder:start` / `/var/lib/nix-builder/last-use` steps in _nixos-deploy
+  # and morpheus:image:build-and-upload (build-stack is always-on).
   configure:nix-builder:
-    desc: Deploy the generic NixOS remote builder on Neo
+    desc: Deploy the legacy NixOS remote builder (VM 1033) on Neo
     vars:
       TARGET_IP:
         sh: yq '.nix_builder.ip' config/vm.yml
@@ -958,6 +962,22 @@ tasks:
         vars:
           TARGET_IP: "{{.TARGET_IP}}"
           FLAKE_TARGET: nix-builder
+
+  configure:build-stack-cert:
+    desc: Reissue and install the Build VM (VM 1048) step-ca machine certificate
+    cmds:
+      - ansible-playbook ansible/playbooks/reissue_nixos_vm_machine_cert.yml -e vm_key=build_stack {{.CLI_ARGS}}
+
+  configure:build-stack:
+    desc: Deploy the always-on NixOS 26.11 Build VM (VM 1048) on Neo
+    vars:
+      TARGET_IP:
+        sh: yq '.build_stack.ip' config/vm.yml
+    cmds:
+      - task: _nixos-deploy
+        vars:
+          TARGET_IP: "{{.TARGET_IP}}"
+          FLAKE_TARGET: build-stack
   configure:metatron-vantage:
     desc: Deploy NixOS to LXC 1036 (metatron-vantage with the Nuclei scanner beside it)
     vars:
@@ -1023,7 +1043,7 @@ tasks:
         }' <<< "$ENTRIES" > "$OUT"
         echo "wrote $OUT entries=$(jq -r .entry_count "$OUT") rev=${REV:0:12}"
   deploy:nix-builder:
-    desc: Provision and configure the generic NixOS remote builder on Neo
+    desc: Provision and configure the legacy NixOS remote builder (VM 1033) on Neo
     cmds:
       - task: tofu:apply
         vars:
@@ -1031,6 +1051,15 @@ tasks:
             CLI_ARGS: "-target=module.home.proxmox_virtual_environment_vm.nix_builder",
           }
       - task: configure:nix-builder
+  deploy:build-stack:
+    desc: Provision and configure the always-on NixOS 26.11 Build VM (VM 1048) on Neo
+    cmds:
+      - task: tofu:apply
+        vars:
+          {
+            CLI_ARGS: "-target=module.home.proxmox_virtual_environment_vm.build_stack -target=module.home.vault_kv_secret_v2.build_stack_sbomnix",
+          }
+      - task: configure:build-stack
   provision:ids-mirror-bridge:
     desc: Create isolated bridge for IDS mirror traffic (one-time)
     cmds:

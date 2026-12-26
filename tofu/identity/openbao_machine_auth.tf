@@ -68,6 +68,7 @@ resource "vault_cert_auth_backend_role" "aether_machine" {
     "openbao.home.shdr.ch",
     "management-stack.home.shdr.ch",
     "nix-builder.home.shdr.ch",
+    "build-stack.home.shdr.ch",
   ]
 
   token_ttl     = 3600  # 1 hour
@@ -166,6 +167,17 @@ locals {
     }
     "nix-builder" = {
       allowed_common_names = ["nix-builder.home.shdr.ch"]
+      exact_kv_paths = [
+        "aether/fleet",
+      ]
+    }
+    # Always-on Build VM (VM 1048, 10.0.2.18). Per-host policy grants read on
+    # kv/data/aether/hosts/build-stack/*, covering:
+    #   - aether/hosts/build-stack/sbomnix          (managed by tofu/home/build_stack.tf)
+    #   - aether/hosts/build-stack/runner-mr        (cutover: light_token, medium_token, heavy_token)
+    #   - aether/hosts/build-stack/runner-protected (cutover: token)
+    "build-stack" = {
+      allowed_common_names = ["build-stack.home.shdr.ch"]
       exact_kv_paths = [
         "aether/fleet",
       ]
