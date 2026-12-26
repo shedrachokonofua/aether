@@ -1,0 +1,83 @@
+---
+# Logs one line in the journal when a full backup playbook run completes on
+# backup-stack. site.yml imports this play last, so Ansible never reaches it
+# after a failed task or handler. Keep it untagged, so that a --tags run skips it.
+
+- name: Log the backup apply receipt
+  hosts: backup-stack
+  become: true
+  gather_facts: false
+
+  tasks:
+    # --skip-tags still runs untagged plays, but such a run is not complete.
+    - name: Skip the receipt in check mode and in a run that skips tags
+      ansible.builtin.meta: end_play
+      when: ansible_check_mode or ansible_skip_tags | length > 0
+
+    - name: Read the applied revision
+      ansible.builtin.command:
+        argv: [git, rev-parse, HEAD]
+        chdir: "{{ aether_root }}"
+      register: apply_receipt_revision
+      changed_when: false
+      delegate_to: localhost
+      become: false
+
+    - name: Read uncommitted changes to the applied sources
+      ansible.builtin.command:
+        argv: [git, status, --porcelain, --untracked-files=normal, --, ":/ansible", ":/config"]
+        chdir: "{{ aether_root }}"
+      register: apply_receipt_changes
+      changed_when: false
+      delegate_to: localhost
+      become: false
+
+    # The Backrest configuration holds the repository password: every task that
+    # sees the response needs no_log, and only the backend label may leave.
+    - name: Read the configuration of the running Backrest
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ vm.backup_stack.ports.backrest }}/v1.Backrest/GetConfig"
+        method: POST
+        headers:
+          Connect-Protocol-Version: "1"
+        body_format: json
+        body: {}
+        status_code: 200
+      register: apply_receipt_backrest
+      # An earlier play can restart Backrest shortly before this request.
+      until: apply_receipt_backrest is success
+      retries: 6
+      delay: 5
+      no_log: true
+
+    - name: Name the offsite backend
+      ansible.builtin.set_fact:
+        apply_receipt_backend: >-
+          {%- set address = apply_receipt_backrest.json.repos | default([])
+                | selectattr('id', 'equalto', 'offsite-s3')
+                | map(attribute='uri') | first | default('') -%}
+          {%- set scheme = address.split(':')[0] if ':' in address else 'local' -%}
+          {%- if address -%}
+          {{ 'local' if address.startswith(('/', '.')) else scheme if scheme in ['s3', 'rclone', 'rest', 'local'] else 'other' }}
+          {%- endif -%}
+      no_log: true
+
+    - name: Require the offsite repository in Backrest
+      ansible.builtin.assert:
+        that: apply_receipt_backend | default('', true) | length > 0
+        fail_msg: Backrest has no offsite-s3 repository with an address.
+        quiet: true
+
+    - name: Write the receipt
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --wait
+          - --collect
+          - --unit=aether-backup-apply-receipt
+          - /bin/echo
+          - >-
+            aether-backup-apply revision={{ apply_receipt_revision.stdout }}
+            dirty={{ (apply_receipt_changes.stdout | length > 0) | ternary(1, 0) }}
+            backend={{ apply_receipt_backend }}
+            status=complete
