@@ -45,13 +45,32 @@ if [ -n "${STEP_TOKEN:-}" ]; then
   step ca root "$_step_work/root.pem" --ca-url "${STEP_CA_URL:-https://ca.shdr.ch}" \
     --fingerprint "${STEP_CA_FINGERPRINT:?}" --force >/dev/null 2>&1
   if [ -z "${SSH_AUTH_SOCK:-}" ] && command -v ssh-agent >/dev/null 2>&1 && command -v ssh-add >/dev/null 2>&1; then
-    step ssh certificate "gitlab-ci-${CI_JOB_ID:-ci}" "$_step_work/id_ecdsa" \
-      --provisioner gitlab-ci --token "$STEP_TOKEN" \
-      --ca-url "${STEP_CA_URL:-https://ca.shdr.ch}" \
-      --root "$_step_work/root.pem" \
-      --kty EC --curve P-256 --no-password --insecure --force >/dev/null 2>&1
+    # Call step-ca's HTTP API directly (same pattern as /1.0/sign below).
+    # `step ssh certificate --token "$STEP_TOKEN"` misreads GitLab's `sha` JWT
+    # claim as a step-ca root fingerprint and fails with GET /root/<sha> 404.
+    _ssh_key_id="gitlab-ci-${CI_JOB_ID:-ci}"
+    ssh-keygen -q -t ecdsa -b 256 -N "" -C "$_ssh_key_id" -f "$_step_work/id_ecdsa"
+    _ssh_key_type="$(awk '{print $1}' "$_step_work/id_ecdsa.pub")"
+    _ssh_pub_b64="$(awk '{print $2}' "$_step_work/id_ecdsa.pub")"
+    jq -n --arg publicKey "$_ssh_pub_b64" --arg ott "$STEP_TOKEN" --arg keyID "$_ssh_key_id" \
+      '{publicKey: $publicKey, ott: $ott, certType: "user", keyID: $keyID}' \
+      > "$_step_work/ssh-sign-request.json"
+    curl -sS --fail-with-body --cacert "$_step_work/root.pem" -H 'Content-Type: application/json' \
+      --data-binary "@$_step_work/ssh-sign-request.json" -o "$_step_work/ssh-sign-response.json" \
+      "${STEP_CA_URL:-https://ca.shdr.ch}/1.0/ssh/sign"
+    _ssh_crt="$(jq -r '.crt // empty' "$_step_work/ssh-sign-response.json")"
+    if [ -z "$_ssh_crt" ]; then
+      echo "ERROR: step-ca /1.0/ssh/sign response missing .crt" >&2
+      return 1 2>/dev/null || exit 1
+    fi
+    case "$_ssh_crt" in
+      *" "*) printf '%s\n' "$_ssh_crt" > "$_step_work/id_ecdsa-cert.pub" ;;
+      *) printf '%s-cert-v01@openssh.com %s %s\n' "$_ssh_key_type" "$_ssh_crt" "$_ssh_key_id" > "$_step_work/id_ecdsa-cert.pub" ;;
+    esac
+    ssh-keygen -L -f "$_step_work/id_ecdsa-cert.pub" >/dev/null
     eval "$(ssh-agent -s)" >/dev/null
-    ssh-add "$_step_work/id_ecdsa" >/dev/null 2>&1
+    ssh-add "$_step_work/id_ecdsa"
+    unset _ssh_key_id _ssh_key_type _ssh_pub_b64 _ssh_crt
     echo "✓ step-ca SSH user cert loaded (gitlab-ci)"
   fi
 fi
