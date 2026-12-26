@@ -35,8 +35,11 @@ locals {
   # slot-<n> containers, daimyo-exec Landlock wrapper, vfs materialization),
   # git proxy on its own `git` port 8082, lease push fence, requestApproval
   # machine action; SandboxClass CRD gains runtimeClassName + swarm; migrations 0129-0133.
-  daimyo_chart_release = "b695ae7dce3d345f6cceab4e1281d7c656855233"
-  daimyo_crd_release   = "b695ae7dce3d345f6cceab4e1281d7c656855233"
+  # fd80464f (main pipeline 32632): batch !146 (durable exec/jobs v2, org quota queue,
+  # migration 0157) + !147 (advisory-lock probe reuse, PG hotspot indexes 0158-0161) +
+  # !148 (SkillRouter outer timeout headroom) + molecule!68-!71 (pin 43818cad).
+  daimyo_chart_release = "fd80464f2d1611ae38a10f5c9d7d0b9cdcbab4a9"
+  daimyo_crd_release   = "fd80464f2d1611ae38a10f5c9d7d0b9cdcbab4a9"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -570,7 +573,8 @@ locals {
   # b695ae7d (main pipeline 32360, build:daimyo-server job 121646): !139 clamp session-turn
   # tasks.deadline to min(row.expires_at, now + op.deadline) and add 'pending' to cancel_running.
   # Zero new migrations; zero CRD changes. Pairs with so/cicada!182 operations[].deadline.
-  daimyo_server_tag = "sha256:7ce4d6948d3facc6bd0492ffb12fb10f9e17f048f4e3ba70f337fd345acc7bae"
+  # fd80464f (main pipeline 32632, build:daimyo-server 122994, native 122993 incl. daimyo-exec v2).
+  daimyo_server_tag = "sha256:98d0746ae00acdaad8915fbf9f1a24c34d791e47c1a4331d208246705ec7df01"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -647,7 +651,8 @@ locals {
   # CPU throttling & workspace save cost measurements + failed-save recording on caller abandon.
   # b695ae7d (main pipeline 32360, build:daimyo-sidecar job 121648): rebuild from main (!139
   # only touches crates/daimyo-engine/src/session/mod.rs and tests/sessions.rs).
-  daimyo_sidecar_tag = "sha256:fd95b61cfa0f6522b71af3ed33e813158917b688db9df016b9d958d64b5f6d0e"
+  # fd80464f (main pipeline 32632, build:daimyo-sidecar 122996).
+  daimyo_sidecar_tag = "sha256:bc7c862672ef101666e2987f7ca5c2903faf195e53e1b942793c88ff04ede66e"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1485,8 +1490,11 @@ locals {
   # upgrade local search_tools to BM25F and delegate to generic MCP
   # io.modelcontextprotocol/tools-search (`tools/search`) with RRF fusion, strict local
   # grant intersection, and automatic BM25F fallback. Same cached molecule-agent component pin.
-  daimyo_molecule_tag             = "sha256:74c0dea4e602c8029b9660a343c231edc7c4d548058416fd950fefbcbd671f33"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:b8587db2dc5e0303e56d465da13937c58a3be0b69adf7579a9ee2ce08813a426"
+  # fd80464f (main pipeline 32632, build:daimyo-molecule 122997, molecule pin 43818cad):
+  # molecule!68-!71 (K=2 skill routing, compaction recovery, progress nudge, lossless sandbox)
+  # + !148 (SkillRouter timeout headroom) + verified molecule-agent.sha256 from image.
+  daimyo_molecule_tag             = "sha256:0acee2c025d0232843ab97c2913deca9023af34299441f943c8f54be0ad4ce9d"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:0a2a6699cf9ba2e74a92bdbf47a928be1f33e66df45243c915461f5c658b3a8a"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
