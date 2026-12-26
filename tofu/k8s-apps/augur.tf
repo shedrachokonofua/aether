@@ -1,9 +1,9 @@
 # Augur owns the chart, analytics schema and live event publisher. Aether
 # owns credentials, event permissions, storage, placement and routing.
 locals {
-  augur_release = "28d120699d2d99121fcba67654497d2189ef2cc5"
+  augur_release = "dc96339f514b9bfc5c59a88f15c1e71776829960"
   # The image that release built. Move both together.
-  augur_image     = "sha256:d61e32267ac4a2caa474f0983f2ca5d7f0d4ec280543ae0089f6494b18991219"
+  augur_image     = "sha256:d20fe00bc48538f8ee143d4eda87337d2e047038d25bb2bb1386cebaea4abd86"
   augur_namespace = lookup(local.namespaces, "augur", "augur")
   augur_cnpg      = "augur-cnpg"
   augur_db_name   = "augur"
