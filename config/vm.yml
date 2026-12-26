@@ -453,6 +453,10 @@ talos_neo:
   # 2026-08 incident rebalancing parked ~105 pods here while CPU sat at ~17%,
   # making pod slots the binding constraint. 96 GiB comfortably covers 150.
   kubelet_max_pods: 150
+  # Kubelet evicts pods below 14 GiB free, to act before Talos kills pods.
+  # This floor does not fix a stall that starts with much memory free.
+  # Takes effect only after an owner apply of `core`.
+  kubelet_eviction_memory_available: "14Gi"
   ip: "10.0.3.17"
   gateway: "10.0.3.1"
 
