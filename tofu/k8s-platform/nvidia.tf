@@ -74,10 +74,39 @@ resource "kubernetes_labels" "gpu_device_plugin_config" {
   }
 }
 
+# Every container, including init, needs a memory limit before the pod cgroup
+# has one. Talos kills pods without a limit first under memory pressure
+# (docs/worklogs/talos-oom-sweeps-2026-08.md). Chart v0.19.0 applies
+# .Values.resources only to nvidia-device-plugin-ctr, leaving
+# nvidia-device-plugin-init and nvidia-device-plugin-sidecar with none.
+# These memory-only Container defaults cover those containers. They also apply
+# to any future gpu-system container without a memory limit.
+resource "kubernetes_limit_range_v1" "gpu_system" {
+  metadata {
+    name      = "gpu-system-limits"
+    namespace = module.namespace["gpu-system"].name
+  }
+
+  spec {
+    limit {
+      type = "Container"
+
+      default = {
+        memory = "256Mi"
+      }
+
+      default_request = {
+        memory = "32Mi"
+      }
+    }
+  }
+}
+
 resource "helm_release" "nvidia_device_plugin" {
   depends_on = [
     helm_release.cilium,
     kubernetes_labels.gpu_device_plugin_config,
+    kubernetes_limit_range_v1.gpu_system,
     kubernetes_manifest.nvidia_runtime_class,
   ]
 
@@ -111,6 +140,14 @@ resource "helm_release" "nvidia_device_plugin" {
 
     gfd = { enabled = false }
     nfd = { enabled = false }
+
+    # Memory request and limit for nvidia-device-plugin-ctr, with no CPU limit.
+    # Chart v0.19.0 ignores .Values.resources for init and sidecar, so
+    # kubernetes_limit_range_v1.gpu_system covers those containers.
+    resources = {
+      requests = { memory = "96Mi" }
+      limits   = { memory = "512Mi" }
+    }
 
     affinity = {
       nodeAffinity = {
