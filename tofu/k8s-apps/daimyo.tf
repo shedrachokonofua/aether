@@ -38,8 +38,10 @@ locals {
   # fd80464f (main pipeline 32632): batch !146 (durable exec/jobs v2, org quota queue,
   # migration 0157) + !147 (advisory-lock probe reuse, PG hotspot indexes 0158-0161) +
   # !148 (SkillRouter outer timeout headroom) + molecule!68-!71 (pin 43818cad).
-  daimyo_chart_release = "fd80464f2d1611ae38a10f5c9d7d0b9cdcbab4a9"
-  daimyo_crd_release   = "fd80464f2d1611ae38a10f5c9d7d0b9cdcbab4a9"
+  # 2e0aa4d0 (main pipeline 32781): intent-order turn ordering (migration 0162),
+  # workflow event output release (38e9c59c), ci-cargo.sh /ci/tmp fix (3489a12).
+  daimyo_chart_release = "2e0aa4d0d439196e5453c7a7b61b2a10404fd98d"
+  daimyo_crd_release   = "2e0aa4d0d439196e5453c7a7b61b2a10404fd98d"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -574,7 +576,8 @@ locals {
   # tasks.deadline to min(row.expires_at, now + op.deadline) and add 'pending' to cancel_running.
   # Zero new migrations; zero CRD changes. Pairs with so/cicada!182 operations[].deadline.
   # fd80464f (main pipeline 32632, build:daimyo-server 122994, native 122993 incl. daimyo-exec v2).
-  daimyo_server_tag = "sha256:98d0746ae00acdaad8915fbf9f1a24c34d791e47c1a4331d208246705ec7df01"
+  # 2e0aa4d0 (main pipeline 32781, build:daimyo-server 123623, native 123622).
+  daimyo_server_tag = "sha256:d963f4f752e2a23ef93b9045f26b573ee2e73d8ade1b0ba239978c8d9e7d0b8f"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
