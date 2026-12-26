@@ -455,7 +455,8 @@ k8s-platform-tofu-validate:
 # label (infra-hosts.yml, infra-security.yml).
 grafana-alerts-test:
   stage: test
-  tags: [build-stack-heavy]
+  # Mostly waits for alert evaluation ticks, so it must not hold a heavy slot.
+  tags: [build-stack-medium]
   image:
     name: grafana/grafana:13.4.0
     entrypoint: [""]
