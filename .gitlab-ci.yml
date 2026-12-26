@@ -662,7 +662,11 @@ yuba-apply:
   id_tokens:
     BAO_TOKEN:
       aud: https://bao.home.shdr.ch
+    # step-ca treats each JWT jti as single-use, so SSH and X.509 signing
+    # each need their own id_token.
     STEP_TOKEN:
+      aud: https://gitlab.home.shdr.ch
+    STEP_SSH_TOKEN:
       aud: https://gitlab.home.shdr.ch
   variables:
     # Full history so yuba can diff <last_applied_sha>..HEAD accurately per stack.

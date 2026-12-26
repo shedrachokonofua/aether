@@ -38,21 +38,23 @@ if declare -F mark_phase >/dev/null; then mark_phase aws; fi
 # 2. step-ca root + ephemeral SSH user cert (for NixOS/Goose stacks on main)
 #    + AWS short-lived STS via IAM Roles Anywhere (if configured).
 _step_work=""
-if [ -n "${STEP_TOKEN:-}" ]; then
+if [ -n "${STEP_TOKEN:-}${STEP_SSH_TOKEN:-}" ]; then
   _step_work="$(mktemp -d)"
   trap 'rm -rf -- "${_step_work:-}"; [ -n "${SSH_AGENT_PID:-}" ] && kill "$SSH_AGENT_PID" 2>/dev/null || true' EXIT
   export STEPPATH="$_step_work/step"
   step ca root "$_step_work/root.pem" --ca-url "${STEP_CA_URL:-https://ca.shdr.ch}" \
     --fingerprint "${STEP_CA_FINGERPRINT:?}" --force >/dev/null 2>&1
-  if [ -z "${SSH_AUTH_SOCK:-}" ] && command -v ssh-agent >/dev/null 2>&1 && command -v ssh-add >/dev/null 2>&1; then
+  # step-ca enforces single-use OTT (jti replay protection), so SSH signing
+  # uses its own STEP_SSH_TOKEN instead of consuming STEP_TOKEN needed by /1.0/sign.
+  if [ -n "${STEP_SSH_TOKEN:-}" ] && [ -z "${SSH_AUTH_SOCK:-}" ] && command -v ssh-agent >/dev/null 2>&1 && command -v ssh-add >/dev/null 2>&1; then
     # Call step-ca's HTTP API directly (same pattern as /1.0/sign below).
-    # `step ssh certificate --token "$STEP_TOKEN"` misreads GitLab's `sha` JWT
+    # `step ssh certificate --token "$STEP_SSH_TOKEN"` misreads GitLab's `sha` JWT
     # claim as a step-ca root fingerprint and fails with GET /root/<sha> 404.
     _ssh_key_id="gitlab-ci-${CI_JOB_ID:-ci}"
     ssh-keygen -q -t ecdsa -b 256 -N "" -C "$_ssh_key_id" -f "$_step_work/id_ecdsa"
     _ssh_key_type="$(awk '{print $1}' "$_step_work/id_ecdsa.pub")"
     _ssh_pub_b64="$(awk '{print $2}' "$_step_work/id_ecdsa.pub")"
-    jq -n --arg publicKey "$_ssh_pub_b64" --arg ott "$STEP_TOKEN" --arg keyID "$_ssh_key_id" \
+    jq -n --arg publicKey "$_ssh_pub_b64" --arg ott "$STEP_SSH_TOKEN" --arg keyID "$_ssh_key_id" \
       '{publicKey: $publicKey, ott: $ott, certType: "user", keyID: $keyID}' \
       > "$_step_work/ssh-sign-request.json"
     curl -sS --fail-with-body --cacert "$_step_work/root.pem" -H 'Content-Type: application/json' \
@@ -76,7 +78,7 @@ if [ -n "${STEP_TOKEN:-}" ]; then
 fi
 
 if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
-  if [ -n "$_step_work" ] && [ -n "${YUBA_CI_TRUST_ANCHOR_ARN:-}" ] && [ -n "${YUBA_CI_PROFILE_ARN:-}" ] && [ -n "${YUBA_CI_ROLE_ARN:-}" ]; then
+  if [ -n "$_step_work" ] && [ -n "${STEP_TOKEN:-}" ] && [ -n "${YUBA_CI_TRUST_ANCHOR_ARN:-}" ] && [ -n "${YUBA_CI_PROFILE_ARN:-}" ] && [ -n "${YUBA_CI_ROLE_ARN:-}" ]; then
     _subject="project_path:${CI_PROJECT_PATH}:ref_type:branch:ref:${CI_COMMIT_REF_NAME}"
     step certificate create "$_subject" "$_step_work/csr.pem" "$_step_work/key.pem" --csr \
       --kty EC --curve P-384 --no-password --insecure --force >/dev/null 2>&1
