@@ -35,8 +35,8 @@ locals {
   # slot-<n> containers, daimyo-exec Landlock wrapper, vfs materialization),
   # git proxy on its own `git` port 8082, lease push fence, requestApproval
   # machine action; SandboxClass CRD gains runtimeClassName + swarm; migrations 0129-0133.
-  daimyo_chart_release = "503532107dec4574aa8ea43200b906ae14936933"
-  daimyo_crd_release   = "503532107dec4574aa8ea43200b906ae14936933"
+  daimyo_chart_release = "b695ae7dce3d345f6cceab4e1281d7c656855233"
+  daimyo_crd_release   = "b695ae7dce3d345f6cceab4e1281d7c656855233"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -567,7 +567,10 @@ locals {
   # 50353210 (main pipeline 32331, build:daimyo-server job 121482): !138 AgentStep priority &
   # fairnessKey (CRD + admission/workflow wiring), cf9c0740 authorized step outputs & attempt
   # numbers, 1e290d35 sidecar observability / abandoned-save recording. Zero new migrations.
-  daimyo_server_tag = "sha256:db2159af3e2827bbb5ded885270b851f53a3f8cd7a9101269ba2cf0e45446724"
+  # b695ae7d (main pipeline 32360, build:daimyo-server job 121646): !139 clamp session-turn
+  # tasks.deadline to min(row.expires_at, now + op.deadline) and add 'pending' to cancel_running.
+  # Zero new migrations; zero CRD changes. Pairs with so/cicada!182 operations[].deadline.
+  daimyo_server_tag = "sha256:7ce4d6948d3facc6bd0492ffb12fb10f9e17f048f4e3ba70f337fd345acc7bae"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -642,7 +645,9 @@ locals {
   # 8de7cbd9 metadata.attribution contract/telemetry support.
   # 50353210 (main pipeline 32331, build:daimyo-sidecar job 121484): includes 1e290d35 sidecar
   # CPU throttling & workspace save cost measurements + failed-save recording on caller abandon.
-  daimyo_sidecar_tag = "sha256:9e1396c17bf93024e0cb94ffa3d17d9a5c04644bd5e29850421d6a89af273318"
+  # b695ae7d (main pipeline 32360, build:daimyo-sidecar job 121648): rebuild from main (!139
+  # only touches crates/daimyo-engine/src/session/mod.rs and tests/sessions.rs).
+  daimyo_sidecar_tag = "sha256:fd95b61cfa0f6522b71af3ed33e813158917b688db9df016b9d958d64b5f6d0e"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -2031,14 +2036,14 @@ resource "helm_release" "daimyo" {
           topologyKey           = "kubernetes.io/hostname"
           nodeSelector          = { "kubernetes.io/arch" = "amd64" }
         }
-        # 2Gi limit, 768Mi request (2026-11-28; were 1Gi/384Mi): daimyo-pg-1
-        # had restarted 78 times in 22 days, and a parallel scan of the 4 GB
-        # audit table killed the postmaster, failing over to the replica.
-        # 3Gi limit (2026-12-23; was 2Gi): max_connections rose from 100 to 160,
-        # and each connection is a backend that uses memory under this limit.
+        # 4Gi request, 8Gi limit (2026-12-26; were 768Mi/3Gi): daimyo-pg-1
+        # saturated its 3Gi cgroup (99.6-99.9%, memory.events.max=73,512)
+        # serving a 26 GB database, thrashing 359 GB of reads / 44.1M evictions.
+        # Verified live headroom on talos-oracle (49%->60%), talos-smith
+        # (69%->75%), and talos-neo (61%->66%).
         resources = {
-          requests = { cpu = "300m", memory = "768Mi" }
-          limits   = { memory = "3Gi" }
+          requests = { cpu = "300m", memory = "4Gi" }
+          limits   = { memory = "8Gi" }
         }
         # Commits stalled for seconds on WAL fsync over Ceph RBD (2026-11-01:
         # IO:WalSync waits up to 0.85 s, engine pool timeouts). Timing feeds
@@ -2073,22 +2078,43 @@ resource "helm_release" "daimyo" {
         # 2026-12-12 22:00 UTC. The 4 MB WAL buffer filled 56,740 times. 64MB
         # wal_buffers (restart, same switchover as shared_buffers) and a 1 ms
         # commit_delay so concurrent commits share one flush. No durability change.
+        # P0 tuning (2026-12-26): sized for the 8Gi container limit above
+        # (shared_buffers 2GB, effective_cache_size 6GB, work_mem 16MB,
+        # maintenance_work_mem 256MB, max_connections 200), explicit zstd WAL
+        # compression, wal_level=replica (CNPG defaults to logical; 0 logical
+        # slots/pubs/subs), track_io_timing + slow/temp/autovacuum logging, and
+        # unused extension taxes disabled (pgsentinel_pgssh burned 5,174s/28h;
+        # pg_lattice observer burned 1,050s + 232MB WAL with 0 bindings;
+        # pg_trickle has 0 stream tables and stays preloaded only for its DDL
+        # event triggers). Cluster-wide statement_timeout/lock_timeout stay
+        # unset so ~400s pre-upgrade migrations and range exports cannot abort.
         postgresql = merge(try(local.pg19_cluster_overrides["daimyo"].postgresql, {}), {
           parameters = merge(local.pg19_configs["daimyo"].parameters, {
-            max_connections                     = "160"
+            max_connections                     = "200"
+            track_io_timing                     = "on"
             track_wal_io_timing                 = "on"
             tcp_keepalives_idle                 = "60"
             tcp_keepalives_interval             = "10"
             tcp_keepalives_count                = "3"
             idle_in_transaction_session_timeout = "60s"
-            shared_buffers                      = "512MB"
-            effective_cache_size                = "1536MB"
+            shared_buffers                      = "2GB"
+            effective_cache_size                = "6GB"
+            work_mem                            = "16MB"
+            maintenance_work_mem                = "256MB"
             max_wal_size                        = "2GB"
-            wal_compression                     = "on"
+            wal_compression                     = "zstd"
+            wal_level                           = "replica"
             random_page_cost                    = "1.1"
             wal_buffers                         = "64MB"
             commit_delay                        = "1000"
             commit_siblings                     = "5"
+            log_min_duration_statement          = "500ms"
+            log_temp_files                      = "0"
+            log_autovacuum_min_duration         = "1000ms"
+            "pgsentinel_pgssh.enable"           = "off"
+            "lattice.observer_enabled"          = "off"
+            "lattice.worker_enabled"            = "off"
+            "pg_trickle.enabled"                = "off"
           })
         })
         }, contains(keys(local.aether_postgres_images), "daimyo") ? {

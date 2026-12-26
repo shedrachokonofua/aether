@@ -74,3 +74,16 @@ run "deferred_history" {
     error_message = "Holding history must leave traces on and avoid a restart."
   }
 }
+
+run "exclude_preloads" {
+  command = plan
+  variables {
+    exclude_preloads = ["pg_durable"]
+  }
+  assert {
+    condition = (!contains(output.postgresql.shared_preload_libraries, "pg_durable") &&
+      length([for k in keys(output.postgresql.parameters) : k if startswith(k, "pg_durable.")]) == 0 &&
+    contains(output.postgresql.shared_preload_libraries, "pg_lattice"))
+    error_message = "Excluding a preload must omit it and its parameters without touching other libraries."
+  }
+}

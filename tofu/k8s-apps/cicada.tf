@@ -7,7 +7,7 @@
 # `CicadaDelegation` CRD watcher. Workflow orchestration lives in Daimyo.
 # Keel / roller stay off; roll out a verified digest through `cicada_image`.
 #
-# Storage: dedicated single-instance CNPG cluster (`cicada-cnpg` in namespace
+# Storage: dedicated 2-instance CNPG cluster (`cicada-cnpg` in namespace
 # `cicada`, continuous Barman S3 WAL archiving + daily backups via
 # `cnpg_backups.tf`). Cicada v3 uses a fresh database (`cicada_v3`) on
 # `cicada-cnpg`, leaving the v2 `cicada` database intact alongside the retired
@@ -100,14 +100,25 @@ resource "kubectl_manifest" "cicada_cnpg_cluster" {
       labels    = local.cicada_labels
     }
     spec = merge({
-      instances            = 1
-      smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
-      enablePDB            = !local.cnpg_node_maintenance
-      imageName            = lookup(local.aether_postgres_images, "cicada", "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5")
-      affinity             = local.off_arm_pool
+      # 2 instances with switchover + required per-host anti-affinity
+      # (2026-12-26; eliminates SPOF; matches orion-cnpg HA pattern).
+      instances             = 2
+      primaryUpdateMethod   = "switchover"
+      primaryUpdateStrategy = "unsupervised"
+      priorityClassName     = "aether-app"
+      smartShutdownTimeout  = local.cnpg_smart_shutdown_timeout
+      enablePDB             = !local.cnpg_node_maintenance
+      imageName             = lookup(local.aether_postgres_images, "cicada", "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5")
+      affinity = merge(local.off_arm_pool, {
+        enablePodAntiAffinity = true
+        podAntiAffinityType   = "required"
+        topologyKey           = "kubernetes.io/hostname"
+      })
+      # 512Mi request keeps cicada-cnpg-1 schedulable on talos-niobe (~1.78GiB
+      # free after +256Mi) while 2Gi limit supports shared_buffers=512MB.
       resources = {
-        requests = { cpu = "100m", memory = "256Mi" }
-        limits   = { memory = "1Gi" }
+        requests = { cpu = "100m", memory = "512Mi" }
+        limits   = { memory = "2Gi" }
       }
       storage = {
         size         = "20Gi"
@@ -116,11 +127,34 @@ resource "kubectl_manifest" "cicada_cnpg_cluster" {
       postgresql = merge(try(local.pg19_cluster_overrides["cicada"].postgresql, {}), {
         # Keepalives drop dead advisory-lock holders (ReconcilerLock) in ~90s
         # instead of 2h; idle-in-transaction bounds leaked transactions.
+        # P0 tuning (2026-12-26): fix effective_cache_size (was PG default 4GB
+        # > 1Gi limit), random_page_cost (was 4.0 HDD default), wal_buffers
+        # (was 4MB, 1.12M overflows), wal_compression=zstd (70.6% FPI WAL),
+        # wal_level=replica (0 logical slots/pubs/subs), I/O timing + slow/temp/
+        # autovacuum logging, and disable unused extension overhead
+        # (pgsentinel_pgssh, pg_lattice observer/worker, pg_trickle). Global
+        # statement_timeout/lock_timeout stay unset to avoid interrupting DDL
+        # migrations; bound advisory locks per-TX in so/cicada with SET LOCAL.
         parameters = merge(local.pg19_configs["cicada"].parameters, {
           tcp_keepalives_idle                 = "60"
           tcp_keepalives_interval             = "10"
           tcp_keepalives_count                = "3"
           idle_in_transaction_session_timeout = "60000"
+          shared_buffers                      = "512MB"
+          effective_cache_size                = "1536MB"
+          random_page_cost                    = "1.1"
+          wal_buffers                         = "16MB"
+          wal_compression                     = "zstd"
+          wal_level                           = "replica"
+          track_io_timing                     = "on"
+          track_wal_io_timing                 = "on"
+          log_min_duration_statement          = "250ms"
+          log_temp_files                      = "0"
+          log_autovacuum_min_duration         = "1000ms"
+          "pgsentinel_pgssh.enable"           = "off"
+          "lattice.observer_enabled"          = "off"
+          "lattice.worker_enabled"            = "off"
+          "pg_trickle.enabled"                = "off"
         })
       })
       plugins = local.cnpg_plugin_specs["cicada"]

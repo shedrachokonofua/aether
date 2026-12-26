@@ -46,6 +46,13 @@ locals {
     delphi = ["pg_textsearch"]
     pop    = ["gnomon_c"]
   }
+  # Unused always-on pollers verified live with zero rows/deps/event triggers.
+  # pg_trickle and pg_lattice stay preloaded because they carry active event
+  # triggers (disabled via GUC on cicada and daimyo instead).
+  pg19_exclude_preloads = {
+    cicada = ["pg_durable"]
+    daimyo = ["pg_durable"]
+  }
   pg19_locations = merge(local.cnpg_backup_targets, {
     augur = { namespace = local.augur_namespace, cluster = local.augur_cnpg }
   })
@@ -59,15 +66,16 @@ locals {
 }
 
 module "pg19" {
-  source         = "./modules/postgres_defaults"
-  for_each       = local.pg19_databases
-  database       = each.value.name
-  service_name   = "${each.key}-postgres"
-  defer_traces   = contains(local.pg19_traces_deferred, each.key)
-  defer_history  = contains(local.pg19_history_deferred, each.key)
-  stage          = contains(keys(local.aether_postgres_images), each.key) ? lookup(local.pg19_rollout, each.key, "ready") : "legacy"
-  delivery       = lookup(local.pg19_delivery, each.key, null)
-  extra_preloads = lookup(local.pg19_extra_preloads, each.key, [])
+  source           = "./modules/postgres_defaults"
+  for_each         = local.pg19_databases
+  database         = each.value.name
+  service_name     = "${each.key}-postgres"
+  defer_traces     = contains(local.pg19_traces_deferred, each.key)
+  defer_history    = contains(local.pg19_history_deferred, each.key)
+  stage            = contains(keys(local.aether_postgres_images), each.key) ? lookup(local.pg19_rollout, each.key, "ready") : "legacy"
+  delivery         = lookup(local.pg19_delivery, each.key, null)
+  extra_preloads   = lookup(local.pg19_extra_preloads, each.key, [])
+  exclude_preloads = lookup(local.pg19_exclude_preloads, each.key, [])
 }
 
 # These bootstrap DBs have no existing Database object. Adopt with retain.

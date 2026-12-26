@@ -48,23 +48,39 @@ variable "extra_preloads" {
   default = []
 }
 
+variable "exclude_preloads" {
+  description = "Preloaded libraries (and their `<lib>.*` parameters) to omit for this cluster."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = var.delivery == null || !contains(var.exclude_preloads, "pg_jetstream")
+    error_message = "Cannot exclude pg_jetstream while delivery is enabled."
+  }
+}
+
 locals {
-  profile = jsondecode(file("${path.module}/defaults.json"))
-  bound   = var.delivery != null
+  profile          = jsondecode(file("${path.module}/defaults.json"))
+  bound            = var.delivery != null
+  exclude_prefixes = [for lib in var.exclude_preloads : "${lib}."]
   # Retain existing delivery throughout the restart. Unbound clusters cannot
   # auto-discover databases, allocate slots or connect to a broker.
-  preloads = distinct(concat(
-    var.stage == "legacy" ? [] : tolist(local.profile.preload),
-    var.extra_preloads,
-    local.bound ? ["pg_jetstream"] : []
-  ))
+  preloads = [
+    for lib in distinct(concat(
+      var.stage == "legacy" ? [] : tolist(local.profile.preload),
+      var.extra_preloads,
+      local.bound ? ["pg_jetstream"] : []
+    )) : lib if !contains(var.exclude_preloads, lib)
+  ]
   parameters = merge(
     { for k, v in local.profile.parameters : k => v if var.stage != "legacy" &&
       !(var.defer_traces && startswith(k, "otel.")) &&
-      !(var.defer_history && k == "pgsentinel_pgssh.enable")
+      !(var.defer_history && k == "pgsentinel_pgssh.enable") &&
+      !anytrue([for prefix in local.exclude_prefixes : startswith(k, prefix)])
     },
     var.stage == "legacy" || var.defer_traces ? {} : { "otel.service_name" = var.service_name },
-    { for k in local.profile.database_parameters : k => var.database if var.stage != "legacy" },
+    { for k in local.profile.database_parameters : k => var.database if var.stage != "legacy" &&
+      !anytrue([for prefix in local.exclude_prefixes : startswith(k, prefix)])
+    },
     local.bound ? {
       output_plugin_libraries           = "pgoutput, pg_jetstream"
       hot_standby_feedback              = "on"
