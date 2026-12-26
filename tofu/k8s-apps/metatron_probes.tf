@@ -42,13 +42,16 @@ resource "helm_release" "kubescape" {
   repository = "https://kubescape.github.io/helm-charts/"
   chart      = "kubescape-operator"
   namespace  = local.metatron_kubescape_ns
-  version    = "1.42.0"
+  version    = "1.43.0"
   wait       = true
   timeout    = 600
 
   values = [yamlencode({
     clusterName       = local.cluster_name
     excludeNamespaces = "kubescape,kube-system,kube-public,kube-node-lease,kubeconfig,gmp-system,gmp-public,gitlab-runner"
+    # Stop profiling ephemeral Trivy scan Jobs (2,728 of 4,608 ContainerProfiles on 2026-12-26)
+    # while keeping VEX reachability on persistent trivy-operator and trivy-server pods.
+    excludeLabels = { "app.kubernetes.io/managed-by" = ["trivy-operator"] }
     capabilities = {
       operator           = "enable", configurationScan = "disable", continuousScan = "disable", nodeScan = "disable",
       nodeSbomGeneration = "enable", scanEmbeddedSBOMs = "disable", vulnerabilityScan = "enable", relevancy = "enable",
@@ -80,8 +83,11 @@ resource "helm_release" "kubescape" {
     kubevuln = { gomemlimitPercentage = 0.8, resources = { requests = { cpu = "50m", memory = "256Mi" }, limits = { cpu = "2", memory = "2Gi" } }, tmpDirPersistence = { enabled = true, ephemeral = true, storageClassName = local.platform_cfg.storage_class_ceph_rbd, accessModes = ["ReadWriteOnce"], size = "50Gi" }, config = { maxImageSize = 21474836480, maxSBOMSize = 33554432, scanTimeout = "20m" } }
     storage = {
       gomemlimitPercentage = 0.8, resources = { requests = { cpu = "100m", memory = "400Mi" }, limits = { cpu = "1500m", memory = "1500Mi" } }
-      # The chart default (500000 bytes) rejects larger VEX documents with HTTP 413.
-      kindQueues = { openvulnerabilityexchangecontainers = { maxObjectSize = 6291456 } }
+      # Drop computed virtual lists (generatednetworkpolicies, configurationscansummaries,
+      # vulnerabilitysummaries). generatednetworkpolicies scans every ContainerProfile per
+      # request (>60s), stalling kube-controller-manager's metadataInformer and freezing
+      # ResourceQuota cluster-wide. Chart 1.43.0 also defaults VEX maxObjectSize to 10 MB.
+      disableVirtualCRDs = true
     }
   })]
 }
