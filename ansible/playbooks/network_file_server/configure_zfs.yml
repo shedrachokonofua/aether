@@ -142,3 +142,34 @@
         group: root
         mode: "0644"
       tags: [sanoid]
+
+    # syncoid jobs that copied the retired nvme pool into hdd/backups-data. Their
+    # playbook is gone, so only this removes them from the host.
+    - name: Remove the nvme replication cron jobs
+      file:
+        path: "/etc/cron.d/{{ item }}"
+        state: absent
+      loop:
+        - zfs_local_replication_personal
+        - zfs_local_replication_data
+      tags: [sanoid]
+
+    # Read-only report, also under --check: what the hdd pool holds.
+    - name: List hdd datasets
+      command: zfs list -r -o name,used,mountpoint hdd
+      register: hdd_datasets
+      changed_when: false
+      check_mode: false
+      tags: [sanoid]
+
+    - name: List hdd/backups-data snapshots
+      command: zfs list -r -t snapshot -o name,used,creation hdd/backups-data
+      register: hdd_backups_data_snapshots
+      changed_when: false
+      check_mode: false
+      tags: [sanoid]
+
+    - name: Report hdd datasets and backup snapshots
+      debug:
+        msg: "{{ hdd_datasets.stdout_lines + hdd_backups_data_snapshots.stdout_lines }}"
+      tags: [sanoid]

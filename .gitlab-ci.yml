@@ -519,7 +519,6 @@ siren-caddy-test:
   - flake.lock
   - flake.nix
   - nix/**/*
-  - clickhouse/**/*
   - router/**/*
   - ansible/playbooks/home_gateway_stack/**/*
   - ansible/playbooks/home_router/**/*

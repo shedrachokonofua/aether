@@ -35,27 +35,42 @@ elif [ -z "${VAULT_TOKEN:-}" ]; then
 fi
 
 if declare -F mark_phase >/dev/null; then mark_phase aws; fi
-# 2. AWS short-lived STS via step-ca + IAM Roles Anywhere (if configured)
+# 2. step-ca root + ephemeral SSH user cert (for NixOS/Goose stacks on main)
+#    + AWS short-lived STS via IAM Roles Anywhere (if configured).
+_step_work=""
+if [ -n "${STEP_TOKEN:-}" ]; then
+  _step_work="$(mktemp -d)"
+  trap 'rm -rf -- "${_step_work:-}"; [ -n "${SSH_AGENT_PID:-}" ] && kill "$SSH_AGENT_PID" 2>/dev/null || true' EXIT
+  export STEPPATH="$_step_work/step"
+  step ca root "$_step_work/root.pem" --ca-url "${STEP_CA_URL:-https://ca.shdr.ch}" \
+    --fingerprint "${STEP_CA_FINGERPRINT:?}" --force >/dev/null 2>&1
+  if [ -z "${SSH_AUTH_SOCK:-}" ] && command -v ssh-agent >/dev/null 2>&1 && command -v ssh-add >/dev/null 2>&1; then
+    step ssh certificate "gitlab-ci-${CI_JOB_ID:-ci}" "$_step_work/id_ecdsa" \
+      --provisioner gitlab-ci --token "$STEP_TOKEN" \
+      --ca-url "${STEP_CA_URL:-https://ca.shdr.ch}" \
+      --root "$_step_work/root.pem" \
+      --kty EC --curve P-256 --no-password --insecure --force >/dev/null 2>&1
+    eval "$(ssh-agent -s)" >/dev/null
+    ssh-add "$_step_work/id_ecdsa" >/dev/null 2>&1
+    echo "✓ step-ca SSH user cert loaded (gitlab-ci)"
+  fi
+fi
+
 if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
-  if [ -n "${STEP_TOKEN:-}" ] && [ -n "${YUBA_CI_TRUST_ANCHOR_ARN:-}" ] && [ -n "${YUBA_CI_PROFILE_ARN:-}" ] && [ -n "${YUBA_CI_ROLE_ARN:-}" ]; then
-    _work="$(mktemp -d)"
-    trap 'rm -rf -- "$_work"' EXIT
-    export STEPPATH="$_work/step"
+  if [ -n "$_step_work" ] && [ -n "${YUBA_CI_TRUST_ANCHOR_ARN:-}" ] && [ -n "${YUBA_CI_PROFILE_ARN:-}" ] && [ -n "${YUBA_CI_ROLE_ARN:-}" ]; then
     _subject="project_path:${CI_PROJECT_PATH}:ref_type:branch:ref:${CI_COMMIT_REF_NAME}"
-    step ca root "$_work/root.pem" --ca-url "${STEP_CA_URL:-https://ca.shdr.ch}" \
-      --fingerprint "${STEP_CA_FINGERPRINT:?}" --force >/dev/null 2>&1
-    step certificate create "$_subject" "$_work/csr.pem" "$_work/key.pem" --csr \
+    step certificate create "$_subject" "$_step_work/csr.pem" "$_step_work/key.pem" --csr \
       --kty EC --curve P-384 --no-password --insecure --force >/dev/null 2>&1
-    jq -n --rawfile csr "$_work/csr.pem" --arg ott "$STEP_TOKEN" '{csr: $csr, ott: $ott}' > "$_work/sign-request.json"
-    curl -sS --fail-with-body --cacert "$_work/root.pem" -H 'Content-Type: application/json' \
-      --data-binary "@$_work/sign-request.json" -o "$_work/sign-response.json" \
+    jq -n --rawfile csr "$_step_work/csr.pem" --arg ott "$STEP_TOKEN" '{csr: $csr, ott: $ott}' > "$_step_work/sign-request.json"
+    curl -sS --fail-with-body --cacert "$_step_work/root.pem" -H 'Content-Type: application/json' \
+      --data-binary "@$_step_work/sign-request.json" -o "$_step_work/sign-response.json" \
       "${STEP_CA_URL:-https://ca.shdr.ch}/1.0/sign"
-    jq -r '.crt' "$_work/sign-response.json" > "$_work/cert.pem"
-    jq -r '.certChain[1:][]? // empty' "$_work/sign-response.json" > "$_work/intermediates.pem"
-    [ -s "$_work/intermediates.pem" ] || jq -r '.ca' "$_work/sign-response.json" > "$_work/intermediates.pem"
+    jq -r '.crt' "$_step_work/sign-response.json" > "$_step_work/cert.pem"
+    jq -r '.certChain[1:][]? // empty' "$_step_work/sign-response.json" > "$_step_work/intermediates.pem"
+    [ -s "$_step_work/intermediates.pem" ] || jq -r '.ca' "$_step_work/sign-response.json" > "$_step_work/intermediates.pem"
     _creds="$(aws_signing_helper credential-process \
-      --certificate "$_work/cert.pem" --private-key "$_work/key.pem" \
-      --intermediates "$_work/intermediates.pem" \
+      --certificate "$_step_work/cert.pem" --private-key "$_step_work/key.pem" \
+      --intermediates "$_step_work/intermediates.pem" \
       --trust-anchor-arn "$YUBA_CI_TRUST_ANCHOR_ARN" \
       --profile-arn "$YUBA_CI_PROFILE_ARN" \
       --role-arn "$YUBA_CI_ROLE_ARN" \

@@ -92,6 +92,10 @@ in
       enable = true;
       onRenew = [ "vault-agent.service" ] ++ lib.optional (!cfg.rehearsal) "vault-agent-journal.service";
     };
+    # Allow protected so/aether main CI (yuba-apply on management-stack) to
+    # activate this host and run yuba-clickhouse-goose via short-lived step-ca
+    # SSH user certs.
+    aether.base.additionalPrincipals = [ "gitlab-ci/so/aether/main" ];
     aether.osquery-agent.enable = true;
     aether.metatron-podman-trivy.enable = true;
 

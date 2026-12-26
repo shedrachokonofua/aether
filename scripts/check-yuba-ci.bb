@@ -55,7 +55,7 @@
 (def tofu-stacks #{:identity :core :k8s-platform :k8s-apps :kestra-flows})
 ;; Stacks whose real apply and probes have passed. Add one here in the same
 ;; change that sets its apply_enabled and takes it out of the manual gate.
-(def verified #{})
+(def verified #{:monitoring-stack :clickhouse})
 (def new-stacks (remove (comp tofu-stacks key) stacks))
 (def hosts (into {} (filter #(= "nixos" (:engine (val %))) stacks)))
 
@@ -173,7 +173,7 @@
 
 (deftest manual-gate-covers-every-unapplied-stack
   (let [unapplied (remove auto-applied? (keys stacks))]
-    (is (= (set unapplied) (conj (set (map key new-stacks)) :core)))
+    (is (= (set unapplied) (conj (set/difference (set (map key new-stacks)) verified) :core)))
     (is (empty? (for [file tracked
                       :when (and (some #(matches? (:watch (stacks %)) file) unapplied)
                                  (not (gated? file)))]
@@ -182,7 +182,7 @@
     (is (gated? "nix/hosts/morpheus/default.nix"))
     (is (gated? "nix/hosts/not-a-host/default.nix")))
   (testing "an auto-applied change does not hide an unapplied one"
-    (is (gated? "tofu/k8s-apps/litellm.tf" "clickhouse/migrations/047_baseline.sql")))
+    (is (gated? "tofu/k8s-apps/litellm.tf" "router/config.set")))
   (testing "auto-applied and unrelated changes stay free"
     (is (not (gated? "tofu/k8s-apps/litellm.tf" "README.md")))))
 

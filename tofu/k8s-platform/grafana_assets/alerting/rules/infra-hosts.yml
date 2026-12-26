@@ -1288,3 +1288,56 @@ groups:
         annotations:
           summary: '{{ $labels.unit }} on {{ $labels.host }} was OOM-killed {{ $values.B.Value | printf "%.0f" }} times in 30 minutes'
           description: 'The service keeps hitting its systemd MemoryMax and restarting. Near the cap it can also re-read its files from disk constantly. Raise the cap or fix the leak.'
+
+  # sanoid units finish normally after failed snapshots, so only the log shows it.
+  # Reads raw logs, so it runs every 15 minutes and not every minute.
+  - orgId: 1
+    name: Infrastructure — sanoid errors
+    folder: Alerts
+    interval: 15m
+    rules:
+
+      - uid: smith-sanoid-errors
+        title: Sanoid Snapshot Errors
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT ServiceName AS host, count() AS value FROM otel.otel_logs WHERE Timestamp BETWEEN $__fromTime AND $__toTime AND ServiceName = 'smith' AND LogAttributes['journald.unit.name'] IN ('sanoid.service', 'sanoid-prune.service') AND startsWith(Body, 'CRITICAL ERROR') GROUP BY host
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: 'sanoid on {{ $labels.host }} logged {{ $values.B.Value | printf "%.0f" }} CRITICAL ERROR lines in 30 minutes'
+          description: 'The sanoid units can finish normally after failed snapshots, so their service state does not show this. Read the sanoid journal on the host for the failed dataset.'

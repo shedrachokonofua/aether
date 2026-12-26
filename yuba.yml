@@ -198,7 +198,48 @@ stacks:
         - "terraform_data"
         - "null_resource"
 
-  # Preview-only NixOS, ClickHouse (Goose) and router (VyOS) stacks live in
+  monitoring-stack:
+    engine: nixos
+    apply_enabled: true
+    flake: ".#nixosConfigurations"
+    hosts:
+      monitoring-stack:
+        address: root@10.0.2.3
+        host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILvi/jGQn4yiO3PkKKDT79SGtqCMcRPacDAMhNmYkrKD"
+        ssh_ca_fingerprint: SHA256:JskKeBkj9bY+XCydy3lNzTCd1UkWIyqJgzaSLqdW7Qk
+        probe: [curl, -fsS, --max-time, "5", "http://10.0.2.3:8123/ping"]
+    watch:
+      - "{\
+          flake.nix,flake.lock,config/vm.yml,\
+          nix/lib/**,nix/modules/**,\
+          nix/hosts/step-ca/certs/ssh_user_ca_key.pub}"
+      - "nix/hosts/monitoring-stack/**"
+      - "clickhouse/**"
+      - "config/otel-collector-image.txt"
+      - "config/tenants.yml"
+      - "config/updates.yml"
+      - "ansible/playbooks/monitoring_stack/clickhouse/**"
+      - "ansible/playbooks/monitoring_stack/clickhouse-config.d/**"
+      - "ansible/playbooks/monitoring_stack/clickhouse-users.d/**"
+      - "ansible/playbooks/monitoring_stack/blackbox.yml"
+      - "ansible/playbooks/monitoring_stack/argos/**"
+
+  # Goose runs on the host from its activated closure, so monitoring-stack always
+  # goes first. Rolling the host back does not undo DDL.
+  clickhouse:
+    engine: goose
+    apply_enabled: true
+    dir: clickhouse
+    depends_on: [monitoring-stack]
+    goose:
+      host: monitoring-stack
+    watch:
+      - "clickhouse/**"
+      - "ansible/playbooks/monitoring_stack/clickhouse/**"
+      - "nix/hosts/monitoring-stack/clickhouse.nix"
+      - "nix/hosts/monitoring-stack/clickhouse-goose.sh"
+
+  # Remaining preview-only NixOS and router (VyOS) stacks live in
   # yuba.preview.yml rather than here. On pinned Yuba 8256654,
   # `yuba plan --changed` selects stacks without ledger entries and does not
   # skip `apply_enabled: false` during `plan`, which would build all NixOS hosts

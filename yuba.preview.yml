@@ -178,27 +178,6 @@ stacks:
       - "tofu/home/talos_cluster.tf"
       - "ansible/playbooks/home_router/configure_router.yml"
 
-  monitoring-stack:
-    engine: nixos
-    apply_enabled: false
-    flake: ".#nixosConfigurations"
-    hosts:
-      monitoring-stack:
-        address: root@10.0.2.3
-        ssh_ca_fingerprint: *user-ca
-    watch:
-      - *nixos-shared
-      - "nix/hosts/monitoring-stack/**"
-      - "clickhouse/**"
-      - "config/otel-collector-image.txt"
-      - "config/tenants.yml"
-      - "config/updates.yml"
-      - "ansible/playbooks/monitoring_stack/clickhouse/**"
-      - "ansible/playbooks/monitoring_stack/clickhouse-config.d/**"
-      - "ansible/playbooks/monitoring_stack/clickhouse-users.d/**"
-      - "ansible/playbooks/monitoring_stack/blackbox.yml"
-      - "ansible/playbooks/monitoring_stack/argos/**"
-
   notifications-stack:
     engine: nixos
     apply_enabled: false
@@ -258,21 +237,6 @@ stacks:
       - "nix/hosts/home-gateway-stack/**"
       - "ansible/playbooks/home_gateway_stack/caddy/Caddyfile.j2"
       - "ansible/playbooks/home_gateway_stack/unifi/init-mongo.sh"
-
-  # Goose runs on the host from its activated closure, so monitoring-stack always
-  # goes first. Rolling the host back does not undo DDL.
-  clickhouse:
-    engine: goose
-    apply_enabled: false
-    dir: clickhouse
-    depends_on: [monitoring-stack]
-    goose:
-      host: monitoring-stack
-    watch:
-      - "clickhouse/**"
-      - "ansible/playbooks/monitoring_stack/clickhouse/**"
-      - "nix/hosts/monitoring-stack/clickhouse.nix"
-      - "nix/hosts/monitoring-stack/clickhouse-goose.sh"
 
   # Offline until the owner authorizes the cutover: with no host_key here or in
   # YUBA_VYOS_HOST_KEY, Yuba refuses to connect. Repeat the exporter rollback
