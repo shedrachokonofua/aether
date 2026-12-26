@@ -16,10 +16,11 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  cicada_release      = "13d77bcf194d367c3e528ca4219b067dd5ae275f"
-  cicada_image_repo   = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest = "sha256:3301e64c2cb5a0496b1acd72c2366489f4960a17b439d41f55dd014a23dc91a4"
-  cicada_image        = "${local.cicada_image_repo}@${local.cicada_image_digest}"
+  cicada_release        = "13d77bcf194d367c3e528ca4219b067dd5ae275f"
+  cicada_daimyo_release = "55e8d5105cdbb62a4f4af8d65596633832f92bc2"
+  cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
+  cicada_image_digest   = "sha256:3301e64c2cb5a0496b1acd72c2366489f4960a17b439d41f55dd014a23dc91a4"
+  cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
   cicada_host          = "cicada.home.shdr.ch"
@@ -638,7 +639,7 @@ resource "helm_release" "cicada_daimyo" {
   namespace        = "org-${each.key}"
   repository       = "oci://${local.cicada_registry_host}/so/cicada/charts"
   chart            = "cicada-daimyo"
-  version          = "0.1.0-g${local.cicada_release}"
+  version          = "0.1.0-g${local.cicada_daimyo_release}"
   create_namespace = false
   wait             = true
   atomic           = true
@@ -646,8 +647,8 @@ resource "helm_release" "cicada_daimyo" {
 
   lifecycle {
     precondition {
-      condition     = can(regex("^[0-9a-f]{40}$", local.cicada_release))
-      error_message = "cicada_release must be the full commit sha so/cicada CI published OCI charts for."
+      condition     = can(regex("^[0-9a-f]{40}$", local.cicada_daimyo_release))
+      error_message = "cicada_daimyo_release must be the full commit sha so/cicada CI published OCI charts for."
     }
   }
 
