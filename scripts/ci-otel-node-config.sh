@@ -21,6 +21,8 @@
 # 7. Sends fake OTLP log records through the rendered transform/redact_pod_env
 #    and asserts every body exactly. The same records sent without the processor
 #    must keep their fake values.
+# 8. Sends the 16 contract log lines through the rendered transform/redact_logs
+#    (and without it) and asserts every body exactly. Prints both outputs.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -182,6 +184,14 @@ yq -e '.processors."transform/redact_pod_env".error_mode == "ignore"' "$TMP/node
 yq -e '[.service.pipelines | to_entries | .[] | select(.value.processors | contains(["transform/redact_pod_env"])) | .key] | join(",") == "logs"' \
   "$TMP/node-config.yaml" >/dev/null
 echo "PASS: only the node logs pipeline uses transform/redact_pod_env"
+yq -e '.processors."transform/redact_logs".error_mode == "ignore"' "$TMP/node-config.yaml" >/dev/null
+yq -e '.processors."transform/redact_logs".log_statements[0].context == "log"' "$TMP/node-config.yaml" >/dev/null
+yq -e '.processors."transform/redact_logs".log_statements[0].statements | length == 4' "$TMP/node-config.yaml" >/dev/null
+yq -e '[.service.pipelines | to_entries | .[] | select(.value.processors | contains(["transform/redact_logs"])) | .key] | join(",") == "logs"' \
+  "$TMP/node-config.yaml" >/dev/null
+yq -o=json '.service.pipelines.logs.processors' "$TMP/node-config.yaml" \
+  | jq -e '. == ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_pod_env", "transform/cnpg_log_severity", "transform/redact_logs"]' >/dev/null
+echo "PASS: only the node logs pipeline uses transform/redact_logs (after transform/cnpg_log_severity)"
 echo "PASS: rendered node config from chart ${CHART_VERSION} with presets and contract fields"
 
 echo "=== Extract collector binary from local.otel_image digest ==="
@@ -855,14 +865,15 @@ observed_bodies() {
     | {count: length, bodies: from_entries}' "$1"
 }
 
-# assert_bodies BATCHES FIELD: every record arrived once with the FIELD body.
+# assert_bodies BATCHES FIELD [CASES_FILE]: every record arrived once with the FIELD body.
 assert_bodies() {
+  local cases_file="${3:-$TMP/log-cases.json}"
   local observed
   observed="$(observed_bodies "$1")"
   if ! jq -e --argjson observed "$observed" --arg field "$2" '
     $observed.count == length
     and $observed.bodies == (map({key: .case, value: .[$field]}) | from_entries)
-  ' "$TMP/log-cases.json" >/dev/null; then
+  ' "$cases_file" >/dev/null; then
     echo "FAIL: log bodies differ from the expected ${2} bodies" >&2
     printf 'observed=%s\n' "$observed" >&2
     exit 1
@@ -902,3 +913,78 @@ observed_bodies "$TMP/masked-logs.jsonl" | jq -e '.bodies
     (."annotation-only".stringValue | fromjson | .a | fromjson)
   | type == "object"' >/dev/null
 echo "PASS: no fake value remains; JSON and annotations parse; names, Secret references and control bodies are unchanged"
+
+echo "=== Runtime check: 16 fake contract lines through rendered transform/redact_logs ==="
+jq -n '
+  def text($case; $body; $want):
+    {case: $case, body: {stringValue: $body}, want: {stringValue: $want}};
+  def same($case; $body): text($case; $body; $body);
+  [
+    text("query";
+      "redaction-canary query http://example.test/xmltv.php?username=u&password=FAKE-not-real";
+      "redaction-canary query http://example.test/xmltv.php?username=u&password=[REDACTED]"),
+    text("movie";
+      "redaction-canary movie http://example.test/movie/FAKE-user/FAKE-not-real/123.mkv";
+      "redaction-canary movie http://example.test/movie/[REDACTED]/[REDACTED]/123.mkv"),
+    text("timeshift";
+      "redaction-canary timeshift http://example.test/timeshift/FAKE-user/FAKE-not-real/60/start/1.ts";
+      "redaction-canary timeshift http://example.test/timeshift/[REDACTED]/[REDACTED]/60/start/1.ts"),
+    text("m3u";
+      "redaction-canary m3u http://example.test/m3u-stream/live/FAKE-user/FAKE-not-real/7";
+      "redaction-canary m3u http://example.test/m3u-stream/live/[REDACTED]/[REDACTED]/7"),
+    text("tuliprox";
+      "redaction-canary tuliprox https://tuliprox.home.shdr.ch/FAKE-user/FAKE-not-real/456";
+      "redaction-canary tuliprox https://tuliprox.home.shdr.ch/[REDACTED]/[REDACTED]/456"),
+    text("logo";
+      "redaction-canary logo https://tuliprox.home.shdr.ch/resource/m3u/FAKE-user/FAKE-not-real/7/logo";
+      "redaction-canary logo https://tuliprox.home.shdr.ch/resource/m3u/[REDACTED]/[REDACTED]/7/logo"),
+    text("xtream-resource";
+      "redaction-canary xtream-resource https://tuliprox.home.shdr.ch/resource/live/FAKE-user/FAKE-not-real/7/logo";
+      "redaction-canary xtream-resource https://tuliprox.home.shdr.ch/resource/live/[REDACTED]/[REDACTED]/7/logo"),
+    text("epg-resource";
+      "redaction-canary epg-resource https://tuliprox.home.shdr.ch/resource/epg/FAKE-user/FAKE-not-real/xFAKEICON";
+      "redaction-canary epg-resource https://tuliprox.home.shdr.ch/resource/epg/[REDACTED]/[REDACTED]/xFAKEICON"),
+    text("hls";
+      "redaction-canary hls https://tuliprox.home.shdr.ch/hls/FAKE-user/FAKE-not-real/1/2/7/xFAKEPART";
+      "redaction-canary hls https://tuliprox.home.shdr.ch/hls/[REDACTED]/[REDACTED]/1/2/7/xFAKEPART"),
+    same("gw-m3u";
+      "{\"canary\":\"redaction-canary gw-m3u\",\"request\":{\"host\":\"tuliprox.home.shdr.ch\",\"uri\":\"/m3u-stream/FAKE-user/FAKE-not-real/7.ts\"}}"),
+    same("gw-live";
+      "{\"canary\":\"redaction-canary gw-live\",\"request\":{\"host\":\"tuliprox.home.shdr.ch\",\"uri\":\"/live/FAKE-user/FAKE-not-real/7\"}}"),
+    same("gw-bare";
+      "{\"canary\":\"redaction-canary gw-bare\",\"request\":{\"host\":\"tuliprox.home.shdr.ch\",\"uri\":\"/FAKE-user/FAKE-not-real/7\"}}"),
+    same("gw-logo";
+      "{\"canary\":\"redaction-canary gw-logo\",\"request\":{\"host\":\"tuliprox.home.shdr.ch\",\"uri\":\"/resource/m3u/FAKE-user/FAKE-not-real/7/logo\"}}"),
+    same("gw-hls";
+      "{\"canary\":\"redaction-canary gw-hls\",\"request\":{\"host\":\"tuliprox.home.shdr.ch\",\"uri\":\"/hls/FAKE-user/FAKE-not-real/1/2/7/xFAKEPART\"}}"),
+    same("control";
+      "redaction-canary control https://example.test/3/movie/550/images/1 get.php?type=m3u_plus pwd=/home/x"),
+    same("gw-control";
+      "{\"canary\":\"redaction-canary gw-control\",\"request\":{\"host\":\"example.test\",\"uri\":\"/live/FAKE-user/FAKE-visible/7\"}}")
+  ]
+' > "$TMP/redact-logs-cases.json"
+jq '{resourceLogs: [{scopeLogs: [{logRecords: map({
+      body: .body,
+      attributes: [{key: "case", value: {stringValue: .case}}]
+    })}]}]}' "$TMP/redact-logs-cases.json" > "$TMP/input-redact-logs.json"
+REDACT_LOG_COUNT="$(jq length "$TMP/redact-logs-cases.json")"
+test "$REDACT_LOG_COUNT" -eq 16
+
+NODE_CONFIG="$TMP/node-config.yaml" yq '
+  .processors."transform/redact_logs" = (load(strenv(NODE_CONFIG)) | .processors."transform/redact_logs") |
+  .service.pipelines.logs.processors = ["transform/redact_logs"]
+' "$TMP/cfg-logs-control.yaml" > "$TMP/cfg-redact-logs.yaml"
+
+run_collector_case "redact-logs-control" "$TMP/cfg-logs-control.yaml" "$TMP/input-redact-logs.json" "$TMP/redact-logs-control.jsonl" "$REDACT_LOG_COUNT" "$TMP/redact-logs-control.log" logs
+echo "--- redact_logs control output (without processor) ---"
+observed_bodies "$TMP/redact-logs-control.jsonl" | jq -S .
+echo "--- end redact_logs control output ---"
+assert_bodies "$TMP/redact-logs-control.jsonl" body "$TMP/redact-logs-cases.json"
+echo "PASS: without transform/redact_logs all ${REDACT_LOG_COUNT} contract lines equal their inputs"
+
+run_collector_case "redact-logs-masked" "$TMP/cfg-redact-logs.yaml" "$TMP/input-redact-logs.json" "$TMP/redact-logs-masked.jsonl" "$REDACT_LOG_COUNT" "$TMP/redact-logs-masked.log" logs
+echo "--- redact_logs masked output (with transform/redact_logs) ---"
+observed_bodies "$TMP/redact-logs-masked.jsonl" | jq -S .
+echo "--- end redact_logs masked output ---"
+assert_bodies "$TMP/redact-logs-masked.jsonl" want "$TMP/redact-logs-cases.json"
+echo "PASS: transform/redact_logs masked all 9 address lines and preserved all 5 gateway lines and 2 controls byte for byte"

@@ -276,7 +276,7 @@ locals {
   otel_daemonset_resources = { requests = { cpu = "420m", memory = "160Mi" }, limits = { cpu = "1500m", memory = "1Gi" } }
   otel_processor_chain     = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels"]
   # A separate list: metrics pipelines share otel_processor_chain.
-  otel_daemonset_logs_processor_chain = concat(local.otel_processor_chain, ["transform/redact_pod_env", "transform/cnpg_log_severity"])
+  otel_daemonset_logs_processor_chain = concat(local.otel_processor_chain, ["transform/redact_pod_env", "transform/cnpg_log_severity", "transform/redact_logs"])
   otel_traces_processor_chain         = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_traces", "filter/obi_db_http", "transform/obi_client_address"]
   otel_otlp_metrics_processor_chain   = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_otlp_metrics"]
 }
@@ -528,6 +528,19 @@ locals {
               "set(severity_number, SEVERITY_NUMBER_ERROR) where IsString(cache[\"pg_sev\"]) and cache[\"pg_sev\"] == \"ERROR\"",
               "set(severity_text, \"FATAL\") where IsString(cache[\"pg_sev\"]) and (cache[\"pg_sev\"] == \"FATAL\" or cache[\"pg_sev\"] == \"PANIC\")",
               "set(severity_number, SEVERITY_NUMBER_FATAL) where IsString(cache[\"pg_sev\"]) and (cache[\"pg_sev\"] == \"FATAL\" or cache[\"pg_sev\"] == \"PANIC\")",
+            ]
+          }]
+        }
+        "transform/redact_logs" = {
+          error_mode = "ignore"
+          log_statements = [{
+            context = "log"
+            statements = [
+              # Mask logins in string log bodies before export (path, query, resource, tuliprox order).
+              "replace_pattern(body, \"(?i)(https?://[^/\\\\s\\\"']+/(?:m3u-stream/(?:(?:live|movie|series)/)?|(?:live|movie|series|timeshift|hls)/))[^/\\\\s\\\"'?]+/[^/\\\\s\\\"'?]+/([0-9]+)\", \"$$1[REDACTED]/[REDACTED]/$$2\") where IsString(body)",
+              "replace_pattern(body, \"(?i)([?&](?:password|passwd|pwd|token|api_?key|secret)=)[^&#\\\\s\\\"'<>\\\\\\\\]+\", \"$$1[REDACTED]\") where IsString(body)",
+              "replace_pattern(body, \"(?i)(https?://[^/\\\\s\\\"']+/resource/(?:m3u|epg|live|movie|series)/)[^/\\\\s\\\"'?]+/[^/\\\\s\\\"'?]+/\", \"$$1[REDACTED]/[REDACTED]/\") where IsString(body)",
+              "replace_pattern(body, \"(?i)(\\\\btuliprox(?:\\\\.[a-z0-9-]+)*(?::[0-9]+)?/)[^/\\\\s\\\"'?]+/[^/\\\\s\\\"'?]+/([0-9]+)\", \"$$1[REDACTED]/[REDACTED]/$$2\") where IsString(body)",
             ]
           }]
         }
