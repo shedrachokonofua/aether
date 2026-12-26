@@ -33,6 +33,10 @@ ExecStart={{ host_ebpf_profiler_container_runtime }} run -d --sdnotify=conmon --
   -v {{ host_ebpf_profiler_ca_file }}:/etc/otel-profiler/ca/step-ca-root.crt:ro \
   -v {{ host_ebpf_profiler_cert_file }}:/etc/otel-profiler/tls/machine.crt:ro \
   -v {{ host_ebpf_profiler_key_file }}:/etc/otel-profiler/tls/machine.key:ro \
+  --memory={{ host_ebpf_profiler_memory_max }} \
+{# podman --cpus takes cores, not the percentage systemd takes. 0 would mean no CPU limit. #}
+{% set cpu_percent = host_ebpf_profiler_cpu_quota[:-1] | float if host_ebpf_profiler_cpu_quota is match('[0-9]+([.][0-9]{1,2})?%\\Z') else 0 %}
+  --cpus={{ cpu_percent / 100 if cpu_percent > 0 else undef(hint="host_ebpf_profiler_cpu_quota must be a percentage above zero such as 25%, got '" ~ host_ebpf_profiler_cpu_quota ~ "'") }} \
   {{ host_ebpf_profiler_image }} \
   --config=/etc/otel-profiler/config/config.yaml \
   --feature-gates=+service.profilesSupport
