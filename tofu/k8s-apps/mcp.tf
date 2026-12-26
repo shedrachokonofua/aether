@@ -32,6 +32,7 @@ locals {
       comfyui       = 8008
       espn          = 8080
       finviz        = 8000
+      grafana-ro    = 8021
       homeassistant = 8009
       jellyfin      = 8007
       k8s-ro        = 8018
@@ -59,6 +60,13 @@ locals {
       }
       finviz = {
         FINVIZ_API_KEY = local.secrets["finviz_api_key"]
+      }
+      grafana-ro = {
+        # Reuses Grafana's existing read-only Viewer SA token (k8s-platform/grafana.tf).
+        # Rotating it affects Orion too; split a dedicated meridian Viewer SA if needed later.
+        GRAFANA_URL                   = "https://${local.grafana_host}"
+        GRAFANA_SERVICE_ACCOUNT_TOKEN = local.platform_sec.grafana_orion_sa_token
+        MCP_GRAFANA_SERVER_TOKEN      = random_password.grafana_ro_mcp_token.result
       }
       homeassistant = {
         # Reuses the Prometheus scrape token (owner account): the server's
@@ -182,8 +190,11 @@ locals {
   }
   # linux/amd64 image published by so/yuba CI (d52e08e, pipeline 32670, job 123165)
   # via Dockerfile.mcp (static CGO_ENABLED=0 yuba binary + supergateway@4.2.1).
-  mcp_yuba_ro_image  = "registry.gitlab.home.shdr.ch/so/yuba/mcp@sha256:b361f33aa51bb6c185a7c6816c0ab6e6eb2af73f058adfababacc4bc4488c516"
-  mcp_yuba_ro_source = yamldecode(file("${path.module}/../../yuba.yml"))
+  mcp_yuba_ro_image = "registry.gitlab.home.shdr.ch/so/yuba/mcp@sha256:b361f33aa51bb6c185a7c6816c0ab6e6eb2af73f058adfababacc4bc4488c516"
+  # grafana/mcp-grafana v2.10.0 (multi-arch OCI index digest: amd64 + arm64).
+  # Runs non-root (1000:1000) in read-only alerting mode over streamable HTTP.
+  mcp_grafana_ro_image = "docker.io/grafana/mcp-grafana:2.10.0@sha256:9386f8f1779b6bdbe25e50b54754348bbea39f1e37894f4e1601c18e2cef983d"
+  mcp_yuba_ro_source   = yamldecode(file("${path.module}/../../yuba.yml"))
   mcp_yuba_ro_config = yamlencode({
     version = 1
     repo_id = local.mcp_yuba_ro_source.repo_id
@@ -3315,6 +3326,226 @@ resource "kubernetes_deployment_v1" "mcp_yuba_ro" {
           name = "config"
           config_map {
             name = kubernetes_config_map_v1.mcp_yuba_ro_config.metadata[0].name
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "32Mi"
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      # Kyverno sets priorityClassName from the namespace's tier.
+      spec[0].template[0].spec[0].priority_class_name,
+    ]
+  }
+}
+
+# =============================================================================
+# grafana-ro — read-only Grafana alert rules MCP server (grafana/mcp-grafana)
+# =============================================================================
+# Gives authorized Meridian callers (Lead, Investigator, Verifier, Releaser)
+# read-only access to Grafana-managed alert rules via `alerting_rules_read`
+# (/api/v1/provisioning/alert-rules + /api/prometheus/grafana/api/v1/rules).
+# Defense-in-depth across four layers:
+#   1. Reuses Grafana's existing Viewer-role SA token (`grafana_orion_sa_token`).
+#   2. Server flags: `--enabled-tools alerting --disable-write --disable-query
+#      --disable-api`, caller bearer token (`MCP_GRAFANA_SERVER_TOKEN`), and
+#      explicit `--allowed-hosts`.
+#   3. Meridian `only` allowlist: `alerting_rules_read` only.
+#   4. Hardened non-root pod (1000:1000), readOnlyRootFilesystem, zero K8s API
+#      token, pod-scoped CiliumNetworkPolicy (ingress ONLY from Meridian on
+#      8021; egress ONLY kube-dns + home Caddy 10.0.2.2:443).
+
+resource "random_password" "grafana_ro_mcp_token" {
+  length  = 40
+  special = false
+}
+
+resource "kubernetes_manifest" "mcp_grafana_ro_cilium_network" {
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "grafana-ro"
+      namespace = local.mcp_namespace
+      labels    = { app = "grafana-ro" }
+    }
+    spec = {
+      endpointSelector = { matchLabels = { app = "grafana-ro" } }
+      enableDefaultDeny = {
+        ingress = true
+        egress  = true
+      }
+      ingress = [{
+        fromEndpoints = [{
+          matchLabels = {
+            "io.kubernetes.pod.namespace" = local.meridian_namespace
+            "app.kubernetes.io/name"      = "meridian"
+          }
+        }]
+        toPorts = [{
+          ports = [{ port = tostring(local.mcp_port["grafana-ro"]), protocol = "TCP" }]
+        }]
+      }]
+      egress = [
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = "kube-system"
+              "k8s-app"                     = "kube-dns"
+            }
+          }]
+          toPorts = [{
+            ports = [
+              { port = "53", protocol = "UDP" },
+              { port = "53", protocol = "TCP" },
+            ]
+          }]
+        },
+        {
+          # Grafana HTTPS (grafana.home.shdr.ch) via the home Caddy front (10.0.2.2).
+          toCIDR = ["10.0.2.2/32"]
+          toPorts = [{
+            ports = [{ port = "443", protocol = "TCP" }]
+          }]
+        },
+      ]
+    }
+  }
+}
+
+resource "kubernetes_deployment_v1" "mcp_grafana_ro" {
+  depends_on = [
+    kubernetes_secret_v1.mcp,
+    kubernetes_manifest.mcp_grafana_ro_cilium_network,
+  ]
+
+  metadata {
+    name      = "grafana-ro"
+    namespace = local.mcp_namespace
+    labels    = { app = "grafana-ro" }
+  }
+
+  spec {
+    replicas = 1
+
+    selector {
+      match_labels = { app = "grafana-ro" }
+    }
+
+    template {
+      metadata {
+        labels = { app = "grafana-ro" }
+        annotations = {
+          "aether.shdr.ch/env-sha" = nonsensitive(sha256(jsonencode(kubernetes_secret_v1.mcp["grafana-ro"].data)))
+        }
+      }
+
+      spec {
+        automount_service_account_token = false
+        enable_service_links            = false
+
+        security_context {
+          run_as_non_root = true
+          run_as_user     = 1000
+          run_as_group    = 1000
+          fs_group        = 1000
+          seccomp_profile {
+            type = "RuntimeDefault"
+          }
+        }
+
+        container {
+          name  = "grafana-ro"
+          image = local.mcp_grafana_ro_image
+          args = [
+            "--transport", "streamable-http",
+            "--address", "0.0.0.0:${local.mcp_port["grafana-ro"]}",
+            "--endpoint-path", "/mcp",
+            "--healthz-address", "0.0.0.0:8080",
+            "--allowed-hosts", "grafana-ro.${local.mcp_namespace}.svc.cluster.local:${local.mcp_port["grafana-ro"]},grafana-ro.${local.mcp_namespace}.svc.cluster.local,127.0.0.1:${local.mcp_port["grafana-ro"]},localhost:${local.mcp_port["grafana-ro"]}",
+            "--enabled-tools", "alerting",
+            "--disable-write",
+            "--disable-query",
+            "--disable-api",
+            "--usage-stats", "disabled",
+          ]
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            run_as_non_root            = true
+            run_as_user                = 1000
+            run_as_group               = 1000
+            capabilities { drop = ["ALL"] }
+          }
+
+          port {
+            container_port = local.mcp_port["grafana-ro"]
+            name           = "grafana-ro-mcp"
+          }
+
+          port {
+            container_port = 8080
+            name           = "healthz"
+          }
+
+          env_from {
+            secret_ref {
+              name = kubernetes_secret_v1.mcp["grafana-ro"].metadata[0].name
+            }
+          }
+
+          env {
+            name  = "TMPDIR"
+            value = "/tmp"
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+
+          readiness_probe {
+            http_get {
+              path = "/healthz"
+              port = 8080
+            }
+            initial_delay_seconds = 3
+            period_seconds        = 10
+            failure_threshold     = 6
+          }
+
+          liveness_probe {
+            http_get {
+              path = "/healthz"
+              port = 8080
+            }
+            initial_delay_seconds = 10
+            period_seconds        = 30
+            failure_threshold     = 5
+          }
+
+          resources {
+            requests = {
+              cpu    = "25m"
+              memory = "64Mi"
+            }
+            limits = {
+              cpu    = "500m"
+              memory = "256Mi"
+            }
           }
         }
 

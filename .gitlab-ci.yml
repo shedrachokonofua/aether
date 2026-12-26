@@ -599,7 +599,6 @@ owner-approval:
         - scripts/ci-yuba-*
         - tofu/identity/**/*
         - yuba.yml
-        - yuba.preview.yml
       when: manual
   variables:
     GIT_STRATEGY: none

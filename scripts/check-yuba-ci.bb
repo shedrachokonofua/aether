@@ -87,9 +87,9 @@
     (is (= (contains? verified name) (:apply_enabled stack)) name))
   (testing "a runner never applies to itself"
     (is (= "local" (:run (:core stacks)) (:run (:management-stack stacks)))))
-  (testing "yuba.yml and yuba.preview.yml decide what may deploy"
+  (testing "yuba.yml decides what may deploy; yuba.preview.yml stays apply_enabled: false"
     (is (matches? (ci-changes :owner-approval) "yuba.yml"))
-    (is (matches? (ci-changes :owner-approval) "yuba.preview.yml"))))
+    (is (every? #(false? (:apply_enabled %)) (vals preview-stacks)))))
 
 (deftest hosts-match-the-flake-and-the-inventory
   (let [flake (set (map (comp keyword second)
