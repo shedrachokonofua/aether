@@ -34,6 +34,12 @@ module "k8s_roller" {
     { stream = "GITLAB", subject = "gitlab.*.*.*.*.registry.push" },
   ]
 
+  # Without a cap wasmCloud waits forever for a NATS reply. A reply lost in a
+  # disconnect would then stop the consumer loop at its liveness probe.
+  nats_extra_config = {
+    "request-timeout-ms" = "10000"
+  }
+
   allowed_hosts = [
     "apprise.home.shdr.ch",
   ]
