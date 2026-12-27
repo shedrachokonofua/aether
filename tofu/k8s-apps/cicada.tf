@@ -16,11 +16,11 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  # 92e8335c (pipeline 33521) keeps merge turns enabled and verification reuse in shadow mode.
-  cicada_release        = "92e8335c3e635887a35de03c66c0a3c0ae15c1ed"
-  cicada_daimyo_release = "92e8335c3e635887a35de03c66c0a3c0ae15c1ed"
+  # 92feb8f6 (pipeline 33652) expands include:local CI files in shadow input_digest reuse.
+  cicada_release        = "92feb8f68d37b62397d7113d31f8b8462459bdd1"
+  cicada_daimyo_release = "92feb8f68d37b62397d7113d31f8b8462459bdd1"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:8475c8821a005f8bc08b36fa4082bbcc370f720cfa7391e5a6859bd37c045d6d"
+  cicada_image_digest   = "sha256:9936d94d9adb8f95cde3afdbbd2460c88b36d0fa2e90ce0afaedf01c3d000a24"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]

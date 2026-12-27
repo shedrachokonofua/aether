@@ -55,8 +55,10 @@ locals {
   # delays the jobs queued right after it.
   # pop-api, pop-origin and chart: so/pop main e488aaa (pipeline #33566): id ranges,
   # size limits per app and document deletes. No schema change.
-  pop_api_image_tag    = "sha256:991a06b56c7197eb81e8944965a79fad6803b2d9ea01de3bb5104b12a9362fc7"
-  pop_origin_image_tag = "sha256:930f921c2c06ba3fc4b1cbd1c1a524efc4bdb5e707f13e5ab4f0de187d96ab2f"
+  # pop-api, pop-origin and chart: so/pop main 1e1c72f (pipeline #33596): counts and
+  # sums over records, and indexes on declared fields (they wait for pg_lattice 0.2.0).
+  pop_api_image_tag    = "sha256:354dc8d0270b611833b5730fb99efacbe25426cb1b941bae5b3ea15c17c329a2"
+  pop_origin_image_tag = "sha256:b163369aeb3d749d1b0e96a0efca3d1225e5ba0ca7f06b144a5ced03ce9ec832"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
@@ -314,7 +316,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "e488aaaba79e0e527fa91757ff5bd3eaa76dadab"
+  pop_chart_release = "1e1c72fcd3d66518366fb78c79624d4a9d7407c7"
 }
 
 resource "terraform_data" "pop_chart" {
