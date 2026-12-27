@@ -57,8 +57,10 @@ locals {
   # size limits per app and document deletes. No schema change.
   # pop-api, pop-origin and chart: so/pop main 1e1c72f (pipeline #33596): counts and
   # sums over records, and indexes on declared fields (they wait for pg_lattice 0.2.0).
-  pop_api_image_tag    = "sha256:354dc8d0270b611833b5730fb99efacbe25426cb1b941bae5b3ea15c17c329a2"
-  pop_origin_image_tag = "sha256:b163369aeb3d749d1b0e96a0efca3d1225e5ba0ca7f06b144a5ced03ce9ec832"
+  # pop-api, pop-origin and chart: so/pop main 6bf9266 (pipeline #33730): audio, video,
+  # GIF and WebP files, and owners can delete files. No schema change.
+  pop_api_image_tag    = "sha256:47fbe9df79f05fc8fbb616274e25fe83b30e4745fb472bccfc5377b0f5b98ffc"
+  pop_origin_image_tag = "sha256:cbc053666608475e2c66f366462eae813a654a8e41494a3386ee3bcf8570fb9d"
 
   # Review CF-VisitorE F4: directory mount — kubelet refreshes directory
   # ConfigMap mounts on update but NEVER subPath mounts.
@@ -316,7 +318,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
 locals {
   # Pinned so/pop main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/pop/charts/pop:0.1.0-g<sha>.
-  pop_chart_release = "1e1c72fcd3d66518366fb78c79624d4a9d7407c7"
+  pop_chart_release = "6bf92668a6bb5ced550d29e7fb73dbd2cbf6053c"
 }
 
 resource "terraform_data" "pop_chart" {
