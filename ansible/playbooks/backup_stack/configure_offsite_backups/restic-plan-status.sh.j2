@@ -1,0 +1,70 @@
+#!/bin/bash
+# Managed by ansible. Decides the status of one plan and pushes it to Uptime Kuma.
+#   aether-restic-plan-status <plan_id> [result-file]
+#   aether-restic-plan-status <plan_id> --push-test
+# The result file receives: check=<0|1> snapshot_ts=<epoch|> restore=<pass|fail|none>
+set -uo pipefail
+. "{{ aether_restic_lib }}"
+
+plan_id="$1"
+result_file="${2:-/dev/null}"
+token_file="{{ aether_restic_token_file }}"
+
+# The URL carries the token: it goes to curl on stdin and curl errors are dropped.
+push() {
+  local status="$1" msg="$2" token accepted=no reply
+  token="$(awk -v plan="$plan_id" '$1 == plan { print $2 }' "$token_file" 2>/dev/null)"
+  if [[ -n "$token" ]] \
+    && reply="$(printf 'url = "%s/%s?status=%s&msg=%s"\n' "{{ aether_restic_kuma_push_url }}" "$token" "$status" "$msg" \
+      | curl --config - --silent --fail --max-time 60 2>/dev/null)" \
+    && jq -e '.ok == true' >/dev/null 2>&1 <<<"$reply"; then
+    accepted=yes
+  fi
+  echo "aether-restic-kuma-push plan=$plan_id status=$status accepted=$accepted"
+}
+
+# Held until exit, so an older run cannot push after a newer one.
+lock_plan "$plan_id" || exit 1
+
+if [[ "$result_file" == --push-test ]]; then
+  push down TEST
+  exit 0
+fi
+
+restore="$(restore_result "$plan_id")"
+check=0
+snapshot_ts=""
+reason="listing-failed"
+path="$(restic_plans | awk -F'\t' -v plan="$plan_id" '$1 == plan { print $2 }')"
+restic_env
+errors="$(mktemp)"
+if [[ -n "$path" ]] \
+  && listing="$(timeout 600 "$RESTIC_BIN" snapshots --no-lock --json --latest 1 --path "$path" 2>"$errors")" \
+  && times="$(jq -r '.[]?.time' <<<"$listing")"; then
+  if [[ -n "$times" ]]; then
+    snapshot_ts="$(date -f - +%s <<<"$times" | sort -n | tail -n 1)"
+  fi
+  if [[ -n "$snapshot_ts" ]]; then
+    check=1
+    reason=ok
+    (($(date +%s) - snapshot_ts > 30 * 3600)) && reason=stale-snapshot
+  else
+    reason=no-snapshot
+    echo "snapshot check found no snapshots for $plan_id path $path" >&2
+  fi
+else
+  echo "snapshot check failed for $plan_id: $(tr '\n' ' ' <"$errors")" >&2
+fi
+rm -f "$errors"
+
+status=down
+if [[ "$reason" == ok ]]; then
+  if [[ "$restore" == fail ]]; then
+    reason="restore-failed"
+  else
+    status=up
+  fi
+fi
+
+printf 'check=%s snapshot_ts=%s restore=%s\n' "$check" "$snapshot_ts" "$restore" >"$result_file"
+push "$status" "$reason"

@@ -202,6 +202,18 @@ in
             example = { "log.source" = "zeek"; };
             description = "Resource attributes to add (useful for routing)";
           };
+          retryOnFailure = mkOption {
+            type = types.nullOr (types.attrsOf types.anything);
+            default = null;
+            example = { enabled = true; max_elapsed_time = 0; };
+            description = ''
+              The filelog receiver's `retry_on_failure` settings (null = the
+              collector default, which drops data the pipeline refuses).
+              It covers only refusals the receiver sees: a processor that
+              accepts data first, such as `batch`, hides later export drops.
+              `max_elapsed_time = 0` retries without a time limit.
+            '';
+          };
         };
       });
       default = {};
@@ -257,7 +269,7 @@ in
 
     # jsonFilelogs covers JSON files that join the main logs pipeline. This
     # is for a file source that needs receiver settings jsonFilelogs does not
-    # expose (delete_after_read, retry_on_failure, its own cursor directory)
+    # expose (delete_after_read, its own cursor directory)
     # and a pipeline of its own.
     extraLogPipelines = mkOption {
       type = types.attrsOf (types.submodule {
@@ -424,6 +436,8 @@ in
             ];
           } // optionalAttrs (jfCfg.resourceAttributes != {}) {
             resource = jfCfg.resourceAttributes;
+          } // optionalAttrs (jfCfg.retryOnFailure != null) {
+            retry_on_failure = jfCfg.retryOnFailure;
           })) cfg.jsonFilelogs)
         ];
 

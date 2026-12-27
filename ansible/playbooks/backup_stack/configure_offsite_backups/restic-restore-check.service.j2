@@ -1,0 +1,12 @@
+[Unit]
+Description=Restore check of new files for each offsite backup plan
+After=network-online.target backrest.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ aether_restic_restore_check_bin }}
+TimeoutStartSec=48h
+# A stopped run saves a failure for each plan left. Each save can wait for a
+# status run that lists snapshots (10 minutes) and pushes (1 minute).
+TimeoutStopSec=35min

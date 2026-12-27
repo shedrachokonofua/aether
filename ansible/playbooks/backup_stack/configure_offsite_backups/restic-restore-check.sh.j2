@@ -1,0 +1,149 @@
+#!/bin/bash
+# Managed by ansible. Backs up fresh random files with each real Backrest plan,
+# restores them from that run's snapshot and compares them. It covers new files
+# only: it does not prove that archived data can be restored.
+set -uo pipefail
+. "{{ aether_restic_lib }}"
+
+API="http://127.0.0.1:{{ backrest_port }}/v1.Backrest"
+RESTORE_ROOT="{{ aether_restic_restore_root }}"
+IDLE_TIMEOUT={{ aether_restic_restore_idle_timeout }}
+BACKUP_TIMEOUT={{ aether_restic_restore_backup_timeout }}
+
+api() {
+  local method="$1" body="$2" max_time="$3"
+  curl --silent --fail --max-time "$max_time" \
+    -H 'Content-Type: application/json' -H 'Connect-Protocol-Version: 1' \
+    -d "$body" "$API/$method"
+}
+
+# Running, or queued to start now. Scheduled runs in the future do not count.
+# An API that does not answer counts as busy.
+wait_idle() {
+  local deadline=$(($(date +%s) + IDLE_TIMEOUT))
+  until api GetOperations '{"selector":{"instanceId":"backup-stack"},"lastN":"50"}' 60 \
+    | jq -e --argjson now "$(date +%s%3N)" '
+        [.operations[]? | select(.status == "STATUS_INPROGRESS"
+          or (.status == "STATUS_PENDING" and (.unixTimeStartMs | tonumber) <= $now))]
+        | length == 0' >/dev/null 2>&1; do
+    (($(date +%s) >= deadline)) && return 1
+    sleep 15
+  done
+}
+
+# Only what this run created is removed: its own directory below
+# <source>/.aether-restore-check, that directory's parent once it is empty, and
+# its own restore directory.
+test_dir=""
+restore_dir=""
+cleanup_plan() {
+  if [[ -n "$test_dir" ]]; then
+    rm -rf -- "$test_dir"
+    rmdir -- "${test_dir%/*}" 2>/dev/null
+  fi
+  [[ -n "$restore_dir" ]] && rm -rf -- "$restore_dir"
+  test_dir=""
+  restore_dir=""
+}
+
+# Sets snapshot and reason. Returns 0 only when the restored files match.
+check_plan() {
+  local plan_id="$1" path="$2" parent started rc sums
+  snapshot=none
+
+  parent="$path/.aether-restore-check"
+  if [[ -L "$parent" || (-e "$parent" && ! -d "$parent") ]]; then
+    reason=unexpected-test-path
+    return 1
+  fi
+  if ! { mkdir -p -- "$parent" && test_dir="$(mktemp -d "$parent/run.XXXXXX")"; }; then
+    reason=source-not-writable
+    rmdir -- "$parent" 2>/dev/null
+    return 1
+  fi
+  for n in 1 2 3; do
+    head -c 64 /dev/urandom >"$test_dir/random-$n" || { reason=source-not-writable; return 1; }
+  done
+  sums="$(cd "$test_dir" && sha256sum random-*)" || { reason=source-not-readable; return 1; }
+
+  wait_idle || { reason=backrest-busy; return 1; }
+  started="$(date +%s%3N)"
+  api Backup "{\"value\":\"$plan_id\"}" "$BACKUP_TIMEOUT" >/dev/null
+  rc=$?
+  ((rc == 28)) && { reason=backup-timeout; return 1; }
+
+  snapshot="$(api GetOperations "{\"selector\":{\"instanceId\":\"backup-stack\",\"planId\":\"$plan_id\"},\"lastN\":\"20\"}" 60 \
+    | jq -r --argjson started "$started" '
+        [.operations[]? | select(.operationBackup != null
+          and (.unixTimeStartMs | tonumber) >= $started
+          and (.status == "STATUS_SUCCESS" or .status == "STATUS_WARNING"))]
+        | max_by(.unixTimeStartMs | tonumber) | .snapshotId // empty')"
+  [[ -n "$snapshot" ]] || { snapshot=none; reason=backup-failed; return 1; }
+
+  # Backrest queues follow-up work after a backup.
+  wait_idle || { reason=backrest-busy; return 1; }
+  restore_dir="$(mktemp -d "$RESTORE_ROOT/aether-restore-check.XXXXXX")" || { reason=no-restore-dir; return 1; }
+  timeout 3600 "$RESTIC_BIN" restore --retry-lock 10m "$snapshot:$test_dir" --target "$restore_dir" >&2 \
+    || { reason=restore-failed; return 1; }
+  (cd "$restore_dir" && sha256sum --check --quiet <<<"$sums") >&2 || { reason=checksum-mismatch; return 1; }
+  reason=none
+}
+
+save_result() {
+  local tmp
+  tmp="$(mktemp "$STATE_DIR/.$1.XXXXXX")" || return 1
+  echo "$2" >"$tmp" && sync "$tmp" && mv "$tmp" "$STATE_DIR/$1" && sync "$STATE_DIR"
+}
+
+# A signal can run the exit trap inside a redirected command: keep the real stdout.
+exec 6>&1
+failed=0
+pending=()
+report() {
+  local plan_id="$1" result="$2"
+  if ! { lock_plan "$plan_id" && save_result "$plan_id" "$result"; }; then
+    result=fail
+    reason=state-not-saved
+  fi
+  # The metrics run below takes the same lock.
+  unlock_plan
+  [[ "$result" == pass ]] || failed=1
+  echo "aether-restic-restore-check plan=$plan_id result=$result snapshot=$snapshot reason=$reason" >&6
+}
+
+# A stopped run still reports each plan.
+on_exit() {
+  cleanup_plan
+  for plan_id in "${pending[@]}"; do
+    reason=interrupted
+    report "$plan_id" fail
+    snapshot=none
+  done
+}
+
+exec 7>"$LOCK_DIR/aether-restic-restore-check.lock"
+flock -n 7 || { echo "another restore check is running" >&2; exit 1; }
+
+install -d -m 0700 "$STATE_DIR"
+restic_env
+plans="$(restic_plans)" && [[ -n "$plans" ]] || { echo "no plans in $CONFIG" >&2; exit 1; }
+mapfile -t lines <<<"$plans"
+for line in "${lines[@]}"; do
+  pending+=("${line%%$'\t'*}")
+done
+snapshot=none
+trap on_exit EXIT
+trap 'exit 143' TERM INT
+
+for line in "${lines[@]}"; do
+  IFS=$'\t' read -r plan_id path <<<"$line"
+  if check_plan "$plan_id" "$path"; then result=pass; else result=fail; fi
+  cleanup_plan
+  report "$plan_id" "$result"
+  pending=("${pending[@]:1}")
+  snapshot=none
+done
+
+# Pushes the status of every plan from the results saved above.
+"{{ aether_restic_metrics_bin }}" || echo "metrics refresh failed" >&2
+exit "$failed"

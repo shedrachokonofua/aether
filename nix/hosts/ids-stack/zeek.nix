@@ -37,6 +37,7 @@ in
       "log.source" = "zeek";
       "zeek.sensor" = "ids-stack-ens19";
     };
+    retryOnFailure = { enabled = true; max_elapsed_time = 0; };
   };
 
   # The span sensor sees the MGMT network's traffic to and from the GigaHub.
@@ -51,6 +52,7 @@ in
       "log.source" = "zeek";
       "zeek.sensor" = "ids-stack-span";
     };
+    retryOnFailure = { enabled = true; max_elapsed_time = 0; };
   };
 
   # Declarative Metatron Zeek site policy (10 packages + PQ TLS/SSH/X509/DHCP/ARP)

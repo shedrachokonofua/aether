@@ -162,7 +162,7 @@ groups:
           description: "Backrest cannot stat {{ $labels.path }}"
 
       - uid: restic-backup-never-succeeded
-        title: Restic Backup Never Succeeded
+        title: Restic Snapshot Verification Failed
         condition: C
         data:
           - refId: A
@@ -180,24 +180,17 @@ groups:
               maxDataPoints: 43200
               queryType: sql
               rawSql: |
-                SELECT c.host_name AS host_name, c.plan_id AS plan_id, c.path AS path, c.value AS value
-                FROM (
-                SELECT Attributes['host_name'] AS host_name, Attributes['plan_id'] AS plan_id, Attributes['path'] AS path, argMax(Value, TimeUnix) AS value
+                SELECT Attributes['host_name'] AS host_name, Attributes['plan_id'] AS plan_id, Attributes['path'] AS path, 1 AS value
                 FROM otel.otel_metrics_gauge
-                WHERE MetricName = 'aether_restic_plan_configured'
+                WHERE MetricName IN ('aether_restic_plan_configured', 'aether_restic_plan_check_success', 'aether_restic_restore_check_success')
                   AND TimeUnix > now() - INTERVAL 5 MINUTE
                   AND Attributes['service_name'] = 'aether-restic'
                 GROUP BY host_name, plan_id, path
-                ) AS c
-                LEFT JOIN (
-                SELECT Attributes['host_name'] AS host_name, Attributes['plan_id'] AS plan_id, Attributes['path'] AS path, argMax(Value, TimeUnix) AS value
-                FROM otel.otel_metrics_gauge
-                WHERE MetricName = 'aether_restic_snapshot_last_success_timestamp_seconds'
-                  AND TimeUnix > now() - INTERVAL 5 MINUTE
-                  AND Attributes['service_name'] = 'aether-restic'
-                GROUP BY host_name, plan_id, path
-                ) AS s ON c.host_name = s.host_name AND c.plan_id = s.plan_id
-                WHERE s.plan_id = ''
+                HAVING countIf(MetricName = 'aether_restic_plan_configured') > 0
+                  AND (countIf(MetricName = 'aether_restic_plan_check_success') = 0
+                    OR argMaxIf(Value, TimeUnix, MetricName = 'aether_restic_plan_check_success') = 0
+                    OR (countIf(MetricName = 'aether_restic_restore_check_success') > 0
+                      AND argMaxIf(Value, TimeUnix, MetricName = 'aether_restic_restore_check_success') = 0))
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -222,8 +215,8 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Restic backup has never succeeded for {{ $labels.plan_id }}"
-          description: "No restic snapshot exists yet for {{ $labels.path }}"
+          summary: "Restic snapshot verification failed for {{ $labels.plan_id }}"
+          description: "The snapshot check or the last restore check failed for {{ $labels.path }}"
 
       - uid: restic-backup-stale
         title: Restic Backup Stale
@@ -244,12 +237,15 @@ groups:
               maxDataPoints: 43200
               queryType: sql
               rawSql: |
-                SELECT Attributes['host_name'] AS host_name, Attributes['plan_id'] AS plan_id, Attributes['path'] AS path, (toUnixTimestamp(now()) - argMax(Value, TimeUnix)) / 3600 AS value
+                SELECT Attributes['host_name'] AS host_name, Attributes['plan_id'] AS plan_id, Attributes['path'] AS path,
+                  if(countIf(MetricName = 'aether_restic_snapshot_last_success_timestamp_seconds') = 0, 1e9,
+                    (toUnixTimestamp(now()) - argMaxIf(Value, TimeUnix, MetricName = 'aether_restic_snapshot_last_success_timestamp_seconds')) / 3600) AS value
                 FROM otel.otel_metrics_gauge
-                WHERE MetricName = 'aether_restic_snapshot_last_success_timestamp_seconds'
-                  AND TimeUnix > now() - INTERVAL 5 MINUTE
+                WHERE MetricName IN ('aether_restic_plan_configured', 'aether_restic_snapshot_last_success_timestamp_seconds')
+                  AND TimeUnix > now() - INTERVAL 14 DAY
                   AND Attributes['service_name'] = 'aether-restic'
                 GROUP BY host_name, plan_id, path
+                HAVING countIf(MetricName = 'aether_restic_plan_configured' AND TimeUnix > now() - INTERVAL 5 MINUTE) > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -275,7 +271,60 @@ groups:
           severity: critical
         annotations:
           summary: "Stale restic backup for {{ $labels.plan_id }}"
-          description: 'Last restic snapshot for {{ $labels.path }} was {{ $values.B.Value | printf "%.0f" }} hours ago'
+          description: 'The newest known restic snapshot for {{ $labels.path }} is more than 30 hours old, or none is known'
+
+      - uid: restic-backup-run-failed
+        title: Restic Backup Run Failed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 86400
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                SELECT extract(Body, 'plan(?: |=)"?([a-z-]+)') AS plan_id, count() AS value
+                FROM otel.otel_logs
+                WHERE ServiceName = 'backup-stack'
+                  AND Timestamp > now() - INTERVAL 24 HOUR
+                  AND (match(Body, 'backup for plan "backup-[a-z-]+"\\s+task failed')
+                    OR match(Body, '^aether-restic-restore-check plan=[a-z-]+ result=fail '))
+                GROUP BY plan_id
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Restic backup or restore check failed for {{ $labels.plan_id }}"
+          description: "backup-stack logged a failed backup run or restore check in the last 24 hours"
 
       - uid: talos-etcd-snapshot-failed
         title: Talos Etcd Snapshot Failed

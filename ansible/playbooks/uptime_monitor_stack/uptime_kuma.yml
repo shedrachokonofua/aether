@@ -132,14 +132,32 @@
     # Declarative GitOps Monitors Seeding. Tagged kuma-monitors so the monitor
     # list syncs alone (--tags kuma-monitors), without the clone of Kuma's
     # master branch and the npm build above.
+    # The monitor list holds push tokens. It stays outside /opt/uptime-kuma,
+    # which a full run hands to the uptime-kuma user.
+    - name: Create the root-only Uptime Kuma configuration directory
+      tags: [kuma-monitors]
+      file:
+        path: /etc/uptime-kuma
+        owner: root
+        group: root
+        mode: '0700'
+        state: directory
+
     - name: Write monitors configuration JSON file
       tags: [kuma-monitors]
       copy:
         content: "{{ monitors | to_json }}"
-        dest: /opt/uptime-kuma/data/monitors.json
-        owner: uptime-kuma
-        group: uptime-kuma
-        mode: '0644'
+        dest: /etc/uptime-kuma/monitors.json
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+
+    - name: Remove the monitor list from the Uptime Kuma data directory
+      tags: [kuma-monitors]
+      file:
+        path: /opt/uptime-kuma/data/monitors.json
+        state: absent
 
     - name: Write notification configuration JSON file
       tags: [kuma-monitors]
@@ -177,7 +195,7 @@
           from datetime import datetime, timezone
 
           db_path = "/opt/uptime-kuma/data/kuma.db"
-          monitors_file = "/opt/uptime-kuma/data/monitors.json"
+          monitors_file = "/etc/uptime-kuma/monitors.json"
           notification_file = "/opt/uptime-kuma/data/notification.json"
 
           try:

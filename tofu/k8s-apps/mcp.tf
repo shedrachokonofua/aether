@@ -66,7 +66,7 @@ locals {
         # Rotating it affects Orion too; split a dedicated meridian Viewer SA if needed later.
         GRAFANA_URL                   = "https://${local.grafana_host}"
         GRAFANA_SERVICE_ACCOUNT_TOKEN = local.platform_sec.grafana_orion_sa_token
-        MCP_GRAFANA_SERVER_TOKEN      = random_password.grafana_ro_mcp_token.result
+        MCP_GRAFANA_SERVER_TOKEN      = random_password.grafana_ro_mcp_token_20261227.result
       }
       homeassistant = {
         # Reuses the Prometheus scrape token (owner account): the server's
@@ -3364,6 +3364,13 @@ resource "kubernetes_deployment_v1" "mcp_yuba_ro" {
 #      8021; egress ONLY kube-dns + home Caddy 10.0.2.2:443).
 
 resource "random_password" "grafana_ro_mcp_token" {
+  length  = 40
+  special = false
+}
+
+# Active rotated token (patch gate blocks in-place replace of random_password).
+# Remove unused `grafana_ro_mcp_token` on next manual apply with --allow.
+resource "random_password" "grafana_ro_mcp_token_20261227" {
   length  = 40
   special = false
 }

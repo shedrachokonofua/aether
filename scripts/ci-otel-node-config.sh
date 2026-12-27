@@ -8,16 +8,26 @@
 # 3. Extracts otelcol-k8s from local.otel_image digest via crane.
 # 4. Runs otelcol-k8s validate on the rendered node config with harmless
 #    placeholders for /hostfs, the service account token, and a throwaway CA cert.
-# 5. Runs three negative controls that must fail validation:
+# 5. Runs four negative controls that must fail validation:
 #    - unknown k8sattributes metadata field
 #    - invalid statement in transform/obi_client_address
 #    - invalid condition in filter/obi_db_http
+#    - invalid statement in transform/obi_tls_conn
 # 6. Runs Collector 0.167.0 against an isolated OTLP sink:
 #    - baseline (no filter): all 5 marked filter-control spans arrive
 #    - rendered filter/obi_db_http: only the false OBI SERVER HTTP port-5432
 #      POST /v1/goals span disappears; all 4 retention controls arrive
-#    - rendered filter/obi_db_http + transform/obi_client_address: all 4
-#      existing client-address spans arrive with only incoming-obi-server rewritten
+#    - TLS baseline (no transform/obi_tls_conn): all 34 TLS fixtures retain
+#      suspect fields
+#    - rendered transform/obi_tls_conn (pass 1): all 19 matching spans lose
+#      only prescribed fields; distinct hosts and all 15 controls (including
+#      all 5 host-and-port exceptions) survive
+#    - rendered transform/obi_tls_conn (pass 2): idempotent replay changes nothing
+#    - wrong-order control (server.port deleted first): leaves peer attributes
+#      and loopback server.address intact
+#    - rendered filter/obi_db_http + transform/obi_tls_conn +
+#      transform/obi_client_address: all 4 existing client-address spans arrive
+#      with only incoming-obi-server rewritten
 # 7. Sends fake OTLP log records through the rendered transform/redact_pod_env
 #    and asserts every body exactly. The same records sent without the processor
 #    must keep their fake values.
@@ -93,13 +103,18 @@ awk '
   }
 ' "$OTEL_TF" > "$EVAL_DIR/locals.tf"
 
-cat > "$EVAL_DIR/stubs.tf" <<'EOF'
+CONSTANTS_TF="${REPO_ROOT}/tofu/k8s-platform/platform_constants.tf"
+GAME_SERVER_VIP="$(sed -nE 's/^[[:space:]]*game_server_vip[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$CONSTANTS_TF" | awk 'NR == 1 { print }')"
+test -n "$GAME_SERVER_VIP"
+
+cat > "$EVAL_DIR/stubs.tf" <<EOF
 # Stand-ins for the locals declared outside otel_collector.tf so tofu
 # console can evaluate local.otel_daemonset_values without remote state.
 locals {
   cluster_name              = "ci-cluster"
   node_agent_priority_class = "aether-node-agent"
   trivy_operator_namespace  = "trivy-system"
+  game_server_vip           = "${GAME_SERVER_VIP}"
 }
 EOF
 
@@ -174,7 +189,13 @@ test -s "$TMP/node-config.yaml"
 yq -e '.processors.k8sattributes.extract.metadata | contains(["k8s.pod.ip"])' "$TMP/node-config.yaml" >/dev/null
 yq -e '.service.pipelines.traces.processors[-1] == "transform/obi_client_address"' "$TMP/node-config.yaml" >/dev/null
 yq -o=json '.service.pipelines.traces.processors' "$TMP/node-config.yaml" \
-  | jq -e '. == ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_traces", "filter/obi_db_http", "transform/obi_client_address"]' >/dev/null
+  | jq -e '. == ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_traces", "filter/obi_db_http", "transform/obi_tls_conn", "transform/obi_client_address"]' >/dev/null
+yq -e '[.service.pipelines.traces.processors[] | select(. == "transform/obi_tls_conn")] | length == 1' "$TMP/node-config.yaml" >/dev/null
+yq -e '(.service.pipelines | to_entries | map(select(.key != "traces" and ((.value.processors // []) | contains(["transform/obi_tls_conn"])))) | length) == 0' "$TMP/node-config.yaml" >/dev/null
+yq -e '.processors."transform/obi_tls_conn".error_mode == "ignore"' "$TMP/node-config.yaml" >/dev/null
+yq -e '.processors."transform/obi_tls_conn".trace_statements[0].context == "span"' "$TMP/node-config.yaml" >/dev/null
+yq -e '.processors."transform/obi_tls_conn".trace_statements[0].statements | length == 4' "$TMP/node-config.yaml" >/dev/null
+yq -e '.processors."transform/obi_tls_conn".trace_statements[0].statements[3] | test("^delete_key\\(attributes, \"server\\.port\"\\)")' "$TMP/node-config.yaml" >/dev/null
 yq -e '.processors."filter/obi_db_http".error_mode == "ignore"' "$TMP/node-config.yaml" >/dev/null
 yq -e '.processors."filter/obi_db_http".traces.span | length == 1' "$TMP/node-config.yaml" >/dev/null
 yq -e '.processors."transform/k8s_labels".metric_statements[0].statements | contains(["delete_key(attributes, \"k8s.pod.ip\")"])' "$TMP/node-config.yaml" >/dev/null
@@ -336,6 +357,23 @@ fi
 echo "PASS: negative control 3 rejected invalid filter/obi_db_http condition (exit ${NEG3_RC})"
 printf 'negative_control_3_error=%s\n' "$(printf '%s' "$NEG3_OUT" | tr '\n' ' ')"
 
+echo "=== Negative control 4: invalid transform/obi_tls_conn statement ==="
+yq '.processors."transform/obi_tls_conn".trace_statements[0].statements = ["invalid_ottl_statement("]' \
+  "$TMP/node-config.yaml" > "$TMP/neg-invalid-tls.yaml"
+yq -e '.processors."transform/obi_tls_conn".trace_statements[0].statements[0] == "invalid_ottl_statement("' \
+  "$TMP/neg-invalid-tls.yaml" >/dev/null
+
+set +e
+NEG4_OUT="$(validate_node_config "$TMP/neg-invalid-tls.yaml" 2>&1)"
+NEG4_RC=$?
+set -e
+if [ "$NEG4_RC" -eq 0 ]; then
+  echo "FAIL: negative control 4 (invalid transform/obi_tls_conn statement) unexpectedly passed validate" >&2
+  exit 1
+fi
+echo "PASS: negative control 4 rejected invalid transform/obi_tls_conn statement (exit ${NEG4_RC})"
+printf 'negative_control_4_error=%s\n' "$(printf '%s' "$NEG4_OUT" | tr '\n' ' ')"
+
 # Run a single OTLP JSON batch through an isolated collector instance and sink.
 # Sets the OTLP receiver and otlphttp exporter endpoints in the caller's config
 # YAML, validates it, posts to /v1/<signal> (traces by default, or logs), waits
@@ -479,18 +517,35 @@ extract_spans_json() {
   local out_jsonl="$1"
   jq -s '
     [.[] | .resourceSpans[]?.scopeSpans[]?.spans[]?]
+    | sort_by(.spanId)
     | map({
+        traceId: .traceId,
         spanId: .spanId,
         name: .name,
         kind: .kind,
-        attrs: ((.attributes // []) | map({(.key): (.value.stringValue // .value.intValue // null)}) | add // {})
+        attrs: (
+          (.attributes // [])
+          | map({
+              (.key): (
+                if (.value | has("stringValue")) then .value.stringValue
+                elif (.value | has("intValue")) then (.value.intValue | tonumber)
+                elif (.value | has("doubleValue")) then .value.doubleValue
+                elif (.value | has("boolValue")) then .value.boolValue
+                else null
+                end
+              )
+            })
+          | add // {}
+        )
       })
   ' "$out_jsonl"
 }
 
 FILTER_PROC_YAML="$TMP/obi-db-http-filter.yaml"
+TLS_PROC_YAML="$TMP/obi-tls-conn.yaml"
 CLIENT_ADDR_PROC_YAML="$TMP/obi-client-address.yaml"
 yq '.processors."filter/obi_db_http"' "$TMP/node-config.yaml" > "$FILTER_PROC_YAML"
+yq '.processors."transform/obi_tls_conn"' "$TMP/node-config.yaml" > "$TLS_PROC_YAML"
 yq '.processors."transform/obi_client_address"' "$TMP/node-config.yaml" > "$CLIENT_ADDR_PROC_YAML"
 
 cat > "$TMP/filter-traces.json" <<'EOF'
@@ -668,9 +723,687 @@ echo "PASS: retained a000000000000003 (OBI CLIENT HTTP, peer port 6379)"
 echo "PASS: retained a000000000000004 (DB span, peer port 5432, no http.request.method)"
 echo "PASS: retained a000000000000005 (non-OBI SERVER HTTP, peer port 5432)"
 
-echo "=== Runtime check 3: client-address spans through filter/obi_db_http + transform/obi_client_address ==="
-FILTER_FILE="$FILTER_PROC_YAML" PROC_FILE="$CLIENT_ADDR_PROC_YAML" yq -n '
+echo "=== Runtime check 3: TLS spans through transform/obi_tls_conn (34 fixtures) ==="
+cat > "$TMP/tls-traces.json" <<'EOF'
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {"key": "telemetry.distro.name", "value": {"stringValue": "opentelemetry-ebpf-instrumentation"}},
+          {"key": "service.name", "value": {"stringValue": "aiometadata"}}
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {"name": "ci-probe"},
+          "spans": [
+            {
+              "traceId": "b0000000000000000000000000000001",
+              "spanId": "b000000000000001",
+              "name": "match-6379-int-distinct",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "http.request.method", "value": {"stringValue": "GET"}},
+                {"key": "server.address", "value": {"stringValue": "api.example.org"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "b0000000000000000000000000000002",
+              "spanId": "b000000000000002",
+              "name": "match-6379-str-distinct",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "cdn.example.org"}},
+                {"key": "server.port", "value": {"stringValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.0.99"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "b0000000000000000000000000000003",
+              "spanId": "b000000000000003",
+              "name": "match-53-int-distinct",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "api53.example.org"}},
+                {"key": "server.port", "value": {"intValue": "53"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.96.0.10"}},
+                {"key": "network.peer.port", "value": {"intValue": "53"}}
+              ]
+            },
+            {
+              "traceId": "b0000000000000000000000000000004",
+              "spanId": "b000000000000004",
+              "name": "match-3000-int-distinct",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "api3000.example.org"}},
+                {"key": "server.port", "value": {"intValue": "3000"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.1.5"}},
+                {"key": "network.peer.port", "value": {"intValue": "3000"}}
+              ]
+            },
+            {
+              "traceId": "b0000000000000000000000000000005",
+              "spanId": "b000000000000005",
+              "name": "match-8080-str-distinct",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "api8080.example.org"}},
+                {"key": "server.port", "value": {"stringValue": "8080"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.1.6"}},
+                {"key": "network.peer.port", "value": {"intValue": "8080"}}
+              ]
+            },
+            {
+              "traceId": "b0000000000000000000000000000006",
+              "spanId": "b000000000000006",
+              "name": "match-32768-int-distinct",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "api32768.example.org"}},
+                {"key": "server.port", "value": {"intValue": "32768"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.1.7"}},
+                {"key": "network.peer.port", "value": {"intValue": "32768"}}
+              ]
+            },
+            {
+              "traceId": "b0000000000000000000000000000007",
+              "spanId": "b000000000000007",
+              "name": "match-54321-int-distinct",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "apihigh.example.org"}},
+                {"key": "server.port", "value": {"intValue": "54321"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.1.8"}},
+                {"key": "network.peer.port", "value": {"intValue": "54321"}}
+              ]
+            },
+            {
+              "traceId": "b0000000000000000000000000000008",
+              "spanId": "b000000000000008",
+              "name": "match-6379-equal-peer",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "10.244.2.50"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.2.50"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "b0000000000000000000000000000009",
+              "spanId": "b000000000000009",
+              "name": "match-6379-ipv4-loopback",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.2.51"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "b000000000000000000000000000000a",
+              "spanId": "b00000000000000a",
+              "name": "match-6379-ipv6-loopback",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "::1"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.2.52"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "b000000000000000000000000000000b",
+              "spanId": "b00000000000000b",
+              "name": "match-6379-ipv4-loopback-no-peer",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "server.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "b000000000000000000000000000000c",
+              "spanId": "b00000000000000c",
+              "name": "match-53443-unrelated-host",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "other.example.org"}},
+                {"key": "server.port", "value": {"intValue": "53443"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.2.53"}},
+                {"key": "network.peer.port", "value": {"intValue": "53443"}}
+              ]
+            },
+            {
+              "traceId": "b000000000000000000000000000000d",
+              "spanId": "b00000000000000d",
+              "name": "match-47990-unrelated-host",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "other.example.org"}},
+                {"key": "server.port", "value": {"intValue": "47990"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.2.54"}},
+                {"key": "network.peer.port", "value": {"intValue": "47990"}}
+              ]
+            },
+            {
+              "traceId": "b000000000000000000000000000000e",
+              "spanId": "b00000000000000e",
+              "name": "match-6379-ns2-wrong-port",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "ns2.dns.home.shdr.ch"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.2.55"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "b000000000000000000000000000000f",
+              "spanId": "b00000000000000f",
+              "name": "match-47984-unrelated-host",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "other.example.org"}},
+                {"key": "server.port", "value": {"intValue": "47984"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.2.56"}},
+                {"key": "network.peer.port", "value": {"intValue": "47984"}}
+              ]
+            },
+            {
+              "traceId": "b0000000000000000000000000000010",
+              "spanId": "b000000000000010",
+              "name": "match-6379-ns1-wrong-port",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "ns1.dns.home.shdr.ch"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.2.57"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "b0000000000000000000000000000011",
+              "spanId": "b000000000000011",
+              "name": "match-6379-ns3-wrong-port",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "ns3.dns.home.shdr.ch"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.2.58"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "b0000000000000000000000000000012",
+              "spanId": "b000000000000012",
+              "name": "match-6379-sunshine-wrong-port",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "10.0.3.13"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.2.59"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "b0000000000000000000000000000013",
+              "spanId": "b000000000000013",
+              "name": "match-6379-missing-server-addr",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "c0000000000000000000000000000001",
+              "spanId": "c000000000000001",
+              "name": "keep-443",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "api443.example.org"}},
+                {"key": "server.port", "value": {"intValue": "443"}},
+                {"key": "network.peer.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "network.peer.port", "value": {"intValue": "443"}}
+              ]
+            },
+            {
+              "traceId": "c0000000000000000000000000000002",
+              "spanId": "c000000000000002",
+              "name": "keep-1080",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "proxy.example.org"}},
+                {"key": "server.port", "value": {"intValue": "1080"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.3.1"}},
+                {"key": "network.peer.port", "value": {"intValue": "1080"}}
+              ]
+            },
+            {
+              "traceId": "c0000000000000000000000000000003",
+              "spanId": "c000000000000003",
+              "name": "keep-6901",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "vnc.example.org"}},
+                {"key": "server.port", "value": {"intValue": "6901"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.3.2"}},
+                {"key": "network.peer.port", "value": {"intValue": "6901"}}
+              ]
+            },
+            {
+              "traceId": "c0000000000000000000000000000004",
+              "spanId": "c000000000000004",
+              "name": "keep-32767",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "border.example.org"}},
+                {"key": "server.port", "value": {"intValue": "32767"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.244.3.3"}},
+                {"key": "network.peer.port", "value": {"intValue": "32767"}}
+              ]
+            },
+            {
+              "traceId": "c0000000000000000000000000000005",
+              "spanId": "c000000000000005",
+              "name": "keep-redis-6379",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "db.system.name", "value": {"stringValue": "redis"}},
+                {"key": "server.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "c0000000000000000000000000000006",
+              "spanId": "c000000000000006",
+              "name": "keep-http-6379",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "http"}},
+                {"key": "server.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "c0000000000000000000000000000007",
+              "spanId": "c000000000000007",
+              "name": "keep-server-6379",
+              "kind": 2,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "c0000000000000000000000000000008",
+              "spanId": "c000000000000008",
+              "name": "keep-missing-port",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "network.peer.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "c0000000000000000000000000000009",
+              "spanId": "c000000000000009",
+              "name": "keep-malformed-port",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "server.port", "value": {"stringValue": "not-a-port"}},
+                {"key": "network.peer.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            },
+            {
+              "traceId": "c000000000000000000000000000000a",
+              "spanId": "c00000000000000a",
+              "name": "keep-exception-ns1-53443",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "ns1.dns.home.shdr.ch"}},
+                {"key": "server.port", "value": {"intValue": "53443"}},
+                {"key": "network.peer.address", "value": {"stringValue": "192.168.2.236"}},
+                {"key": "network.peer.port", "value": {"intValue": "53443"}}
+              ]
+            },
+            {
+              "traceId": "c000000000000000000000000000000b",
+              "spanId": "c00000000000000b",
+              "name": "keep-exception-ns2-53443",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "ns2.dns.home.shdr.ch"}},
+                {"key": "server.port", "value": {"intValue": "53443"}},
+                {"key": "network.peer.address", "value": {"stringValue": "192.168.2.237"}},
+                {"key": "network.peer.port", "value": {"intValue": "53443"}}
+              ]
+            },
+            {
+              "traceId": "c000000000000000000000000000000c",
+              "spanId": "c00000000000000c",
+              "name": "keep-exception-ns3-53443",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "ns3.dns.home.shdr.ch"}},
+                {"key": "server.port", "value": {"intValue": "53443"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.3.0.10"}},
+                {"key": "network.peer.port", "value": {"intValue": "53443"}}
+              ]
+            },
+            {
+              "traceId": "c000000000000000000000000000000d",
+              "spanId": "c00000000000000d",
+              "name": "keep-exception-sunshine-47984",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "10.0.3.13"}},
+                {"key": "server.port", "value": {"intValue": "47984"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.0.3.13"}},
+                {"key": "network.peer.port", "value": {"intValue": "47984"}}
+              ]
+            },
+            {
+              "traceId": "c000000000000000000000000000000e",
+              "spanId": "c00000000000000e",
+              "name": "keep-exception-sunshine-47990",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "10.0.3.13"}},
+                {"key": "server.port", "value": {"intValue": "47990"}},
+                {"key": "network.peer.address", "value": {"stringValue": "10.0.3.13"}},
+                {"key": "network.peer.port", "value": {"intValue": "47990"}}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "resource": {
+        "attributes": [
+          {"key": "telemetry.distro.name", "value": {"stringValue": "opentelemetry-sdk-go"}},
+          {"key": "service.name", "value": {"stringValue": "other-service"}}
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {"name": "ci-probe"},
+          "spans": [
+            {
+              "traceId": "c000000000000000000000000000000f",
+              "spanId": "c00000000000000f",
+              "name": "keep-non-obi-6379",
+              "kind": 3,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000010000000",
+              "attributes": [
+                {"key": "url.scheme", "value": {"stringValue": "https"}},
+                {"key": "server.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "server.port", "value": {"intValue": "6379"}},
+                {"key": "network.peer.address", "value": {"stringValue": "127.0.0.1"}},
+                {"key": "network.peer.port", "value": {"intValue": "6379"}}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+EOF
+
+echo "=== Runtime check 3a (false-success baseline): 34 TLS spans without transform ==="
+yq -n '
+  .exporters.otlphttp.encoding = "json" |
+  .exporters.otlphttp.compression = "none" |
+  .exporters.otlphttp.sending_queue.enabled = false |
+  .exporters.otlphttp.retry_on_failure.enabled = false |
+  .service.telemetry.logs.level = "warn" |
+  .service.telemetry.metrics.level = "none" |
+  .service.pipelines.traces.receivers = ["otlp"] |
+  .service.pipelines.traces.processors = [] |
+  .service.pipelines.traces.exporters = ["otlphttp"]
+' > "$TMP/cfg-tls-baseline.yaml"
+
+run_collector_case "tls-baseline" "$TMP/cfg-tls-baseline.yaml" "$TMP/tls-traces.json" "$TMP/tls-baseline.jsonl" 34 "$TMP/tls-baseline.log"
+TLS_BASELINE_JSON="$(extract_spans_json "$TMP/tls-baseline.jsonl")"
+echo "tls_baseline_count=$(jq 'length' <<<"$TLS_BASELINE_JSON")"
+if ! jq -e '
+  length == 34
+  and (map(select(.name == "match-6379-int-distinct"))[0].attrs | has("network.peer.address") and has("network.peer.port") and has("server.port"))
+  and (map(select(.name == "match-6379-ipv4-loopback"))[0].attrs["server.address"] == "127.0.0.1")
+  and (map(select(.name == "match-53443-unrelated-host"))[0].attrs["server.port"] == 53443)
+  and (map(select(.name == "match-47984-unrelated-host"))[0].attrs["server.port"] == 47984)
+  and (map(select(.name == "match-47990-unrelated-host"))[0].attrs["server.port"] == 47990)
+' <<<"$TLS_BASELINE_JSON" >/dev/null; then
+  echo "FAIL: tls baseline did not retain expected suspect fields across all 34 fixtures" >&2
+  exit 1
+fi
+echo "PASS: baseline exported all 34 TLS fixtures with suspect fields intact"
+
+echo "=== Runtime check 3b (active transform/obi_tls_conn, pass 1): 34 TLS spans ==="
+TLS_FILE="$TLS_PROC_YAML" yq -n '
+  .processors."transform/obi_tls_conn" = load(strenv(TLS_FILE)) |
+  .exporters.otlphttp.encoding = "json" |
+  .exporters.otlphttp.compression = "none" |
+  .exporters.otlphttp.sending_queue.enabled = false |
+  .exporters.otlphttp.retry_on_failure.enabled = false |
+  .service.telemetry.logs.level = "warn" |
+  .service.telemetry.metrics.level = "none" |
+  .service.pipelines.traces.receivers = ["otlp"] |
+  .service.pipelines.traces.processors = ["transform/obi_tls_conn"] |
+  .service.pipelines.traces.exporters = ["otlphttp"]
+' > "$TMP/cfg-tls-active.yaml"
+
+run_collector_case "tls-active-p1" "$TMP/cfg-tls-active.yaml" "$TMP/tls-traces.json" "$TMP/tls-active-p1.jsonl" 34 "$TMP/tls-active-p1.log"
+TLS_P1_JSON="$(extract_spans_json "$TMP/tls-active-p1.jsonl")"
+TLS_BASE_IDS="$(jq -c 'map({traceId, spanId})' <<<"$TLS_BASELINE_JSON")"
+TLS_P1_IDS="$(jq -c 'map({traceId, spanId})' <<<"$TLS_P1_JSON")"
+if [ "$TLS_BASE_IDS" != "$TLS_P1_IDS" ]; then
+  echo "FAIL: traceId/spanId mismatch between baseline and active pass 1" >&2
+  exit 1
+fi
+echo "tls_active_p1_spans=${TLS_P1_JSON}"
+
+if ! jq -e '
+  length == 34
+  and (map(select(.name == "match-6379-int-distinct"))[0].attrs == {"url.scheme": "https", "http.request.method": "GET", "server.address": "api.example.org"})
+  and (map(select(.name == "match-6379-str-distinct"))[0].attrs == {"url.scheme": "https", "server.address": "cdn.example.org"})
+  and (map(select(.name == "match-53-int-distinct"))[0].attrs == {"url.scheme": "https", "server.address": "api53.example.org"})
+  and (map(select(.name == "match-3000-int-distinct"))[0].attrs == {"url.scheme": "https", "server.address": "api3000.example.org"})
+  and (map(select(.name == "match-8080-str-distinct"))[0].attrs == {"url.scheme": "https", "server.address": "api8080.example.org"})
+  and (map(select(.name == "match-32768-int-distinct"))[0].attrs == {"url.scheme": "https", "server.address": "api32768.example.org"})
+  and (map(select(.name == "match-54321-int-distinct"))[0].attrs == {"url.scheme": "https", "server.address": "apihigh.example.org"})
+  and (map(select(.name == "match-6379-equal-peer"))[0].attrs == {"url.scheme": "https"})
+  and (map(select(.name == "match-6379-ipv4-loopback"))[0].attrs == {"url.scheme": "https"})
+  and (map(select(.name == "match-6379-ipv6-loopback"))[0].attrs == {"url.scheme": "https"})
+  and (map(select(.name == "match-6379-ipv4-loopback-no-peer"))[0].attrs == {"url.scheme": "https"})
+  and (map(select(.name == "match-53443-unrelated-host"))[0].attrs == {"url.scheme": "https", "server.address": "other.example.org"})
+  and (map(select(.name == "match-47990-unrelated-host"))[0].attrs == {"url.scheme": "https", "server.address": "other.example.org"})
+  and (map(select(.name == "match-47984-unrelated-host"))[0].attrs == {"url.scheme": "https", "server.address": "other.example.org"})
+  and (map(select(.name == "match-6379-ns1-wrong-port"))[0].attrs == {"url.scheme": "https", "server.address": "ns1.dns.home.shdr.ch"})
+  and (map(select(.name == "match-6379-ns2-wrong-port"))[0].attrs == {"url.scheme": "https", "server.address": "ns2.dns.home.shdr.ch"})
+  and (map(select(.name == "match-6379-ns3-wrong-port"))[0].attrs == {"url.scheme": "https", "server.address": "ns3.dns.home.shdr.ch"})
+  and (map(select(.name == "match-6379-sunshine-wrong-port"))[0].attrs == {"url.scheme": "https", "server.address": "10.0.3.13"})
+  and (map(select(.name == "match-6379-missing-server-addr"))[0].attrs == {"url.scheme": "https"})
+  and (map(select(.name == "keep-443"))[0].attrs == {"url.scheme": "https", "server.address": "api443.example.org", "server.port": 443, "network.peer.address": "127.0.0.1", "network.peer.port": 443})
+  and (map(select(.name == "keep-1080"))[0].attrs == {"url.scheme": "https", "server.address": "proxy.example.org", "server.port": 1080, "network.peer.address": "10.244.3.1", "network.peer.port": 1080})
+  and (map(select(.name == "keep-6901"))[0].attrs == {"url.scheme": "https", "server.address": "vnc.example.org", "server.port": 6901, "network.peer.address": "10.244.3.2", "network.peer.port": 6901})
+  and (map(select(.name == "keep-32767"))[0].attrs == {"url.scheme": "https", "server.address": "border.example.org", "server.port": 32767, "network.peer.address": "10.244.3.3", "network.peer.port": 32767})
+  and (map(select(.name == "keep-redis-6379"))[0].attrs == {"db.system.name": "redis", "server.address": "127.0.0.1", "server.port": 6379, "network.peer.address": "127.0.0.1", "network.peer.port": 6379})
+  and (map(select(.name == "keep-http-6379"))[0].attrs == {"url.scheme": "http", "server.address": "127.0.0.1", "server.port": 6379, "network.peer.address": "127.0.0.1", "network.peer.port": 6379})
+  and (map(select(.name == "keep-server-6379"))[0].attrs == {"url.scheme": "https", "server.address": "127.0.0.1", "server.port": 6379, "network.peer.address": "127.0.0.1", "network.peer.port": 6379})
+  and (map(select(.name == "keep-missing-port"))[0].attrs == {"url.scheme": "https", "server.address": "127.0.0.1", "network.peer.address": "127.0.0.1", "network.peer.port": 6379})
+  and (map(select(.name == "keep-malformed-port"))[0].attrs == {"url.scheme": "https", "server.address": "127.0.0.1", "server.port": "not-a-port", "network.peer.address": "127.0.0.1", "network.peer.port": 6379})
+  and (map(select(.name == "keep-exception-ns1-53443"))[0].attrs == {"url.scheme": "https", "server.address": "ns1.dns.home.shdr.ch", "server.port": 53443, "network.peer.address": "192.168.2.236", "network.peer.port": 53443})
+  and (map(select(.name == "keep-exception-ns2-53443"))[0].attrs == {"url.scheme": "https", "server.address": "ns2.dns.home.shdr.ch", "server.port": 53443, "network.peer.address": "192.168.2.237", "network.peer.port": 53443})
+  and (map(select(.name == "keep-exception-ns3-53443"))[0].attrs == {"url.scheme": "https", "server.address": "ns3.dns.home.shdr.ch", "server.port": 53443, "network.peer.address": "10.3.0.10", "network.peer.port": 53443})
+  and (map(select(.name == "keep-exception-sunshine-47984"))[0].attrs == {"url.scheme": "https", "server.address": "10.0.3.13", "server.port": 47984, "network.peer.address": "10.0.3.13", "network.peer.port": 47984})
+  and (map(select(.name == "keep-exception-sunshine-47990"))[0].attrs == {"url.scheme": "https", "server.address": "10.0.3.13", "server.port": 47990, "network.peer.address": "10.0.3.13", "network.peer.port": 47990})
+  and (map(select(.name == "keep-non-obi-6379"))[0].attrs == {"url.scheme": "https", "server.address": "127.0.0.1", "server.port": 6379, "network.peer.address": "127.0.0.1", "network.peer.port": 6379})
+' <<<"$TLS_P1_JSON" >/dev/null; then
+  echo "FAIL: active transform/obi_tls_conn assertions failed" >&2
+  exit 1
+fi
+echo "PASS: all 19 matching TLS spans corrected and all 15 controls (incl. all 5 exceptions) preserved"
+
+echo "=== Runtime check 3c (idempotency pass 2): replay corrected spans ==="
+jq -s '{resourceSpans: map(.resourceSpans[]?)}' "$TMP/tls-active-p1.jsonl" > "$TMP/tls-pass2-input.json"
+run_collector_case "tls-active-p2" "$TMP/cfg-tls-active.yaml" "$TMP/tls-pass2-input.json" "$TMP/tls-active-p2.jsonl" 34 "$TMP/tls-active-p2.log"
+TLS_P2_JSON="$(extract_spans_json "$TMP/tls-active-p2.jsonl")"
+if [ "$TLS_P1_JSON" != "$TLS_P2_JSON" ]; then
+  echo "FAIL: second pass over corrected spans changed output" >&2
+  exit 1
+fi
+echo "PASS: second pass over corrected spans is idempotent (0 diffs across 34 spans)"
+
+echo "=== Runtime check 3d (wrong-order control): server.port deleted first leaves suspect fields ==="
+yq '.trace_statements[0].statements = (.trace_statements[0].statements | [.[3], .[0], .[1], .[2]])' \
+  "$TLS_PROC_YAML" > "$TMP/obi-tls-conn-wrong-order.yaml"
+TLS_FILE="$TMP/obi-tls-conn-wrong-order.yaml" yq -n '
+  .processors."transform/obi_tls_conn" = load(strenv(TLS_FILE)) |
+  .exporters.otlphttp.encoding = "json" |
+  .exporters.otlphttp.compression = "none" |
+  .exporters.otlphttp.sending_queue.enabled = false |
+  .exporters.otlphttp.retry_on_failure.enabled = false |
+  .service.telemetry.logs.level = "warn" |
+  .service.telemetry.metrics.level = "none" |
+  .service.pipelines.traces.receivers = ["otlp"] |
+  .service.pipelines.traces.processors = ["transform/obi_tls_conn"] |
+  .service.pipelines.traces.exporters = ["otlphttp"]
+' > "$TMP/cfg-tls-wrong-order.yaml"
+run_collector_case "tls-wrong-order" "$TMP/cfg-tls-wrong-order.yaml" "$TMP/tls-traces.json" "$TMP/tls-wrong-order.jsonl" 34 "$TMP/tls-wrong-order.log"
+TLS_WO_JSON="$(extract_spans_json "$TMP/tls-wrong-order.jsonl")"
+if ! jq -e '
+  (map(select(.name == "match-6379-ipv4-loopback"))[0].attrs["server.address"] == "127.0.0.1")
+  and (map(select(.name == "match-6379-ipv4-loopback"))[0].attrs["network.peer.address"] == "10.244.2.51")
+  and ((map(select(.name == "match-6379-ipv4-loopback"))[0].attrs | has("server.port")) | not)
+' <<<"$TLS_WO_JSON" >/dev/null; then
+  echo "FAIL: wrong-order control did not demonstrate why server.port must be deleted last" >&2
+  exit 1
+fi
+echo "PASS: deleting server.port first leaves peer attrs and loopback server.address intact"
+
+echo "=== Runtime check 4: client-address spans through filter/obi_db_http + transform/obi_tls_conn + transform/obi_client_address ==="
+FILTER_FILE="$FILTER_PROC_YAML" TLS_FILE="$TLS_PROC_YAML" PROC_FILE="$CLIENT_ADDR_PROC_YAML" yq -n '
   .processors."filter/obi_db_http" = load(strenv(FILTER_FILE)) |
+  .processors."transform/obi_tls_conn" = load(strenv(TLS_FILE)) |
   .processors."transform/obi_client_address" = load(strenv(PROC_FILE)) |
   .exporters.otlphttp.encoding = "json" |
   .exporters.otlphttp.compression = "none" |
@@ -679,7 +1412,7 @@ FILTER_FILE="$FILTER_PROC_YAML" PROC_FILE="$CLIENT_ADDR_PROC_YAML" yq -n '
   .service.telemetry.logs.level = "warn" |
   .service.telemetry.metrics.level = "none" |
   .service.pipelines.traces.receivers = ["otlp"] |
-  .service.pipelines.traces.processors = ["filter/obi_db_http", "transform/obi_client_address"] |
+  .service.pipelines.traces.processors = ["filter/obi_db_http", "transform/obi_tls_conn", "transform/obi_client_address"] |
   .service.pipelines.traces.exporters = ["otlphttp"]
 ' > "$TMP/runtime-config.yaml"
 

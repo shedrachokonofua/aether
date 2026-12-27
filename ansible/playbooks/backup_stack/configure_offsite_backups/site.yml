@@ -89,6 +89,20 @@
       - /mnt/hdd/data
       - /mnt/hdd/backups-vm
 
+    # --- Restic status, metrics and restore check ---
+    aether_restic_lib: /usr/local/lib/aether-restic/common.sh
+    aether_restic_status_bin: /usr/local/bin/aether-restic-plan-status
+    aether_restic_metrics_bin: /usr/local/bin/aether-restic-snapshot-metrics
+    aether_restic_restore_check_bin: /usr/local/bin/aether-restic-restore-check
+    aether_restic_metrics_dir: /var/lib/aether-restic-metrics
+    aether_restic_state_dir: /var/lib/aether-restic-restore-check
+    aether_restic_token_file: /etc/aether-restic/kuma-push-tokens
+    aether_restic_lock_dir: /run/lock
+    aether_restic_restore_root: /var/tmp
+    aether_restic_restore_idle_timeout: 7200
+    aether_restic_restore_backup_timeout: 43200
+    aether_restic_kuma_push_url: https://status.shdr.ch/api/push
+
   tasks:
     - name: Check Backrest operations before applying restart-capable changes
       ansible.builtin.uri:
@@ -563,94 +577,71 @@
 
     - name: Create restic metrics directory
       ansible.builtin.file:
-        path: /var/lib/aether-restic-metrics
+        path: "{{ aether_restic_metrics_dir }}"
         state: directory
         owner: root
         group: root
         mode: "0755"
 
-    - name: Create restic snapshot metrics generator
-      ansible.builtin.copy:
-        dest: /usr/local/bin/aether-restic-snapshot-metrics
+    - name: Create restic monitoring directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
         owner: root
         group: root
-        mode: "0755"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ aether_restic_lib | dirname }}", mode: "0755" }
+        - { path: "{{ aether_restic_token_file | dirname }}", mode: "0700" }
+        - { path: "{{ aether_restic_state_dir }}", mode: "0700" }
+
+    - name: Write restic Uptime Kuma push tokens
+      ansible.builtin.copy:
+        dest: "{{ aether_restic_token_file }}"
+        owner: root
+        group: root
+        mode: "0600"
         content: |
-          #!/bin/bash
-          set -euo pipefail
+          {% for path in backup_paths %}
+          {% set plan = 'backup-' ~ (path | basename) %}
+          {{ plan }} {{ ((secrets.uptime_kuma_deadman_push_token ~ ':restic:' ~ plan) | hash('sha256'))[:32] }}
+          {% endfor %}
+      no_log: true
 
-          CONFIG="{{ backrest_config_dir }}/config.json"
-          RESTIC_BIN="{{ backrest_data_dir }}/restic"
-          METRICS_DIR="/var/lib/aether-restic-metrics"
-          OUT="${METRICS_DIR}/metrics.prom"
-          TMP="$(mktemp "${METRICS_DIR}/metrics.prom.XXXXXX")"
+    - name: Install restic monitoring scripts
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: restic-common.sh.j2, dest: "{{ aether_restic_lib }}", mode: "0644" }
+        - { src: restic-plan-status.sh.j2, dest: "{{ aether_restic_status_bin }}", mode: "0755" }
+        - { src: restic-snapshot-metrics.sh.j2, dest: "{{ aether_restic_metrics_bin }}", mode: "0755" }
+      notify: Start restic restore check
 
-          label_escape() {
-            printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
-          }
+    - name: Install restic restore check
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: restic-restore-check.sh.j2, dest: "{{ aether_restic_restore_check_bin }}", mode: "0755" }
+        - { src: restic-restore-check.service.j2, dest: /etc/systemd/system/aether-restic-restore-check.service, mode: "0644" }
+        - { src: restic-restore-check.timer.j2, dest: /etc/systemd/system/aether-restic-restore-check.timer, mode: "0644" }
+      notify:
+        - Reload systemd
+        - Start restic restore check
 
-          emit_help() {
-            cat <<'EOF'
-          # HELP aether_restic_plan_configured Restic/Backrest plan is configured.
-          # TYPE aether_restic_plan_configured gauge
-          # HELP aether_restic_plan_path_accessible Restic/Backrest plan source path is accessible.
-          # TYPE aether_restic_plan_path_accessible gauge
-          # HELP aether_restic_plan_check_success Last restic snapshot check for this plan succeeded.
-          # TYPE aether_restic_plan_check_success gauge
-          # HELP aether_restic_snapshot_last_success_timestamp_seconds Latest restic snapshot timestamp for this plan.
-          # TYPE aether_restic_snapshot_last_success_timestamp_seconds gauge
-          # HELP aether_restic_metrics_last_success_timestamp_seconds Last successful metrics generation timestamp.
-          # TYPE aether_restic_metrics_last_success_timestamp_seconds gauge
-          # HELP aether_restic_metrics_generation_success Last metrics generation completed successfully.
-          # TYPE aether_restic_metrics_generation_success gauge
-          EOF
-          }
-
-          repo_uri="$(jq -r '.repos[] | select(.id == "offsite-s3").uri' "$CONFIG")"
-          repo_password="$(jq -r '.repos[] | select(.id == "offsite-s3").password' "$CONFIG")"
-          export RESTIC_REPOSITORY="$repo_uri"
-          export RESTIC_PASSWORD="$repo_password"
-          export HOME=/root
-          export XDG_CACHE_HOME="{{ backrest_cache_dir }}"
-
-          emit_help > "$TMP"
-
-          jq -c '.plans[]' "$CONFIG" | while read -r plan; do
-            plan_id="$(jq -r '.id' <<<"$plan")"
-            path="$(jq -r '.paths[0]' <<<"$plan")"
-            plan_label="$(label_escape "$plan_id")"
-            path_label="$(label_escape "$path")"
-
-            printf 'aether_restic_plan_configured{plan_id="%s",path="%s"} 1\n' "$plan_label" "$path_label" >> "$TMP"
-
-            if stat "$path" >/dev/null 2>&1; then
-              printf 'aether_restic_plan_path_accessible{plan_id="%s",path="%s"} 1\n' "$plan_label" "$path_label" >> "$TMP"
-            else
-              printf 'aether_restic_plan_path_accessible{plan_id="%s",path="%s"} 0\n' "$plan_label" "$path_label" >> "$TMP"
-            fi
-
-            err="$(mktemp)"
-            if snapshot_json="$("$RESTIC_BIN" snapshots --json --latest 1 --path "$path" 2>"$err")"; then
-              snapshot_time="$(jq -r '.[0].time // empty' <<<"$snapshot_json")"
-              if [ -n "$snapshot_time" ]; then
-                printf 'aether_restic_plan_check_success{plan_id="%s",path="%s"} 1\n' "$plan_label" "$path_label" >> "$TMP"
-                snapshot_ts="$(date -d "$snapshot_time" +%s)"
-                printf 'aether_restic_snapshot_last_success_timestamp_seconds{plan_id="%s",path="%s"} %s\n' "$plan_label" "$path_label" "$snapshot_ts" >> "$TMP"
-              else
-                printf 'aether_restic_plan_check_success{plan_id="%s",path="%s"} 0\n' "$plan_label" "$path_label" >> "$TMP"
-                logger -t aether-restic-metrics "snapshot check found no snapshots for ${plan_id} path ${path}" || true
-              fi
-            else
-              printf 'aether_restic_plan_check_success{plan_id="%s",path="%s"} 0\n' "$plan_label" "$path_label" >> "$TMP"
-              logger -t aether-restic-metrics "snapshot check failed for ${plan_id}: $(tr '\n' ' ' < "$err")" || true
-            fi
-            rm -f "$err"
-          done
-
-          printf 'aether_restic_metrics_last_success_timestamp_seconds %s\n' "$(date +%s)" >> "$TMP"
-          printf 'aether_restic_metrics_generation_success 1\n' >> "$TMP"
-          chmod 0644 "$TMP"
-          mv "$TMP" "$OUT"
+    - name: Enable weekly restic restore check
+      ansible.builtin.systemd:
+        name: aether-restic-restore-check.timer
+        enabled: true
+        state: started
+        daemon_reload: true
 
     - name: Create restic metrics HTTP exporter
       ansible.builtin.copy:
@@ -704,7 +695,7 @@
 
           [Service]
           Type=oneshot
-          ExecStart=/usr/local/bin/aether-restic-snapshot-metrics
+          ExecStart={{ aether_restic_metrics_bin }}
 
     - name: Create restic metrics generator timer
       ansible.builtin.copy:
@@ -763,7 +754,7 @@
 
     - name: Generate initial restic metrics
       ansible.builtin.command:
-        cmd: /usr/local/bin/aether-restic-snapshot-metrics
+        cmd: "{{ aether_restic_metrics_bin }}"
       changed_when: false
 
     - name: Create talos config directory
@@ -1619,6 +1610,14 @@
       ansible.builtin.systemd:
         name: backrest
         state: restarted
+
+    # Defined after "Restart backrest": handlers run in this order.
+    - name: Start restic restore check
+      ansible.builtin.systemd:
+        name: aether-restic-restore-check.service
+        state: started
+        daemon_reload: true
+        no_block: true
 
     - name: Restart backrest-cert-renew
       ansible.builtin.systemd:

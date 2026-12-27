@@ -137,6 +137,58 @@ S3 bucket for offsite backups with:
 - IAM Roles Anywhere authentication (no static credentials)
 - Public access blocked
 
+### Checks and alerts
+
+**Status of a plan.** One script (`aether-restic-plan-status`) decides it. A plan is `up` only when
+all three are true: restic can list its snapshots, the newest one is at most 30 hours old, and the
+last restore check did not fail. The hourly metrics run and the restore check both use it.
+
+**Restore check.** `aether-restic-restore-check.service` runs on Sundays at 16:00, and after a deploy
+that changes it. For each plan it:
+
+1. writes a few small random files to a new directory below `<source>/.aether-restore-check`,
+2. runs the real Backrest plan,
+3. restores only that directory from the new snapshot and compares SHA-256.
+
+It logs one `aether-restic-restore-check plan=… result=pass|fail` line per plan. The last result is
+kept in `/var/lib/aether-restic-restore-check/`. Only a later pass clears a failure. Each run uploads
+small objects that Object Lock keeps for 30 days.
+
+The check covers new files only. It does not prove that archived data (Deep Archive) can be restored.
+
+**Grafana alerts** (all `critical`, through the usual notification policies):
+
+| Alert | Fires when | Stays active until |
+| --- | --- | --- |
+| Restic Snapshot Verification Failed | listing fails, there is no check result, or the restore check failed | the check and the restore check pass |
+| Restic Backup Stale | the newest snapshot seen in the last 14 days is older than 30 hours, or none was seen | a newer snapshot exists |
+| Restic Backup Run Failed | Backrest logged a failed run, or a restore check failed | 24 hours after the last such log line |
+| Restic Metrics Stale / Exporter Down | the metrics stop | metrics return |
+
+**Uptime Kuma** is the second path and does not depend on Grafana. There is one private push monitor
+per plan (`restic-<plan_id>`), with email. `backup-stack` pushes about hourly. A monitor stays down
+while its plan is down, and also goes down when no push arrives for 125 minutes.
+
+### Operator commands
+
+After a merge, only the Grafana rules deploy by themselves. Run these three, in order:
+
+```bash
+ansible-playbook ansible/playbooks/uptime_monitor_stack/site.yml --tags kuma-monitors
+task configure:backup
+ansible-playbook ansible/playbooks/backup_stack/site.yml --tags alert-test
+```
+
+The new monitors report down if the second command runs more than about two hours after the first.
+Run the alert test after the first restore check has finished and the `backup-data` monitor is up.
+
+The test sends a `TEST` down message to the `backup-data` monitor, then pushes the real status. It
+logs `aether-backup-alert-test path=kuma result=sent|failed|unknown`. It also logs a
+`plan=alert-test` failure, which fires Restic Backup Run Failed for 24 hours. It changes no saved
+restore result. Acceptance by the mail service does not prove that anyone saw the message.
+
+To run a restore check by hand: `systemctl start aether-restic-restore-check.service`.
+
 ### Git bundle of this repo
 
 GitLab `so/aether` is the canonical copy of this repo (see [Secrets](secrets.md), Public

@@ -277,8 +277,27 @@ locals {
   otel_processor_chain     = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels"]
   # A separate list: metrics pipelines share otel_processor_chain.
   otel_daemonset_logs_processor_chain = concat(local.otel_processor_chain, ["transform/redact_pod_env", "transform/cnpg_log_severity", "transform/redact_logs"])
-  otel_traces_processor_chain         = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_traces", "filter/obi_db_http", "transform/obi_client_address"]
+  otel_traces_processor_chain         = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_labels", "transform/redact_traces", "filter/obi_db_http", "transform/obi_tls_conn", "transform/obi_client_address"]
   otel_otlp_metrics_processor_chain   = ["memory_limiter", "k8sattributes", "resource", "transform/k8s_otlp_metrics"]
+
+  # Single authoritative condition for transform/obi_tls_conn. Every ordered
+  # deletion reads server.port via this predicate, so server.port must be
+  # deleted last.
+  obi_tls_conn_condition = join(" and ", [
+    "resource.attributes[\"telemetry.distro.name\"] == \"opentelemetry-ebpf-instrumentation\"",
+    "kind == SPAN_KIND_CLIENT",
+    "attributes[\"url.scheme\"] == \"https\"",
+    "(Int(attributes[\"server.port\"]) == 6379 or Int(attributes[\"server.port\"]) == 53 or Int(attributes[\"server.port\"]) == 3000 or Int(attributes[\"server.port\"]) == 8080 or Int(attributes[\"server.port\"]) >= 32768)",
+    # Narrow exclusions for confirmed legitimate HTTPS destinations configured
+    # in this repo (match host and port together; never exempt a full port).
+    # - Technitium DNS cluster HTTPS API (:53443) on ns1, ns2 and ns3
+    #   (ansible/playbooks/oci_dns_stack/site.yml:52,99,
+    #    ansible/playbooks/home_router/configure_router.yml:767-786,
+    #    nix/hosts/common/technitium-resolver.nix:174,241-243)
+    # - Sunshine HTTPS (:47984 streaming, :47990 Web UI) at local.game_server_vip
+    #   (tofu/k8s-apps/game_server.tf:38-40, Sunshine v0.23.1 src/nvhttp.h:40)
+    "not (((attributes[\"server.address\"] == \"ns1.dns.home.shdr.ch\" or attributes[\"server.address\"] == \"ns2.dns.home.shdr.ch\" or attributes[\"server.address\"] == \"ns3.dns.home.shdr.ch\") and Int(attributes[\"server.port\"]) == 53443) or (attributes[\"server.address\"] == \"${local.game_server_vip}\" and (Int(attributes[\"server.port\"]) == 47984 or Int(attributes[\"server.port\"]) == 47990)))",
+  ])
 }
 
 # =============================================================================
@@ -491,6 +510,22 @@ locals {
               "resource.attributes[\"telemetry.distro.name\"] == \"opentelemetry-ebpf-instrumentation\" and kind == SPAN_KIND_SERVER and attributes[\"http.request.method\"] != nil and Int(attributes[\"network.peer.port\"]) == 5432",
             ]
           }
+        }
+        # Remove suspect connection fields from OBI HTTPS CLIENT spans without
+        # dropping spans. Keeps distinct server.address values. Deletes
+        # server.address before network.peer.address (equality check), and
+        # deletes server.port last because obi_tls_conn_condition reads it.
+        "transform/obi_tls_conn" = {
+          error_mode = "ignore"
+          trace_statements = [{
+            context = "span"
+            statements = [
+              "delete_key(attributes, \"server.address\") where ${local.obi_tls_conn_condition} and (attributes[\"server.address\"] == attributes[\"network.peer.address\"] or attributes[\"server.address\"] == \"127.0.0.1\" or attributes[\"server.address\"] == \"::1\")",
+              "delete_key(attributes, \"network.peer.address\") where ${local.obi_tls_conn_condition}",
+              "delete_key(attributes, \"network.peer.port\") where ${local.obi_tls_conn_condition}",
+              "delete_key(attributes, \"server.port\") where ${local.obi_tls_conn_condition}",
+            ]
+          }]
         }
         # Pod specs in log text (kubelet and controller messages) carry literal env
         # values. Mask every one, both in plain JSON and in JSON nested in a string

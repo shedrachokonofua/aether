@@ -386,6 +386,34 @@ let
           ];
         } ];
       };
+      # Mask logins that URLs carry in log bodies (query keys, IPTV paths) before
+      # storage. The node collectors apply the same rules except the two gateway
+      # ones: Caddy access logs hold `host` and `uri` apart, `uri` right after
+      # `host`. The key list is narrower than sensitiveQueryKeys so that other
+      # log text stays readable. The statements are order-dependent: the gateway
+      # logo rule must run before the gateway playback rule. The playback prefix
+      # is optional, so it reads `/resource/m3u/<digits...>` as user, password
+      # and id, which damages the route and leaves the login readable.
+      "transform/redact_logs" = {
+        error_mode = "ignore";
+        log_statements = [ {
+          context = "log";
+          statements = [
+            # Playback paths: /live/<user>/<password>/<id> and the like.
+            ''replace_pattern(log.body, "(?i)(https?://[^/\\s\"']+/(?:m3u-stream/(?:(?:live|movie|series)/)?|(?:live|movie|series|timeshift|hls)/))[^/\\s\"'?]+/[^/\\s\"'?]+/([0-9]+)", "$1[REDACTED]/[REDACTED]/$2") where IsString(log.body)''
+            # Query parameters.
+            ''replace_pattern(log.body, "(?i)([?&](?:password|passwd|pwd|token|api_?key|secret)=)[^&#\\s\"'<>\\\\]+", "$1[REDACTED]") where IsString(log.body)''
+            # Gateway access log, logo and icon paths.
+            ''replace_pattern(log.body, "(?i)(\"host\":\\s*\"tuliprox(?:\\.[a-z0-9-]+)*(?::[0-9]+)?\",\\s*\"uri\":\\s*\"/resource/(?:m3u|epg|live|movie|series)/)[^/\\s\"'?]+/[^/\\s\"'?]+/", "$1[REDACTED]/[REDACTED]/") where IsString(log.body)''
+            # Gateway access log, playback paths.
+            ''replace_pattern(log.body, "(?i)(\"host\":\\s*\"tuliprox(?:\\.[a-z0-9-]+)*(?::[0-9]+)?\",\\s*\"uri\":\\s*\"/(?:m3u-stream/(?:(?:live|movie|series)/)?|(?:live|movie|series|timeshift|hls)/)?)[^/\\s\"'?]+/[^/\\s\"'?]+/([0-9]+)", "$1[REDACTED]/[REDACTED]/$2") where IsString(log.body)''
+            # Logo and icon paths.
+            ''replace_pattern(log.body, "(?i)(https?://[^/\\s\"']+/resource/(?:m3u|epg|live|movie|series)/)[^/\\s\"'?]+/[^/\\s\"'?]+/", "$1[REDACTED]/[REDACTED]/") where IsString(log.body)''
+            # Tuliprox short playback paths: tuliprox.<domain>/<user>/<password>/<id>.
+            ''replace_pattern(log.body, "(?i)(\\btuliprox(?:\\.[a-z0-9-]+)*(?::[0-9]+)?/)[^/\\s\"'?]+/[^/\\s\"'?]+/([0-9]+)", "$1[REDACTED]/[REDACTED]/$2") where IsString(log.body)''
+          ];
+        } ];
+      };
       # Defense-in-depth trace redaction: scrub sensitive query parameters,
       # mask Kestra webhook path keys, and strip auth/cookie/GenAI content
       # attributes before storage or derived metric/graph generation.
@@ -550,6 +578,15 @@ let
         store_expiration_loop = "10s";
         metrics_flush_interval = "30s";
         virtual_node_extra_label = true;
+        # The connector's six default peer attributes, then server.address so an
+        # unmatched client span is named by its host instead of "unknown".
+        # Setting this list replaces the defaults, and the first match wins.
+        virtual_node_peer_attributes = [
+          "peer.service.name" "peer.service"
+          "db.name" "db.namespace"
+          "db.system" "db.system.name"
+          "server.address"
+        ];
         database_name_attributes = [ "db.namespace" "db.name" ];
       };
     };
@@ -661,7 +698,7 @@ let
         };
         logs = {
           receivers = [ "otlp" ];
-          processors = [ "memory_limiter" "transform/journal_forwarder_identity" "transform/caddy_trace_context" "batch" ];
+          processors = [ "memory_limiter" "transform/journal_forwarder_identity" "transform/caddy_trace_context" "transform/redact_logs" "batch" ];
           exporters = [ "routing/logs" ];
         };
         "logs/clickhouse/zeek" = { receivers = [ "routing/logs" ]; exporters = [ "clickhouse/zeek" ]; };

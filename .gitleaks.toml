@@ -19,6 +19,7 @@ regexes = [
   '''\bkey\s*=\s*"[A-Z][A-Z0-9_]*"''',
   '''\b(username|password)Key\s*=\s*"[A-Z][A-Z0-9_]*"''',
   '''remoteRef\s*=\s*\{\s*key\s*=\s*"[a-z0-9/_-]+"''',
+  '''\b[a-z0-9_]*image_tag\s*=\s*"[0-9a-f]{40}"''',
 ]
 
 # Custom rules

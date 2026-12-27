@@ -111,6 +111,12 @@ in
       attachment-expiry-duration = "168h";
       behind-proxy = true;
       metrics-listen-http = ":${toString ports.ntfy_metrics}";
+      # Slow shared storage writes can trigger "database is locked" errors.
+      # WAL lets reads continue during a write and stays set in the database
+      # file even if these lines are removed. busy_timeout and synchronous are
+      # not guaranteed on all pooled connections.
+      cache-startup-queries = "pragma busy_timeout = 10000; pragma journal_mode = WAL; pragma synchronous = normal;";
+      auth-startup-queries = "pragma busy_timeout = 10000; pragma journal_mode = WAL; pragma synchronous = normal;";
     };
   };
   systemd.services.ntfy-sh = {

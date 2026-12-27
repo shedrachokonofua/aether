@@ -531,7 +531,7 @@ resource "kubernetes_secret_v1" "meridian_env" {
     SOURCEGULL_MCP_TOKEN     = data.vault_kv_secret_v2.sourcegull_mcp.data["token"]
     HARDCOVER_API_KEY        = local.secrets["hardcover.api_key"]
     QBITTORRENT_MCP_TOKEN    = random_password.litellm_qbit_mcp.result
-    GRAFANA_RO_MCP_TOKEN     = random_password.grafana_ro_mcp_token.result
+    GRAFANA_RO_MCP_TOKEN     = random_password.grafana_ro_mcp_token_20261227.result
     MERIDIAN_EXCHANGE_SECRET = local.meridian_exchange_client_secret
     MERIDIAN_SEARCH_KEY      = local.secrets["litellm.virtual_keys.meridian"]
   }

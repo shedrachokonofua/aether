@@ -356,6 +356,10 @@ in
           eve-log = {
             enabled = true;
             filetype = "regular";
+            # Match Zeek's CommunityID::seed = 0 (metatron.zeek) so alert and
+            # TLS rows join 1:1 with zeek.conn on community_id.
+            community-id = true;
+            community-id-seed = 0;
             # One file an hour; suricata-log-cleanup below removes old ones.
             filename = "eve-%Y-%m-%d-%H.json";
             rotate-interval = "hour";
@@ -452,36 +456,44 @@ in
     timestampLayoutType = "gotime";
     timestampLayout = "2006-01-02T15:04:05.000000-0700";
     resourceAttributes."log.source" = "suricata";
+    # Wait while the pipeline refuses data; the EVE files are the buffer.
+    retryOnFailure = { enabled = true; max_elapsed_time = 0; };
   };
 
   # Engine counters (capture drops, alert rate, rules loaded) as metrics. The
   # router's exporter used to publish these as vyos_suricata_*; Suricata itself
   # only offers them on its command socket.
-  systemd.services.suricata-exporter = {
-    description = "Suricata counters as Prometheus metrics";
-    wantedBy = [ "multi-user.target" ];
-    after = [ "suricata.service" ];
-    serviceConfig = {
-      ExecStart = lib.concatStringsSep " " [
-        "${pkgs.python3}/bin/python3"
-        "${./suricata-exporter.py}"
-        "--socket ${config.services.suricata.settings.unix-command.filename}"
-        "--listen-port ${toString metricsPort}"
-      ];
-      # The command socket is mode 0660, owned by Suricata's user.
-      User = config.services.suricata.settings.run-as.user;
-      Group = config.services.suricata.settings.run-as.group;
-      Restart = "always";
-      RestartSec = 5;
-      NoNewPrivileges = true;
-      ProtectSystem = "strict";
-      ProtectHome = true;
-      PrivateTmp = true;
-      PrivateDevices = true;
-      RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" ];
-      MemoryMax = "64M";
+  systemd.services.suricata-exporter =
+    let
+      captureInterface = (builtins.head config.services.suricata.settings.af-packet).interface;
+    in
+    {
+      description = "Suricata counters as Prometheus metrics";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "suricata.service" ];
+      serviceConfig = {
+        ExecStart = lib.concatStringsSep " " [
+          "${pkgs.python3}/bin/python3"
+          "${./suricata-exporter.py}"
+          "--socket ${config.services.suricata.settings.unix-command.filename}"
+          "--interface ${lib.escapeShellArg captureInterface}"
+          "--listen-port ${toString metricsPort}"
+        ];
+        # The command socket is mode 0660, owned by Suricata's user.
+        User = config.services.suricata.settings.run-as.user;
+        Group = config.services.suricata.settings.run-as.group;
+        Restart = "always";
+        RestartSec = 5;
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        # AF_NETLINK reads per-queue packet counts via netdev qstats (no capability needed).
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_NETLINK" ];
+        MemoryMax = "64M";
+      };
     };
-  };
   aether.otel-agent.prometheusScrapeConfigs = [
     { job_name = "suricata"; scrape_interval = "30s"; targets = [ "127.0.0.1:${toString metricsPort}" ]; }
   ];

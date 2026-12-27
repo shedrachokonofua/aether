@@ -140,7 +140,7 @@ Talos disks are for node state, runtime churn, and disposable CI scratch.
 | -------------- | ------------------------------ | ----------------------------- | ----- |
 | talos-trinity  | 128G `local-lvm` on Trinity     | 128G `local-lvm` at `/var/mnt/ci` | etcd uses root/EPHEMERAL |
 | talos-niobe    | 128G `local-fast` on Niobe      | 128G `local-fast` at `/var/mnt/ci` | etcd uses root/EPHEMERAL |
-| talos-neo      | 256G `local-lvm` on Neo         | 128G `local-lvm` at `/var/mnt/ci` | Root and GPU storage are local; etcd uses root/EPHEMERAL |
+| talos-neo      | 384G `local-lvm` on Neo         | 128G `local-lvm` at `/var/mnt/ci` | Root and GPU storage are local; etcd uses root/EPHEMERAL |
 
 GitLab Runner scratch is intended to use `/ci` inside job pods, backed by the
 node-local `/var/mnt/ci` hostPath.

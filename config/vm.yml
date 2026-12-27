@@ -447,7 +447,7 @@ talos_neo:
   memory: 98304
   # GPU node still carries heavier image/runtime churn than the other CI nodes.
   # CI build scratch lives on ci_disk_gb, not on this root disk.
-  disk_gb: 256
+  disk_gb: 384
   disk_datastore: "local-lvm"
   ci_disk_gb: 128
   # Same host io_uring leak as talos_trinity; covers root, GPU storage, and CI.

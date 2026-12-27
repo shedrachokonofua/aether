@@ -49,7 +49,7 @@ Four x86 Talos guests join the four bare-metal ARM workers documented in
 | Config key | Guest | Proxmox node | Role | vCPU | Memory | Root disk | GPU |
 | --- | --- | --- | --- | ---: | ---: | ---: | --- |
 | `talos_trinity` | `talos-trinity` | Trinity | control plane | 16 | 32 GiB | 128 GB | - |
-| `talos_neo` | `talos-neo` | Neo | control plane | 32 | 96 GiB | 256 GB | RTX Pro 6000 Blackwell |
+| `talos_neo` | `talos-neo` | Neo | control plane | 32 | 96 GiB | 384 GB | RTX Pro 6000 Blackwell |
 | `talos_niobe` | `talos-niobe` | Niobe | control plane | 8 | 24 GiB | 128 GB | - |
 | `talos_smith` | `talos-smith` | Smith | worker | 16 | 64 GiB | 128 GB | GTX 1660 Super |
 

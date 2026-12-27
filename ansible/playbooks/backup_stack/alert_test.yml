@@ -1,0 +1,68 @@
+---
+# Operator test of both backup alert paths: --tags alert-test. Normal runs skip it.
+# The lines are written from a unit whose journal reaches central logs.
+- name: Test the backup alert paths
+  hosts: backup-stack
+  gather_facts: false
+  become: true
+  tags: [never, alert-test]
+  vars:
+    alert_test_run: [systemd-run, --quiet, --wait, --collect, --unit=aether-backup-alert-test]
+    alert_test_status: /usr/local/bin/aether-restic-plan-status
+  tasks:
+    - name: Read the Uptime Kuma state before the test
+      ansible.builtin.script:
+        cmd: alert_test_kuma_evidence.py before restic-backup-data
+        executable: python3
+      delegate_to: vigilant
+      register: kuma_before
+      ignore_errors: true
+      ignore_unreachable: true
+
+    - name: Push a test down status to the backup-data monitor
+      ansible.builtin.command:
+        argv: "{{ alert_test_run + [alert_test_status, 'backup-data', '--push-test'] }}"
+
+    - name: Wait for Uptime Kuma to log a send error
+      ansible.builtin.pause:
+        seconds: 30
+
+    # The script output can carry stderr (tracebacks) too. Only the exact
+    # expected forms are used in a later command.
+    - name: Check what Uptime Kuma recorded and sent
+      vars:
+        before: "{{ kuma_before.stdout | from_json }}"
+      ansible.builtin.script:
+        cmd: >-
+          alert_test_kuma_evidence.py after restic-backup-data
+          {{ before.since }} {{ before.last_id }} {{ before.up }}
+        executable: python3
+      delegate_to: vigilant
+      register: kuma_after
+      when:
+        - kuma_before.rc | default(1) == 0
+        - >-
+          kuma_before.stdout | trim is
+          match('^[{]"since": [0-9]+, "last_id": [0-9]+, "up": (true|false)[}]$')
+      ignore_errors: true
+      ignore_unreachable: true
+
+    - name: Decide the Uptime Kuma test result
+      ansible.builtin.set_fact:
+        kuma_result: >-
+          {{ kuma_after.stdout | trim
+             if kuma_after.rc | default(1) == 0
+             and kuma_after.stdout | trim in ['sent', 'failed', 'unknown']
+             else 'unknown' }}
+
+    - name: Push the real status and record the test results
+      ansible.builtin.command:
+        argv: >-
+          {{ alert_test_run + ['/bin/bash', '-c',
+             alert_test_status ~ ' backup-data; '
+             ~ 'echo "aether-backup-alert-test path=kuma result=' ~ kuma_result ~ '"; '
+             ~ 'echo "aether-restic-restore-check plan=alert-test result=fail snapshot=none reason=TEST"'] }}
+
+    - name: Report the Uptime Kuma test result
+      ansible.builtin.debug:
+        msg: "path=kuma result={{ kuma_result }}"

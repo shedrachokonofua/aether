@@ -11,6 +11,8 @@ locals {
   # v0.2.34 = v0.2.33 app code plus the ClickHouse chart port; GitLab registry
   # cleanup already deleted the v0.2.33 images (the migrate hook could not pull).
   assay_image_tag            = "v0.2.34"
+  assay_api_image_tag        = "447b97712837cad5cdc69539264a334e7f2707a7" # Separate API pin for clean shutdown (so/assay !63, !68); worker and cockpit keep their own tags.
+  assay_worker_image_tag     = "5e024ad03fc1738b8bcba2af8ce2b976c7c5463e" # so/assay MR !61 (clean worker stop), newer than the API and cockpit tag.
   assay_registry_host        = "registry.gitlab.home.shdr.ch"
   assay_registry_repository  = "${local.assay_registry_host}/so/assay"
   assay_cnpg                 = "assay-cnpg"
@@ -470,8 +472,11 @@ resource "helm_release" "assay" {
       replicas = 2
       image = {
         repository = "${local.assay_registry_repository}/api"
-        tag        = local.assay_image_tag
+        tag        = local.assay_api_image_tag
         pullPolicy = "IfNotPresent"
+      }
+      podAnnotations = {
+        "assay.home.shdr.ch/restart-marker" = "clean-shutdown-check"
       }
     }
     cockpit = {
@@ -486,13 +491,16 @@ resource "helm_release" "assay" {
       headless = false
       image = {
         repository = "${local.assay_registry_repository}/worker"
-        tag        = local.assay_image_tag
+        tag        = local.assay_worker_image_tag
         pullPolicy = "IfNotPresent"
       }
       # Keep the arch pin: the private registry manifest for
       # registry.gitlab.home.shdr.ch/so/assay/worker:v0.2.32 exposes no
       # platform entries, so linux/arm64 support is unverifiable.
       nodeSelector = { "kubernetes.io/arch" = "amd64" }
+      podAnnotations = {
+        "assay.home.shdr.ch/worker-restart-marker" = "clean-shutdown-check"
+      }
     }
     assay = {
       artifactStore = {

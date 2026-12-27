@@ -16,14 +16,13 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  # 263a7060 (main pipeline 32889): passes draftAsk instead of inline plan on
-  # plan_rejected (fixes Daimyo 64 KiB item description limit), exposes optional
-  # intents_get(ask), preserves rule+draftAsk on short retry, and picks up
-  # 2f7e87c6 (intent-445 role text updates).
-  cicada_release        = "c792bdb6ee6c38e5329cca4280538560b0f9c7e5"
-  cicada_daimyo_release = "c792bdb6ee6c38e5329cca4280538560b0f9c7e5"
+  # b1600201 (main pipeline 33208): restarts deliveries that closed without
+  # shipping or states why once (intent 460), and declares the `after`, `rule`
+  # and `draftAsk` intent machine fields (intent 441 / c2028cac).
+  cicada_release        = "9a720801f021a7d9e33bbbea0561ac73fad67f55"
+  cicada_daimyo_release = "9a720801f021a7d9e33bbbea0561ac73fad67f55"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:54254afa4da7948187724c0f4255c4d1ba89be40fabddcfc5c0878e9bd9c89c9"
+  cicada_image_digest   = "sha256:8bc6ea2731372748167cec2b538280785eb41e60d9911fa33499bb192efbfbde"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -549,7 +548,7 @@ resource "kubernetes_secret_v1" "cicada_secrets" {
     CICADA_POP_DOMAIN             = "pop.home.shdr.ch"
     CICADA_DESIGN_DESKPLANE_URL   = "http://deskplane.deskplane.svc.cluster.local"
     CICADA_GRAFANA_WEBHOOK_SECRET = local.cicada_grafana_webhook_secret
-    CICADA_AUGUR_MODE             = "shadow"
+    CICADA_AUGUR_MODE             = "live"
     CICADA_NATS_URL               = local.events_nats_url
     OTEL_EXPORTER_OTLP_ENDPOINT   = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
     OTEL_EXPORTER_OTLP_PROTOCOL   = "http/protobuf"
@@ -680,10 +679,10 @@ resource "helm_release" "cicada_daimyo" {
       }
       sandboxes = {
         builder = {
-          image = "${local.cicada_registry_host}/so/cicada/design@sha256:c8681c1d4902e62a7eac7d4154db53a53e2bdea5de53e2ea7270faa4402d98d3"
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:926da030678ae7997b993f7f866f1b56b6c63ba428b44fbda3a0d20e1398d0a6"
         }
         design = {
-          image = "${local.cicada_registry_host}/so/cicada/design@sha256:c8681c1d4902e62a7eac7d4154db53a53e2bdea5de53e2ea7270faa4402d98d3"
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:926da030678ae7997b993f7f866f1b56b6c63ba428b44fbda3a0d20e1398d0a6"
         }
       }
       cedarPolicies = {

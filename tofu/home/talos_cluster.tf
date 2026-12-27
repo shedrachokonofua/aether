@@ -729,6 +729,8 @@ resource "talos_machine_configuration_apply" "this" {
     # Default GC (85% used) starts at the 15% free eviction threshold.
     # On a 125.8 GiB filesystem, 70% leaves ~19 GiB before eviction
     # (one heavy build), and 60% leaves ~31 GiB (two) if reclaimable.
+    # talos-neo has a larger system disk (384 GB) because images held by pods
+    # fill much of it.
     try(each.value.ci_disk_gb, null) != null ? [yamlencode({
       machine = {
         kubelet = {

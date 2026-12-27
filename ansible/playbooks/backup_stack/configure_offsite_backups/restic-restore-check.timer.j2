@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly restore check of the offsite backup plans
+
+[Timer]
+# Away from the daily backup run at 08:00.
+OnCalendar=Sun *-*-* 16:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

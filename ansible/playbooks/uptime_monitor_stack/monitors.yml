@@ -55,3 +55,21 @@ monitors:
   # grafana.home.shdr.ch is home-only (public DNS points at Cloudflare, whose
   # certificate does not cover *.home.shdr.ch), and ClickHouse would need its
   # query port opened.
+
+  # Offsite backup plans. backup-stack pushes up or down about hourly, so one
+  # missed run stays inside the interval. It derives the same tokens.
+  - name: "restic-backup-cephfs"
+    type: "push"
+    interval: 7500
+    public: false
+    push_token: "{{ ((secrets.uptime_kuma_deadman_push_token ~ ':restic:backup-cephfs') | hash('sha256'))[:32] }}"
+  - name: "restic-backup-data"
+    type: "push"
+    interval: 7500
+    public: false
+    push_token: "{{ ((secrets.uptime_kuma_deadman_push_token ~ ':restic:backup-data') | hash('sha256'))[:32] }}"
+  - name: "restic-backup-backups-vm"
+    type: "push"
+    interval: 7500
+    public: false
+    push_token: "{{ ((secrets.uptime_kuma_deadman_push_token ~ ':restic:backup-backups-vm') | hash('sha256'))[:32] }}"

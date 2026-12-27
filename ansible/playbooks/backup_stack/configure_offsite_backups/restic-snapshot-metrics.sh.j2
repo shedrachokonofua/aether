@@ -1,0 +1,70 @@
+#!/bin/bash
+# Managed by ansible. Writes the restic metrics file and pushes each plan status.
+set -euo pipefail
+. "{{ aether_restic_lib }}"
+
+METRICS_DIR="{{ aether_restic_metrics_dir }}"
+OUT="${METRICS_DIR}/metrics.prom"
+
+# One generation at a time, so an older run cannot replace a newer file.
+exec 8>"$LOCK_DIR/aether-restic-metrics.lock"
+flock 8
+
+TMP="$(mktemp "${METRICS_DIR}/metrics.prom.XXXXXX")"
+result="$(mktemp)"
+trap 'rm -f "$TMP" "$result"' EXIT
+
+label_escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+cat >"$TMP" <<'HELP'
+# HELP aether_restic_plan_configured Restic/Backrest plan is configured.
+# TYPE aether_restic_plan_configured gauge
+# HELP aether_restic_plan_path_accessible Restic/Backrest plan source path is accessible.
+# TYPE aether_restic_plan_path_accessible gauge
+# HELP aether_restic_plan_check_success Last restic snapshot check for this plan succeeded.
+# TYPE aether_restic_plan_check_success gauge
+# HELP aether_restic_snapshot_last_success_timestamp_seconds Latest restic snapshot timestamp for this plan.
+# TYPE aether_restic_snapshot_last_success_timestamp_seconds gauge
+# HELP aether_restic_restore_check_success Last restore check of new files passed.
+# TYPE aether_restic_restore_check_success gauge
+# HELP aether_restic_metrics_last_success_timestamp_seconds Last successful metrics generation timestamp.
+# TYPE aether_restic_metrics_last_success_timestamp_seconds gauge
+# HELP aether_restic_metrics_generation_success Last metrics generation completed successfully.
+# TYPE aether_restic_metrics_generation_success gauge
+HELP
+
+plans="$(restic_plans)"
+while IFS=$'\t' read -r plan_id path; do
+  labels="plan_id=\"$(label_escape "$plan_id")\",path=\"$(label_escape "$path")\""
+  accessible=0
+  stat "$path" >/dev/null 2>&1 && accessible=1
+
+  : >"$result"
+  "{{ aether_restic_status_bin }}" "$plan_id" "$result" </dev/null || true
+  check=0 snapshot_ts="" restore=none
+  read -r f_check f_ts f_restore <"$result" || true
+  if [[ -n "${f_restore:-}" ]]; then
+    check="${f_check#check=}" snapshot_ts="${f_ts#snapshot_ts=}" restore="${f_restore#restore=}"
+  fi
+
+  {
+    echo "aether_restic_plan_configured{$labels} 1"
+    echo "aether_restic_plan_path_accessible{$labels} $accessible"
+    echo "aether_restic_plan_check_success{$labels} $check"
+    if [[ -n "$snapshot_ts" ]]; then
+      echo "aether_restic_snapshot_last_success_timestamp_seconds{$labels} $snapshot_ts"
+    fi
+    case "$restore" in
+      pass) echo "aether_restic_restore_check_success{$labels} 1" ;;
+      fail) echo "aether_restic_restore_check_success{$labels} 0" ;;
+    esac
+  } >>"$TMP"
+  unset f_check f_ts f_restore
+done <<<"$plans"
+
+printf 'aether_restic_metrics_last_success_timestamp_seconds %s\n' "$(date +%s)" >>"$TMP"
+printf 'aether_restic_metrics_generation_success 1\n' >>"$TMP"
+chmod 0644 "$TMP"
+mv "$TMP" "$OUT"

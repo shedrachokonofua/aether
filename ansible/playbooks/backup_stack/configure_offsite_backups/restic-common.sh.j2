@@ -1,0 +1,43 @@
+# Managed by ansible. Sourced by the aether-restic scripts.
+CONFIG="{{ backrest_config_dir }}/config.json"
+RESTIC_BIN="{{ backrest_data_dir }}/restic"
+STATE_DIR="{{ aether_restic_state_dir }}"
+LOCK_DIR="{{ aether_restic_lock_dir }}"
+
+export HOME=/root
+export XDG_CACHE_HOME="{{ backrest_cache_dir }}"
+
+restic_env() {
+  RESTIC_REPOSITORY="$(jq -r '.repos[] | select(.id == "offsite-s3").uri' "$CONFIG")"
+  RESTIC_PASSWORD="$(jq -r '.repos[] | select(.id == "offsite-s3").password' "$CONFIG")"
+  export RESTIC_REPOSITORY RESTIC_PASSWORD
+}
+
+# One "<plan_id><TAB><source path>" line per configured plan.
+restic_plans() {
+  jq -r '.plans[] | [.id, .paths[0]] | @tsv' "$CONFIG"
+}
+
+# Per-plan lock, on file descriptor 9. The status script holds it from reading
+# the saved result until its push ends, and the restore check holds it to save a
+# result. So no push of an older result can follow a newly saved failure.
+lock_plan() {
+  exec 9>"$LOCK_DIR/aether-restic-plan-$1.lock" && flock 9
+}
+
+unlock_plan() {
+  exec 9>&-
+}
+
+# Saved restore result of a plan: pass, fail or none (never checked).
+# Content that cannot be read or is unknown counts as fail.
+restore_result() {
+  local file="$STATE_DIR/$1"
+  if [[ ! -e "$file" && ! -L "$file" ]]; then
+    echo none
+  elif [[ "$(cat "$file" 2>/dev/null)" == pass ]]; then
+    echo pass
+  else
+    echo fail
+  fi
+}

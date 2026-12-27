@@ -92,6 +92,7 @@ yuba-validate:
         - scripts/ci-yuba-apply.bb
         - scripts/check-yuba-ci.bb
         - scripts/check-runner-cache.sh
+        - scripts/ci-otel-central-config.sh
         - scripts/talos-drain-for-reboot.sh
         - tofu/k8s-platform/gitlab_runner.values.yaml.tftpl
         - tofu/**/.terraform.lock.hcl
@@ -114,6 +115,12 @@ yuba-validate:
           test -s "$d/.terraform.lock.hcl"
         done
       '
+    - sh scripts/ci-nix-run.sh bash git gnutar gzip coreutils yq-go jq curl -- bash scripts/ci-otel-central-config.sh
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - report/otel-central.yaml
 
 # Loads yuba.yml and yuba.preview.yml with the Yuba revision that flake.lock pins,
 # without credentials or a ledger. Yuba refuses unknown fields and engines, so a
