@@ -109,6 +109,8 @@ resource "kubectl_manifest" "grafana_cnpg" {
       postgresql = {
         parameters = {
           max_slot_wal_keep_size = "4GB"
+          log_connections        = "on"
+          log_disconnections     = "on"
         }
       }
       plugins = local.cnpg_plugin_specs["grafana"]
@@ -234,6 +236,10 @@ resource "helm_release" "grafana" {
       dashboards = { default_home_dashboard_path = "/etc/grafana/provisioning/dashboards/home.json" }
       database = {
         type = "postgres", host = "${local.grafana_cnpg_cluster}-rw:5432", name = "grafana", user = "grafana", ssl_mode = "disable"
+        # Caps each of Grafana's two pools (core and unified storage), as a
+        # safeguard only. The holders of the connection slots at 11:12 UTC on
+        # 23 December are unknown, so this does not prove a fix.
+        max_open_conn = 40
       }
       "auth.basic" = { enabled = true }
       "auth.generic_oauth" = {
