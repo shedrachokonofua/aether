@@ -10,6 +10,23 @@ stages:
   - publish
   - apply
 
+molecule-pin:
+  stage: test
+  tags: [build-stack-medium]
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
+      changes:
+        - tofu/k8s-apps/daimyo.tf
+        - scripts/ci-molecule-pin.sh
+        - scripts/ci-nix-run.sh
+        - flake.lock
+        - .gitlab-ci.yml
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - sh scripts/ci-nix-run.sh bash crane gnutar gnused coreutils -- bash scripts/ci-molecule-pin.sh
+
 # GitLab and Cicada both need a passed pipeline on the exact commit they merge.
 # This one starts in seconds, so an MR that no check below applies to does not
 # repeat them each time main moves.
