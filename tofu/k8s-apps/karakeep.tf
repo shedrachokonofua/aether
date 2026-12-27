@@ -71,6 +71,21 @@ resource "kubernetes_persistent_volume_claim_v1" "karakeep_meilisearch" {
   lifecycle { prevent_destroy = true }
 }
 
+resource "kubernetes_secret_v1" "karakeep_env" {
+  metadata {
+    name      = "karakeep-env"
+    namespace = local.karakeep_ns
+    labels    = local.karakeep_labels
+  }
+
+  data = {
+    NEXTAUTH_SECRET     = random_password.karakeep_nextauth_secret.result
+    MEILI_MASTER_KEY    = random_password.karakeep_meili_master_key.result
+    OPENAI_API_KEY      = local.secrets["litellm.virtual_keys.karakeep"]
+    OAUTH_CLIENT_SECRET = local.karakeep_oauth_client_secret
+  }
+}
+
 # Meilisearch
 resource "kubernetes_deployment_v1" "karakeep_meilisearch" {
   depends_on = [kubernetes_persistent_volume_claim_v1.karakeep_meilisearch]
@@ -80,19 +95,30 @@ resource "kubernetes_deployment_v1" "karakeep_meilisearch" {
     labels    = local.karakeep_meili_labels
   }
   spec {
-    replicas = 1
+    replicas               = 1
+    revision_history_limit = 0 # Remove old ReplicaSets holding literal secret values after rollout.
     strategy { type = "Recreate" }
     selector { match_labels = local.karakeep_meili_labels }
     template {
-      metadata { labels = local.karakeep_meili_labels }
+      metadata {
+        labels = local.karakeep_meili_labels
+        annotations = {
+          "aether.shdr.ch/env-sha" = nonsensitive(sha256(kubernetes_secret_v1.karakeep_env.data["MEILI_MASTER_KEY"]))
+        }
+      }
       spec {
         enable_service_links = false
         container {
           name  = "meilisearch"
           image = local.karakeep_meili_image
           env {
-            name  = "MEILI_MASTER_KEY"
-            value = random_password.karakeep_meili_master_key.result
+            name = "MEILI_MASTER_KEY"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.karakeep_env.metadata[0].name
+                key  = "MEILI_MASTER_KEY"
+              }
+            }
           }
           env {
             name  = "MEILI_NO_ANALYTICS"
@@ -223,11 +249,17 @@ resource "kubernetes_deployment_v1" "karakeep" {
     labels    = local.karakeep_labels
   }
   spec {
-    replicas = 1
+    replicas               = 1
+    revision_history_limit = 0 # Remove old ReplicaSets holding literal secret values after rollout.
     strategy { type = "Recreate" }
     selector { match_labels = local.karakeep_labels }
     template {
-      metadata { labels = local.karakeep_labels }
+      metadata {
+        labels = local.karakeep_labels
+        annotations = {
+          "aether.shdr.ch/env-sha" = nonsensitive(sha256(jsonencode(kubernetes_secret_v1.karakeep_env.data)))
+        }
+      }
       spec {
         enable_service_links = false
         container {
@@ -235,8 +267,13 @@ resource "kubernetes_deployment_v1" "karakeep" {
           image = local.karakeep_image
 
           env {
-            name  = "NEXTAUTH_SECRET"
-            value = random_password.karakeep_nextauth_secret.result
+            name = "NEXTAUTH_SECRET"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.karakeep_env.metadata[0].name
+                key  = "NEXTAUTH_SECRET"
+              }
+            }
           }
           env {
             name  = "NEXTAUTH_URL"
@@ -247,16 +284,26 @@ resource "kubernetes_deployment_v1" "karakeep" {
             value = "http://karakeep-meilisearch.${local.karakeep_ns}.svc.cluster.local:${local.karakeep_meili_port}"
           }
           env {
-            name  = "MEILI_MASTER_KEY"
-            value = random_password.karakeep_meili_master_key.result
+            name = "MEILI_MASTER_KEY"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.karakeep_env.metadata[0].name
+                key  = "MEILI_MASTER_KEY"
+              }
+            }
           }
           env {
             name  = "BROWSER_WEB_URL"
             value = "http://karakeep-chrome.${local.karakeep_ns}.svc.cluster.local:${local.karakeep_chrome_port}"
           }
           env {
-            name  = "OPENAI_API_KEY"
-            value = local.secrets["litellm.virtual_keys.karakeep"]
+            name = "OPENAI_API_KEY"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.karakeep_env.metadata[0].name
+                key  = "OPENAI_API_KEY"
+              }
+            }
           }
           env {
             name  = "OPENAI_BASE_URL"
@@ -315,8 +362,13 @@ resource "kubernetes_deployment_v1" "karakeep" {
             value = "karakeep"
           }
           env {
-            name  = "OAUTH_CLIENT_SECRET"
-            value = local.karakeep_oauth_client_secret
+            name = "OAUTH_CLIENT_SECRET"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret_v1.karakeep_env.metadata[0].name
+                key  = "OAUTH_CLIENT_SECRET"
+              }
+            }
           }
           env {
             name  = "OAUTH_PROVIDER_NAME"
