@@ -750,7 +750,7 @@ locals {
   # 3614c746 (P1c journal ordering/checkpoints rolled in cc491983, agy runner/pipe release support).
   # Pre-merge scan exempted by owner; build provenance recorded instead.
   # Restores intent 139 pin (merge 2139214e6cf4); owner approval required after the 24 December window and session test.
-  daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@sha256:07afb6d642f21270c8cfabfe5c35acc2e27ad709bc22294a50abfb0b338a9262"
+  daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@sha256:881d3e5dc7cc03ec5c43f3e5a1eedad98506eace68355e4661c23d91a5c92ebe"
   # omp b78f555 (MR !22, main pipeline 11821 build:harness-omp): a structured
   # answer that misses its output schema gets one repair turn before the
   # engine fails it with `schema` (Cicada G25: 13 lens tasks in 14 h ended in
@@ -823,7 +823,7 @@ locals {
   # 3614c746 (main pipeline 22518, build:harness-omp job 82779, retried after a flaky
   # prewarm test race): SDK harness changes from Cicada v2 foundations (MR !44).
   # bdfa92ea removes the kubectl checksum from /tmp.
-  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:e6fce29322f0581532f12584cc5964b4a5355422231cff69da46a888c9090284"
+  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:8d6bdb605ea3ac7392aa1f5ea2b41afdb7305987b36872728249e27e841d5c5a"
   # strands 18b774bf (main pipeline 19269 build:harness-strands; verify stage ran
   # 13/13 tests on Bun + @strands-agents/harness@0.6.0 + @strands-agents/sdk@1.27.0):
   # parallel MCP discovery with listMaxPages=256, bounded direct MCP tool budget
@@ -856,8 +856,8 @@ locals {
   # Pre-merge scans exempted by owner; build provenance recorded instead.
   # Restores intent 139 pins (merge 2139214e6cf4); owner approval required after the 24 December
   # maintenance window and a strands 0.7 -> 0.8 session resume test.
-  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:aff14a0840c623b65b35cfe1a90836c4b37f3b311c7b882692cb803f05dbc1a8"
-  daimyo_harness_workflow_runner_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-workflow-runner@sha256:c7e097ba71d532bee9f59ca8d7c26858f8ee1bedbc1ef1103d85bc77f8fbd2e5"
+  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:090792e2fedde03c9288384976bbe1d542cf3033f29ee99bf0abbcd9a88a2a61"
+  daimyo_harness_workflow_runner_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-workflow-runner@sha256:e52b02411ff4b9c22abce8793a1b66f754fac2babf3e5579ac9135b298130501"
   # omp-dev 2849969 (main pipeline 14169 build:harness-omp-dev): the dev
   # toolchains layered on the omp harness above, so `dev` gets omp 18.22.2,
   # `eval` and the harness changes main has made since 177e319 (the omp notes
@@ -871,7 +871,7 @@ locals {
   # 3614c746 (main pipeline 22518, build:harness-omp-dev job 82489): rebuilt on the new
   # omp harness (SDK harness changes from Cicada v2 foundations, MR !44).
   # bdfa92ea disables the npm smoke check compile cache.
-  daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:4cac9652754d41bc5e7ff8ffba8c77155e2317db4c29d61f2819fcf22bcd78db"
+  daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:bf40a695f91fc40d21bc5fcd6557d29751945b7f0dfdec27dbd1300b5c676601"
   # agy 93ee10ee (main pipeline 28779 build:harness-agy job 108894): unmodified
   # Google Antigravity CLI driving stream-json headless, with schemaInPrompt=false
   # + schemaRepair=true so output schemas are passed only via --json-schema. A
@@ -882,7 +882,7 @@ locals {
   # npm 11.21.3 and cross-spawn >=7.1.2 <8.0.0 guard (CVE-2026-137199); no sdk/typescript changes since 43e81c72.
   # Pre-merge scan exempted by owner; build provenance recorded instead.
   # Restores intent 139 pin (merge 2139214e6cf4); owner approval required after the 24 December window and session test.
-  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:80f3af6efbadee9674c8f98d53bea18d801d579473da306482e154b06186d8f8"
+  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:5dd7c542e3ebb3bcefbe25d67be50bc4bdf946920e26b60ca53810fce31c228e"
   # d7e6ec1 echo (pipeline 6422): org personal's echo, attested there.
   daimyo_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@sha256:fcc3058613f355cefa107d20b1df31f1198fe266d121ebc342190cb47b4a4ca3"
   # 7eaeb9c echo (pipeline 6741, current Python SDK: prompt cancel, no null
