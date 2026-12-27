@@ -1,7 +1,7 @@
 # ClickHouse migration rehearsal
 
 The initial live release requires approval and a verified Cicada rollout of
-`monitoring-stack` before the dependent Goose step. Keep both applies gated.
+`monitoring-stack` before the dependent Goose step.
 No production release or live probe has been run as part of this rehearsal.
 
 ## Release boundary
@@ -18,9 +18,11 @@ No production release or live probe has been run as part of this rehearsal.
   !220 and !224 into one `suricata.alert_mv` update. 050 masks future HTTP
   events. 051 handles rotated Zeek SSH logs from !248. 052 replaces
   `aether.tailnet_attributed_conn` with IPv4/IPv6-compatible `::ffff:`
-  normalization while keeping the 60-second attribution window. Retain the
-  producer changes from the IDS MRs. Their older SQL and playbook diffs would
-  conflict with these migrations.
+  normalization while keeping the 60-second attribution window. 053 adds the
+  Vigil audit arrival table and view. The preflight accepts `CREATE TABLE` and
+  `CREATE MATERIALIZED VIEW` only for `aether.vigil_audit_arrivals` and
+  `aether.vigil_audit_arrivals_mv`. Retain the producer changes from the IDS
+  MRs. Their older SQL and playbook diffs would conflict with these migrations.
 - A change to the SQL or sample checks needs a matching NixOS activation.
   Observation uses read-only queries. A successful migration requires
   separate `goose_apply`, `goose_status` and `goose_sample` receipts. After a
@@ -37,10 +39,24 @@ No production release or live probe has been run as part of this rehearsal.
   versions in `default.yuba_goose_version`. NixOS rollback cannot undo
   ClickHouse DDL, data writes, or the separate ntfy WAL risk in !203.
 
+## Production steps for 053
+
+On `main` (`ca6edd55` / `!521`), `yuba.yml` defines `monitoring-stack` and
+`clickhouse` with `apply_enabled: true`. This change does not edit `yuba.yml`
+or `yuba.preview.yml`. `task configure:monitoring-stack-schema` is disabled.
+For a manual owner-approved run, the owner or an authorized person runs
+`task configure:monitoring-stack` and then `yuba-clickhouse-goose` (`observe`,
+`up`, `status`, `sample`). The run applies every pending migration through 053.
+[Audit arrival times](../../docs/monitoring.md#audit-arrival-times-goose-migration-053)
+gives the commands, pending migrations, stop conditions, impact and
+forward-only rollback.
+
 ## Local check
 
 From the repository root, the following command adds Goose and flock from the
-locked packages to the normal Nix shell.
+locked packages to the normal Nix shell. The server must be exactly the version
+that `clickhouse.nix` pins (26.8.55.16). Put that official release first in
+`PATH`. The CI job `vigil-arrival-goose` downloads it and runs this script.
 
 ```sh
 nix develop --command nix shell --impure --expr '
@@ -56,7 +72,7 @@ access changes. Dictionary reads target the disposable instance. It derives
 the final migration version, expected history count, and temporary
 interruption successor (`final + 1`) from `clickhouse/migrations/*.sql`. It
 rehearses both fresh baseline adoption (`0 -> final`) and an upgrade from
-`051` through all intervening versions (`051 -> final`). It checks
+`051` through `052` to `final` (`051 -> 052 -> 053`). It checks
 `aether.tailnet_attributed_conn` on both IPv4 and IPv6 `zeek.conn` schemas
 (inside and outside the 60-second window, plus native IPv6 preservation) and
 drops the disposable `zeek.conn_hourly` view only when swapping the test
@@ -64,8 +80,8 @@ drops the disposable `zeek.conn_hourly` view only when swapping the test
 commands. The guest's Podman wiring, credentials, disk contents, actual live
 row samples and Cicada receipts still need proof.
 
-Release instructions and the exact `yuba-clickhouse-goose` operator sequence
-(`observe`, `up`, `status`, `sample`) live in `docs/tailscale.md`. Do not
+Release instructions for `052` (`aether.tailnet_attributed_conn`) and the exact
+`yuba-clickhouse-goose` operator sequence live in `docs/tailscale.md`. Do not
 enable preview stacks, and do not use `task configure:monitoring-stack-schema`
 (disabled) or `clickhouse-reconcile.service` (access grants only) to deploy
 schema migrations.
@@ -75,6 +91,18 @@ on `PATH` alongside the Nix-provided `goose` (`3.30.0`) and `util-linux`
 (`flock`). The GitHub `goose` `v3.30.0` release prints `goose version: v3.30.0`
 instead of Nixpkgs' `goose version: 3.30.0`, so standalone runs using the
 GitHub binary need a `-version` shim stripping the leading `v`.
+
+## What the script covers
+
+- Baseline to 053, and 051 to 052 to 053 on a second empty server.
+- A repeated run, and Goose killed after committed DDL in a test-only 054.
+- Preflight refusals for `tailnet_attributed_conn` variants, other table or
+  view names, and `DROP`.
+- IPv4 and IPv6 `zeek.conn` attribution via `aether.tailnet_attributed_conn`.
+- Two copies of late AWS, GCP and OCI records, with exact event time and body.
+- Rejected and malformed records, which must still reach `otel.otel_logs`.
+- The 7 day TTL on `ArrivedAt`, and a sample check that refuses another TTL.
+- A sample that an arrival from before the migration cannot satisfy.
 
 ## Evidence from 2026-12-24
 
@@ -101,13 +129,10 @@ Altered applied migration refused.
 ```
 
 In the 2026-12-24 run above, migration 52 existed solely in a temporary test
-copy. Migration `052_tailnet_attributed_conn.sql` is now part of the bundle,
-and `rehearse.sh` creates the temporary interruption migration at
-`final + 1` (`053` on this revision). A separate 2026-12-24 local
-integration check passed the Yuba adapter through a stand-in SSH transport
-to the same helper. With no qualifying sample it recorded
-`goose_apply=succeeded goose_status=succeeded goose_sample=failed`. After the
-sample arrived, the retry recorded only
+copy. A separate 2026-12-24 local integration check passed the Yuba adapter
+through a stand-in SSH transport to the same helper. With no qualifying sample
+it recorded `goose_apply=succeeded goose_status=succeeded goose_sample=failed`.
+After the sample arrived, the retry recorded only
 `goose_status=succeeded goose_sample=succeeded`.
 
 ## Evidence from 2026-12-25 (`052_tailnet_attributed_conn.sql`)

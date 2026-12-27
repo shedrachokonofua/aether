@@ -475,6 +475,76 @@ on feed-absent/run-failed plus the estate-specific event rules
 (warning-first, soak-then-promote). Deployment, Kyverno pod pin, and Cilium
 egress pin live in `tofu/home/kubernetes/cloud_audit.tf`.
 
+#### Audit arrival times (Goose migration 053)
+
+A cloud audit record can reach ClickHouse 20 minutes after its event time.
+`otel.otel_logs` keeps only the event time, so a short alert window misses the
+record. The materialized view `aether.vigil_audit_arrivals_mv` copies each
+qualifying AWS, GCP and OCI record to `aether.vigil_audit_arrivals`. The table
+adds `ArrivedAt`, the time of the insert. It has one row for each delivery and
+keeps each row for 7 days after arrival. It has no backfill. No alert rule
+reads it yet. `grafana_readonly` already reads `aether.*`.
+
+#### Production release
+
+A merge changes nothing live for the existing database until the Goose run
+executes. `task configure:monitoring-stack-schema` is disabled. On `main`
+(`ca6edd55` / `!521`), `yuba.yml` defines `monitoring-stack` and `clickhouse`
+with `apply_enabled: true`. This change does not edit `yuba.yml` or
+`yuba.preview.yml`. For a manual owner-approved run, the owner or an
+authorized person runs the two steps below:
+
+1. From the merged commit, run `task configure:monitoring-stack`. This installs
+   the `yuba-clickhouse-goose` helper with the new SQL. It runs no migration.
+2. Run the helper on the monitoring stack. `up`, `status` and `sample` read one
+   line from standard input: Goose version, bundle hash, current version and
+   target version.
+
+```sh
+host="root@$(yq '.monitoring_stack.ip' config/vm.yml)"
+ssh "$host" yuba-clickhouse-goose observe   # v1 <goose> <hash> <current>
+# Compare <hash> with the merged commit:
+(cd clickhouse && sha256sum migrations/*.sql checks/sample.sql | sha256sum)
+echo '<goose> <hash> <current> 53' | ssh "$host" yuba-clickhouse-goose up
+echo '<goose> <hash> 53 53' | ssh "$host" yuba-clickhouse-goose status
+echo '<goose> <hash> 53 53' | ssh "$host" yuba-clickhouse-goose sample
+```
+
+`up` applies every pending migration through 053, not only this one. `observe`
+shows the current version. All later files are pending:
+
+| Version | File | Change |
+| ------- | ---- | ------ |
+| 047 | `047_baseline.sql` | Checks the existing catalog and ledgers |
+| 048 | `048_web_masking.sql` | Adds the web secret masking functions |
+| 049 | `049_suricata_alert.sql` | Changes `suricata.alert_mv` |
+| 050 | `050_suricata_http.sql` | Masks new Suricata HTTP events |
+| 051 | `051_zeek_ssh.sql` | Handles rotated Zeek SSH logs |
+| 052 | `052_tailnet_attributed_conn.sql` | Replaces `aether.tailnet_attributed_conn` for IPv4/IPv6 |
+| 053 | `053_vigil_audit_arrivals.sql` | Adds the arrival table and view |
+
+Stop and report to the owner if one of these occurs:
+
+- `observe` fails, or reports a current version above 53.
+- The hash differs from the merged commit, or the last file there is not 053.
+- `up` or `status` does not print `ok 53`.
+- `sample` fails for a reason other than a missing post-migration sample.
+- New rows stop arriving in `otel.otel_logs`.
+
+`sample` needs new events for each changed view. For 053 it needs one AWS, GCP
+or OCI audit record that arrived after the migration and in the last hour. If
+none has arrived, wait for the next vigil poll and run `sample` again.
+
+Impact: the new view runs inside every insert into `otel.otel_logs`. It only
+filters and copies. A fault in the view or its table can fail those inserts for
+all services, so watch log ingestion after `up`.
+
+Rollback is forward-only. There is no down migration, and a NixOS rollback does
+not undo ClickHouse changes. Correct a fault with a new migration. If the view
+stops log ingestion, the owner can approve `DROP VIEW
+aether.vigil_audit_arrivals_mv` as an emergency measure. The table stays. Restore
+the view from the statement in the 053 file.
+
 ## API-Based Exporters
 
 Running in the monitoring stack pod, scraped by the central OTEL Collector:

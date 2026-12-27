@@ -71,14 +71,17 @@ observe_history() {
 }
 
 # Parse the candidate with the server distribution's own SQL formatter first.
-# Only the reviewed forward forms used by this stack are permitted. In
-# particular, there is no arbitrary up/down, data rewrite or destructive DDL.
+# Only the reviewed forward forms used by this stack are permitted, and new
+# tables and materialized views only by exact name. In particular, there is no
+# arbitrary up/down, data rewrite or destructive DDL.
 preflight() {
   goose -env none -dir migrations validate > /dev/null
   local f
   for f in "${migrations[@]}"; do
     format_sql < "$f" | awk '
       /^$/ || /^;$/ || /^SELECT throwIf\(/ || /^CREATE FUNCTION IF NOT EXISTS / { next }
+      /^CREATE TABLE IF NOT EXISTS aether\.vigil_audit_arrivals \(/ { next }
+      /^CREATE MATERIALIZED VIEW IF NOT EXISTS aether\.vigil_audit_arrivals_mv TO aether\.vigil_audit_arrivals AS SELECT / { next }
       /^ALTER TABLE [a-z_]+\.[a-z_]+ \(MODIFY QUERY SELECT / { if (!index($0, "), (")) next }
       /^ALTER TABLE [a-z_]+\.[a-z_]+ \(ADD COLUMN IF NOT EXISTS / {
         gsub(/, \(ADD COLUMN IF NOT EXISTS /, "")

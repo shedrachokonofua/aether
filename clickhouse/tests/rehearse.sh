@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 bundle=$PWD
 repo_bundle=$PWD
+pinned=$(sed -n 's/.*clickhouse-server:\([0-9.]*\)@sha256:.*/\1/p' ../nix/hosts/monitoring-stack/clickhouse.nix)
 tmp=$(mktemp -d)
 server_pid=
 cleanup() {
@@ -21,7 +22,9 @@ trap cleanup EXIT
 repo_migrations=(migrations/*.sql)
 last_file=${repo_migrations[-1]##*/}
 last=$((10#${last_file%%_*}))
+previous=$((last - 1))
 next=$((last + 1))
+last_padded=$(printf '%03d' "$last")
 next_padded=$(printf '%03d' "$next")
 expected_history_rows=$((${#repo_migrations[@]} + 1))
 expected_versions="0"
@@ -29,10 +32,24 @@ for m in "${repo_migrations[@]}"; do
   mf=${m##*/}
   expected_versions+=",$((10#${mf%%_*}))"
 done
-expected_changed='aether.tailnet_attributed_conn,suricata.alert,suricata.alert_mv,suricata.http_mv,zeek.ssh_mv'
+expected_changed='aether.tailnet_attributed_conn,aether.vigil_audit_arrivals,aether.vigil_audit_arrivals_mv,suricata.alert,suricata.alert_mv,suricata.http_mv,zeek.ssh_mv'
+
+client() {
+  kill -0 "$server_pid"
+  CLICKHOUSE_PASSWORD=fixture clickhouse client --host=127.0.0.1 --port="$port" --user=aether "$@"
+}
+
+stop_server() {
+  if [[ -n $server_pid ]]; then
+    kill "$server_pid" 2>/dev/null || :
+    wait "$server_pid" || :
+    server_pid=
+  fi
+}
 
 start_server() {
   local instance_dir=$1
+  stop_server
   mkdir -p "$instance_dir"
   cd "$instance_dir"
   port=$((20000 + RANDOM))
@@ -52,6 +69,8 @@ start_server() {
   <listen_host>127.0.0.1</listen_host>
   <tcp_port>$port</tcp_port>
   <max_server_memory_usage>1073741824</max_server_memory_usage>
+  <!-- Count only this server, not the other processes of a CI job container. -->
+  <memory_worker_use_cgroup>0</memory_worker_use_cgroup>
   <storage_configuration><disks><telemetry><path>$instance_dir/telemetry/</path></telemetry></disks>
     <policies><telemetry><volumes><main><disk>telemetry</disk></main></volumes></telemetry></policies>
   </storage_configuration>
@@ -61,8 +80,11 @@ start_server() {
   <profiles><default><max_threads>2</max_threads></default></profiles>
   <users>
     <aether>
-      <password>fixture</password><networks><ip>127.0.0.1</ip></networks>
-      <profile>default</profile><quota>default</quota><access_management>1</access_management>
+      <password>fixture</password>
+      <networks><ip>127.0.0.1</ip></networks>
+      <profile>default</profile>
+      <quota>default</quota>
+      <access_management>1</access_management>
     </aether>
   </users>
   <quotas><default/></quotas>
@@ -82,25 +104,26 @@ XML
     tail -30 "$instance_dir/server.log" >&2
     exit 1
   fi
+  local server_version
+  server_version=$(client -q 'SELECT version()')
+  echo "Disposable ClickHouse $server_version, $(goose -version)"
+  if [[ $server_version != "$pinned" ]]; then
+    echo "The rehearsal needs ClickHouse $pinned, the version clickhouse.nix pins." >&2
+    exit 1
+  fi
   export dataRoot="$instance_dir" credential="$instance_dir/clickhouse.env" port server_pid
   echo 'CLICKHOUSE_PASSWORD=fixture' > "$credential"
+  cd "$repo_bundle"
 }
 
-stop_server() {
-  if [[ -n $server_pid ]]; then
-    kill "$server_pid" 2>/dev/null || :
-    wait "$server_pid" || :
-    server_pid=
-  fi
-}
-
-client() {
-  kill -0 "$server_pid"
-  CLICKHOUSE_PASSWORD=fixture clickhouse client --host=127.0.0.1 --port="$port" --user=aether "$@"
+ledger() {
+  local digest
+  digest=$(sha256sum "$repo_bundle/$3" | cut -d' ' -f1)
+  client -q "INSERT INTO $1.schema_migrations (migration_id,checksum) VALUES ('$2','$digest')"
 }
 
 reconstruct_baseline() {
-  cd "$bundle"
+  cd "$repo_bundle"
   # Create the final 01–47 catalog on an empty server. Parse with ClickHouse,
   # omit grants, rewrites, TTL changes, retired objects and backfills. Load
   # dictionaries from this instance only, under the disposable local user.
@@ -130,12 +153,6 @@ reconstruct_baseline() {
   ledger estate_scan 003_service_observations 19-estate-scan-service-observations.sql
 }
 
-ledger() {
-  local digest
-  digest=$(sha256sum "$3" | cut -d' ' -f1)
-  client -q "INSERT INTO $1.schema_migrations (migration_id,checksum) VALUES ('$2','$digest')"
-}
-
 catalog() {
   client -q "SELECT concat(database, '.', name), hex(SHA256(create_table_query))
              FROM system.tables
@@ -144,7 +161,9 @@ catalog() {
              ORDER BY 1"
 }
 
-export helper_script="$bundle/../nix/hosts/monitoring-stack/clickhouse-goose.sh"
+# Exercise the exact Nix-installed protocol with a local server instead of
+# Podman and a disposable loopback account instead of real host credentials.
+export helper_script="$repo_bundle/../nix/hosts/monitoring-stack/clickhouse-goose.sh"
 export -f client
 helper() {
   bash -eu -c '
@@ -174,7 +193,21 @@ reject() {
   fi
 }
 
+# One Vigil record as it arrives in otel.otel_logs. Arguments: provider,
+# collector, Body, then optionally Timestamp and ServiceName. Hex carries the
+# Body so that no client escaping changes its bytes.
+hex() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+insert_vigil_record() {
+  client -q "INSERT INTO otel.otel_logs (Timestamp, ServiceName, ResourceAttributes, Body)
+             SELECT {ts:DateTime64(9)}, {service:String},
+                    map('provider', {provider:String}, 'collector', {collector:String}), unhex({body:String})" \
+    --param_provider="$1" --param_collector="$2" --param_body="$(hex "$3")" \
+    --param_ts="${4:-$(client -q 'SELECT now64(9)')}" --param_service="${5:-vigil}"
+}
+
 insert_fresh_samples() {
+  # Synthetic inputs cross the actual materialized views and the exact masking
+  # functions. Include a rotated Zeek SSH log and a near miss.
   client --multiquery <<'SQL'
 INSERT INTO suricata.ingest (Timestamp, LogAttributes) VALUES
 (now64(), map('event_type', 'alert', 'tx_id', '703', 'tx_guessed', 'true',
@@ -253,7 +286,6 @@ SQL
 
 # --- Phase 1: Fresh baseline adoption (0 -> last) ---
 start_server "$tmp/fresh"
-echo "Disposable ClickHouse $(client -q 'SELECT version()'), $(goose -version)"
 echo "Integrated sequence: $expected_versions (final=$last, temp_successor=$next)"
 reconstruct_baseline
 echo 'Additive catalog reconstructed from 01–47.'
@@ -261,7 +293,6 @@ export bundle
 reject helper observe
 ledger estate_scan 004_drop_legacy_services 40-estate-scan-drop-legacy-services.sql
 observation=$(helper observe)
-echo "$observation"
 read -r protocol cli digest current <<< "$observation"
 [[ $protocol == v1 && $digest =~ ^[0-9a-f]{64}$ && $current == 0 ]]
 [[ $(client -q 'EXISTS TABLE default.yuba_goose_version') == 0 ]]
@@ -289,12 +320,12 @@ stub_delays=yes reject helper sample <<< "$cli $digest $last $last"
 [[ $(paste -sd, "$dataRoot/sample-delays") == 1,2,4,8,15 ]]
 echo "Historical rows alone failed the sample proof."
 catalog > "$dataRoot/after"
-[[ $(wc -l < "$dataRoot/after") -eq 232 ]]
+[[ $(wc -l < "$dataRoot/after") -eq 234 ]]
 changed=$(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/before" "$dataRoot/after" | paste -sd, -)
 [[ $changed == "$expected_changed" ]]
 [[ $(client -q "SELECT count() FROM suricata.alert WHERE community_id='before'
                   AND isNull(tx_id) AND xff='' AND http_url=''") == 1 ]]
-echo "232 before and after, only $changed changed. Old alert preserved."
+echo "232 before, 234 after, only $changed changed. Old alert preserved."
 
 # Start verification before new events arrive. Insert in the following
 # second because Goose timestamps have one-second resolution.
@@ -325,15 +356,65 @@ SELECT throwIf(count() != 2 OR countIf(uid = 'rotated' AND hassh_server = 'fallb
   countIf(uid = 'current' AND hassh_server = 'preferred') != 1, 'rotated SSH files')
 FROM zeek.ssh WHERE uid != 'before';
 SQL
+  insert_vigil_record aws aws.cloudtrail '{"event_id":"sample"}'
 ) &
 ingest_pid=$!
 helper sample <<< "$cli $digest $last $last"
 wait "$ingest_pid"
 echo 'Delayed fresh events verified without another migration attempt.'
-echo 'Sample passed. Combined alert tx_id + HTTP + nested xff, HTTP masking, Zeek SSH and tailnet view check passed.'
+echo 'Sample passed. Combined alert tx_id + HTTP + nested xff, HTTP masking, Zeek SSH, tailnet view, Vigil arrival and negative controls passed.'
+
+# Two deliveries of one late event per provider. Each delivery keeps the exact
+# event time and Body and gets its own arrival time.
+late=$(client -q "SELECT concat(toString(now() - INTERVAL 20 MINUTE), '.123456789')")
+body=$'{"event_id":"example-1", "actor":"caf\\u00e9 ☁",\n\t"path":"a\\\\b"}  '
+for _ in first second; do
+  insert_vigil_record aws aws.cloudtrail "$body" "$late"
+  insert_vigil_record gcp gcp.audit "$body" "$late"
+  insert_vigil_record oci oci.audit "$body" "$late"
+done
+client -q "SELECT Provider, Collector, count(), uniqExact(ArrivedAt),
+             countIf(Timestamp = {ts:DateTime64(9)} AND hex(Body) = upper({body:String})),
+             countIf(ArrivedAt > Timestamp + INTERVAL 19 MINUTE)
+           FROM aether.vigil_audit_arrivals WHERE EventId = 'example-1'
+           GROUP BY Provider, Collector ORDER BY Provider" \
+  --param_ts="$late" --param_body="$(hex "$body")" > "$dataRoot/fidelity"
+printf '%s\t%s\t2\t2\t2\t2\n' aws aws.cloudtrail gcp gcp.audit oci oci.audit | diff - "$dataRoot/fidelity"
+echo 'AWS, GCP and OCI: two copies kept two arrival times, the exact nanosecond event time and Body.'
+
+# Rejected and malformed records reach otel.otel_logs and add no arrival.
+arrivals() { client -q 'SELECT count() FROM aether.vigil_audit_arrivals'; }
+logs() { client -q 'SELECT count() FROM otel.otel_logs'; }
+arrivals_before=$(arrivals) logs_before=$(logs) rejected=0
+reject_record() {
+  insert_vigil_record "$@"
+  ((++rejected))
+}
+for body in '{"event_id":"x","vigil_summary":true}' '{"vigil_summary":true}' '{"event_id":7}' \
+    '{"event_id":""}' '{"event_id":null}' '{"event_id":["x"]}' '{"other":"x"}' '["event_id"]' \
+    '' 'not json' '{"event_id":' $'{"event_id":\xff' "$(printf '%.0s[' {1..5000})"; do
+  reject_record aws aws.cloudtrail "$body"
+done
+reject_record aws '' '{"event_id":"x"}'
+reject_record azure azure.audit '{"event_id":"x"}'
+reject_record '' aws.cloudtrail '{"event_id":"x"}'
+reject_record aws aws.cloudtrail '{"event_id":"x"}' '' other
+client -q "INSERT INTO otel.otel_logs (Timestamp, ServiceName, Body) VALUES (now64(9), 'vigil', '{\"event_id\":\"x\"}')"
+((++rejected))
+[[ $(arrivals) == "$arrivals_before" && $(logs) == $((logs_before + rejected)) ]]
+echo "$rejected rejected or malformed records inserted without error and added no arrival."
+
+# Retention follows ArrivedAt, not the provider event time.
+client -q "INSERT INTO aether.vigil_audit_arrivals (Timestamp, ArrivedAt, Provider, Collector, EventId)
+           VALUES (now64(9), now64(3) - INTERVAL 8 DAY, 'aws', 'ttl', 'expired'),
+                  (now64(9) - INTERVAL 30 DAY, now64(3), 'aws', 'ttl', 'old-event')"
+client -q 'OPTIMIZE TABLE aether.vigil_audit_arrivals FINAL'
+[[ $(client -q "SELECT arrayStringConcat(groupArray(EventId), ',') FROM aether.vigil_audit_arrivals WHERE Collector = 'ttl'") == old-event ]]
+echo 'TTL removed the row that arrived 8 days ago and kept the old event that arrived now.'
+
 reject helper up <<< "$cli $digest 0 $last"
 reject helper up <<< "$cli $digest $last $last"
-reject helper status <<< "$cli $digest $((last - 1)) $last"
+reject helper status <<< "$cli $digest $previous $last"
 reject helper sample <<< "$cli $digest $last $next"
 [[ $(helper observe) == "v1 $cli $digest $last" ]]
 [[ $(client -q 'SELECT count() FROM default.yuba_goose_version') == "$expected_history_rows" ]]
@@ -350,7 +431,7 @@ echo 'Tailnet attribution verified on IPv4 schema (inside/outside 60s window, cl
 # Negative preflight controls and interrupted replacement recovery use a
 # throwaway copy of the bundle with temporary successor migration $next_padded.
 mkdir "$tmp/candidate"
-cp -R "$bundle/migrations" "$bundle/checks" "$tmp/candidate/"
+cp -R "$repo_bundle/migrations" "$repo_bundle/checks" "$tmp/candidate/"
 bundle="$tmp/candidate"
 echo "SELECT throwIf(1, 'synthetic schema drift');" > "$bundle/checks/sample.sql"
 read -r protocol cli digest current <<< "$(helper observe)"
@@ -372,13 +453,25 @@ for bad_sql in \
   "CREATE OR REPLACE VIEW aether.tailnet_attributed_conn AS SELECT 1 UNION ALL SELECT 2;" \
   "CREATE OR REPLACE VIEW aether.tailnet_attributed_conn AS SELECT * FROM url('http://example.test', 'CSV', 'x String');" \
   "CREATE OR REPLACE FUNCTION evil AS (x) -> x;" \
+  "CREATE TABLE IF NOT EXISTS aether.other (x UInt8) ENGINE = Memory;" \
+  "CREATE TABLE IF NOT EXISTS aether.vigil_audit_arrivals_copy (x UInt8) ENGINE = Memory;" \
+  "CREATE TABLE aether.vigil_audit_arrivals (x UInt8) ENGINE = Memory;" \
+  "CREATE MATERIALIZED VIEW IF NOT EXISTS aether.other_mv TO aether.vigil_audit_arrivals AS SELECT Body FROM otel.otel_logs;" \
+  "CREATE MATERIALIZED VIEW IF NOT EXISTS aether.vigil_audit_arrivals_mv TO aether.other AS SELECT Body FROM otel.otel_logs;" \
+  "DROP TABLE aether.vigil_audit_arrivals;" \
+  "DROP VIEW aether.vigil_audit_arrivals_mv;" \
   "DROP TABLE zeek.conn;"
 do
   printf '%s\n' "-- +goose NO TRANSACTION" "-- +goose Up" "$bad_sql" > "$bundle/migrations/${next_padded}_interruption.sql"
   read -r protocol cli digest current <<< "$(helper observe)"
   reject helper up <<< "$cli $digest $last $next"
+  [[ $(helper observe) == "v1 $cli $digest $last" ]]
   [[ $(client -q "SELECT max(version_id) FROM default.yuba_goose_version") == "$last" ]]
+  echo "Preflight refused: ${bad_sql%% AS SELECT*}"
 done
+[[ $(client -q "SELECT arrayStringConcat(arraySort(groupArray(name)), ',') FROM system.tables
+                  WHERE database = 'aether' AND (name LIKE 'other%' OR name LIKE 'vigil%')") == \
+    vigil_audit_arrivals,vigil_audit_arrivals_mv ]]
 echo "All negative preflight forms rejected before Goose could record $next."
 
 # Kill an actual Goose process in the gap between durable ClickHouse view
@@ -437,17 +530,18 @@ verify_tailnet_attribution ipv6
 echo 'Tailnet attribution verified on IPv6 schema (mapped IPv4, native IPv6, inside/outside 60s window).'
 stop_server
 
-# --- Phase 2: Upgrade from existing Goose history at 051 through all intervening versions ---
+# --- Phase 2: Upgrade from 051 -> 052 -> last ---
 bundle="$repo_bundle"
 start_server "$tmp/upgrade"
 reconstruct_baseline
 ledger estate_scan 004_drop_legacy_services 40-estate-scan-drop-legacy-services.sql
 
 mkdir -p "$tmp/v51_bundle/migrations" "$tmp/v51_bundle/checks"
-for m in "$bundle"/migrations/04[7-9]_*.sql "$bundle"/migrations/05[0-1]_*.sql; do
+for m in "$repo_bundle"/migrations/04[7-9]_*.sql "$repo_bundle"/migrations/05[0-1]_*.sql; do
   cp "$m" "$tmp/v51_bundle/migrations/"
 done
-awk '/-- Verify the tailnet attribution view/{skip=1} skip && /^$/{skip=0; next} !skip' "$bundle/checks/sample.sql" > "$tmp/v51_bundle/checks/sample.sql"
+awk '/-- Verify the tailnet attribution view/{skip=1} skip && /^$/{skip=0; next} /^SELECT throwIf\(count\(\) != 6, .unexpected Vigil arrival column types.\)/{exit} !skip' \
+  "$repo_bundle/checks/sample.sql" > "$tmp/v51_bundle/checks/sample.sql"
 
 bundle="$tmp/v51_bundle"
 read -r protocol cli digest current <<< "$(helper observe)"
@@ -455,17 +549,59 @@ read -r protocol cli digest current <<< "$(helper observe)"
 helper up <<< "$cli $digest 0 51"
 [[ $(client -q 'SELECT version_id FROM default.yuba_goose_version ORDER BY version_id' | paste -sd, -) == "0,47,48,49,50,51" ]]
 
-# Upgrade to the full integrated repo bundle (051 -> last).
-bundle="$repo_bundle"
+mkdir -p "$tmp/v52_bundle/migrations" "$tmp/v52_bundle/checks"
+cp -R "$repo_bundle/migrations/." "$tmp/v52_bundle/migrations/"
+rm "$tmp/v52_bundle/migrations/${last_padded}_vigil_audit_arrivals.sql"
+awk '/^SELECT throwIf\(count\(\) != 6, .unexpected Vigil arrival column types.\)/{exit} {print}' \
+  "$repo_bundle/checks/sample.sql" > "$tmp/v52_bundle/checks/sample.sql"
+
+bundle="$tmp/v52_bundle"
 read -r protocol cli digest current <<< "$(helper observe)"
 [[ $current == 51 ]]
-helper up <<< "$cli $digest 51 $last"
-applied=$(client -q 'SELECT version_id FROM default.yuba_goose_version ORDER BY version_id' | paste -sd, -)
-[[ $applied == "$expected_versions" ]]
+helper up <<< "$cli $digest 51 $previous"
+[[ $(client -q 'SELECT version_id FROM default.yuba_goose_version ORDER BY version_id' | paste -sd, -) == "0,47,48,49,50,51,52" ]]
+
+insert_vigil_record aws aws.cloudtrail '{"event_id":"before-migration"}'
+catalog > "$dataRoot/before"
+
+# Upgrade from previous (052) to the full integrated repo bundle (last=053).
+bundle="$repo_bundle"
+read -r protocol cli digest current <<< "$(helper observe)"
+[[ $current == "$previous" ]]
+helper up <<< "$cli $digest $previous $last"
 helper status <<< "$cli $digest $last $last"
-sleep 1
+catalog > "$dataRoot/after"
+[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/before" "$dataRoot/after" | paste -sd, -) == \
+    'aether.vigil_audit_arrivals,aether.vigil_audit_arrivals_mv' ]]
+[[ $(client -q 'SELECT count() FROM aether.vigil_audit_arrivals') == 0 ]]
+versions=$(client -q 'SELECT version_id FROM default.yuba_goose_version ORDER BY version_id' | paste -sd, -)
+[[ $versions == "$expected_versions" ]]
+echo "Upgrade 051 -> $previous -> $last converged. History $versions. Two new objects, no backfill."
+
+# A repeat finds nothing to apply, and the file itself is safe to run again.
+reject helper up <<< "$cli $digest $last $last"
+client --multiquery < "migrations/${last_padded}_vigil_audit_arrivals.sql"
+[[ $(helper observe) == "v1 $cli $digest $last" ]]
+catalog | cmp - "$dataRoot/after"
+echo 'Repeat: no replay, no catalog change.'
+
+# Every other sample is fresh, but the only arrival predates the migration.
+sleep 2
 insert_fresh_samples
+client -q "INSERT INTO aether.vigil_audit_arrivals (ArrivedAt, Provider, Collector, EventId)
+           VALUES (now64(3) - INTERVAL 1 HOUR, 'aws', 'aws.cloudtrail', 'before-migration')"
+reject client --readonly 1 --multiquery < checks/sample.sql
+[[ $(< "$dataRoot/rejected") == *'no post-migration Vigil audit arrival sample'* ]]
+insert_vigil_record oci oci.audit '{"event_id":"after-migration"}'
 helper sample <<< "$cli $digest $last $last"
+echo 'An arrival from before the migration did not satisfy the sample. A new one did.'
+
 verify_tailnet_attribution ipv4
 verify_tailnet_attribution ipv6
-echo "Upgrade from 051 converged to identical history ($expected_versions) and passed IPv4/IPv6 attribution."
+echo "Upgrade from 051 -> $previous -> $last passed IPv4/IPv6 attribution."
+
+# A table with another retention must not pass the schema check.
+client -q 'ALTER TABLE aether.vigil_audit_arrivals MODIFY TTL toDateTime(ArrivedAt) + INTERVAL 8 DAY'
+reject client --readonly 1 --multiquery < checks/sample.sql
+[[ $(< "$dataRoot/rejected") == *'Vigil arrival table, TTL or view no longer matches the migration'* ]]
+echo 'Sample check refused an 8 day TTL.'

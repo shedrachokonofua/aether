@@ -64,3 +64,41 @@ FROM (
       AND Timestamp <= now64(9)
     ORDER BY Timestamp DESC LIMIT 1
 );
+
+SELECT throwIf(count() != 6, 'unexpected Vigil arrival column types')
+FROM system.columns
+WHERE database = 'aether' AND table = 'vigil_audit_arrivals' AND (name, type, default_expression) IN (
+    ('Timestamp', 'DateTime64(9)', ''), ('ArrivedAt', 'DateTime64(3)', 'now64(3)'),
+    ('Provider', 'LowCardinality(String)', ''), ('Collector', 'LowCardinality(String)', ''),
+    ('EventId', 'String', ''), ('Body', 'String', '')
+);
+
+SELECT throwIf(count() != 2, 'Vigil arrival table, TTL or view no longer matches the migration')
+FROM system.tables
+WHERE database = 'aether' AND (
+    (name = 'vigil_audit_arrivals' AND engine = 'MergeTree'
+        AND partition_key = 'toDate(ArrivedAt)'
+        AND sorting_key = 'Provider, ArrivedAt, Collector, EventId'
+        AND position(create_table_query, 'TTL toDateTime(ArrivedAt) + toIntervalDay(7)') > 0
+        AND position(create_table_query, 'ttl_only_drop_parts = 1') > 0)
+    OR (name = 'vigil_audit_arrivals_mv' AND engine = 'MaterializedView'
+        AND position(create_table_query, 'TO aether.vigil_audit_arrivals') > 0
+        AND position(create_table_query, 'FROM otel.otel_logs') > 0
+        AND position(create_table_query, 'vigil_summary') > 0)
+);
+
+-- The table has no backfill, but require an arrival past the migration's clock
+-- second all the same. Look back one hour at most: ClickHouse counts every
+-- granule the key range selects against max_rows_to_read, even with LIMIT 1,
+-- so an open-ended range would start to fail as arrivals accumulate.
+SELECT throwIf(count() != 1, 'no post-migration Vigil audit arrival sample')
+FROM (
+    SELECT EventId
+    FROM aether.vigil_audit_arrivals
+    WHERE Provider IN ('aws', 'gcp', 'oci')
+      AND ArrivedAt >= greatest(
+          (SELECT tstamp + INTERVAL 1 SECOND FROM default.yuba_goose_version WHERE version_id = 53 AND is_applied = 1),
+          now() - INTERVAL 1 HOUR)
+      AND ArrivedAt <= now64(3)
+    LIMIT 1
+);
