@@ -19,10 +19,10 @@ locals {
   # b1600201 (main pipeline 33208): restarts deliveries that closed without
   # shipping or states why once (intent 460), and declares the `after`, `rule`
   # and `draftAsk` intent machine fields (intent 441 / c2028cac).
-  cicada_release        = "9a720801f021a7d9e33bbbea0561ac73fad67f55"
-  cicada_daimyo_release = "9a720801f021a7d9e33bbbea0561ac73fad67f55"
+  cicada_release        = "11dcc538581b9abe0bb70ffc3c1d421139219216"
+  cicada_daimyo_release = "11dcc538581b9abe0bb70ffc3c1d421139219216"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:8bc6ea2731372748167cec2b538280785eb41e60d9911fa33499bb192efbfbde"
+  cicada_image_digest   = "sha256:a0a663203e9b97f04ed10e6d0d2eb401cfca7a4d3a1e7dee409776e7c5887175"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
