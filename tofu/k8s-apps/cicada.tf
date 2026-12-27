@@ -547,6 +547,7 @@ resource "kubernetes_secret_v1" "cicada_secrets" {
     CICADA_DESIGN_DESKPLANE_URL   = "http://deskplane.deskplane.svc.cluster.local"
     CICADA_GRAFANA_WEBHOOK_SECRET = local.cicada_grafana_webhook_secret
     CICADA_AUGUR_MODE             = "live"
+    CICADA_SEMI_LINEAR_REPOS      = "so/aether,so/daimyo,so/minos"
     CICADA_NATS_URL               = local.events_nats_url
     OTEL_EXPORTER_OTLP_ENDPOINT   = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
     OTEL_EXPORTER_OTLP_PROTOCOL   = "http/protobuf"

@@ -1,0 +1,45 @@
+# Rehearses the newest Goose migration on a disposable server of exactly the
+# ClickHouse version clickhouse.nix pins. Locked nixpkgs has no such package, so
+# the job downloads the official release and checks it against its published sum.
+vigil-arrival-goose:
+  stage: test
+  tags: [build-stack-medium]
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - .gitlab-ci.yml
+        - .gitlab/ci/clickhouse.yml
+        - flake.lock
+        - scripts/ci-nix-run.sh
+        - clickhouse/**/*
+        - nix/hosts/monitoring-stack/clickhouse-goose.sh
+        - nix/hosts/monitoring-stack/clickhouse.nix
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+    CLICKHOUSE_VERSION: "26.8.55.16"
+    CLICKHOUSE_SHA256: "979614937431b7431dcecf31be44f58c7fe55dddd550c240aecf328ce7345394"
+  script:
+    - |
+      set -eu
+      sh scripts/ci-nix-run.sh bash goose util-linux jq curl gnutar gzip coreutils diffutils findutils gawk gnugrep gnused -- bash -c '
+        set -euo pipefail
+        name="clickhouse-common-static-$CLICKHOUSE_VERSION"
+        curl -sSfL --retry 3 -o /tmp/clickhouse.tgz \
+          "https://github.com/ClickHouse/ClickHouse/releases/download/v$CLICKHOUSE_VERSION-lts/$name-amd64.tgz"
+        echo "$CLICKHOUSE_SHA256  /tmp/clickhouse.tgz" | sha256sum -c -
+        tar -xzf /tmp/clickhouse.tgz -C /tmp "$name/usr/bin/clickhouse"
+        export PATH="/tmp/$name/usr/bin:$PATH"
+        # The release expects the FHS loader, which this image does not have.
+        # Patching the binary instead would break its own checksum.
+        if [[ ! -e /lib64/ld-linux-x86-64.so.2 ]]; then
+          rev=$(jq -r ".nodes[.nodes.root.inputs.nixpkgs].locked.rev" flake.lock)
+          libc=$(nix build --no-link --print-out-paths "github:NixOS/nixpkgs/$rev#glibc^out")
+          mkdir -p /lib64
+          ln -s "$libc/lib/ld-linux-x86-64.so.2" /lib64/ld-linux-x86-64.so.2
+        fi
+        echo "Tested commit: $CI_COMMIT_SHA"
+        echo "ClickHouse $(clickhouse local --query "SELECT version()")"
+        goose -version
+        bash clickhouse/tests/rehearse.sh
+      '

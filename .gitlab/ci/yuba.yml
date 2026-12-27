@@ -1,0 +1,148 @@
+# Validates yuba config, scripts and lockfiles. `changes` lists every file the
+# job reads. An MR that touches none of them leaves the result as it is on main,
+# and main runs this itself when one of them changes there.
+# When this job, or a script it runs, starts to read another file, add that file
+# to `changes` in the same commit. Without it, a change that breaks the file
+# passes here, and the next MR that touches a listed file fails instead.
+yuba-validate:
+  stage: test
+  tags: [build-stack-medium]
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
+      changes:
+        - .gitlab-ci.yml
+        - .gitlab/ci/yuba.yml
+        - .gitlab/ci/deploy.yml
+        - flake.lock
+        - yuba.yml
+        - yuba.preview.yml
+        - flake.nix
+        - nix/**/*
+        - clickhouse/**/*
+        - router/**/*
+        - ansible/playbooks/home_gateway_stack/**/*
+        - ansible/playbooks/home_router/**/*
+        - ansible/playbooks/monitoring_stack/**/*
+        - config/adguard-settings.json
+        - config/authorized_keys
+        - config/openbao-aws.json
+        - config/otel-collector-image.txt
+        - config/ssh/**/*
+        - config/technitium-settings.json
+        - config/tenants.yml
+        - config/updates.yml
+        - config/vm.yml
+        - scripts/technitium-apply.sh
+        - tofu/home/talos_cluster.tf
+        - scripts/yuba-cred
+        - scripts/ci-nix-run.sh
+        - scripts/ci-yuba-env.sh
+        - scripts/ci-yuba-apply.bb
+        - scripts/check-yuba-ci.bb
+        - scripts/check-runner-cache.sh
+        - scripts/ci-otel-central-config.sh
+        - scripts/talos-drain-for-reboot.sh
+        - tofu/k8s-platform/gitlab_runner.values.yaml.tftpl
+        - tofu/**/.terraform.lock.hcl
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - |
+      set -eu
+      sh scripts/ci-nix-run.sh bash yq-go babashka coreutils findutils gawk gnused git goose -- bash -c '
+        set -euo pipefail
+        bash -n scripts/yuba-cred
+        bash -n scripts/ci-yuba-env.sh
+        bash -n scripts/talos-drain-for-reboot.sh
+        bash -n nix/hosts/monitoring-stack/clickhouse-goose.sh
+        bash -n clickhouse/tests/rehearse.sh
+        goose -dir clickhouse/migrations validate
+        bb scripts/check-yuba-ci.bb
+        bash scripts/check-runner-cache.sh
+        for d in tofu tofu/identity tofu/k8s-platform tofu/k8s-apps tofu/home/kestra-flows; do
+          test -s "$d/.terraform.lock.hcl"
+        done
+      '
+    - sh scripts/ci-nix-run.sh bash git gnutar gzip coreutils yq-go jq curl -- bash scripts/ci-otel-central-config.sh
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - report/otel-central.yaml
+
+# Loads yuba.yml and yuba.preview.yml with the Yuba revision that flake.lock pins,
+# without credentials or a ledger. Yuba refuses unknown fields and engines, so a
+# config that is ahead of the pin would stop `yuba-apply` on main for every stack,
+# not only the new one. This does not prove that management-stack runs that
+# revision: deploy it there before you merge a yuba.yml that needs it.
+yuba-config-loads:
+  stage: test
+  tags: [build-stack-medium]
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
+      changes:
+        - .gitlab-ci.yml
+        - .gitlab/ci/yuba.yml
+        - flake.lock
+        - yuba.yml
+        - yuba.preview.yml
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+    YUBA_LEDGER_BUCKET: unused
+    YUBA_LEDGER_KMS_KEY: unused
+    YUBA_RUNNER_MANAGEMENT_STACK_HOST: unused
+  script:
+    - |
+      set -eu
+      rev="$(nix eval --raw --impure --expr 'let l = builtins.fromJSON (builtins.readFile ./flake.lock); in l.nodes.${l.nodes.root.inputs.yuba}.locked.rev')"
+      nix shell "github:shedrachokonofua/yuba/$rev" --command bash -euo pipefail -c '
+        yuba select yuba.yml
+        YUBA_CONFIG=yuba.preview.yml yuba select yuba.preview.yml
+      '
+
+# Single automatic patch-mode apply job on protected `main`, running on the
+# `management-stack` shell runner with zero standing credentials.
+# `yuba apply --changed --skip-local` checks each server-side stack's S3 ledger
+# head against HEAD in DAG order:
+#   - skips `core` (run: local)
+#   - skips untouched or already-applied stacks in <1s
+#   - auto-applies safe adds/updates for touched stacks (blocks deletes/replaces)
+yuba-apply:
+  stage: apply
+  tags: [management-stack]
+  resource_group: yuba-apply
+  environment:
+    name: aether-prod
+  # Exit 2 = typed yuba WIP deferral (<24h) -> yellow warning badge;
+  # exit 0 = all eligible stacks converged; exit 1 = real error or expired WIP (>24h).
+  allow_failure:
+    exit_codes:
+      - 2
+  needs: []
+  interruptible: false
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")'
+  id_tokens:
+    BAO_TOKEN:
+      aud: https://bao.home.shdr.ch
+    # step-ca treats each JWT jti as single-use, so SSH and X.509 signing
+    # each need their own id_token.
+    STEP_TOKEN:
+      aud: https://gitlab.home.shdr.ch
+    STEP_SSH_TOKEN:
+      aud: https://gitlab.home.shdr.ch
+  variables:
+    # Full history so yuba can diff <last_applied_sha>..HEAD accurately per stack.
+    GIT_DEPTH: "0"
+    STEP_CA_URL: "https://ca.shdr.ch"
+    STEP_CA_FINGERPRINT: "0f905ab355cd4378d09a36797e8ced5b75aa424bcbbe6387d5e4bb15d3b4fedf"
+    AETHER_OPENBAO_JWT_ROLE: "aether-yuba-apply"
+  script:
+    - |
+      if command -v bb >/dev/null; then
+        bb scripts/ci-yuba-apply.bb
+      else
+        sh scripts/ci-nix-run.sh babashka -- bb scripts/ci-yuba-apply.bb
+      fi

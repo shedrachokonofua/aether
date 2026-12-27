@@ -48,7 +48,11 @@
 (def active-stacks (:stacks (yaml/parse-string (slurp "yuba.yml"))))
 (def preview-stacks (:stacks (yaml/parse-string (slurp "yuba.preview.yml"))))
 (def stacks (merge active-stacks preview-stacks))
-(def ci (yaml/parse-string (slurp ".gitlab-ci.yml")))
+(defn load-ci [path]
+  (let [root (yaml/parse-string (slurp path))
+        locals (keep :local (:include root))]
+    (apply merge root (map #(yaml/parse-string (slurp %)) locals))))
+(def ci (load-ci ".gitlab-ci.yml"))
 (def vm (yaml/parse-string (slurp "config/vm.yml")))
 (def tracked
   (str/split-lines (:out (proc/shell {:out :string} "git" "ls-files"))))

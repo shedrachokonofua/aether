@@ -34,13 +34,38 @@ locals {
 # ConfigMap — llama-swap config
 # =============================================================================
 
+# Check at apply, before changing either the watched configuration or the pod.
+resource "terraform_data" "llama_idle" {
+  triggers_replace = [
+    filesha256("${path.module}/llama_swap.tf"),
+    filesha256("${path.module}/llama-idle.sh"),
+    sha256(jsonencode(local.llama_config_data)),
+  ]
+
+  provisioner "local-exec" {
+    command = "bash \"${path.module}/llama-idle.sh\""
+    environment = {
+      API         = local.kubernetes_provider_host
+      NAMESPACE   = local.llama_swap_ns
+      CLIENT_CERT = base64decode(local.core_sec.kubernetes_client_certificate)
+      CLIENT_KEY  = base64decode(local.core_sec.kubernetes_client_key)
+      CLUSTER_CA  = base64decode(local.kubernetes_ca_certificate)
+    }
+  }
+}
+
 resource "kubernetes_config_map_v1" "llama_swap_config" {
   metadata {
     name      = "llama-swap-config"
     namespace = local.llama_swap_ns
   }
 
-  data = {
+  depends_on = [terraform_data.llama_idle]
+  data       = local.llama_config_data
+}
+
+locals {
+  llama_config_data = {
     "config.yaml" = <<-YAML
       healthCheckTimeout: 900
       logLevel: info

@@ -1,0 +1,106 @@
+molecule-pin:
+  stage: test
+  tags: [build-stack-medium]
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
+      changes:
+        - tofu/k8s-apps/daimyo.tf
+        - scripts/ci-molecule-pin.sh
+        - scripts/ci-nix-run.sh
+        - flake.lock
+        - .gitlab-ci.yml
+        - .gitlab/ci/services.yml
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - sh scripts/ci-nix-run.sh bash crane gnutar gnused coreutils -- bash scripts/ci-molecule-pin.sh
+
+# Runs the LiteLLM hook contract inside the LiteLLM image that
+# tofu/k8s-apps/litellm.tf pins. Change both image references together.
+# The 120 CPU request keeps the proxy's cold import fast enough for its 4Gi
+# memory limit. Jobs with no KUBERNETES_CPU_REQUEST get the manager's 128Mi.
+litellm-hooks-contract:
+  stage: test
+  tags: [build-stack-medium]
+  image:
+    name: ghcr.io/berriai/litellm:v1.112.1@sha256:2a7674629d3fe9307c7906a2d72488de6a875e27228fbe0332756753ec4d24b2
+    entrypoint: [""]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - tofu/k8s-apps/litellm_hooks.py
+        - tofu/k8s-apps/litellm_hooks_contract/**/*
+        - tofu/k8s-apps/litellm.tf
+        - .gitlab-ci.yml
+        - .gitlab/ci/services.yml
+  script:
+    - |
+      set -eu
+      pin="$(sed -n 's/^[[:space:]]*litellm_image[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' tofu/k8s-apps/litellm.tf)"
+      if [ "$CI_JOB_IMAGE" != "$pin" ]; then
+        echo "FAIL: this job runs $CI_JOB_IMAGE, but litellm.tf pins '$pin'" >&2
+        exit 1
+      fi
+      exec tofu/k8s-apps/litellm_hooks_contract/fixtures/lab.sh
+
+# Renders the router candidate and runs its probe against local stubs. Neither
+# contacts the router.
+router-validate:
+  stage: test
+  tags: [build-stack-medium]
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
+      changes:
+        - .gitlab-ci.yml
+        - .gitlab/ci/services.yml
+        - flake.lock
+        - scripts/ci-nix-run.sh
+        - router/**/*
+        - ansible/playbooks/home_router/**/*
+        - config/vm.yml
+        - config/otel-collector-image.txt
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - sh scripts/ci-nix-run.sh bash babashka yq-go coreutils gnugrep gnused -- bash -euo pipefail -c './router/test && ./router/test-probe'
+
+# Measures Matrix HTTP requests sent by apprise-api 2.2.0 (Apprise 2.3.0)
+# against a TLS-only localhost fake Matrix server with the pinned 404/0B
+# discovery response. Uses the same image digest as notifications-stack.
+apprise-matrix-requests-measure:
+  stage: test
+  tags: [build-stack-light]
+  image:
+    name: docker.io/caronc/apprise:2.2.0@sha256:8a7654c329ce3821848b8052ba915bcf5a3e02dd3ce817c8fa1427fb60bdeae7
+    entrypoint: [""]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - nix/hosts/notifications-stack/default.nix
+        - scripts/measure-apprise-matrix-requests.py
+        - .gitlab-ci.yml
+        - .gitlab/ci/services.yml
+  script:
+    - python3 scripts/measure-apprise-matrix-requests.py
+
+# Renders the Siren gateway block and runs stock Caddy on loopback against
+# a stand-in file store. The report is a supplementary record for the owner.
+siren-caddy-test:
+  stage: test
+  tags: [build-stack-medium]
+  image: nixos/nix:2.36.0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+    GIT_DEPTH: "0"
+    SIREN_REPORT_FILE: "report/siren-caddy-test-report.txt"
+  script:
+    - sh scripts/ci-nix-run.sh python3 python3Packages.jinja2 python3Packages.markupsafe caddy -- python3 scripts/test-siren-caddyfile.py
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - report/siren-caddy-test-report.txt
