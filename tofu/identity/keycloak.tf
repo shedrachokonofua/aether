@@ -2648,13 +2648,36 @@ resource "keycloak_openid_client_default_scopes" "orion_next_default_scopes" {
   default_scopes = ["basic", "profile"]
 }
 
-# The only audience its tokens get.
+# The audiences its tokens may get. For Meridian it asks for none in particular;
+# for Deskplane it asks for `deskplane` and the token is good there alone.
 resource "keycloak_openid_audience_protocol_mapper" "orion_next_meridian_audience" {
   realm_id  = keycloak_realm.aether.id
   client_id = keycloak_openid_client.orion_next.id
   name      = "meridian-audience"
 
   included_custom_audience = "https://meridian.home.shdr.ch/mcp"
+  add_to_access_token      = true
+}
+
+# Lets Meridian exchange an Orion Next token in turn, for the sources that need
+# to know who is calling (Deskplane's lists and screenshots).
+resource "keycloak_openid_audience_protocol_mapper" "orion_next_meridian_exchange_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.orion_next.id
+  name      = "meridian-exchange-audience"
+
+  included_client_audience = keycloak_openid_client.meridian_exchange.client_id
+  add_to_access_token      = true
+}
+
+# Live screens: status, view tickets and pausing, as Orion does
+# (kubernetes/deskplane.tf `accessTokens`).
+resource "keycloak_openid_audience_protocol_mapper" "orion_next_deskplane_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.orion_next.id
+  name      = "deskplane-audience"
+
+  included_client_audience = keycloak_openid_client.deskplane.client_id
   add_to_access_token      = true
 }
 

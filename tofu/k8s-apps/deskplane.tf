@@ -389,13 +389,14 @@ resource "helm_release" "deskplane" {
       redirectURL     = "${local.deskplane_public_url}/auth/callback"
       # user:<preferred_username>, the principal Daimyo puts in act (daimyo.tf).
       principal = { claim = "preferred_username", prefix = "user:" }
-      # Orion's exchanged tokens (keycloak.tf orion_deskplane_audience): status
+      # Orion's and Orion Next's exchanged tokens (keycloak.tf
+      # orion_deskplane_audience, orion_next_deskplane_audience): status
       # reads and view tickets only.
-      accessTokens = { audience = "deskplane", clients = ["orion"] }
+      accessTokens = { audience = "deskplane", clients = ["orion", "orion-next"] }
     }
 
-    # Only Orion's Screen tab (and Deskplane itself) may frame sessions.
-    frameAncestors = ["https://home.shdr.ch"]
+    # Only Orion, Orion Next (and Deskplane itself) may frame sessions.
+    frameAncestors = ["https://home.shdr.ch", "https://orion-next-pop.pop.home.shdr.ch"]
 
     gateway = {
       enabled = true
