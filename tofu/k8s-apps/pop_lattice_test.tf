@@ -69,3 +69,8 @@ resource "kubectl_manifest" "pop_lattice_test" {
     }
   }
 }
+
+# The first run stopped before testing anything: Pop's databases need pgaudit loaded. This is the same Job with it.
+resource "kubectl_manifest" "pop_lattice_test_2" {
+  yaml_body = replace(replace(kubectl_manifest.pop_lattice_test.yaml_body, "\"name\": \"pop-lattice-test\"", "\"name\": \"pop-lattice-test-2\""), "PRELOAD-pg_trickle", "PRELOAD-pgaudit,pg_trickle")
+}
