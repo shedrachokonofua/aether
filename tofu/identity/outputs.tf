@@ -44,6 +44,12 @@ output "keycloak_cicada_automation_client_secret" {
   sensitive   = true
 }
 
+output "keycloak_orion_next_client_secret" {
+  description = "Keycloak client secret Orion Next's worker exchanges tokens with (realm aether)"
+  value       = keycloak_openid_client.orion_next.client_secret
+  sensitive   = true
+}
+
 output "keycloak_metatron_client_secret" {
   description = "Keycloak client secret for the metatron service account (client credentials, realm aether)"
   value       = keycloak_openid_client.metatron.client_secret

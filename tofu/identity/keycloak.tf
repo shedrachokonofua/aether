@@ -2620,6 +2620,55 @@ resource "keycloak_openid_client_optional_scopes" "meridian_mcp_optional_scopes"
   optional_scopes = ["address", "phone", "microprofile-jwt"]
 }
 
+# Orion Next's worker runs on his computer with the Daimyo CLI's sign-in. It
+# exchanges that token here (RFC 8693) for one addressed to Meridian, as Orion
+# does for `daimyo`, `deskplane` and `pop`. Keycloak lets only a confidential
+# client exchange, and only a token addressed to it. The secret alone opens
+# nothing: this client has no sign-in and no identity of its own.
+resource "keycloak_openid_client" "orion_next" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = "orion-next"
+  name      = "Orion Next (token exchange)"
+  enabled   = true
+
+  access_type                     = "CONFIDENTIAL"
+  service_accounts_enabled        = false
+  standard_flow_enabled           = false
+  direct_access_grants_enabled    = false
+  implicit_flow_enabled           = false
+  standard_token_exchange_enabled = true
+  full_scope_allowed              = false
+}
+
+# `profile` carries `preferred_username`, by which Meridian names the caller.
+resource "keycloak_openid_client_default_scopes" "orion_next_default_scopes" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.orion_next.id
+
+  default_scopes = ["basic", "profile"]
+}
+
+# The only audience its tokens get.
+resource "keycloak_openid_audience_protocol_mapper" "orion_next_meridian_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.orion_next.id
+  name      = "meridian-audience"
+
+  included_custom_audience = "https://meridian.home.shdr.ch/mcp"
+  add_to_access_token      = true
+}
+
+# Lets Orion Next exchange a Daimyo CLI token.
+resource "keycloak_openid_audience_protocol_mapper" "daimyo_orion_next_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.daimyo.id
+  name      = "orion-next-audience"
+
+  included_client_audience = keycloak_openid_client.orion_next.client_id
+  add_to_id_token          = false
+  add_to_access_token      = true
+}
+
 # Meridian tells a source that needs it who is calling by token exchange
 # (RFC 8693, kubernetes/meridian.tf `exchange`): it brings the person's token
 # here as this client and asks for one addressed to the source, so Deskplane and
