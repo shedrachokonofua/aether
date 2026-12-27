@@ -230,7 +230,15 @@ in
     }
   ];
 
-  networking.firewall.extraInputRules = "ip protocol vrrp accept";
+  # Allow unicast VRRP advertisements from the DNS peer only. Uses
+  # extraCommands because both resolver LXCs run the default iptables firewall
+  # backend (extraInputRules only applies when networking.nftables.enable = true).
+  networking.firewall.extraCommands = ''
+    iptables -A nixos-fw -p vrrp -s ${cfg.vrrpPeerAddress} -j nixos-fw-accept
+  '';
+  networking.firewall.extraStopCommands = ''
+    iptables -D nixos-fw -p vrrp -s ${cfg.vrrpPeerAddress} -j nixos-fw-accept || true
+  '';
 
   services.resolved.enable = false;
 
