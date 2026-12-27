@@ -54,9 +54,11 @@ manual-deploy-required:
         - flake.lock / nix/** and the config/, scripts/ and ansible/ files hosts read
                                  -> deploy affected NixOS hosts: task configure:<host>
         - clickhouse/**          -> deploy monitoring-stack first, then run the migrations
-        - router/**, ansible/playbooks/home_router/**
-                                 -> gated by owner-approval; NOT deployable yet (needs
-                                    cutover approval and a repeat of the exporter rollback drill)
+        - router/**              -> gated by owner-approval; Yuba cutover NOT deployable yet
+                                    (needs cutover approval and a repeat of the exporter rollback drill)
+        - ansible/playbooks/home_router/**
+                                 -> gated by owner-approval; existing router playbooks (e.g.
+                                    `task configure:vyos-exporter`) remain deployable once approved
         - docker/**              -> rebuild/push affected container image(s)
       Manual follow-up noted (non-blocking warning; see manual-deploy-pending on main after merge).
       EOF
@@ -75,7 +77,8 @@ owner-approval:
         - tofu/k8s-apps/daimyo.tf
         - tofu/k8s-apps/metatron.tf
         - tofu/k8s-platform/vcluster.tf
-        # Router cutover is not yet approved/drill-verified.
+        # Router Yuba cutover is not yet approved/drill-verified; existing
+        # home_router playbooks also require owner approval before deploy.
         - router/**/*
         - ansible/playbooks/home_router/**/*
         # Secrets feed identity (auto-applied), k8s-platform, k8s-apps, and core.
@@ -116,9 +119,11 @@ manual-deploy-pending:
         - flake.lock / nix/** and the config/, scripts/ and ansible/ files hosts read
                                  -> deploy affected NixOS hosts: task configure:<host>
         - clickhouse/**          -> deploy monitoring-stack first, then run the migrations
-        - router/**, ansible/playbooks/home_router/**
-                                 -> NOT deployable yet: needs the owner's cutover approval
-                                    and a repeat of the exporter rollback drill
+        - router/**              -> Yuba cutover NOT deployable yet: needs the owner's cutover
+                                    approval and a repeat of the exporter rollback drill
+        - ansible/playbooks/home_router/**
+                                 -> gated by owner-approval; run the relevant router playbook
+                                    (e.g. `task configure:vyos-exporter`) if approved for deploy
         - docker/**              -> rebuild/push affected container image(s)
       Click Play after completing the manual follow-up (optional; does not block CI).
       EOF

@@ -51,6 +51,9 @@
     enable = true;
     onRenew = [ "vault-agent.service" ];
   };
+  # Allow protected so/aether main CI (yuba-apply on management-stack) to
+  # activate this host via short-lived step-ca SSH user certs.
+  aether.base.additionalPrincipals = [ "gitlab-ci/so/aether/main" ];
   
   # OpenBao agent for secrets management (osquery enroll secret)
   aether.openbao-agent = {
@@ -59,7 +62,8 @@
   };
   aether.osquery-agent.enable = true;
 
-  # Firewall - SSH only (opened by base.nix); the sensors listen on nothing.
+  # Firewall - SSH (base.nix), sshesame canary (metatron-canaries.nix), and
+  # Suricata metrics from management-stack (suricata.nix).
   networking.hostName = facts.vm.ids_stack.name;
   networking.firewall.enable = true;
 

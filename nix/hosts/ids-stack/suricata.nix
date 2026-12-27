@@ -477,6 +477,7 @@ in
           "${./suricata-exporter.py}"
           "--socket ${config.services.suricata.settings.unix-command.filename}"
           "--interface ${lib.escapeShellArg captureInterface}"
+          "--listen-address 0.0.0.0"
           "--listen-port ${toString metricsPort}"
         ];
         # The command socket is mode 0660, owned by Suricata's user.
@@ -497,6 +498,17 @@ in
   aether.otel-agent.prometheusScrapeConfigs = [
     { job_name = "suricata"; scrape_interval = "30s"; targets = [ "127.0.0.1:${toString metricsPort}" ]; }
   ];
+
+  # Allow management-stack (VLAN 2) to scrape Suricata metrics while keeping
+  # the port closed to the rest of the network. Uses extraCommands because
+  # ids-stack runs the default iptables firewall backend (extraInputRules only
+  # applies when networking.nftables.enable = true).
+  networking.firewall.extraCommands = ''
+    iptables -A nixos-fw -p tcp -s ${facts.vm.management_stack.ip.vyos} --dport ${toString metricsPort} -j nixos-fw-accept
+  '';
+  networking.firewall.extraStopCommands = ''
+    iptables -D nixos-fw -p tcp -s ${facts.vm.management_stack.ip.vyos} --dport ${toString metricsPort} -j nixos-fw-accept || true
+  '';
 
   # The OTel agent ingests within seconds; a day of files is the buffer for a
   # collector outage.
