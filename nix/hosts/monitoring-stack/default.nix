@@ -233,6 +233,41 @@ in
         resourceAttributes = { "log.source" = "qss_observations"; };
       };
 
+      # The rack switch's own event log (host-services.nix, collectors.syslog),
+      # as service `rack-switch` in otel.otel_logs: no log.source, so the
+      # central collector keeps it in its default log pipeline. `timestamp` is
+      # when the exporter read the line; the switch's own time is kept in the
+      # device_time attribute, because the switch clock drifts.
+      extraLogPipelines.qss_syslog = {
+        receiver = {
+          include = [ "/var/lib/qss-exporter/syslog/*.ndjson" ];
+          start_at = "beginning";
+          delete_after_read = true;
+          retry_on_failure = { enabled = true; max_elapsed_time = 0; };
+          resource = { "service.name" = "rack-switch"; };
+          operators = [
+            {
+              type = "json_parser";
+              parse_from = "body";
+              parse_to = "attributes";
+              timestamp = { parse_from = "attributes.timestamp"; layout = "%Y-%m-%dT%H:%M:%S.%LZ"; };
+              severity = {
+                parse_from = "attributes.severity";
+                mapping = { fatal = [ "emerg" "alert" "crit" ]; error = "err"; warn = "warning"; info = [ "notice" "info" ]; };
+              };
+            }
+            { type = "move"; from = "attributes.message"; to = "body"; }
+          ];
+          max_log_size = "1MiB";
+        };
+        storage = {
+          directory = "/var/lib/qss-exporter/otel-storage";
+          create_directory = true;
+          timeout = "1s";
+          compaction = { on_start = true; directory = "/var/lib/qss-exporter/otel-storage"; };
+        };
+      };
+
       # Same shape as qss_observations; the central collector already routes
       # log.source=gigahub_observations (collector.nix) into network.ingest,
       # where 16-gigahub-observations.sql's MV feeds network.observations.

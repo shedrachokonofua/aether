@@ -50,6 +50,58 @@ groups:
         annotations:
           summary: "Heartbeat — if Kuma stops receiving this, home monitoring is down"
 
+      - uid: vm-telemetry-agent-silent
+        title: VM Telemetry Agent Silent
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                -- Every VM agent sends system.uptime under its host name. The list is explicit
+                -- so a VM that has been silent for long still alerts; update it with the fleet.
+                SELECT host_name, toUInt8(host_name NOT IN (
+                  SELECT ServiceName FROM otel.otel_metrics_gauge
+                  WHERE ServiceName IN ('adguard-secondary','backup-stack','bastion','build-stack','gitlab','home-gateway-stack','intrusion-detection-stack','iot-management-stack','keycloak','management-stack','metatron-vantage','monitoring-stack','network-file-server','notifications-stack','openbao','router','seaweedfs','step-ca')
+                    AND MetricName = 'system.uptime' AND TimeUnix > now() - INTERVAL 15 MINUTE
+                )) AS value
+                FROM (SELECT arrayJoin(['adguard-secondary','backup-stack','bastion','build-stack','gitlab','home-gateway-stack','intrusion-detection-stack','iot-management-stack','keycloak','management-stack','metatron-vantage','monitoring-stack','network-file-server','notifications-stack','openbao','router','seaweedfs','step-ca']) AS host_name)
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.host_name }} has sent no telemetry for 15 minutes'
+          description: 'Its metrics and logs are missing, so other alerts for this host cannot fire. If the host is up, check systemctl status opentelemetry-collector there (on the router, the otel container).'
+
       # Host Alerts
       - uid: host-high-cpu
         title: Host High CPU

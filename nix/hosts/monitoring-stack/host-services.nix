@@ -176,8 +176,10 @@ let
     [collectors.${c}]
     enabled = true
     '') [ "device_info" "sensor" "port_stats" "port_status" "ddm" "cable" "fec" "lacp" "lldp" "mac_fdb" ]}
+    # The switch's own event log, the only record of why it restarted. Shipped
+    # by extraLogPipelines.qss_syslog (default.nix) into otel.otel_logs.
     [collectors.syslog]
-    enabled = false
+    enabled = true
     directory = "/var/lib/qss-exporter/syslog"
   '';
 

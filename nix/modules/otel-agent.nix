@@ -442,6 +442,10 @@ in
         ];
 
         # Extensions for persistent storage (cursor positions and durable export queue)
+        # `recreate`: a host that loses power can leave a corrupt bbolt file, and
+        # the collector then panics on every start until systemd gives up
+        # (monitoring-stack, 2026-12-27). With it the collector renames the file
+        # to <name>.<timestamp>.backup and starts with an empty one.
         extensions = mkMerge [
           # Bounded disk-backed sending_queue under StateDirectory (/var/lib/opentelemetry-collector)
           # so both DynamicUser and runAsRoot agents survive monitoring-stack restarts without losing backlog.
@@ -449,6 +453,7 @@ in
             "file_storage/queue" = {
               directory = "${cfg.storagePath}/queue";
               create_directory = true;
+              recreate = true;
               compaction = {
                 on_start = true;
                 directory = "${cfg.storagePath}/queue";
@@ -459,20 +464,23 @@ in
             "file_storage/journald_checkpoint" = {
               directory = cfg.storagePath;
               create_directory = true;
+              recreate = true;
             };
           })
           (mkIf cfg.filelog.enable {
             "file_storage/filelog_checkpoint" = {
               directory = cfg.storagePath;
               create_directory = true;
+              recreate = true;
             };
           })
           # JSON filelog checkpoints
           (mapAttrs' (name: _: nameValuePair "file_storage/${name}_checkpoint" {
             directory = cfg.storagePath;
             create_directory = true;
+            recreate = true;
           }) cfg.jsonFilelogs)
-          (mapAttrs' (name: p: nameValuePair "file_storage/${name}_cursor" p.storage) cfg.extraLogPipelines)
+          (mapAttrs' (name: p: nameValuePair "file_storage/${name}_cursor" ({ recreate = true; } // p.storage)) cfg.extraLogPipelines)
         ];
 
         processors = {

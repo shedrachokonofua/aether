@@ -660,6 +660,8 @@ always-firing Uptime Kuma heartbeat; it is not an incident source.
 | Disk Space Low         | critical | <10% free space                  |
 | Disk SMART Unhealthy   | critical | SMART status failure             |
 | GPU Thermal Throttling | critical | Hardware thermal slowdown active |
+| VM Telemetry Agent Silent | warning | A VM sent no `system.uptime` for 15m, held for 5m |
+| Rack Switch Restarted  | critical | The switch logged a cold or warm boot in the last 30m |
 | Host High CPU          | warning  | >90% CPU for 5m                  |
 | Host High Memory       | warning  | >90% memory for 5m. While `nix-builder` (VM 1033) is on (at least three distinct `proxmox-cluster` sources report `pve_up = 1` in the 10-minute window), suppress `neo` (`192.168.2.205:9100`) only when mean available memory is at least 4,000,000,000 bytes. The 4 GB floor is a chosen policy and not a measured harm point. Missing or incomplete builder data keeps the 90% rule. |
 | Proxmox Host OOM Kill  | warning  | Any positive increase in `node_vmstat_oom_kill` (`otel.otel_metrics_gauge`) over 15m (`for: 0s`) across all Proxmox hosts. Ignores `NoRecordedValue` markers (`Flags` bit 1) and counts counter resets and reboots as 0. |
@@ -868,6 +870,10 @@ candidates that resolve. These tables are fed by sealed-NDJSON observations
 from `vyos-exporter`, `gigahub-exporter`, and `qss-exporter` into
 `network.observations`; an address never observed by any of those exporters
 stays unattributed.
+
+`qss-exporter` also ships the rack switch's own event log to `otel.otel_logs`
+as `ServiceName = 'rack-switch'`. `Timestamp` is when the exporter read the
+line. The switch's own time is in `LogAttributes['device_time']` and can drift.
 
 Both identity tables are `AggregatingMergeTree` tables whose parts merge
 lazily, so queries against them must aggregate rather than select aggregate
