@@ -16,11 +16,11 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  # 92feb8f6 (pipeline 33652) expands include:local CI files in shadow input_digest reuse.
-  cicada_release        = "a64e826955ef78dd7f022fc394a8d1b4a8d85ed3"
-  cicada_daimyo_release = "a64e826955ef78dd7f022fc394a8d1b4a8d85ed3"
+  # 4b04abb7 (pipeline 33771) rolls !217 and !218 (controller clocks/recovery/priority, machine retries/timers).
+  cicada_release        = "4b04abb733649bdbc7cdaed7d3868cbbc031ff6d"
+  cicada_daimyo_release = "4b04abb733649bdbc7cdaed7d3868cbbc031ff6d"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:94bd67147c7025b6106ac5ac518a2c7f1492ded52308d8fb701cc948a59d2e5e"
+  cicada_image_digest   = "sha256:aac9cc534fad7a0c0915f0f0d313ae36b876659105ccb684738aa905dbfb1274"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
