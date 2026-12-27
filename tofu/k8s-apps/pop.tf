@@ -277,7 +277,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
           "gnomon.otel_resource_attributes" = "k8s.namespace.name=${local.pop_namespace},db.cnpg.cluster=${local.pop_database_cluster}"
           # pop-api registers each app database that has jobs. Each takes one
           # slot and one worker. An undelivered backlog may hold at most 2 GB
-          # of the 10 GiB volume.
+          # of the 100 GiB volume.
           "pg_jetstream.databases"             = ""
           "pg_jetstream.schedule_under_target" = "on"
           "max_slot_wal_keep_size"             = "2GB"
@@ -285,7 +285,7 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
           "max_worker_processes"               = "64"
         })
       }
-      storage = { size = "10Gi", storageClass = local.cnpg_storage_class }
+      storage = { size = "100Gi", storageClass = local.cnpg_storage_class }
       bootstrap = { initdb = {
         database = local.pop_database
         owner    = local.pop_database_user
