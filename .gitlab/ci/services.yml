@@ -11,6 +11,10 @@ molecule-pin:
         - flake.lock
         - .gitlab-ci.yml
         - .gitlab/ci/services.yml
+        - .gitlab/ci/yuba.yml
+    # web/api pipelines on main have no push diff and yuba-apply diffs against
+    # each stack's S3 ledger, so always verify the Molecule pin pair.
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")'
   variables:
     NIX_CONFIG: "experimental-features = nix-command flakes"
   script:

@@ -194,7 +194,36 @@
   (is (empty? (for [file tracked
                     :when (and (some #(matches? (:watch (val %)) file) new-stacks)
                                (not (matches? (ci-changes :yuba-validate) file)))]
-                file))))
+                file)))
+  (is (matches? (ci-changes :yuba-validate) ".gitlab/ci/services.yml")))
+
+(deftest molecule-pin-gates-yuba-apply
+  (let [apply-needs (get-in ci [:yuba-apply :needs])
+        pin-rules (get-in ci [:molecule-pin :rules])
+        push-mr-rule (first (filter :changes pin-rules))
+        unconditional-rules (remove :changes pin-rules)]
+    (is (some #(= {:job "molecule-pin" :optional true} %) apply-needs)
+        "yuba-apply must wait on molecule-pin when present without failing unrelated pipelines")
+    (is (not (get-in ci [:molecule-pin :allow_failure]))
+        "molecule-pin must fail closed")
+    (is (some? push-mr-rule))
+    (is (str/includes? (:if push-mr-rule) "$CI_PIPELINE_SOURCE == \"merge_request_event\""))
+    (is (str/includes? (:if push-mr-rule) "$CI_PIPELINE_SOURCE == \"push\""))
+    (doseq [file ["tofu/k8s-apps/daimyo.tf"
+                  "scripts/ci-molecule-pin.sh"
+                  "scripts/ci-nix-run.sh"
+                  "flake.lock"
+                  ".gitlab-ci.yml"
+                  ".gitlab/ci/services.yml"
+                  ".gitlab/ci/yuba.yml"]]
+      (is (matches? (:changes push-mr-rule) file) file))
+    (is (not (matches? (:changes push-mr-rule) "README.md")))
+    (is (not (matches? (:changes push-mr-rule) "tofu/k8s-apps/litellm.tf")))
+    (is (some #(and (str/includes? (:if %) "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH")
+                    (str/includes? (:if %) "$CI_PIPELINE_SOURCE == \"web\"")
+                    (str/includes? (:if %) "$CI_PIPELINE_SOURCE == \"api\""))
+              unconditional-rules)
+        "web and api pipelines on main must unconditionally run molecule-pin")))
 
 (let [{:keys [fail error]} (run-tests 'check-yuba-ci)]
   (System/exit (if (zero? (+ fail error)) 0 1)))
