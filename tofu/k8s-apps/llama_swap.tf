@@ -153,7 +153,7 @@ resource "kubernetes_config_map_v1" "llama_swap_config" {
         # LLAMA_MEDIA_MARKER fixes the image placeholder for multimodal /embedding calls.
         "wemm-embedding-omni-9b":
           cmd: >-
-            sh -c "LLAMA_MEDIA_MARKER='<__media__>' exec llama-server
+            sh -c "LLAMA_MEDIA_MARKER='<__media__>' OMP_WAIT_POLICY=PASSIVE exec llama-server
             --port $${PORT}
             -hf Xylolabs/WeMM-Embedding-Omni-9B-GGUF:Q8_0
             -hff WeMM-Embedding-Omni-9B-Q8_0.gguf
