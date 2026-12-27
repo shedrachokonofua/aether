@@ -404,9 +404,9 @@ capture total. Do not add pprof and eBPF estimates together. They can overlap.
 
 Provision the writer through core first. Run `task configure:monitoring-stack`
 and `task configure:monitoring-stack-access` (access grants/users only; forward
-ClickHouse schema migrations live in `clickhouse/migrations/` and remain gated
-on Goose rollout, so `task configure:monitoring-stack-schema` fails closed) and
-verify access with each reader role. Check the certificate identity on port
+ClickHouse schema migrations live in `clickhouse/migrations/` and apply through
+the enabled `clickhouse` Goose stack, so `task configure:monitoring-stack-schema`
+is disabled) and verify access with each reader role. Check the certificate identity on port
 14319 before enabling agents.
 In k8s-platform, `otel_profiling_pki_ready` requests the client certificate.
 Set core's `talos_ebpf_profiling_ready` and then k8s-platform's
@@ -437,6 +437,19 @@ inventory node name. Rows land in `otel.otel_logs` with `ServiceName` =
 `talos-time` and severity from `talos-level`. `facility`, `priority` and `seq`
 are kept as log attributes. Pod logs for the same node use `ServiceName` =
 `<namespace>/<pod>`, so the two don't collide.
+
+Two Grafana alerts in `tofu/k8s-platform/grafana_assets/alerting/rules/infra-k8s.yml` read these logs:
+
+- `talos-oom-sweep-detected` (critical) pages when one node logs more than one OOM controller kill line in 5 minutes. It does not count container exit code 137, so an app that exits 137 during a database outage does not page.
+- `talos-kernel-logs-missing` (warning) fires when a Ready node has sent no kernel log line for more than 72 hours. A node that is not Ready is left to the node Ready alerts.
+
+The limit is 72 hours because a healthy node can stay quiet for a long time. Gaps of up to 62.5 hours occurred after 2026-12-09. A single silent node is therefore reported late.
+
+The sweep rule uses `for: 0s` because it pages at the first evaluation that sees 2 kills in 5 minutes. A wait would delay the page. It could also miss two kills that are almost 5 minutes apart.
+
+The schema objects from `clickhouse/37-alert-log-hits.sql` are live in ClickHouse since 2026-12-26 16:04:43Z. Forward schema migrations apply through the `clickhouse` Goose stack (`apply_enabled: true` in `yuba.yml` since `5cd11f33`). `task configure:monitoring-stack-schema` is disabled. `task configure:monitoring-stack-access` reconciles grants and users only.
+
+The two alerts go live when the `yuba-apply` job on `main` succeeds after the rules merge. A push to `main` runs that job automatically. Since commit `2c74eff6`, the job accepts both `shdrch` and Cicada.
 
 ### VM serial consoles (panic capture)
 

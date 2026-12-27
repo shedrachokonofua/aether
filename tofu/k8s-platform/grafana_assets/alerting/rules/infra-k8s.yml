@@ -420,7 +420,7 @@ groups:
         data:
           - refId: A
             relativeTimeRange:
-              from: 900
+              from: 300
               to: 0
             datasourceUid: clickhouse
             model:
@@ -433,13 +433,7 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                SELECT node, toFloat64(count()) AS value FROM (
-                  SELECT e.namespace AS namespace, e.pod AS pod, e.container AS container, i.node AS node
-                  FROM (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, Attributes['container'] AS container, argMax(Value, TimeUnix) AS v FROM aether.alert_metrics_gauge WHERE ServiceName = 'kube-state-metrics' AND MetricName='kube_pod_container_status_last_terminated_exitcode' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, pod, container HAVING v = 137) AS e
-                  INNER JOIN (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, Attributes['container'] AS container, argMax(Value, TimeUnix) AS ts FROM aether.alert_metrics_gauge WHERE ServiceName = 'kube-state-metrics' AND MetricName='kube_pod_container_status_last_terminated_timestamp' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, pod, container) AS t ON e.namespace=t.namespace AND e.pod=t.pod AND e.container=t.container AND (toUnixTimestamp(now()) - t.ts) < 900
-                  INNER JOIN (SELECT Attributes['namespace'] AS namespace, Attributes['pod'] AS pod, argMax(Attributes['node'], TimeUnix) AS node FROM aether.alert_metrics_gauge WHERE ServiceName = 'kube-state-metrics' AND MetricName='kube_pod_info' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, pod) AS i ON e.namespace=i.namespace AND e.pod=i.pod
-                  GROUP BY e.namespace, e.pod, e.container, i.node
-                ) GROUP BY node
+                SELECT if(m.node != '', m.node, h.node) AS node, toFloat64(count()) AS value FROM aether.alert_log_hits AS h LEFT JOIN (SELECT Attributes['node'] AS node, argMax(Attributes['internal_ip'], TimeUnix) AS ip FROM otel.otel_metrics_gauge WHERE MetricName = 'kube_node_info' AND TimeUnix > now() - INTERVAL 30 MINUTE GROUP BY node) AS m ON m.ip = h.node WHERE h.Kind = 'talos_oom_kill' AND h.Timestamp > now() - INTERVAL 5 MINUTE GROUP BY node
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -460,12 +454,59 @@ groups:
               refId: C
         noDataState: OK
         execErrState: Error
-        for: 1m
+        for: 0s
         labels:
           severity: critical
         annotations:
-          summary: 'OOM kill sweep on {{ $labels.node }}: {{ $values.B.Value | printf "%.0f" }} containers SIGKILLed (exit 137) in 15m'
-          description: 'Multiple simultaneous 137 exits on one node = Talos PSI OOM sweep or node memory exhaustion. Victims are pods without a full-pod memory limit. Evidence: talosctl -n <node> get oomactions -o yaml; dmesg | grep ''OOM controller''.'
+          summary: 'Talos OOM sweep on {{ $labels.node }}: {{ $values.B.Value | printf "%.0f" }} OOM controller SIGKILL lines in 5m'
+          description: 'The Talos OOM controller logged more than one SIGKILL line on this node within 5 minutes. The count comes from those kernel log lines, not from container exit codes. Victims are usually pods without a full-pod memory limit. Evidence: talosctl -n <node> get oomactions -o yaml; talosctl -n <node> dmesg | grep ''runtime.OOMController''.'
+
+      - uid: talos-kernel-logs-missing
+        title: Talos Kernel Logs Missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT ready.node AS node, toFloat64(dateDiff('hour', seen.last_seen, now())) AS value FROM (SELECT node FROM (SELECT Attributes['node'] AS node, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName = 'kube_node_status_condition' AND Attributes['condition'] = 'Ready' AND Attributes['status'] = 'true' AND bitAnd(Flags, 1) = 0 AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY node) WHERE v = 1) AS ready LEFT JOIN (SELECT node, max(last_seen) AS last_seen FROM (SELECT if(info.node != '', info.node, s.node) AS node, s.last_seen FROM (SELECT node, max(last_seen) AS last_seen FROM aether.talos_kmsg_last_seen GROUP BY node) AS s LEFT JOIN (SELECT Attributes['node'] AS node, argMax(Attributes['internal_ip'], TimeUnix) AS ip FROM otel.otel_metrics_gauge WHERE MetricName = 'kube_node_info' AND TimeUnix > now() - INTERVAL 30 MINUTE GROUP BY node) AS info ON info.ip = s.node) GROUP BY node) AS seen ON ready.node = seen.node
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [72]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'No kernel logs from {{ $labels.node }} for {{ $values.B.Value | printf "%.0f" }} hours'
+          description: '{{ $labels.node }} is Ready but has sent no kernel log line for {{ $values.B.Value | printf "%.0f" }} hours. A very large number means no line was ever recorded. The sweep alert cannot see kills on this node. Check the node''s KmsgLogConfig, router rule SERVICES-to-TRUSTED 27 and the collector receiver tcp_log/talos_kmsg on monitoring-stack port 5140.'
 
       - uid: container-memcg-oom-loop
         title: Container Memcg OOM Loop
