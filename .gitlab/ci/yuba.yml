@@ -15,6 +15,7 @@ yuba-validate:
         - .gitlab/ci/yuba.yml
         - .gitlab/ci/deploy.yml
         - .gitlab/ci/services.yml
+        - .cicada/workflow.toml
         - flake.lock
         - yuba.yml
         - yuba.preview.yml

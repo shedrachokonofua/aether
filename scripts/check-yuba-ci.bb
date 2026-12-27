@@ -191,6 +191,57 @@
   (testing "auto-applied and unrelated changes stay free"
     (is (not (gated? "tofu/k8s-apps/litellm.tf" "README.md")))))
 
+(defn cicada-manual-deploy-paths []
+  (let [lines (str/split-lines (slurp ".cicada/workflow.toml"))
+        in-repo (->> lines
+                     (drop-while #(not= (str/trim %) "[repo]"))
+                     rest
+                     (take-while #(not (re-matches #"\s*\[.*\]\s*" %)))
+                     (map #(str/replace % #"\s+#.*$" ""))
+                     (str/join "\n"))
+        [_ body] (re-find #"(?s)\bmanual_deploy_paths\s*=\s*\[(.*?)\]" in-repo)]
+    (when (nil? body)
+      (throw (ex-info "missing [repo] manual_deploy_paths in .cicada/workflow.toml" {})))
+    (let [entries (vec (map second (re-seq #"\"([^\"]*)\"" body)))
+          leftover (-> body
+                       (str/replace #"\"[^\"]*\"" "")
+                       (str/replace #"[\s,]+" ""))]
+      (when-not (str/blank? leftover)
+        (throw (ex-info (str "unexpected tokens in manual_deploy_paths: " leftover) {})))
+      entries)))
+
+(deftest cicada-manual-deploy-paths-parity
+  (let [paths (cicada-manual-deploy-paths)
+        path-set (set paths)
+        manual? (fn [& files] (boolean (some #(matches? paths %) files)))
+        ci-manual (set (ci-changes :manual-deploy-required))]
+    (is (seq paths))
+    (testing "every glob satisfies cicada-policy validate_safe_path_pattern rules"
+      (doseq [p paths]
+        (is (not (str/blank? p)) (pr-str p))
+        (is (not (str/starts-with? p "/")) (str "leading slash in " p))
+        (is (not (some #{".."} (str/split p #"/"))) (str "parent traversal in " p))
+        (is (not (str/includes? p ":")) (str "unexpected repo-qualified prefix in " p))))
+    (testing "covers every .manual-deploy-changes entry from .gitlab/ci/deploy.yml"
+      (is (set/subset? ci-manual path-set)
+          (str "missing from .cicada/workflow.toml: " (sort (set/difference ci-manual path-set)))))
+    (testing "covers Ansible backup and Sanoid paths not managed by yuba-apply"
+      (doseq [p ["ansible/playbooks/backup_stack/**"
+                 "ansible/playbooks/network_file_server/**"]]
+        (is (contains? path-set p) p))
+      (doseq [file ["ansible/playbooks/backup_stack/sanoid.conf.j2"
+                    "ansible/playbooks/backup_stack/configure_offsite_backups/site.yml"
+                    "ansible/playbooks/network_file_server/configure_zfs.yml"
+                    "nix/hosts/ids-stack/suricata.nix"]]
+        (is (manual? file) file)))
+    (testing "mixed changes stay manual; auto-applied and unrelated changes stay auto"
+      (is (manual? "tofu/k8s-apps/litellm.tf" "nix/hosts/ids-stack/suricata.nix"))
+      (is (manual? "tofu/k8s-apps/litellm.tf" "ansible/playbooks/backup_stack/sanoid.conf.j2"))
+      (is (manual? "tofu/k8s-apps/litellm.tf" "ansible/playbooks/network_file_server/configure_zfs.yml"))
+      (is (not (manual? "tofu/k8s-apps/litellm.tf" "README.md"))))
+    (testing "yuba-validate runs when .cicada/workflow.toml changes"
+      (is (matches? (ci-changes :yuba-validate) ".cicada/workflow.toml")))))
+
 (deftest this-check-runs-when-its-inputs-change
   (is (empty? (for [file tracked
                     :when (and (some #(matches? (:watch (val %)) file) new-stacks)

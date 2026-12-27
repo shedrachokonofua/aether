@@ -6,8 +6,41 @@ auto_land_max_risk = "medium"
 # `locked_paths` would hold up every other release instead of asking me.
 
 [repo]
-# yuba-apply deploys every merge to main. A merge is live once that worked.
+# yuba-apply deploys every merge to main. A merge is live once that worked,
+# unless the change touches a path below that still needs manual deployment
+# (mirrors .manual-deploy-changes in .gitlab/ci/deploy.yml plus backup/Sanoid
+# playbooks not managed by yuba-apply).
 auto_deploys_on_merge = true
+manual_deploy_paths = [
+  "flake.lock",
+  "flake.nix",
+  "nix/**/*",
+  "router/**/*",
+  "ansible/playbooks/backup_stack/**",
+  "ansible/playbooks/home_gateway_stack/**/*",
+  "ansible/playbooks/home_router/**/*",
+  "ansible/playbooks/monitoring_stack/**/*",
+  "ansible/playbooks/network_file_server/**",
+  "config/adguard-settings.json",
+  "config/authorized_keys",
+  "config/openbao-aws.json",
+  "config/otel-collector-image.txt",
+  "config/ssh/**/*",
+  "config/technitium-settings.json",
+  "config/tenants.yml",
+  "config/updates.yml",
+  "config/vm.yml",
+  "scripts/technitium-apply.sh",
+  "docker/**/*",
+  "secrets/secrets.yml",
+  "tofu/*.tf",
+  "tofu/.terraform.lock.hcl",
+  "tofu/aws/**/*",
+  "tofu/google/**/*",
+  "tofu/oci/**/*",
+  "tofu/home/*.tf",
+  "tofu/home/modules/**/*",
+]
 
 [[repo.path_rules]]
 pattern = "scripts/test-*.py"
