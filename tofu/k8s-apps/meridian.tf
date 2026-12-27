@@ -52,7 +52,10 @@ locals {
   # dc1dc42c: `errors` of a source and read budgets per run (`budgets`). An older
   # Meridian refuses a configuration that names either, so take them out before
   # going back.
-  meridian_release = "dc1dc42c0c00304f089de78523c0e680693070bd"
+  # ca041d3f (main pipeline 30131): `redact` of a source hides values in what
+  # it answers. An older Meridian refuses a configuration that names `redact`,
+  # so remove it before a rollback.
+  meridian_release = "ca041d3f9fb0c366010ba5da6104734499b71c54"
   meridian_labels = {
     "app.kubernetes.io/name"       = "meridian"
     "app.kubernetes.io/managed-by" = "opentofu"
@@ -170,6 +173,16 @@ locals {
       "compare_listening_periods",
       "export_listening_data",
     ]
+  }
+  # What such a server's answers must never carry to a caller: `names` are
+  # field-name globs, `patterns` regular expressions.
+  meridian_mcp_redact = {
+    # Service account tokens that vcluster keeps in pod annotations, and any
+    # JWT elsewhere, such as in a log line.
+    k8s-ro = {
+      names    = ["vcluster.loft.sh/token-*"]
+      patterns = ["eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"]
+    }
   }
   # Not served from qBittorrent: shutdown_app, set_app_preferences (autorun
   # programs, WebUI sign-in, save paths) and install_search_plugin (it runs
@@ -393,6 +406,7 @@ locals {
           about = about
         },
         contains(keys(local.meridian_mcp_only), server) ? { only = local.meridian_mcp_only[server] } : {},
+        contains(keys(local.meridian_mcp_redact), server) ? { redact = local.meridian_mcp_redact[server] } : {},
       )
     },
   )
