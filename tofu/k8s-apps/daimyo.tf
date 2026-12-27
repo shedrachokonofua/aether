@@ -41,8 +41,8 @@ locals {
   # 2e0aa4d0 (main pipeline 32781): intent-order turn ordering (migration 0162),
   # workflow event output release (38e9c59c), ci-cargo.sh /ci/tmp fix (3489a12).
   # 2c7fa925 (pipeline 33527) includes the shared-turn ordering policy and Org CRD.
-  daimyo_chart_release = "691d97e186c8e3043fa11469f56fd9e39780f708"
-  daimyo_crd_release   = "691d97e186c8e3043fa11469f56fd9e39780f708"
+  daimyo_chart_release = "905d30f58b2442866f39f7948e4dbf5e94756824"
+  daimyo_crd_release   = "905d30f58b2442866f39f7948e4dbf5e94756824"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -578,7 +578,7 @@ locals {
   # Zero new migrations; zero CRD changes. Pairs with so/cicada!182 operations[].deadline.
   # fd80464f (main pipeline 32632, build:daimyo-server 122994, native 122993 incl. daimyo-exec v2).
   # 2e0aa4d0 (main pipeline 32781, build:daimyo-server 123623, native 123622).
-  daimyo_server_tag = "sha256:ff7b1ed28ff21e80fbc9f0be04c73f39f30390777297bf55169ababafebb40ba"
+  daimyo_server_tag = "sha256:ee2691870124927406340e00b5176e993e012485edfdebb7e38d60288b01795a"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -656,7 +656,7 @@ locals {
   # b695ae7d (main pipeline 32360, build:daimyo-sidecar job 121648): rebuild from main (!139
   # only touches crates/daimyo-engine/src/session/mod.rs and tests/sessions.rs).
   # fd80464f (main pipeline 32632, build:daimyo-sidecar 122996).
-  daimyo_sidecar_tag = "sha256:34626e54b796530f4ce36b6962b3ede718d1defee19c85663e31dc974999fed7"
+  daimyo_sidecar_tag = "sha256:089ecbe52991008071da5870db90e258a6d5647b5e1f45243c39c292b07ee30e"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1497,7 +1497,7 @@ locals {
   # fd80464f (main pipeline 32632, build:daimyo-molecule 122997, molecule pin 43818cad):
   # molecule!68-!71 (K=2 skill routing, compaction recovery, progress nudge, lossless sandbox)
   # + !148 (SkillRouter timeout headroom) + verified molecule-agent.sha256 from image.
-  daimyo_molecule_tag             = "sha256:67bad030409ac860a29dddb5be12220fa94776463b077223f6485bf24c96dfc4"
+  daimyo_molecule_tag             = "sha256:2cbb0c32a94e37da15da176cc31af9baef8a24d22244bd083263b3d6263652bc"
   daimyo_molecule_agent_component = "molecule-agent@sha256:270b60f8ddd4d504aea042f12c1b8cf4b5bd296f5b19128f3df5139ecfa41e40"
 }
 
