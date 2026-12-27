@@ -239,6 +239,23 @@ stacks:
       - "nix/hosts/monitoring-stack/clickhouse.nix"
       - "nix/hosts/monitoring-stack/clickhouse-goose.sh"
 
+  notifications-stack:
+    engine: nixos
+    apply_enabled: true
+    flake: ".#nixosConfigurations"
+    hosts:
+      notifications-stack:
+        address: root@10.0.2.6
+        host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL2IuApR4zB1ICFNrd71lbKYC3rDtA5vfdxY4g9qyuFH"
+        ssh_ca_fingerprint: SHA256:JskKeBkj9bY+XCydy3lNzTCd1UkWIyqJgzaSLqdW7Qk
+        probe: [curl, -fsS, --max-time, "5", "http://10.0.2.6:8082/v1/health"]
+    watch:
+      - "{\
+          flake.nix,flake.lock,config/vm.yml,\
+          nix/lib/**,nix/modules/**,\
+          nix/hosts/step-ca/certs/ssh_user_ca_key.pub}"
+      - "nix/hosts/notifications-stack/**"
+
   # Remaining preview-only NixOS and router (VyOS) stacks live in
   # yuba.preview.yml rather than here. On pinned Yuba 8256654,
   # `yuba plan --changed` selects stacks without ledger entries and does not

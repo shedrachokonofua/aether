@@ -192,18 +192,6 @@ stacks:
       - "tofu/home/talos_cluster.tf"
       - "ansible/playbooks/home_router/configure_router.yml"
 
-  notifications-stack:
-    engine: nixos
-    apply_enabled: false
-    flake: ".#nixosConfigurations"
-    hosts:
-      notifications-stack:
-        address: root@10.0.2.6
-        ssh_ca_fingerprint: *user-ca
-    watch:
-      - *nixos-shared
-      - "nix/hosts/notifications-stack/**"
-
   adguard:
     engine: nixos
     apply_enabled: false

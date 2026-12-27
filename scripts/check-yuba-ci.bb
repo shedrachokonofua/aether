@@ -59,7 +59,7 @@
 (def tofu-stacks #{:identity :core :k8s-platform :k8s-apps :kestra-flows})
 ;; Stacks whose real apply and probes have passed. Add one here in the same
 ;; change that sets its apply_enabled and takes it out of the manual gate.
-(def verified #{:monitoring-stack :clickhouse})
+(def verified #{:monitoring-stack :clickhouse :notifications-stack})
 (def new-stacks (remove (comp tofu-stacks key) stacks))
 (def hosts (into {} (filter #(= "nixos" (:engine (val %))) stacks)))
 
