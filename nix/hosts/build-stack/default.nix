@@ -104,6 +104,7 @@ in
 
   aether.buildStack = {
     enable = true;
+    dagger.mrPilot.enable = true;
     # Preserve live !433 lane/cargo/slice tuning (system-7-link) so enabling the
     # dry-run controller does not regress neo CPU/etcd pressure protections.
     lanes = {

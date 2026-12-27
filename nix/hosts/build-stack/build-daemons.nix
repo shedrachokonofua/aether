@@ -6,6 +6,14 @@
 
 let
   cfg = config.aether.buildStack;
+  mrPilot = import ./dagger-mr-v1.nix {
+    inherit lib pkgs;
+    podman = config.virtualisation.podman.package;
+    inherit (cfg.diskBudget) minFreeSpace;
+  };
+  # RootlessKit copies up /run. The daemon and the controller share /var/lib.
+  # Share just the worker count with jobs, keeping host pressure metrics local.
+  workerBudget = "/var/lib/build-budget";
 
   extraHosts = [
     "gitlab.home.shdr.ch:10.0.2.2"
@@ -76,7 +84,8 @@ let
     # GitLab's cache volume, held by the MR daemon only. `gitlab-runner register`
     # adds it for the protected lane; the controller renders config.toml itself.
     "/cache"
-  ] ++ lib.optional (cfg.adaptiveBudget.enable && !cfg.adaptiveBudget.dryRun) "/run/build-budget:/run/build-budget:ro";
+  ] ++ lib.optional (cfg.adaptiveBudget.enable && !cfg.adaptiveBudget.dryRun) "${workerBudget}:/run/build-budget:ro"
+    ++ lib.optional cfg.dagger.mrPilot.enable "${mrPilot.socketDir}:/run/dagger-mr-v1:ro";
 
   protectedVolumes = [
     "/run/dagger-protected/buildkitd.sock:/run/dagger/buildkitd.sock"
@@ -109,7 +118,7 @@ let
   buildBudgetConfigJson = pkgs.writeText "build-budget-config.json" (builtins.toJSON {
     dry_run = cfg.adaptiveBudget.dryRun;
     config_toml_path = "/var/lib/gitlab-runner/.gitlab-runner/config.toml";
-    cargo_jobs_path = "/run/build-budget/cargo_jobs";
+    cargo_jobs_path = "${workerBudget}/cargo_jobs";
     status_path = "/run/build-budget/status.json";
     disk_path = "/";
     # Load reporting only. Never hand this user the protected Docker socket.
@@ -469,6 +478,8 @@ in
       description = "Container image for the two isolated persistent Dagger engines (digest-pinned to match so/ci-templates @2 SDK).";
     };
 
+    dagger.mrPilot.enable = lib.mkEnableOption "the resource-limited Dagger 1 MR pilot";
+
     lanes = {
       lightConcurrency = lib.mkOption {
         type = lib.types.ints.positive;
@@ -534,7 +545,8 @@ in
     #   75 GB Dagger MR + 25 GB Dagger protected
     # + 140 GB Nix max-free target (triggers GC below 80 GB free)
     # + 100 GB free-space reserve
-    # = 340 GB budgeted (160 GB headroom for OS, runner images, cargo, /cache,
+    # + 48 GB optional MR pilot
+    # = 388 GB budgeted with pilot (112 GB for OS, runner images, cargo, /cache,
     # /ci/tmp). Host sccache daemons (previously 45 + 15 GB) were removed after
     # recording 0 requests / 4 KiB used; ci-templates @2 runs its own sccache
     # inside the Dagger engine.
@@ -760,6 +772,10 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
+        assertion = !cfg.dagger.mrPilot.enable || config.virtualisation.podman.enable;
+        message = "The Dagger MR pilot requires rootless Podman.";
+      }
+      {
         assertion = cfg.diskBudget.nixMaxFreeGiB > cfg.diskBudget.nixMinFreeGiB;
         message = "aether.buildStack.diskBudget.nixMaxFreeGiB must exceed nixMinFreeGiB.";
       }
@@ -808,7 +824,7 @@ in
     virtualisation.docker.enable = false;
 
     # Shared systemd slice enforces aggregate RAM/CPU/IO ceilings across
-    # BOTH independent gitlab-runner processes, both Dagger engines, both
+    # Both independent gitlab-runner processes, all Dagger engines, both
     # rootless dockerd daemons, nix-daemon, and sbomnix.
     systemd.slices.aether-build = {
       description = "Aggregate resource ceiling for Build VM daemons and runners";
@@ -833,7 +849,13 @@ in
       "d /var/lib/gitlab-runner-protected 0700 build-protected build-protected -"
     ] ++ lib.optionals cfg.adaptiveBudget.enable [
       "d /run/build-budget 0755 build-mr build-mr -"
+      "d ${workerBudget} 0755 build-mr build-mr -"
       "d /var/lib/gitlab-runner/.gitlab-runner 0700 build-mr build-mr -"
+    ] ++ lib.optional (cfg.adaptiveBudget.enable && !cfg.adaptiveBudget.dryRun)
+      "L+ /run/build-budget/cargo_jobs - - - - ${workerBudget}/cargo_jobs"
+    ++ lib.optionals cfg.dagger.mrPilot.enable [
+      "d /var/lib/dagger-mr-v1 0700 build-mr build-mr -"
+      "d ${mrPilot.socketDir} 0700 build-mr build-mr -"
     ];
 
     # Combine system public CAs with the runtime step-ca root so job containers
@@ -933,6 +955,7 @@ in
       user = "build-protected";
       engineJson = protectedEngineJson;
     };
+    systemd.services.dagger-engine-mr-v1 = lib.mkIf cfg.dagger.mrPilot.enable mrPilot.service;
 
     # --- MR / untrusted GitLab Runner (services.gitlab-runner, build-mr) -----
     # Tags, access_level=not_protected, and run_untagged=false live server-side
@@ -1054,7 +1077,7 @@ in
         PrivateTmp = true;
         ProtectSystem = "strict";
         ReadWritePaths =
-          [ "/run/build-budget" ]
+          [ "/run/build-budget" workerBudget ]
           ++ lib.optional (!cfg.adaptiveBudget.dryRun) "/var/lib/gitlab-runner/.gitlab-runner";
         ExecStart = "${buildBudgetController}/bin/build-budget-controller --config ${buildBudgetConfigJson}";
       };
