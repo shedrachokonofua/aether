@@ -8,3 +8,9 @@ auto_land_max_risk = "medium"
 [repo]
 # yuba-apply deploys every merge to main. A merge is live once that worked.
 auto_deploys_on_merge = true
+
+[[repo.path_rules]]
+pattern = "scripts/test-*.py"
+except = ["scripts/test-siren-caddyfile.py"]
+rule = "AGENTS.md#8"
+message = "Rewrite IaC tests in an allowed test form (e.g. Bats) instead of Python scripts."
