@@ -41,8 +41,8 @@ locals {
   # 2e0aa4d0 (main pipeline 32781): intent-order turn ordering (migration 0162),
   # workflow event output release (38e9c59c), ci-cargo.sh /ci/tmp fix (3489a12).
   # 2c7fa925 (pipeline 33527) includes the shared-turn ordering policy and Org CRD.
-  daimyo_chart_release = "2c7fa925e7353ce6b19a1170201862c9a345c8fe"
-  daimyo_crd_release   = "2c7fa925e7353ce6b19a1170201862c9a345c8fe"
+  daimyo_chart_release = "e6f497330c29106e45c94b71fae734ab0262b6f8"
+  daimyo_crd_release   = "e6f497330c29106e45c94b71fae734ab0262b6f8"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -578,7 +578,7 @@ locals {
   # Zero new migrations; zero CRD changes. Pairs with so/cicada!182 operations[].deadline.
   # fd80464f (main pipeline 32632, build:daimyo-server 122994, native 122993 incl. daimyo-exec v2).
   # 2e0aa4d0 (main pipeline 32781, build:daimyo-server 123623, native 123622).
-  daimyo_server_tag = "sha256:807f50da2f11b3a6499eae68dc27ef0540178148701315784b2a3eae36471cbf"
+  daimyo_server_tag = "sha256:ef067c79f383f197b4054e7be49e03fe411b728c945597fb0a035e3bd9454884"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -1497,8 +1497,8 @@ locals {
   # fd80464f (main pipeline 32632, build:daimyo-molecule 122997, molecule pin 43818cad):
   # molecule!68-!71 (K=2 skill routing, compaction recovery, progress nudge, lossless sandbox)
   # + !148 (SkillRouter timeout headroom) + verified molecule-agent.sha256 from image.
-  daimyo_molecule_tag             = "sha256:cd0452b2af73c350956296e314874a21f4c595f0b2e4beba842f70188e8d5dba"
-  daimyo_molecule_agent_component = "molecule-agent@sha256:6ed8563272a82484d74b3556cb9246c60e53c09a452d90d1ec0d4b01e404aca7"
+  daimyo_molecule_tag             = "sha256:947d53296c468f99d454dfa64b37942c3e9e3f8eba63f05624261b29bcb8b365"
+  daimyo_molecule_agent_component = "molecule-agent@sha256:270b60f8ddd4d504aea042f12c1b8cf4b5bd296f5b19128f3df5139ecfa41e40"
 }
 
 # Read-only NFS volume over the Anna's Archive download directory for the
