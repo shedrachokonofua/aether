@@ -12,10 +12,10 @@
 
 locals {
   # moira, moira-poller and litellm's moira-chatgpt-usage sidecar run this one
-  # digest; a new so/moira build ships only by changing it here. It is what all
-  # four live containers ran on 2026-12-23 (11:04 UTC), after so/moira bfd5202f
-  # (spend log read fix). It is the rollback image for the next pin.
-  moira_image = "registry.gitlab.home.shdr.ch/so/moira@sha256:be158fd9f12001b90c30d9c6c55e55f850f8b4d9776a59f6236985d5bcbcc6a9"
+  # digest; a new so/moira build ships only by changing it here. Pinned to
+  # so/moira c61ca927 (Kimi monthly quota pools). Rollback digest:
+  # sha256:be158fd9f12001b90c30d9c6c55e55f850f8b4d9776a59f6236985d5bcbcc6a9.
+  moira_image = "registry.gitlab.home.shdr.ch/so/moira@sha256:01e4203c114387805064495d581ab6a06477cd210405d6cb7e3ae8fea3ef99ea"
 
   moira_ns                  = local.litellm_ns
   moira_labels              = { app = "moira" }
