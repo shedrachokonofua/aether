@@ -13,6 +13,10 @@
     # brings it back.
     litellm_retired_key_aliases:
       - holmes # HolmesGPT, removed 2026-12-09 (paused since 2026-09-29; Inquest replaced it)
+    litellm_orion_next_limits:
+      max_budget: 3
+      budget_duration: 30d
+      rpm_limit: 30
     litellm_key_models_by_alias:
       omp: &omp_models
         - antigravity/gemini-4-neon
@@ -160,6 +164,14 @@
         - aether/qwen4-35b-a3b
         - gemini/gemini-decision-1
         - gemini/gemini-decision-2
+      # Orion Next (its worker, judge.js): one decision model for small choices,
+      # and the local reranker for what must not leave the house. No generative
+      # model. Its budget and rate stand in litellm_orion_next_limits.
+      orion_next:
+        - gemini/gemini-decision-2
+        - gemini/gemini-decision-1
+        - aether/qwen3-vl-reranker-8b
+        - aether/qwen3-embedding-0.6b
       # Daimyo memory eval (tofu/home/kubernetes/daimyo_memory_eval.tf): the
       # answering model of its baseline arms and the judge.
       memory_eval:
@@ -288,13 +300,13 @@
   # does not have yet; it changes no existing key.
   tasks:
     - name: Load secrets
-      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, gallery-models, pharos-models, delphi-models, teams]
+      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, gallery-models, pharos-models, delphi-models, orion-next-models, teams]
       community.sops.load_vars:
         file: "{{ aether_root }}/secrets/secrets.yml"
         name: secrets
 
     - name: Check LiteLLM key inputs
-      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, gallery-models, pharos-models, delphi-models, teams]
+      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, gallery-models, pharos-models, delphi-models, orion-next-models, teams]
       ansible.builtin.assert:
         that:
           - secrets.litellm.master_key is defined
@@ -303,7 +315,7 @@
         fail_msg: "secrets.litellm.master_key and secrets.litellm.virtual_keys are required"
 
     - name: Wait for LiteLLM API
-      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, gallery-models, pharos-models, delphi-models, teams]
+      tags: [create-keys, retire-keys, openwebui-mcp, orion-mcp, deskplane-models, moira-models, gallery-models, pharos-models, delphi-models, orion-next-models, teams]
       ansible.builtin.uri:
         url: "{{ litellm_url }}/health/liveliness"
         method: GET
@@ -560,6 +572,57 @@
         body:
           key: "{{ secrets.litellm.virtual_keys.delphi }}"
           models: "{{ litellm_key_models_by_alias.delphi }}"
+        status_code: [200]
+      no_log: true
+
+    - name: Look up the Orion Next virtual-key alias
+      tags: [orion-next-models]
+      ansible.builtin.uri:
+        url: "{{ litellm_url }}/key/list?key_alias=orion_next"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ secrets.litellm.master_key }}"
+        status_code: [200]
+        return_content: true
+      register: litellm_orion_next_key
+      no_log: true
+
+    - name: Create the scoped Orion Next virtual key when missing
+      tags: [orion-next-models]
+      ansible.builtin.uri:
+        url: "{{ litellm_url }}/key/generate"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ secrets.litellm.master_key }}"
+          Content-Type: application/json
+        body_format: json
+        body:
+          key: "{{ secrets.litellm.virtual_keys.orion_next }}"
+          key_alias: orion_next
+          models: "{{ litellm_key_models_by_alias.orion_next }}"
+          max_budget: "{{ litellm_orion_next_limits.max_budget }}"
+          budget_duration: "{{ litellm_orion_next_limits.budget_duration }}"
+          rpm_limit: "{{ litellm_orion_next_limits.rpm_limit }}"
+          user_id: "{{ litellm_key_user_id }}"
+        status_code: [200]
+      when: litellm_orion_next_key.json.total_count | default(0) | int == 0
+      no_log: true
+
+    - name: Synchronize Orion Next virtual-key models, budget and rate
+      tags: [orion-next-models]
+      ansible.builtin.uri:
+        url: "{{ litellm_url }}/key/update"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ secrets.litellm.master_key }}"
+          Content-Type: application/json
+        body_format: json
+        body:
+          key: "{{ secrets.litellm.virtual_keys.orion_next }}"
+          models: "{{ litellm_key_models_by_alias.orion_next }}"
+          max_budget: "{{ litellm_orion_next_limits.max_budget }}"
+          budget_duration: "{{ litellm_orion_next_limits.budget_duration }}"
+          rpm_limit: "{{ litellm_orion_next_limits.rpm_limit }}"
         status_code: [200]
       no_log: true
 
