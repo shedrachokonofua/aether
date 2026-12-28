@@ -39,6 +39,10 @@ locals {
   cicada_db_host       = "${local.cicada_cnpg}-rw.${local.cicada_ns}.svc.cluster.local"
   cicada_registry_host = "registry.gitlab.home.shdr.ch"
 
+  # Realm that signs operator and service tokens. A `CicadaOrg` principal
+  # matches only when its issuer is the one the server verifies against.
+  cicada_operator_issuer = "https://auth.shdr.ch/realms/aether"
+
   cicada_pop_token = try(data.vault_kv_secret_v2.cicada_gitlab.data["pop_token"], "")
 
   cicada_labels = {
@@ -425,6 +429,17 @@ resource "kubectl_manifest" "cicada_org_personal" {
       forge            = "gitlab"
       aetherRepo       = "so/aether"
       aetherTargetPath = "tofu/k8s-apps/cicada.tf"
+      trust = {
+        principals = {
+          # Metatron submits briefs and reads its own results. `produce` only:
+          # no operator control and no default delegation.
+          "service:metatron" = {
+            issuer  = local.cicada_operator_issuer
+            subject = local.metatron_sa_sub
+            allow   = ["produce"]
+          }
+        }
+      }
     }
   })
 }
@@ -547,7 +562,7 @@ resource "kubernetes_secret_v1" "cicada_secrets" {
     CICADA_DAIMYO_TOKEN_URL                    = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
     CICADA_DAIMYO_CLIENT_ID                    = "cicada"
     CICADA_DAIMYO_CLIENT_SECRET                = data.vault_kv_secret_v2.cicada_gitlab.data["client_secret"]
-    CICADA_OPERATOR_ISSUER                     = "https://auth.shdr.ch/realms/aether"
+    CICADA_OPERATOR_ISSUER                     = local.cicada_operator_issuer
     CICADA_OPERATOR_CLIENT_ID                  = "cicada-operator"
     CICADA_OPERATOR_DISCOVERY_CLIENTS          = "meridian-exchange"
     CICADA_OPERATOR_DISCOVERY_SERVICE_ACCOUNTS = "service-account-meridian-exchange"
