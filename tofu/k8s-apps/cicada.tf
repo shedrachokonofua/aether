@@ -24,10 +24,12 @@ locals {
   # b87bd940 (pipeline 34196) rolls !230 (separate runningSince, queuedSince, and silent-turn detection on Intents UI).
   # 6ae4fc22 (pipeline 34232) rolls !231 (skip queue-wait stuck diagnostics and dedupe shared failure signatures).
   # 7c42d228 (main pipeline 34314): !232 fix verification read model (answers, outcomeConfirmed, observed_at).
-  cicada_release        = "7c42d22874f033e9f37ca7d3b980e1068a4582ad"
-  cicada_daimyo_release = "7c42d22874f033e9f37ca7d3b980e1068a4582ad"
+  # 5c2851fb (main pipeline 34411): !233/!234 grant grafana-ro_alerting_rules_read to lead/investigator/verifier/releaser.
+  # 20c436fb (main pipeline 34531): !237 only expire turn hold under contention, FIFO merge queue by joined_at, shorter builder room_retry + ready-first preflight.
+  cicada_release        = "20c436fb8e734186db424ec0891e3b1f64bd1313"
+  cicada_daimyo_release = "20c436fb8e734186db424ec0891e3b1f64bd1313"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:3a0da436ca7b786b61175705c4bd8e2a754ce4d98a907a1da4b959af8e9da3c6"
+  cicada_image_digest   = "sha256:ddce4d340c89393a39452b64431d47bcdcc56b5e34017f802894560760ce0e7f"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
