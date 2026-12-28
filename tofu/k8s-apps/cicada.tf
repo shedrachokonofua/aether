@@ -16,11 +16,11 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  # 454ddeff (pipeline 33825) rolls !219 and !220 (intent replan UI/signal, MCP discovery gate, Meridian ingress).
-  cicada_release        = "454ddeffe450129755e1d5cdaf1142cb9b0b11a2"
-  cicada_daimyo_release = "454ddeffe450129755e1d5cdaf1142cb9b0b11a2"
+  # 18f6a829 (pipeline 33843) rolls !221 (allow server/discover probe in MCP discovery gate).
+  cicada_release        = "18f6a829fb0b2dc6eef1657ef854c8ed435cf910"
+  cicada_daimyo_release = "18f6a829fb0b2dc6eef1657ef854c8ed435cf910"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:09c30cdc7d52a84e68307453dc151cdbb12fb50e50a0bc8acfcac0be6f4604ee"
+  cicada_image_digest   = "sha256:a44748db074a722b993098ce03a58fa065b888c82ca5b57f8d349ca582412070"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
