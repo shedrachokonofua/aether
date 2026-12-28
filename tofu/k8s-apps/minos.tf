@@ -73,6 +73,9 @@ resource "kubernetes_deployment_v1" "minos" {
     template {
       metadata {
         labels = local.minos_labels
+        annotations = {
+          "aether.shdr.ch/stall-recovery" = "2026-12-28"
+        }
       }
 
       spec {

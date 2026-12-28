@@ -125,8 +125,9 @@ resource "kubernetes_deployment_v1" "muse" {
       metadata {
         labels = local.muse_labels
         annotations = {
-          "aether.shdr.ch/muse-image" = local.muse_image
-          "aether.shdr.ch/env-sha"    = nonsensitive(sha256(jsonencode(kubernetes_secret_v1.muse_env.data)))
+          "aether.shdr.ch/muse-image"     = local.muse_image
+          "aether.shdr.ch/env-sha"        = nonsensitive(sha256(jsonencode(kubernetes_secret_v1.muse_env.data)))
+          "aether.shdr.ch/stall-recovery" = "2026-12-28"
         }
       }
 
