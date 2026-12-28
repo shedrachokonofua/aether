@@ -17,7 +17,7 @@
 #     config changes without dropping active connections.
 #   - Three replicas pinned to distinct x86 Proxmox hosts (`topologySpreadConstraints`
 #     on `kubernetes.io/hostname`, `aether-platform` priority, PDB `maxUnavailable: 1`,
-#     `20Gi` Ceph RBD PVCs with `18Gi` JetStream cap and `backup = "standard"`).
+#     `100Gi` Ceph RBD PVCs with `90Gi` JetStream `max_file_size` and `backup = "standard"`).
 
 locals {
   events_ns                 = module.namespace["events"].name

@@ -422,3 +422,147 @@ groups:
         annotations:
           summary: "Low disk space on {{ $labels.node }} {{ $labels.mountpoint }}"
           description: "Node-exporter filesystem available space on the GPU model or CI disk has stayed below 20% for 30 minutes."
+
+      - uid: capacity-nats-server-storage
+        title: NATS Server Storage Above 75 Percent
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |-
+                SELECT pod, toFloat64(100 * used / nullIf(lim, 0)) AS value FROM (SELECT Attributes['pod'] AS pod, argMaxIf(Value, TimeUnix, MetricName = 'nats_varz_jetstream_stats_storage') AS used, argMaxIf(Value, TimeUnix, MetricName = 'nats_server_max_storage') AS lim FROM otel.otel_metrics_gauge WHERE ServiceName = 'aether-nats' AND MetricName IN ('nats_varz_jetstream_stats_storage', 'nats_server_max_storage') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY pod HAVING uniqExact(MetricName) = 2) WHERE lim > 0 LIMIT 100
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [75]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        missingSeriesEvalsToResolve: 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "NATS server {{ $labels.pod }} uses more than 75% of its JetStream file storage limit"
+          description: "JetStream file storage on this server has stayed above 75% of its limit for 15 minutes."
+
+      - uid: capacity-nats-server-storage-critical
+        title: NATS Server Storage Above 90 Percent Critical
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |-
+                SELECT pod, toFloat64(100 * used / nullIf(lim, 0)) AS value FROM (SELECT Attributes['pod'] AS pod, argMaxIf(Value, TimeUnix, MetricName = 'nats_varz_jetstream_stats_storage') AS used, argMaxIf(Value, TimeUnix, MetricName = 'nats_server_max_storage') AS lim FROM otel.otel_metrics_gauge WHERE ServiceName = 'aether-nats' AND MetricName IN ('nats_varz_jetstream_stats_storage', 'nats_server_max_storage') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY pod HAVING uniqExact(MetricName) = 2) WHERE lim > 0 LIMIT 100
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [90]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        missingSeriesEvalsToResolve: 5
+        labels:
+          severity: critical
+        annotations:
+          summary: "NATS server {{ $labels.pod }} uses more than 90% of its JetStream file storage limit"
+          description: "JetStream file storage on this server has stayed above 90% of its limit for 15 minutes."
+
+      - uid: capacity-nats-storage-metrics-missing
+        title: NATS Server Storage Metrics Missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |-
+                SELECT toFloat64(3 - count()) AS value FROM (SELECT Attributes['pod'] AS pod FROM otel.otel_metrics_gauge WHERE ServiceName = 'aether-nats' AND MetricName IN ('nats_varz_jetstream_stats_storage', 'nats_server_max_storage') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY pod HAVING uniqExact(MetricName) = 2)
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        missingSeriesEvalsToResolve: 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "JetStream storage metrics are missing for at least one NATS server"
+          description: "Fewer than three NATS servers have reported both JetStream storage gauges in the last 5 minutes, for 15 minutes."
