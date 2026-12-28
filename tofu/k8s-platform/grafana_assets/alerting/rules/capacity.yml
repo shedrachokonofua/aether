@@ -24,45 +24,127 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
+                -- Free = allocatable - requests, as the Kubernetes v1.36.5 scheduler counts them
+                -- with InPlacePodLevelResourcesVerticalScaling=false and DRA node resources off.
+                -- Keep this SQL free of dollar signs: Grafana provisioning expands them.
                 WITH
-                active AS (
-                  SELECT Attributes['uid'] AS uid
-                  FROM aether.alert_metrics_gauge
-                  WHERE MetricName = 'kube_pod_status_phase' AND Attributes['phase'] IN ('Running', 'Pending') AND TimeUnix > now() - INTERVAL 5 MINUTE
-                  GROUP BY uid, Attributes['phase'] HAVING argMax(Value, TimeUnix) = 1
+                ['talos-neo','talos-smith','talos-trinity','talos-niobe'] AS slot_nodes,
+                snapshots AS (
+                  -- Newest Body of each pod. Three 30s pulls fit in 90s.
+                  SELECT argMax(Body, Timestamp) AS body
+                  FROM otel.otel_logs
+                  WHERE toStartOfFiveMinutes(Timestamp) >= toStartOfFiveMinutes(now() - INTERVAL 90 SECOND)
+                    AND Timestamp > now() - INTERVAL 90 SECOND
+                    AND ServiceName = 'k8s-pod-requests'
+                    AND ResourceAttributes['log.source'] = 'k8s_pod_requests'
+                    AND LogAttributes['k8s.resource.name'] = 'pods'
+                    AND LogAttributes['aether.pod_requests.schema'] = '1'
+                  GROUP BY JSONExtractString(Body, 'metadata.uid')
+                ),
+                pods AS (
+                  SELECT
+                    CAST(JSONExtractKeysAndValuesRaw(body), 'Map(String, String)') AS raw,
+                    mapKeys(raw) AS keys,
+                    JSONExtractString(body, 'spec.nodeName') AS node,
+                    JSONExtractString(body, 'status.phase') IN ('Running', 'Pending')
+                      AND NOT (JSONExtractString(body, 'metadata.namespace') = 'gitlab-runner'
+                        AND startsWith(JSONExtractString(body, 'metadata.name'), 'runner-')) AS counted,
+                    -- Every exported cpu and memory quantity, in billionths of a core or byte.
+                    -- NULL marks a value that does not parse.
+                    arrayFilter(k -> match(k, '[.](cpu|memory)\\z'), keys) AS quantity_keys,
+                    arrayMap(k -> JSONExtractString(raw[k]), quantity_keys) AS texts,
+                    arrayMap(t -> extract(t, '^[+]?([0-9]*[.]?[0-9]*)'), texts) AS numbers,
+                    arrayMap(t -> extract(t, '^[+]?[0-9]*[.]?[0-9]*(.*)'), texts) AS suffixes,
+                    arrayMap(s -> indexOf(['Ki','Mi','Gi','Ti','Pi','Ei'], s), suffixes) AS binary,
+                    arrayMap(s -> if(match(s, '^[eE][+-]?[0-9]'),
+                      9 + toInt32OrZero(substring(s, 2)),
+                      transform(s, ['n','u','m','','k','M','G','T','P','E'], [0,3,6,9,12,15,18,21,24,27], -1)), suffixes) AS zeros,
+                    arrayMap((n, b, z) -> toDecimal256OrZero(n, 9) * if(b > 0,
+                      toInt128(intExp2(10 * b)) * 1000000000,
+                      toInt128(concat('1', repeat('0', least(greatest(z, 0), 27))))), numbers, binary, zeros) AS scaled,
+                    -- Above 1e28 billionths (more than int64 bytes) is unreadable, not wrapped.
+                    arrayMap((t, b, z, v) -> if(
+                      match(t, '^[+]?([0-9]{1,18}([.][0-9]{0,9})?|[.][0-9]{1,9})([KMGTPE]i|[numkMGTPE]|[eE][+-]?[0-9]{1,2})?\z')
+                        AND (b > 0 OR (z >= 0 AND z <= 27))
+                        AND v <= toDecimal256('10000000000000000000000000000', 0),
+                      toInt128(v), NULL), texts, binary, zeros, scaled) AS parsed,
+                    arrayExists(v -> v IS NULL, parsed) AS unparsed,
+                    mapFromArrays(quantity_keys, arrayMap(v -> ifNull(v, 0), parsed)) AS quantity,
+                    -- Container status entries by container name.
+                    arrayFilter(k -> match(k, '^status[.](containerStatuses|initContainerStatuses)[.][0-9]+[.]name\\z'), keys) AS status_keys,
+                    mapFromArrays(
+                      arrayMap(k -> JSONExtractString(raw[k]), status_keys),
+                      arrayMap(k -> substring(k, 1, length(k) - 4), status_keys)) AS status_of,
+                    arrayExists(k -> match(k, '^status[.]conditions[.][0-9]+[.]type\\z')
+                      AND JSONExtractString(raw[k]) = 'PodResizePending'
+                      AND JSONExtractString(raw[concat(substring(k, 1, length(k) - 4), 'reason')]) = 'Infeasible', keys) AS infeasible,
+                    arrayFilter(k -> match(k, '^spec[.]containers[.][0-9]+[.]name\\z'), keys) AS app_keys,
+                    -- Init containers in spec order. The order decides which sidecars overlap.
+                    arraySort(k -> toUInt32(extract(k, '[0-9]+')),
+                      arrayFilter(k -> match(k, '^spec[.]initContainers[.][0-9]+[.]name\\z'), keys)) AS init_keys,
+                    arrayMap(k -> substring(k, 1, length(k) - 4), arrayConcat(app_keys, init_keys)) AS containers,
+                    arrayMap(p -> JSONExtractString(raw[concat(p, 'restartPolicy')]) = 'Always', containers) AS sidecar,
+                    -- Resize status counts for app and sidecar containers that report resources.
+                    arrayMap((p, i, s) -> if(i <= length(app_keys) OR s,
+                      status_of[JSONExtractString(raw[concat(p, 'name')])], ''),
+                      containers, arrayEnumerate(containers), sidecar) AS statuses,
+                    arrayMap(st -> st != '' AND arrayExists(k -> startsWith(k, concat(st, 'resources.')), keys), statuses) AS resized
+                  FROM snapshots
+                  WHERE has(slot_nodes, node)
+                ),
+                pod_requests AS (
+                  SELECT node, counted, unparsed, resource,
+                    arrayMap((p, st, r) -> if(r,
+                      greatest(
+                        if(infeasible, 0, quantity[concat(p, 'resources.requests.', resource)]),
+                        quantity[concat(st, 'resources.requests.', resource)],
+                        quantity[concat(st, 'allocatedResources.', resource)]),
+                      quantity[concat(p, 'resources.requests.', resource)]), containers, statuses, resized) AS effective,
+                    -- App containers plus all sidecars run together.
+                    arraySum(arrayMap((v, i, s) -> if(i <= length(app_keys) OR s, v, 0),
+                      effective, arrayEnumerate(effective), sidecar)) AS running,
+                    -- An ordinary init container runs beside the sidecars listed before it.
+                    arraySlice(effective, length(app_keys) + 1) AS init,
+                    arraySlice(sidecar, length(app_keys) + 1) AS init_sidecar,
+                    arrayMax(arrayPushBack(arrayMap((v, s, before) -> if(s, 0, v + before),
+                      init, init_sidecar, arrayCumSum(arrayMap((v, s) -> if(s, v, 0), init, init_sidecar))), 0)) AS init_peak,
+                    -- A pod-level request replaces the container result. Overhead is added once.
+                    if(mapContains(quantity, concat('spec.resources.requests.', resource)),
+                      quantity[concat('spec.resources.requests.', resource)],
+                      greatest(running, init_peak))
+                      + quantity[concat('spec.overhead.', resource)] AS total,
+                    -- The scheduler rounds each pod up to whole millicores and bytes.
+                    if(resource = 'cpu', intDiv(total + 999999, 1000000), intDiv(total + 999999999, 1000000000)) AS request
+                  FROM pods
+                  ARRAY JOIN ['cpu', 'memory'] AS resource
                 ),
                 requests AS (
-                  SELECT node, resource, sum(greatest(app, init)) AS requested
-                  FROM (
-                    SELECT node, uid, resource,
-                      sumIf(v, MetricName = 'kube_pod_container_resource_requests') AS app,
-                      maxIf(v, MetricName = 'kube_pod_init_container_resource_requests') AS init
-                    FROM (
-                      SELECT MetricName, Attributes['node'] AS node, Attributes['uid'] AS uid,
-                        Attributes['resource'] AS resource, Attributes['container'] AS container, argMax(Value, TimeUnix) AS v
-                      FROM aether.alert_metrics_gauge
-                      WHERE MetricName IN ('kube_pod_container_resource_requests', 'kube_pod_init_container_resource_requests')
-                        AND Attributes['node'] IN ('talos-neo','talos-smith','talos-trinity','talos-niobe') AND Attributes['resource'] IN ('cpu', 'memory')
-                        AND NOT (Attributes['namespace'] = 'gitlab-runner' AND startsWith(Attributes['pod'], 'runner-'))
-                        AND TimeUnix > now() - INTERVAL 5 MINUTE
-                      GROUP BY MetricName, node, uid, resource, container
-                    ) AS latest INNER JOIN active USING (uid)
-                    GROUP BY node, uid, resource
-                  ) GROUP BY node, resource
+                  -- A node appears only if it has a fresh snapshot.
+                  SELECT node,
+                    sumIf(request, counted AND resource = 'cpu') AS cpu,
+                    sumIf(request, counted AND resource = 'memory') AS memory,
+                    countIf(counted AND unparsed) AS unparsed
+                  FROM pod_requests
+                  GROUP BY node
                 ),
-                capacity AS (
-                  SELECT node, resource, allocatable, ifNull(requested, 0) AS requested, allocatable - ifNull(requested, 0) AS free
+                allocatable AS (
+                  SELECT node,
+                    toInt64(round(maxIf(value, resource = 'cpu') * 1000)) AS cpu,
+                    toInt64(maxIf(value, resource = 'memory')) AS memory
                   FROM (
-                    SELECT Attributes['node'] AS node, Attributes['resource'] AS resource, argMax(Value, TimeUnix) AS allocatable
+                    SELECT Attributes['node'] AS node, Attributes['resource'] AS resource, argMax(Value, TimeUnix) AS value
                     FROM aether.alert_metrics_gauge
-                    WHERE MetricName = 'kube_node_status_allocatable' AND Attributes['node'] IN ('talos-neo','talos-smith','talos-trinity','talos-niobe')
+                    WHERE MetricName = 'kube_node_status_allocatable' AND has(slot_nodes, Attributes['node'])
                       AND Attributes['resource'] IN ('cpu', 'memory') AND TimeUnix > now() - INTERVAL 5 MINUTE
                     GROUP BY node, resource
-                  ) AS allocation LEFT JOIN requests USING (node, resource)
+                  )
+                  GROUP BY node
+                  HAVING count() = 2
                 )
-                SELECT toFloat64(countIf(free_cpu >= 8 AND free_memory >= 17179869184)) AS value
-                FROM (SELECT node, maxIf(free, resource = 'cpu') AS free_cpu, maxIf(free, resource = 'memory') AS free_memory FROM capacity GROUP BY node)
-                HAVING count() = 4
+                SELECT toFloat64(countIf(allocatable.cpu - requests.cpu >= 8000
+                  AND allocatable.memory - requests.memory >= 17179869184)) AS value
+                FROM allocatable INNER JOIN requests USING (node)
+                HAVING count() = 4 AND sum(requests.unparsed) = 0
                 LIMIT 1
               refId: A
           - refId: B
@@ -90,7 +172,7 @@ groups:
           severity: warning
         annotations:
           summary: "No amd64 node has 8 CPU and 16 GiB free (ignores CI job pods). A new large pod can still wait during a CI burst."
-          description: "Allocatable minus requests of assigned Running/Pending non-CI pods on talos-neo/smith/trinity/niobe. Ignores CI job pods (namespace gitlab-runner, pod prefix runner-), including large jobs up to 8 CPU and 16 GiB. Counts buildkitd, runner manager pods (gitlab-runner-k8s-*), and runner-* pods in other namespaces. A new large pod can still wait during a CI burst. 'Pod Not Scheduled For 10 Minutes' stays the signal for long waits. Per-pod request is the greater of summed application containers and largest init container. Value is the number of qualifying nodes. Zero means no large slot."
+          description: "Allocatable minus requests of assigned Running/Pending non-CI pods on talos-neo/smith/trinity/niobe. Ignores CI job pods (namespace gitlab-runner, pod prefix runner-), including large jobs up to 8 CPU and 16 GiB. Counts buildkitd, runner manager pods (gitlab-runner-k8s-*), and runner-* pods in other namespaces. A new large pod can still wait during a CI burst. 'Pod Not Scheduled For 10 Minutes' stays the signal for long waits. Each pod counts as the Kubernetes v1.36.5 scheduler counts it: app containers, sidecars, init peaks, resize status, pod-level requests, and overhead once. Requests come from 30-second pod snapshots. Missing pod or node input, or an unreadable quantity, gives no data, which this rule treats as OK. Value is the number of qualifying nodes. Zero means no large slot."
 
       - uid: capacity-pod-not-scheduled
         title: Pod Not Scheduled For 10 Minutes
