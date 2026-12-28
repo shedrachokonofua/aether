@@ -49,8 +49,9 @@ locals {
   # e7a9760c (main pipeline 34186): !188 external/idle inbox livelock fix + migration 0165.
   # cac5635d (main pipeline 34247): !189 EMFILE quarantine, 2m/5m bounded 409 waits, 10m cmd deadline, git low-speed defaults.
   # dd4a96cd (main pipeline 34370): !190 molecule cold-launch gate + !191 scoped-git-writes on Molecule.
-  daimyo_chart_release = "dd4a96cd605e1cec385550f8c76eb0dada918b78"
-  daimyo_crd_release   = "dd4a96cd605e1cec385550f8c76eb0dada918b78"
+  # 0cba7843 (main pipeline 34551): !193 fix unqualified session_id in live_remote_job! (park/begin_release) + settle NotFound remote jobs.
+  daimyo_chart_release = "0cba78433f58acfc0f75e622bcc53f64074fa57f"
+  daimyo_crd_release   = "0cba78433f58acfc0f75e622bcc53f64074fa57f"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -591,7 +592,8 @@ locals {
   # e7a9760c (main pipeline 34186): !188 + migration 0165.
   # cac5635d (main pipeline 34247): !189.
   # dd4a96cd (main pipeline 34370): !190 + !191.
-  daimyo_server_tag = "sha256:37b3e97f1b49e1ced6605e57f60a0e50e808bc2944e0d68734359ab32027ce7a"
+  # 0cba7843 (main pipeline 34551): !193.
+  daimyo_server_tag = "sha256:d61b1f738e8b9d12ecbdb5db8804494fa6b9593ce763da630a4384e66468c433"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -674,7 +676,8 @@ locals {
   # e7a9760c (main pipeline 34186).
   # cac5635d (main pipeline 34247): !189 (includes daimyo-exec git low-speed defaults).
   # dd4a96cd (main pipeline 34370): !190 + !191.
-  daimyo_sidecar_tag = "sha256:2d3e298f664a8474c12048551d8be7869ed7866f6ff26f46087b838b090c32a2"
+  # 0cba7843 (main pipeline 34551): !193.
+  daimyo_sidecar_tag = "sha256:5f844b820aac7f6c16cc6eebb4338b47c068141c19df5d45fcce8b98fb1e1f95"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1516,7 +1519,7 @@ locals {
   # molecule!68-!71 (K=2 skill routing, compaction recovery, progress nudge, lossless sandbox)
   # + !148 (SkillRouter timeout headroom) + verified molecule-agent.sha256 from image.
   # Driven from config/daimyo-molecule-artifact.json (copied verbatim from
-  # so/daimyo molecule-artifact job 131538, main pipeline 34370, dd4a96cd).
+  # so/daimyo molecule-artifact job 132318, main pipeline 34551, 0cba7843).
   daimyo_molecule_artifact        = jsondecode(file("${path.module}/../../config/daimyo-molecule-artifact.json"))
   daimyo_molecule_tag             = local.daimyo_molecule_artifact.image_digest
   daimyo_molecule_agent_component = local.daimyo_molecule_artifact.agent_component
