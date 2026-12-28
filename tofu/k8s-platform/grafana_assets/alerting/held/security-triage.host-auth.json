@@ -1327,7 +1327,7 @@
             "uid": "clickhouse"
           },
           "format": 1,
-          "rawSql": "SELECT count() AS value FROM otel.otel_logs WHERE Timestamp >= now() - INTERVAL 5 MINUTE AND startsWith(ServiceName,'cloud-audit/vigil') AND positionCaseInsensitive(Body,'iteration complete')>0",
+          "rawSql": "SELECT count() AS value FROM otel.otel_logs WHERE ServiceName = 'vigil' AND ResourceAttributes['k8s.namespace.name'] = 'cloud-audit' AND LogAttributes['log.iostream'] = 'stdout' AND Timestamp >= now() - INTERVAL 5 MINUTE AND JSONExtractString(Body, 'target') = 'vigil' AND JSONExtractString(Body, 'fields', 'message') = 'iteration complete'",
           "refId": "A",
           "queryType": "sql",
           "editorType": "sql"

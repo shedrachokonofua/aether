@@ -10,8 +10,9 @@
 # ServiceName='vigil' and ResourceAttributes['provider'|'collector'|'domain']
 # (the former Loki indexed labels); envelope fields event_source/event_name/
 # outcome and raw.* live in the JSON Body and are extracted with
-# JSONExtractString(Body, ...) — never as selectors. Pod stdout (loop
-# heartbeat) is ServiceName LIKE 'cloud-audit/vigil%'. vigil_* gauges keep
+# JSONExtractString(Body, ...) — never as selectors. The loop heartbeat is
+# structured pod stdout: ServiceName='vigil' in namespace cloud-audit, Body
+# target 'vigil' and fields.message 'iteration complete'. vigil_* gauges keep
 # their Prometheus names in otel.otel_metrics_gauge, including the daily
 # snapshot gauges vigil_aws_ses_* and vigil_aws_access_analyzer_findings
 # (verified in ClickHouse 2026-12-08; there are no vigil.aws.* names).
@@ -209,7 +210,7 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT count() AS value\nFROM otel.otel_logs\nWHERE ServiceName LIKE 'cloud-audit/vigil%'\n  AND Timestamp > now() - INTERVAL 6 MINUTE\n  AND positionCaseInsensitive(Body, 'iteration complete') > 0\nHAVING count() > 0"
+        rawSql: "SELECT count() AS value FROM otel.otel_logs WHERE ServiceName = 'vigil' AND ResourceAttributes['k8s.namespace.name'] = 'cloud-audit' AND LogAttributes['log.iostream'] = 'stdout' AND Timestamp > now() - INTERVAL 6 MINUTE AND JSONExtractString(Body, 'target') = 'vigil' AND JSONExtractString(Body, 'fields', 'message') = 'iteration complete' HAVING count() > 0"
         queryType: sql
         editorType: sql
         refId: A
