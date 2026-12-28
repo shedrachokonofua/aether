@@ -702,3 +702,378 @@ resource "kubernetes_annotations" "turmeric_roller" {
   field_manager = "roller-optin"
   force         = true
 }
+
+# --- Automated ClickHouse project-reader sync ---------------------------------
+# New projects created dynamically (for example by pop-api via REST) have no
+# entry in `turmeric-project-readers` until `clickhouse-sync` runs. This
+# CronJob runs `--missing-only` every 2 minutes: zero ClickHouse calls and zero
+# Secret patches when every Postgres project already has a credential; ~3s per
+# new project otherwise. Only `fetch`/`publish` mount the ServiceAccount token,
+# scoped solely to get/patch `turmeric-project-readers`; only `sync` sees the
+# ClickHouse and Postgres credentials.
+
+resource "kubernetes_service_account_v1" "turmeric_reader_sync" {
+  metadata {
+    name      = "turmeric-reader-sync"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  automount_service_account_token = false
+}
+
+resource "kubernetes_role_v1" "turmeric_reader_sync" {
+  metadata {
+    name      = "turmeric-reader-sync"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  rule {
+    api_groups     = [""]
+    resources      = ["secrets"]
+    resource_names = [kubernetes_secret_v1.turmeric_project_readers.metadata[0].name]
+    verbs          = ["get", "patch"]
+  }
+}
+
+resource "kubernetes_role_binding_v1" "turmeric_reader_sync" {
+  metadata {
+    name      = "turmeric-reader-sync"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "Role"
+    name      = kubernetes_role_v1.turmeric_reader_sync.metadata[0].name
+  }
+
+  subject {
+    kind      = "ServiceAccount"
+    name      = kubernetes_service_account_v1.turmeric_reader_sync.metadata[0].name
+    namespace = local.turmeric_namespace
+  }
+}
+
+resource "kubernetes_cron_job_v1" "turmeric_reader_sync" {
+  depends_on = [
+    helm_release.turmeric,
+    kubernetes_role_binding_v1.turmeric_reader_sync,
+  ]
+
+  metadata {
+    name      = "turmeric-reader-sync"
+    namespace = local.turmeric_namespace
+    labels    = local.turmeric_labels
+  }
+
+  spec {
+    schedule                      = "*/2 * * * *"
+    timezone                      = "UTC"
+    concurrency_policy            = "Forbid"
+    successful_jobs_history_limit = 3
+    failed_jobs_history_limit     = 3
+
+    job_template {
+      metadata {
+        labels = merge(local.turmeric_labels, {
+          "app.kubernetes.io/component" = "reader-sync"
+        })
+      }
+
+      spec {
+        backoff_limit           = 1
+        active_deadline_seconds = 180
+
+        template {
+          metadata {
+            labels = merge(local.turmeric_labels, {
+              "app.kubernetes.io/component" = "reader-sync"
+            })
+          }
+
+          spec {
+            service_account_name            = kubernetes_service_account_v1.turmeric_reader_sync.metadata[0].name
+            automount_service_account_token = false
+            restart_policy                  = "Never"
+            node_selector                   = { "kubernetes.io/arch" = "amd64" }
+
+            image_pull_secrets {
+              name = kubernetes_secret_v1.turmeric_registry.metadata[0].name
+            }
+
+            security_context {
+              run_as_non_root = true
+              run_as_user     = 65532
+              run_as_group    = 65532
+              fs_group        = 65532
+              seccomp_profile {
+                type = "RuntimeDefault"
+              }
+            }
+
+            init_container {
+              name  = "fetch"
+              image = "docker.io/alpine/k8s:1.37.3"
+              command = [
+                "sh", "-eu", "-c",
+                <<-EOT
+                  umask 077
+                  kubectl -n "${local.turmeric_namespace}" get secret "${kubernetes_secret_v1.turmeric_project_readers.metadata[0].name}" -o json > /work/secret.json
+                  jq -er '.metadata.resourceVersion' /work/secret.json > /work/rv.txt
+                  jq -er '.data["credentials.json"]' /work/secret.json | base64 -d > /work/before.json
+                  cp /work/before.json /work/credentials.json
+                  chmod 600 /work/before.json /work/credentials.json /work/rv.txt
+                  rm -f /work/secret.json
+                EOT
+              ]
+
+              env {
+                name  = "HOME"
+                value = "/tmp"
+              }
+              env {
+                name  = "KUBECACHEDIR"
+                value = "/tmp/kube"
+              }
+
+              security_context {
+                allow_privilege_escalation = false
+                run_as_non_root            = true
+                read_only_root_filesystem  = true
+                capabilities {
+                  drop = ["ALL"]
+                }
+              }
+
+              resources {
+                requests = { cpu = "10m", memory = "32Mi" }
+                limits   = { cpu = "100m", memory = "64Mi" }
+              }
+
+              volume_mount {
+                name       = "work"
+                mount_path = "/work"
+              }
+              volume_mount {
+                name       = "tmp"
+                mount_path = "/tmp"
+              }
+              volume_mount {
+                name       = "k8s-sa-token"
+                mount_path = "/var/run/secrets/kubernetes.io/serviceaccount"
+                read_only  = true
+              }
+            }
+
+            init_container {
+              name              = "sync"
+              image             = "${local.turmeric_image_repo}:main"
+              image_pull_policy = "Always"
+              args = [
+                "--config",
+                "/etc/turmeric/turmeric.toml",
+                "bootstrap",
+                "clickhouse-sync",
+                "--missing-only",
+                "--manifest",
+                "/work/credentials.json",
+              ]
+
+              env {
+                name = "TURMERIC_CLICKHOUSE_PASSWORD"
+                value_from {
+                  secret_key_ref {
+                    name = kubernetes_secret_v1.turmeric_secrets.metadata[0].name
+                    key  = "clickhouse-password"
+                  }
+                }
+              }
+              env {
+                name = "TURMERIC_REPLAY_KEKS"
+                value_from {
+                  secret_key_ref {
+                    name = kubernetes_secret_v1.turmeric_secrets.metadata[0].name
+                    key  = "replay-keks"
+                  }
+                }
+              }
+              env {
+                name = "TURMERIC_REPLAY_ACTIVE_KID"
+                value_from {
+                  secret_key_ref {
+                    name = kubernetes_secret_v1.turmeric_secrets.metadata[0].name
+                    key  = "replay-active-kid"
+                  }
+                }
+              }
+              env {
+                name = "TURMERIC_DATABASE_URL"
+                value_from {
+                  secret_key_ref {
+                    name = kubernetes_secret_v1.turmeric_control.metadata[0].name
+                    key  = "TURMERIC_DATABASE_URL"
+                  }
+                }
+              }
+              env {
+                name = "TURMERIC_S3_ACCESS_KEY_ID"
+                value_from {
+                  secret_key_ref {
+                    name = kubernetes_secret_v1.turmeric_s3.metadata[0].name
+                    key  = "access-key-id"
+                  }
+                }
+              }
+              env {
+                name = "TURMERIC_S3_SECRET_ACCESS_KEY"
+                value_from {
+                  secret_key_ref {
+                    name = kubernetes_secret_v1.turmeric_s3.metadata[0].name
+                    key  = "secret-access-key"
+                  }
+                }
+              }
+
+              security_context {
+                allow_privilege_escalation = false
+                run_as_non_root            = true
+                read_only_root_filesystem  = true
+                capabilities {
+                  drop = ["ALL"]
+                }
+              }
+
+              resources {
+                requests = { cpu = "25m", memory = "48Mi" }
+                limits   = { cpu = "500m", memory = "256Mi" }
+              }
+
+              volume_mount {
+                name       = "config"
+                mount_path = "/etc/turmeric"
+                read_only  = true
+              }
+              volume_mount {
+                name       = "work"
+                mount_path = "/work"
+              }
+            }
+
+            container {
+              name  = "publish"
+              image = "docker.io/alpine/k8s:1.37.3"
+              command = [
+                "sh", "-eu", "-c",
+                <<-EOT
+                  if cmp -s /work/before.json /work/credentials.json; then
+                    echo "${kubernetes_secret_v1.turmeric_project_readers.metadata[0].name} unchanged"
+                    exit 0
+                  fi
+                  jq -e '.version == 2 and (.projects | type == "object")' /work/credentials.json >/dev/null
+                  BYTES="$(wc -c < /work/credentials.json | tr -d ' ')"
+                  if [ "$BYTES" -ge 1048576 ]; then
+                    echo "ERROR: manifest size $BYTES exceeds 1 MiB Secret limit" >&2
+                    exit 1
+                  fi
+                  RV="$(cat /work/rv.txt)"
+                  B64="$(base64 < /work/credentials.json | tr -d '\n')"
+                  COUNT="$(jq '.projects | length' /work/credentials.json)"
+                  printf '{"metadata":{"resourceVersion":"%s"},"data":{"credentials.json":"%s"}}\n' "$RV" "$B64" \
+                    | kubectl -n "${local.turmeric_namespace}" patch secret "${kubernetes_secret_v1.turmeric_project_readers.metadata[0].name}" --type=merge --patch-file=/dev/stdin >/dev/null
+                  echo "patched ${kubernetes_secret_v1.turmeric_project_readers.metadata[0].name}: $COUNT project reader(s), $BYTES bytes"
+                EOT
+              ]
+
+              env {
+                name  = "HOME"
+                value = "/tmp"
+              }
+              env {
+                name  = "KUBECACHEDIR"
+                value = "/tmp/kube"
+              }
+
+              security_context {
+                allow_privilege_escalation = false
+                run_as_non_root            = true
+                read_only_root_filesystem  = true
+                capabilities {
+                  drop = ["ALL"]
+                }
+              }
+
+              resources {
+                requests = { cpu = "10m", memory = "32Mi" }
+                limits   = { cpu = "100m", memory = "64Mi" }
+              }
+
+              volume_mount {
+                name       = "work"
+                mount_path = "/work"
+                read_only  = true
+              }
+              volume_mount {
+                name       = "tmp"
+                mount_path = "/tmp"
+              }
+              volume_mount {
+                name       = "k8s-sa-token"
+                mount_path = "/var/run/secrets/kubernetes.io/serviceaccount"
+                read_only  = true
+              }
+            }
+
+            volume {
+              name = "config"
+              config_map {
+                name = "turmeric-turmeric-config"
+              }
+            }
+            volume {
+              name = "work"
+              empty_dir {}
+            }
+            volume {
+              name = "tmp"
+              empty_dir {}
+            }
+            volume {
+              name = "k8s-sa-token"
+              projected {
+                default_mode = "0444"
+                sources {
+                  service_account_token {
+                    path               = "token"
+                    expiration_seconds = 600
+                  }
+                }
+                sources {
+                  config_map {
+                    name = "kube-root-ca.crt"
+                    items {
+                      key  = "ca.crt"
+                      path = "ca.crt"
+                    }
+                  }
+                }
+                sources {
+                  downward_api {
+                    items {
+                      path = "namespace"
+                      field_ref {
+                        field_path = "metadata.namespace"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
