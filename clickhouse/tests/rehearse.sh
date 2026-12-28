@@ -32,7 +32,7 @@ for m in "${repo_migrations[@]}"; do
   mf=${m##*/}
   expected_versions+=",$((10#${mf%%_*}))"
 done
-expected_changed='aether.cloudtrail_arrivals_mv,aether.cloudtrail_events,aether.cloudtrail_events_mv,aether.cloudtrail_ingest,aether.cloudtrail_otel_fallback_mv,aether.tailnet_attributed_conn,aether.vigil_audit_arrivals,aether.vigil_audit_arrivals_mv,suricata.alert,suricata.alert_mv,suricata.http_mv,zeek.ssh_mv'
+expected_changed='aether.cloudtrail_arrivals_mv,aether.cloudtrail_events,aether.cloudtrail_events_mv,aether.cloudtrail_ingest,aether.cloudtrail_otel_fallback_mv,aether.k8s_flows_ztunnel_mv,aether.tailnet_attributed_conn,aether.vigil_audit_arrivals,aether.vigil_audit_arrivals_mv,suricata.alert,suricata.alert_mv,suricata.http_mv,zeek.ssh_mv'
 
 client() {
   kill -0 "$server_pid"
@@ -292,6 +292,38 @@ SQL
   fi
 }
 
+# One ztunnel "connection complete" line, as the central collector stores it.
+tunnel='info access connection complete src.workload="web-0" src.namespace="demo" dst.addr=10.244.1.5:15008 dst.hbone_addr=10.244.1.5:5432 dst.workload="db-0" dst.namespace="demo" direction="inbound" bytes_sent=10 bytes_recv=20'
+log_line() {
+  local body=$1 namespace=${2:-istio-system} service=${3:-synthetic-mesh-proxy}
+  client --param_body="${body//\\/\\\\}" --param_namespace="$namespace" --param_service="$service" -q "
+    INSERT INTO otel.otel_logs (Timestamp, ServiceName, Body, ResourceAttributes)
+    SELECT now64(9), {service:String}, {body:String},
+           map('k8s.namespace.name', {namespace:String}, 'k8s.daemonset.name', 'ztunnel')"
+}
+ztunnel_flows() {
+  client -q "SELECT SrcNamespace, DstNamespace, DPort, sum(Flows), sum(BytesSent), sum(BytesRecv)
+             FROM aether.k8s_flows WHERE Source = 'ztunnel'
+             GROUP BY SrcNamespace, DstNamespace, DPort ORDER BY ALL"
+}
+flow_cases() {
+  log_line "$tunnel"
+  log_line "${tunnel/dst.hbone_addr=10.244.1.5:5432 /}"
+  log_line "${tunnel/direction=\"inbound\"/direction=\"outbound\"}"
+  log_line "$tunnel" other-system
+  log_line "${tunnel/src.namespace=\"demo\"/src.namespace=\"\"}"
+  log_line "${tunnel/dst.namespace=\"demo\" /}"
+  [[ $(ztunnel_flows) == $'demo\tdemo\t5432\t1\t10\t20' ]]
+  # A view that throws would reject the source log insert.
+  local bad=${tunnel//demo/malformed}
+  bad=${bad/:5432/:99999999999999999999}
+  bad=${bad/bytes_sent=10/bytes_sent=99999999999999999999999999}
+  log_line "${bad/bytes_recv=20/bytes_recv=many}"
+  [[ $(client -q "SELECT count() FROM otel.otel_logs WHERE position(Body, 'malformed') > 0") == 1 ]]
+  [[ $(client -q "SELECT sum(Flows) FROM aether.k8s_flows WHERE SrcNamespace = 'malformed'") == 1 ]]
+  echo "Inbound tunnel line: 1 flow, port 5432, 10/20 bytes. Rejected cases added none. Malformed numbers kept the log insert."
+}
+
 # --- Phase 1: Fresh baseline adoption (0 -> last) ---
 start_server "$tmp/fresh"
 echo "Integrated sequence: $expected_versions (final=$last, temp_successor=$next)"
@@ -371,6 +403,7 @@ helper sample <<< "$cli $digest $last $last"
 wait "$ingest_pid"
 echo 'Delayed fresh events verified without another migration attempt.'
 echo 'Sample passed. Combined alert tx_id + HTTP + nested xff, HTTP masking, Zeek SSH, tailnet view, Vigil arrival and negative controls passed.'
+flow_cases
 
 # Two deliveries of one late event per provider. Each delivery keeps the exact
 # event time and Body and gets its own arrival time.
@@ -612,6 +645,11 @@ echo 'Altered applied migration refused.'
 echo '-- baseline tamper' >> "$bundle/migrations/047_baseline.sql"
 reject helper observe
 echo 'Altered baseline migration refused.'
+cp "$repo_bundle/migrations/055_ztunnel_flow_view.sql" "$tmp/ztunnel-before-alter.sql"
+echo '-- unexpected change' >> "$bundle/migrations/055_ztunnel_flow_view.sql"
+reject helper observe
+cp "$tmp/ztunnel-before-alter.sql" "$bundle/migrations/055_ztunnel_flow_view.sql"
+echo 'Altered applied ztunnel migration refused.'
 
 # Verify IPv6 zeek.conn attribution after replacing zeek.conn with IPv6 columns.
 verify_tailnet_attribution ipv6
@@ -654,38 +692,69 @@ insert_vigil_record aws aws.cloudtrail '{"event_id":"before-migration"}'
 catalog > "$dataRoot/before"
 
 mkdir -p "$tmp/v53_bundle/migrations" "$tmp/v53_bundle/checks"
-cp -R "$repo_bundle/migrations/." "$tmp/v53_bundle/migrations/"
-rm "$tmp/v53_bundle/migrations/${last_padded}_cloudtrail_events.sql"
-cp "$repo_bundle/checks/sample.sql" "$tmp/v53_bundle/checks/sample.sql"
+for m in "$repo_bundle"/migrations/04[7-9]_*.sql "$repo_bundle"/migrations/05[0-3]_*.sql; do
+  cp "$m" "$tmp/v53_bundle/migrations/"
+done
+# Sample for the 053 endpoint: keep through the Vigil arrival check.
+awk '/no post-migration Vigil audit arrival sample/{print; exit} {print}' \
+  "$repo_bundle/checks/sample.sql" > "$tmp/v53_bundle/checks/sample.sql"
 
 bundle="$tmp/v53_bundle"
 read -r protocol cli digest current <<< "$(helper observe)"
 [[ $current == 52 ]]
-helper up <<< "$cli $digest 52 $previous"
-helper status <<< "$cli $digest $previous $previous"
+helper up <<< "$cli $digest 52 53"
+helper status <<< "$cli $digest 53 53"
 catalog > "$dataRoot/after_v53"
 [[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/before" "$dataRoot/after_v53" | paste -sd, -) == \
     'aether.vigil_audit_arrivals,aether.vigil_audit_arrivals_mv' ]]
 [[ $(client -q 'SELECT count() FROM aether.vigil_audit_arrivals') == 0 ]]
-echo "Upgrade 051 -> 52 -> $previous converged. Two new arrival objects, no backfill."
+echo "Upgrade 051 -> 52 -> 53 converged. Two new arrival objects, no backfill."
 
-# Upgrade from previous (053) to the full integrated repo bundle (last=054).
+# Upgrade from 053 to 054 (CloudTrail) with a 054-ending bundle.
+mkdir -p "$tmp/v54_bundle/migrations" "$tmp/v54_bundle/checks"
+for m in "$repo_bundle"/migrations/04[7-9]_*.sql "$repo_bundle"/migrations/05[0-4]_*.sql; do
+  cp "$m" "$tmp/v54_bundle/migrations/"
+done
+cp "$repo_bundle/checks/sample.sql" "$tmp/v54_bundle/checks/sample.sql"
+
+bundle="$tmp/v54_bundle"
+read -r protocol cli digest current <<< "$(helper observe)"
+[[ $current == 53 ]]
+helper up <<< "$cli $digest 53 $previous"
+helper status <<< "$cli $digest $previous $previous"
+catalog > "$dataRoot/after_v54"
+[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/after_v53" "$dataRoot/after_v54" | paste -sd, -) == \
+    'aether.cloudtrail_arrivals_mv,aether.cloudtrail_events,aether.cloudtrail_events_mv,aether.cloudtrail_ingest,aether.cloudtrail_otel_fallback_mv' ]]
+[[ $(client -q 'SELECT count() FROM aether.cloudtrail_events FINAL') == 0 ]]
+echo "Upgrade 051 -> 52 -> 53 -> $previous converged. Five new CloudTrail objects, no backfill."
+
+# The view at 054 misses the inbound tunnel line.
+log_line "$tunnel"
+[[ $(client -q "SELECT count() FROM otel.otel_logs WHERE ServiceName = 'synthetic-mesh-proxy'") == 1 ]]
+[[ -z $(ztunnel_flows) ]]
+echo 'The view at 054 misses the inbound tunnel line.'
+
+# Upgrade from 054 to 055 (ztunnel view) with the full repo bundle. $last is 055.
 bundle="$repo_bundle"
 read -r protocol cli digest current <<< "$(helper observe)"
 [[ $current == "$previous" ]]
 helper up <<< "$cli $digest $previous $last"
 helper status <<< "$cli $digest $last $last"
 catalog > "$dataRoot/after"
-[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/after_v53" "$dataRoot/after" | paste -sd, -) == \
-    'aether.cloudtrail_arrivals_mv,aether.cloudtrail_events,aether.cloudtrail_events_mv,aether.cloudtrail_ingest,aether.cloudtrail_otel_fallback_mv' ]]
-[[ $(client -q 'SELECT count() FROM aether.cloudtrail_events FINAL') == 0 ]]
+[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/after_v54" "$dataRoot/after" | paste -sd, -) == \
+    'aether.k8s_flows_ztunnel_mv' ]]
 versions=$(client -q 'SELECT version_id FROM default.yuba_goose_version ORDER BY version_id' | paste -sd, -)
 [[ $versions == "$expected_versions" ]]
-echo "Upgrade 051 -> 52 -> $previous -> $last converged. History $versions. Five new CloudTrail objects, no backfill."
+echo "Upgrade 051 -> 52 -> 53 -> $previous -> $last converged. History $versions. Only aether.k8s_flows_ztunnel_mv changed at $last."
+flow_cases
+# An interrupted up repeats the ALTER. It must converge on the same catalog.
+client --multiquery < migrations/055_ztunnel_flow_view.sql
+catalog | cmp - "$dataRoot/after"
+echo 'Interrupted ztunnel ALTER repeat converged to the same catalog.'
 
 # A repeat finds nothing to apply, and the file itself is safe to run again.
 reject helper up <<< "$cli $digest $last $last"
-client --multiquery < "migrations/${last_padded}_cloudtrail_events.sql"
+client --multiquery < "migrations/${last_padded}_ztunnel_flow_view.sql"
 [[ $(helper observe) == "v1 $cli $digest $last" ]]
 catalog | cmp - "$dataRoot/after"
 echo 'Repeat: no replay, no catalog change.'
@@ -703,7 +772,7 @@ echo 'An arrival from before the migration did not satisfy the sample. A new one
 
 verify_tailnet_attribution ipv4
 verify_tailnet_attribution ipv6
-echo "Upgrade from 051 -> 52 -> $previous -> $last passed IPv4/IPv6 attribution."
+echo "Upgrade from 051 -> 52 -> 53 -> $previous -> $last passed IPv4/IPv6 attribution."
 
 # A table with another retention must not pass the schema check.
 client -q 'ALTER TABLE aether.vigil_audit_arrivals MODIFY TTL toDateTime(ArrivedAt) + INTERVAL 8 DAY'

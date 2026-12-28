@@ -25,7 +25,9 @@ No production release or live probe has been run as part of this rehearsal.
   (`aether.cloudtrail_events_mv` and `aether.cloudtrail_otel_fallback_mv`), and
   one arrival view (`aether.cloudtrail_arrivals_mv`). The preflight accepts
   `CREATE TABLE` and `CREATE MATERIALIZED VIEW` for 053 by name prefix and for
-  the five 054 statements by exact formatted equality only. Retain the producer
+  the five 054 statements by exact formatted equality only. 055 changes only the query of
+  `aether.k8s_flows_ztunnel_mv`. ztunnel rows then count tunnelled
+  connections only, one for each inbound log line. Retain the producer
   changes from the IDS MRs. Their older SQL and playbook diffs would conflict
   with these migrations.
 - A change to the SQL or sample checks needs a matching NixOS activation.
@@ -43,6 +45,157 @@ No production release or live probe has been run as part of this rehearsal.
   migration bytes before the first statement. The server tracks applied
   versions in `default.yuba_goose_version`. NixOS rollback cannot undo
   ClickHouse DDL, data writes, or the separate ntfy WAL risk in !203.
+
+## Apply migration 055
+
+The owner must approve both the host deployment and the Goose run. The owner,
+or a person they authorize, runs them.
+
+**Reason.** The live ztunnel view matches the wrong field, so it misses
+connections. No infrastructure apply can run Goose while both stacks are
+preview-only.
+
+**Impact.** Step 1 activates every unapplied `monitoring-stack` change at that
+commit. Step 4 applies every pending migration through 055. That can include
+048 (web masking functions), 049 (Suricata alert projection), 050 (Suricata
+HTTP masking), 051 (rotated Zeek SSH logs), 052 (tailnet attribution),
+053 (Vigil arrivals) and 054 (CloudTrail landing). Step 3 shows which of them are
+pending. The new view counts only new log rows. It does not restore missing
+rows or change old rows. Old rows need a separate owner decision.
+
+**Before you start.** The change is merged. You have a clean checkout of the
+merge commit, a current `task login` and root SSH to `10.0.2.3`. No other
+NixOS activation of `monitoring-stack` runs during these steps, because a
+direct run has no Yuba activation guard.
+
+1. Deploy the host, from the repository root.
+
+   ```sh
+   nix develop --command task configure:monitoring-stack
+   ```
+
+2. In the `clickhouse/` directory of the same checkout, compute the expected
+   manifest (`MANIFEST`).
+
+   ```sh
+   sha256sum migrations/*.sql checks/sample.sql | sha256sum | cut -d' ' -f1
+   ```
+
+3. Observe. It prints `v1 CLI MANIFEST CURRENT`.
+
+   ```sh
+   ssh root@10.0.2.3 yuba-clickhouse-goose observe
+   ```
+
+4. Apply. Replace `CLI`, `MANIFEST` and `CURRENT` with the values from step 3.
+   It prints `ok 55`.
+
+   ```sh
+   echo 'CLI MANIFEST CURRENT 55' | ssh root@10.0.2.3 yuba-clickhouse-goose up
+   ```
+
+5. Check the recorded version. It prints `ok 55`.
+
+   ```sh
+   echo 'CLI MANIFEST 55 55' | ssh root@10.0.2.3 yuba-clickhouse-goose status
+   ```
+
+6. Check a fresh sample. It prints `ok 55`.
+
+   ```sh
+   echo 'CLI MANIFEST 55 55' | ssh root@10.0.2.3 yuba-clickhouse-goose sample
+   ```
+
+This route creates no Yuba `goose_apply`, `goose_status` or `goose_sample`
+receipts. The `ok 55` outputs of steps 4, 5 and 6 replace them.
+
+**Stop conditions.**
+
+- Stop before step 4 if `MANIFEST` differs from step 2 or the helper is missing.
+- Stop if `CURRENT` is not 0, 47, 48, 49, 50, 51, 52, 53, 54 or 55.
+- If `CURRENT` is 55, skip step 4.
+- Stop on any nonzero exit.
+- A `CURRENT` of 0 first checks the 047 baseline, then applies 048–055.
+- If only step 6 fails for lack of a new event, repeat step 6 after data
+  arrives.
+
+### Verify the flow view
+
+Step 6 does not read `aether.k8s_flows`. At least 15 minutes after step 4, run
+these read-only queries. `flows` must be above zero and match `log_lines`.
+`latest_log` must be recent.
+
+```sql
+WITH toStartOfMinute(now()) - INTERVAL 2 MINUTE AS until,
+     until - INTERVAL 10 MINUTE AS since
+SELECT
+    (SELECT count() FROM otel.otel_logs
+     WHERE Timestamp >= since AND Timestamp < until
+       AND ResourceAttributes['k8s.namespace.name'] = 'istio-system'
+       AND ResourceAttributes['k8s.daemonset.name'] = 'ztunnel'
+       AND position(Body, 'connection complete') > 0
+       AND position(Body, 'direction="inbound"') > 0
+       AND position(Body, 'dst.hbone_addr=') > 0
+       AND extract(Body, 'src\\.namespace="([^"]*)"') != ''
+       AND extract(Body, 'dst\\.namespace="([^"]*)"') != '') AS log_lines,
+    (SELECT sum(Flows) FROM aether.k8s_flows
+     WHERE Source = 'ztunnel' AND Minute >= since AND Minute < until) AS flows;
+SELECT max(Timestamp) AS latest_log FROM otel.otel_logs
+WHERE Timestamp >= now() - INTERVAL 10 MINUTE;
+```
+
+### Rollback
+
+- If the run stops before Goose records 055, fix the cause and repeat the same
+  `up` command. Step 3 gives the current values.
+- If source log inserts fail because of the new view, run the emergency
+  statement below. It needs separate owner approval.
+- After Goose records 055, a permanent reversal is a new forward migration.
+- NixOS rollback does not undo ClickHouse DDL. Migrations 048–054 have no
+  automatic rollback.
+
+### Emergency rollback statement
+
+This restores the view query from `29-k8s-flows.sql`. That query matches
+`ServiceName`, so it misses connections again. Goose still reports 55. Run it
+on the server with `clickhouse-client` as an administrator.
+
+```sql
+ALTER TABLE aether.k8s_flows_ztunnel_mv MODIFY QUERY
+WITH
+    extract(Body, 'src\\.namespace="([^"]*)"') AS src_ns,
+    extract(Body, 'dst\\.namespace="([^"]*)"') AS dst_ns
+SELECT
+    toStartOfMinute(toDateTime(Timestamp)) AS Minute,
+    'ztunnel' AS Source,
+    'pod' AS SrcKind,
+    src_ns AS SrcNamespace,
+    replaceRegexpOne(extract(Body, 'src\\.workload="([^"]*)"'), '-[a-f0-9]{8,10}-[a-z0-9]{5}$', '') AS SrcWorkload,
+    '' AS SrcIP,
+    'pod' AS DstKind,
+    dst_ns AS DstNamespace,
+    replaceRegexpOne(extract(Body, 'dst\\.workload="([^"]*)"'), '-[a-f0-9]{8,10}-[a-z0-9]{5}$', '') AS DstWorkload,
+    '' AS DstIP,
+    '' AS DstName,
+    'tcp' AS Proto,
+    toUInt16OrZero(coalesce(
+        nullIf(extract(Body, 'dst\\.hbone_addr=\\S+:(\\d+)'), ''),
+        extract(Body, 'dst\\.addr=\\S+:(\\d+)'))) AS DPort,
+    'FORWARDED' AS Verdict,
+    '' AS DropReason,
+    count() AS Flows,
+    sum(toUInt64OrZero(extract(Body, 'bytes_sent=(\\d+)'))) AS BytesSent,
+    sum(toUInt64OrZero(extract(Body, 'bytes_recv=(\\d+)'))) AS BytesRecv
+FROM otel.otel_logs
+WHERE position(ServiceName, 'istio-system/ztunnel-') = 1
+  AND position(Body, 'connection complete') > 0
+  AND position(Body, 'direction="inbound"') > 0
+  AND src_ns != ''
+  AND dst_ns != ''
+GROUP BY Minute, Source, SrcKind, SrcNamespace, SrcWorkload, SrcIP, DstKind, DstNamespace, DstWorkload,
+         DstIP, DstName, Proto, DPort, Verdict, DropReason;
+```
+
 
 ## Production steps for 053
 
@@ -77,7 +230,7 @@ access changes. Dictionary reads target the disposable instance. It derives
 the final migration version, expected history count, and temporary
 interruption successor (`final + 1`) from `clickhouse/migrations/*.sql`. It
 rehearses both fresh baseline adoption (`0 -> final`) and an upgrade from
-`051` through `052` and `053` to `final` (`051 -> 052 -> 053 -> 054`). It checks
+`051` through `052`, `053` and `054` to `final` (`051 -> 052 -> 053 -> 054 -> 055`). It checks
 `aether.tailnet_attributed_conn` on both IPv4 and IPv6 `zeek.conn` schemas
 (inside and outside the 60-second window, plus native IPv6 preservation) and
 drops the disposable `zeek.conn_hourly` view only when swapping the test
@@ -99,8 +252,11 @@ GitHub binary need a `-version` shim stripping the leading `v`.
 
 ## What the script covers
 
-- Baseline to 054, and 051 to 052 to 053 to 054 on a second empty server.
-- A repeated run, and Goose killed after committed DDL in a test-only 055.
+- Baseline to 055, and 051 to 052 to 053 to 054 to 055 on a second empty server.
+- A repeated run, and Goose killed after committed DDL in a test-only 056.
+- The ztunnel view at 055: an inbound tunnel line counts 1 flow at port 5432
+  with 10/20 bytes, rejected cases add none, and malformed numbers keep the
+  log insert. The view at 054 misses the inbound tunnel line.
 - Preflight refusals for `tailnet_attributed_conn` variants, other table or
   view names, altered 054 statements, and `DROP`.
 - IPv4 and IPv6 `zeek.conn` attribution via `aether.tailnet_attributed_conn`.
@@ -175,3 +331,26 @@ Altered baseline migration refused.
 Tailnet attribution verified on IPv6 schema (mapped IPv4, native IPv6, inside/outside 60s window).
 Upgrade from 051 converged to identical history (0,47,48,49,50,51,52) and passed IPv4/IPv6 attribution.
 ```
+
+## Evidence for 055 (`055_ztunnel_flow_view.sql`, rebased)
+
+The original branch rehearsal ran migration 052 on ClickHouse 26.8.55.16
+before 052-054 landed on `main`, so the same ALTER now runs as 055. The
+rehearsal above proves at 055: the view at 054 misses the inbound tunnel
+line, upgrade 054 to 055 changes only `aether.k8s_flows_ztunnel_mv`, and
+one inbound tunnel line counts 1 flow at port 5432 with 10/20 bytes while
+plaintext, outbound, wrong-namespace and empty-namespace cases add none.
+Malformed numbers keep the log insert. A repeat ALTER converges to the
+same catalog.
+
+```text
+232 before and after 051, only Suricata and Zeek objects changed. Old alert preserved.
+The view at 054 misses the inbound tunnel line.
+Upgrade 051 -> 52 -> 53 -> 54 -> 55 converged. History 0,47,48,49,50,51,52,53,54,55. Only aether.k8s_flows_ztunnel_mv changed at 55.
+Inbound tunnel line: 1 flow, port 5432, 10/20 bytes. Rejected cases added none. Malformed numbers kept the log insert.
+Interrupted ztunnel ALTER repeat converged to the same catalog.
+```
+
+Note: this rebased run has not yet re-executed the full rehearsal against
+055. Do not treat the lines above as a fresh 055 result until it runs.
+
