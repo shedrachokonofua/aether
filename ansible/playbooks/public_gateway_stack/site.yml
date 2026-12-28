@@ -7,6 +7,13 @@
       fabric: aether
       site: aws
       host: link
+    # Roll back with `-e service_memory_collector_state=absent`.
+    service_memory_collector_state: present
+    # The targeted deployment (`--tags site-metrics --skip-tags
+    # site-metrics-packages`) reuses node exporter if its version matches
+    # the pin. It requires the WireGuard exporter image locally.
+    site_metrics_exporters_installed_only: >-
+      {{ 'site-metrics' in ansible_run_tags and 'site-metrics-packages' in ansible_skip_tags }}
     site_wireguard_listen_port: 51820
     site_wireguard_addresses:
       - 10.1.0.10/32
@@ -140,6 +147,98 @@
         )
       }}
     site_wireguard_peers: "{{ site_wireguard_site_peers + site_wireguard_personal_peers }}"
+  # Gates for the targeted `--tags site-metrics` deployment, which must leave
+  # Caddy running. A full gateway run may restart Caddy, so it skips them. The
+  # InvocationID records reach ClickHouse through the journal.
+  pre_tasks:
+    - name: Gate the targeted deployment
+      when: "'site-metrics' in ansible_run_tags"
+      tags: [site-metrics]
+      block:
+        - name: Verify both monitored services before any change
+          ansible.builtin.script:
+            cmd: ../../roles/site_metrics_exporters/files/aether-service-memory-collector.py
+            executable: /usr/bin/python3
+          changed_when: false
+          check_mode: false
+          when: service_memory_collector_state == 'present'
+
+        - name: Capture the Caddy InvocationID before any change
+          ansible.builtin.command:
+            argv: [systemctl, show, caddy.service, --property=InvocationID, --value]
+          register: caddy_invocation_before
+          changed_when: false
+          failed_when: caddy_invocation_before.rc != 0 or caddy_invocation_before.stdout | length != 32
+          check_mode: false
+
+        - name: Record the Caddy InvocationID before any change
+          ansible.builtin.command:
+            argv:
+              - logger
+              - --tag=aether-link-deploy
+              - "phase=before caddy_invocation_id={{ caddy_invocation_before.stdout }}"
+          changed_when: false
+          when: not ansible_check_mode
+
+  # Ansible runs the exporter restart handlers before these tasks.
+  post_tasks:
+    - name: Verify the targeted deployment
+      when: "'site-metrics' in ansible_run_tags"
+      tags: [site-metrics]
+      block:
+        # Compare first, so a failed collection still leaves the evidence.
+        - name: Capture the Caddy InvocationID after the changes
+          ansible.builtin.command:
+            argv: [systemctl, show, caddy.service, --property=InvocationID, --value]
+          register: caddy_invocation_after
+          changed_when: false
+          check_mode: false
+
+        - name: Record the Caddy InvocationID comparison
+          ansible.builtin.command:
+            argv:
+              - logger
+              - --tag=aether-link-deploy
+              - >-
+                phase=after caddy_invocation_id_before={{ caddy_invocation_before.stdout }}
+                caddy_invocation_id_after={{ caddy_invocation_after.stdout }}
+                unchanged={{ (caddy_invocation_before.stdout == caddy_invocation_after.stdout) | lower }}
+          changed_when: false
+          when: not ansible_check_mode
+
+        - name: Require the same Caddy activation
+          ansible.builtin.assert:
+            that:
+              - caddy_invocation_after.stdout == caddy_invocation_before.stdout
+            success_msg: "Caddy kept InvocationID {{ caddy_invocation_after.stdout }}"
+            fail_msg: >-
+              Caddy activation changed: {{ caddy_invocation_before.stdout }} -> {{ caddy_invocation_after.stdout }}
+
+        - name: Collect service memory once
+          ansible.builtin.systemd:
+            name: aether-service-memory.service
+            state: started
+          become: true
+          when:
+            - service_memory_collector_state == 'present'
+            - not ansible_check_mode
+
+        - name: Verify the node exporter scrape
+          ansible.builtin.uri:
+            url: "http://{{ site_wireguard_source_address }}:{{ node_exporter_port }}/metrics"
+            return_content: true
+          register: node_exporter_scrape
+          # The exporter needs a moment to listen again after a restart.
+          retries: 5
+          delay: 2
+          until:
+            - node_exporter_scrape.status == 200
+            - >-
+              ('aether_service_memory_collection_success 1' in node_exporter_scrape.content)
+              if service_memory_collector_state == 'present'
+              else ('aether_service_memory_' not in node_exporter_scrape.content)
+          when: not ansible_check_mode
+
   roles:
     - common
     - role: site_wireguard
@@ -149,7 +248,7 @@
         wireguard_exporter_container_engine: docker
         wireguard_exporter_peers: "{{ site_wireguard_peers }}"
         wireguard_exporter_interface: "{{ site_wireguard_interface }}"
-        node_exporter_listen_address: 10.1.0.10
+        node_exporter_listen_address: "{{ site_wireguard_source_address }}"
         wireguard_exporter_listen_address: 10.1.0.10
       tags: [site-metrics]
     - role: journal_gateway

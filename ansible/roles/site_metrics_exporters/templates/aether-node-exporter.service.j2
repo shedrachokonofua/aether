@@ -10,7 +10,9 @@ ExecStart=/usr/local/bin/node_exporter \
   --web.listen-address={{ node_exporter_listen_address }}:{{ node_exporter_port }} \
   --collector.filesystem.mount-points-exclude='^/(dev|proc|sys|var/lib/docker/.+|var/lib/containers/.+)($|/)' \
   --collector.netclass.ignored-devices='^(veth.*|br-.*|docker.*|virbr.*|lxcbr.*)$' \
-  --collector.netdev.device-exclude='^(veth.*|br-.*|docker.*|virbr.*|lxcbr.*)$'
+  --collector.netdev.device-exclude='^(veth.*|br-.*|docker.*|virbr.*|lxcbr.*)$'{% if service_memory_collector_state == 'present' %} \
+  --collector.textfile.directory={{ service_memory_textfile_dir }}{% endif %}
+
 Restart=always
 RestartSec=5s
 NoNewPrivileges=true

@@ -1,0 +1,13 @@
+[Unit]
+Description=Aether gateway service memory collection
+
+# systemd never runs a second instance while one is active.
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/bin/aether-service-memory-collector --output-dir {{ service_memory_textfile_dir }}
+TimeoutStartSec=45s
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths={{ service_memory_textfile_dir }}
+ProtectHome=true
+PrivateTmp=true

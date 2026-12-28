@@ -1,4 +1,9 @@
 ---
+# True reconfigures exporters that are already installed: the run keeps a pinned
+# node exporter as it is, and fails when the WireGuard exporter image is missing
+# instead of pulling it and restarting that exporter.
+site_metrics_exporters_installed_only: false
+
 node_exporter_version: "1.12.0"
 # GitHub-release Go arch suffix, derived from the host: amd64 for the x86 cloud
 # hubs + Proxmox VMs, arm64 for the OCI A1 (aarch64). Was hardcoded amd64, which
@@ -10,6 +15,12 @@ node_exporter_archive_sha256:
   arm64: "4ea211ce95224acb7f7c932693cb25f91f7fbe202c86bf6dc943c8569b3f6bac"
 node_exporter_listen_address: "127.0.0.1"
 node_exporter_port: 9100
+
+# Memory collector for caddy.service and aether-otel-edge-agent.service (the
+# public gateway). `present` installs it, `absent` removes it, `unmanaged`
+# leaves the host alone.
+service_memory_collector_state: unmanaged
+service_memory_textfile_dir: /var/lib/aether-textfile
 
 wireguard_exporter_container_engine: "podman"
 wireguard_exporter_image: "docker.io/mindflavor/prometheus-wireguard-exporter@sha256:3d46c76371f8272ee6d87c5bf9337f444527601e2812ebec7d3e0174cc7ceb6c"

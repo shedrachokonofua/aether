@@ -1,0 +1,9 @@
+[Unit]
+Description=Collect gateway service memory every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

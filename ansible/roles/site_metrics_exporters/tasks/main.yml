@@ -2,6 +2,7 @@
 - name: Validate site metrics exporter inputs
   ansible.builtin.assert:
     that:
+      - service_memory_collector_state in ['present', 'absent', 'unmanaged']
       - (node_exporter_listen_address | ansible.utils.ipaddr) is string
       - (wireguard_exporter_listen_address | ansible.utils.ipaddr) is string
       - wireguard_exporter_container_engine in ['docker', 'podman']
@@ -65,33 +66,49 @@
   become: true
   when: wireguard_exporter_container_engine == 'docker'
 
-- name: Download node exporter archive
-  ansible.builtin.get_url:
-    url: >-
-      https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/node_exporter-{{ node_exporter_version }}.linux-{{ node_exporter_go_arch }}.tar.gz
-    dest: "/var/tmp/node_exporter-{{ node_exporter_version }}.linux-{{ node_exporter_go_arch }}.tar.gz"
-    checksum: "sha256:{{ node_exporter_archive_sha256[node_exporter_go_arch] }}"
-    mode: "0644"
-  become: true
+# /var/tmp is cleaned over time and check mode downloads nothing, so an
+# installed-only run must not depend on the old archive.
+- name: Read the installed node exporter version
+  ansible.builtin.command:
+    argv: [/usr/local/bin/node_exporter, --version]
+  register: node_exporter_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: site_metrics_exporters_installed_only | bool
 
-- name: Extract node exporter
-  ansible.builtin.unarchive:
-    src: "/var/tmp/node_exporter-{{ node_exporter_version }}.linux-{{ node_exporter_go_arch }}.tar.gz"
-    dest: /var/tmp
-    remote_src: true
-    creates: "/var/tmp/node_exporter-{{ node_exporter_version }}.linux-{{ node_exporter_go_arch }}/node_exporter"
-  become: true
+- name: Install the pinned node exporter version
+  when: >-
+    not (site_metrics_exporters_installed_only | bool)
+    or ('version ' ~ node_exporter_version ~ ' ') not in (node_exporter_installed.stdout | default(''))
+  block:
+    - name: Download node exporter archive
+      ansible.builtin.get_url:
+        url: >-
+          https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/node_exporter-{{ node_exporter_version }}.linux-{{ node_exporter_go_arch }}.tar.gz
+        dest: "/var/tmp/node_exporter-{{ node_exporter_version }}.linux-{{ node_exporter_go_arch }}.tar.gz"
+        checksum: "sha256:{{ node_exporter_archive_sha256[node_exporter_go_arch] }}"
+        mode: "0644"
+      become: true
 
-- name: Install node exporter
-  ansible.builtin.copy:
-    src: "/var/tmp/node_exporter-{{ node_exporter_version }}.linux-{{ node_exporter_go_arch }}/node_exporter"
-    dest: /usr/local/bin/node_exporter
-    owner: root
-    group: root
-    mode: "0755"
-    remote_src: true
-  become: true
-  notify: Restart node exporter
+    - name: Extract node exporter
+      ansible.builtin.unarchive:
+        src: "/var/tmp/node_exporter-{{ node_exporter_version }}.linux-{{ node_exporter_go_arch }}.tar.gz"
+        dest: /var/tmp
+        remote_src: true
+        creates: "/var/tmp/node_exporter-{{ node_exporter_version }}.linux-{{ node_exporter_go_arch }}/node_exporter"
+      become: true
+
+    - name: Install node exporter
+      ansible.builtin.copy:
+        src: "/var/tmp/node_exporter-{{ node_exporter_version }}.linux-{{ node_exporter_go_arch }}/node_exporter"
+        dest: /usr/local/bin/node_exporter
+        owner: root
+        group: root
+        mode: "0755"
+        remote_src: true
+      become: true
+      notify: Restart node exporter
 
 - name: Create WireGuard exporter configuration directory
   ansible.builtin.file:
@@ -138,6 +155,17 @@
   register: wireguard_exporter_image_inspect
   changed_when: false
   failed_when: false
+  check_mode: false
+
+# Check mode skips the pull, so only this can report a missing image there.
+- name: Require the installed WireGuard exporter image
+  ansible.builtin.assert:
+    that: wireguard_exporter_image_inspect.rc == 0
+    fail_msg: >-
+      {{ wireguard_exporter_image }} is not available on this host. This run does
+      not pull images or restart the WireGuard exporter for one.
+    quiet: true
+  when: site_metrics_exporters_installed_only | bool
 
 - name: Pull pinned upstream WireGuard exporter image
   ansible.builtin.command:
@@ -154,6 +182,10 @@
     path: /usr/local/bin/aether-wireguard-exporter
     state: absent
   become: true
+
+- name: Manage the gateway service memory collector
+  ansible.builtin.import_tasks: service_memory.yml
+  when: service_memory_collector_state != 'unmanaged'
 
 - name: Install node exporter service
   ansible.builtin.template:

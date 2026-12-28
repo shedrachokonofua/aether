@@ -1,0 +1,84 @@
+---
+# Gateway service memory collector. main.yml imports this file when
+# service_memory_collector_state is `present` or `absent`.
+
+- name: Create the service memory textfile directory
+  ansible.builtin.file:
+    path: "{{ service_memory_textfile_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  when: service_memory_collector_state == 'present'
+
+- name: Install the service memory collector
+  ansible.builtin.copy:
+    src: aether-service-memory-collector.py
+    dest: /usr/local/bin/aether-service-memory-collector
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  when: service_memory_collector_state == 'present'
+
+- name: Install the service memory collector units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - aether-service-memory.service
+    - aether-service-memory.timer
+  become: true
+  when: service_memory_collector_state == 'present'
+
+# Check mode does not write the unit files, so systemd cannot enable them there.
+- name: Enable the service memory timer
+  ansible.builtin.systemd:
+    name: aether-service-memory.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  become: true
+  when:
+    - service_memory_collector_state == 'present'
+    - not ansible_check_mode
+
+- name: Find installed service memory units to remove
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ item }}"
+  loop:
+    - aether-service-memory.timer
+    - aether-service-memory.service
+  register: service_memory_units
+  become: true
+  when: service_memory_collector_state == 'absent'
+
+# The timer stops first, then a run in progress, so nothing rewrites the textfile.
+- name: Stop and disable the service memory units
+  ansible.builtin.systemd:
+    name: "{{ item.item }}"
+    state: stopped
+    enabled: "{{ false if item.item.endswith('.timer') else omit }}"
+  loop: "{{ service_memory_units.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item | default('') }}"
+  become: true
+  when:
+    - service_memory_collector_state == 'absent'
+    - item.stat.exists
+
+- name: Remove the service memory collector, units and textfile
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/aether-service-memory.timer
+    - /etc/systemd/system/aether-service-memory.service
+    - /usr/local/bin/aether-service-memory-collector
+    - "{{ service_memory_textfile_dir }}"
+  become: true
+  when: service_memory_collector_state == 'absent'
