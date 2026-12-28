@@ -690,8 +690,9 @@ resource "helm_release" "cicada_daimyo" {
         repos = each.key == "seven30" ? ["seven30/*"] : ["so/*"]
       }
       harness = {
-        kind           = "molecule"
-        modelBudgetUsd = 5
+        kind = "molecule"
+        # Raised 5 -> 15 so big verify-integration/implement turns (e.g. #135) stop hitting 422 mid-turn.
+        modelBudgetUsd = 15
       }
       cicada = {
         baseUrl = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}"

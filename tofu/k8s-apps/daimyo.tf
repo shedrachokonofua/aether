@@ -2963,7 +2963,7 @@ resource "kubectl_manifest" "daimyo_org" {
         leaseGroups = {
           cicada-triage = { capacity = 3, projects = ["cicada"] }
           cicada-agents = {
-            capacity            = 10
+            capacity            = each.key == "personal" ? 15 : 10
             projects            = ["cicada"]
             lifetime            = "turn"
             preferredOperations = ["verify-integration", "rebase", "decide"]
