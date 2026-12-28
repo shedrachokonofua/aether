@@ -2955,7 +2955,9 @@ resource "kubectl_manifest" "daimyo_org" {
       contains(local.daimyo_litellm_team_orgs, each.key) ? { litellm = { team = each.key } } : {},
       contains(["personal", "seven30"], each.key) ? {
         # Lowered cicada-agents 1000 -> 10 after 3h50m+ clean soak (2026-12-25).
-        # Share all ten turns. Finishing operations and triage decide go first until overdue promotion (24h kernel default).
+        # Share all ten turns. Finishing operations and triage decide go first until overdue promotion.
+        # Trial overdueAfter = "1h" (replaces 24h kernel default): scheduling experiment, not a 1h SLA.
+        # The separate no_place terminal wait bound stays floored at 48h (max(2d, 2 * overdueAfter)).
         # Cap cicada-triage at 3 so admitted decide turns never stall behind cicada-agents or starve builds.
         leaseGroups = {
           cicada-triage = { capacity = 3, projects = ["cicada"] }
@@ -2964,6 +2966,7 @@ resource "kubectl_manifest" "daimyo_org" {
             projects            = ["cicada"]
             lifetime            = "turn"
             preferredOperations = ["verify-integration", "rebase", "decide"]
+            overdueAfter        = "1h"
           }
         }
       } : {},
