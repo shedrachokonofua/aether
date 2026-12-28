@@ -2946,7 +2946,8 @@ resource "kubectl_manifest" "daimyo_org" {
         quotas = merge(
           { concurrentTasks = 10 },
           each.key == "seven30" ? { concurrentSessions = 10, concurrentTasks = 16 } : {},
-          each.key == "personal" ? { concurrentSessions = 30, concurrentTasks = 26 } : {},
+          # 13 fits live personal-tasks limits.memory (144Gi, ~9.4Gi/sandbox); raise to 15 after !693 lands 176Gi on main.
+          each.key == "personal" ? { concurrentSessions = 30, concurrentTasks = 26, concurrentSandboxes = 13 } : {},
         )
         storage = { bucket = "daimyo-${each.key}" }
         secrets = { openbaoPath = "orgs/${each.key}" }
