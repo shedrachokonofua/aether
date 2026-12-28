@@ -2,9 +2,21 @@
   "schema_version": 1,
   "platform": "linux/amd64",
   "repository": "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-molecule",
-  "image": "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-molecule@sha256:bc466fe1253483327a69d3508835ba7a8780d94903c343d4b7f1b9e9d1ff0331",
-  "image_digest": "sha256:bc466fe1253483327a69d3508835ba7a8780d94903c343d4b7f1b9e9d1ff0331",
+  "image": "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-molecule@sha256:b9b15ffc5eb08cfab209dda100aed23df91938cce8022d049f3cd52143ee820f",
+  "image_digest": "sha256:b9b15ffc5eb08cfab209dda100aed23df91938cce8022d049f3cd52143ee820f",
   "agent_component": "molecule-agent@sha256:270b60f8ddd4d504aea042f12c1b8cf4b5bd296f5b19128f3df5139ecfa41e40",
-  "source_sha": "cac5635df7e7fc7ba04371ea790014e061129d78",
+  "previous_agent_component": null,
+  "agents": [
+    "sha256:270b60f8ddd4d504aea042f12c1b8cf4b5bd296f5b19128f3df5139ecfa41e40"
+  ],
+  "verify_launch": {
+    "orgs": [
+      "personal",
+      "seven30"
+    ],
+    "missing_component_rejected": true,
+    "turn_executed": true
+  },
+  "source_sha": "dd4a96cd605e1cec385550f8c76eb0dada918b78",
   "molecule_rev": "522158567a98278f6c759765cfc003bb900e44cb"
 }
