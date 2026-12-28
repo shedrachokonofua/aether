@@ -126,6 +126,18 @@ spec:
                             type: string
                           subject:
                             type: string
+                          additionalIdentities:
+                            type: array
+                            items:
+                              type: object
+                              required:
+                                - issuer
+                                - subject
+                              properties:
+                                issuer:
+                                  type: string
+                                subject:
+                                  type: string
                           allow:
                             type: array
                             default: []

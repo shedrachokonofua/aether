@@ -26,10 +26,11 @@ locals {
   # 7c42d228 (main pipeline 34314): !232 fix verification read model (answers, outcomeConfirmed, observed_at).
   # 5c2851fb (main pipeline 34411): !233/!234 grant grafana-ro_alerting_rules_read to lead/investigator/verifier/releaser.
   # 20c436fb (main pipeline 34531): !237 only expire turn hold under contention, FIFO merge queue by joined_at, shorter builder room_retry + ready-first preflight.
-  cicada_release        = "20c436fb8e734186db424ec0891e3b1f64bd1313"
-  cicada_daimyo_release = "20c436fb8e734186db424ec0891e3b1f64bd1313"
+  # 1c73bdd0 (main pipeline 34546): accept the cluster issuer for service authentication.
+  cicada_release        = "1c73bdd04ff99c897ec61c39f0c356265c54779e"
+  cicada_daimyo_release = "1c73bdd04ff99c897ec61c39f0c356265c54779e"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:ddce4d340c89393a39452b64431d47bcdcc56b5e34017f802894560760ce0e7f"
+  cicada_image_digest   = "sha256:b955fd693cfeece31a7f389d7eebe5b44f2411f24fcdd4e4dcf86a6814043d56"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -566,6 +567,7 @@ resource "kubernetes_secret_v1" "cicada_secrets" {
     CICADA_DAIMYO_CLIENT_ID                    = "cicada"
     CICADA_DAIMYO_CLIENT_SECRET                = data.vault_kv_secret_v2.cicada_gitlab.data["client_secret"]
     CICADA_OPERATOR_ISSUER                     = local.cicada_operator_issuer
+    CICADA_SERVICE_ISSUER                      = "https://oidc.k8s.home.shdr.ch"
     CICADA_OPERATOR_CLIENT_ID                  = "cicada-operator"
     CICADA_OPERATOR_DISCOVERY_CLIENTS          = "meridian-exchange"
     CICADA_OPERATOR_DISCOVERY_SERVICE_ACCOUNTS = "service-account-meridian-exchange"
