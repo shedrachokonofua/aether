@@ -55,7 +55,8 @@ locals {
   # ca041d3f (main pipeline 30131): `redact` of a source hides values in what
   # it answers. An older Meridian refuses a configuration that names `redact`,
   # so remove it before a rollback.
-  meridian_release = "ca041d3f9fb0c366010ba5da6104734499b71c54"
+  # 364f7326 (main pipeline 34293): !54 multi-audience RFC 8693 exchange (`exchange = ["cicada", "daimyo"]`).
+  meridian_release = "364f73264e2c2426b30e17dd0c9ef3eaab193727"
   meridian_labels = {
     "app.kubernetes.io/name"       = "meridian"
     "app.kubernetes.io/managed-by" = "opentofu"
@@ -353,7 +354,7 @@ locals {
       cicada = {
         about    = "Cicada software factory operator control plane: intents, MRs, CI, deploys, approvals, priority, signals, and deploy holds."
         mcp      = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}/api/v1/mcp"
-        exchange = "cicada"
+        exchange = ["cicada", "daimyo"]
       }
       turmeric = {
         about    = "Product analytics, session replay inspection, frontend error/root-cause debugging, web vitals, heatmaps, AI scanners, alerts and SQL."
