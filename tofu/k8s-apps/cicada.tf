@@ -23,10 +23,11 @@ locals {
   # ef4638af (pipeline 34193) rolls !229 (fix P0 intent-swarm.yaml Daimyo 422 on blocked_external timeout and requiredAction.repo schema).
   # b87bd940 (pipeline 34196) rolls !230 (separate runningSince, queuedSince, and silent-turn detection on Intents UI).
   # 6ae4fc22 (pipeline 34232) rolls !231 (skip queue-wait stuck diagnostics and dedupe shared failure signatures).
-  cicada_release        = "6ae4fc22be9b306a2e250d15764981cf5bbdbd57"
-  cicada_daimyo_release = "6ae4fc22be9b306a2e250d15764981cf5bbdbd57"
+  # 7c42d228 (main pipeline 34314): !232 fix verification read model (answers, outcomeConfirmed, observed_at).
+  cicada_release        = "7c42d22874f033e9f37ca7d3b980e1068a4582ad"
+  cicada_daimyo_release = "7c42d22874f033e9f37ca7d3b980e1068a4582ad"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:8573d4e5170eb3369645c386e08cd48bef3463b9a90413bdc71de5cecaed7124"
+  cicada_image_digest   = "sha256:3a0da436ca7b786b61175705c4bd8e2a754ce4d98a907a1da4b959af8e9da3c6"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
