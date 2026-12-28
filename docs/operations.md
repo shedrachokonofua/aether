@@ -89,6 +89,21 @@ cluster. Do the steps in this order.
    kubectl config current-context    # expect: admin@aether-k8s
    ```
 
+   Before the drain, apply the capacity and database rules in
+   [Single-node reboot](paas.md#single-node-reboot):
+
+   - Each database on `talos-niobe` needs room on another non-ARM node. If one
+     cannot move, state the outage window and get the owner's acceptance. The
+     drain task deletes every pod it drains, so do not run it in that case
+     until the owner accepts.
+   - If the Foundry database (`postgres-seven30-1-x-seven30-x-seven30` in
+     `vc-seven30`) is on the node, its move is untested and needs an approved
+     window. Cordon the node, delete that pod and wait until it is Ready on
+     another node, before you run the drain task. Other Seven30 services share
+     this database.
+   - The drain task does not use eviction budgets, so it does not need the
+     CNPG maintenance switch.
+
 2. Run the drain task. Continue only if it exits 0.
 
    ```bash

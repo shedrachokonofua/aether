@@ -352,6 +352,77 @@ Upgrade side effects observed:
   image had been deleted upstream and only ran from node cache (moved to
   Docker Hub).
 
+### Single-node reboot
+
+Use this procedure to reboot one node without an upgrade. All durations here are
+estimates. For the host `niobe`, use
+[Planned niobe reboot](operations.md#planned-niobe-reboot) and apply the capacity
+and Foundry database rules below.
+
+**Check capacity first.** A database may move only if another Ready, schedulable
+non-ARM node has room for its requests and its memory use. Check this before you
+cordon the node or apply the switch:
+
+```sh
+kubectl get pods -A -o wide --field-selector spec.nodeName=<node-name>
+kubectl get nodes -L kubernetes.io/arch
+kubectl describe node <other-node>   # Allocatable and Allocated resources
+kubectl top node <other-node>
+```
+
+Also check that the database has no placement rule that excludes that node, as
+`grafana-cnpg` does. If a database cannot move, state the expected outage window
+and get the owner's acceptance before you continue. That database is down until
+its node is Ready again, so the window is at least the whole reboot.
+
+**Aether databases.** The maintenance switch is the same as for upgrades:
+
+1. Set `cnpg_node_maintenance = true` in `tofu/k8s-platform/cnpg.tf`, then merge
+   it. Apply `k8s-platform`, then `k8s-apps`, and confirm both (see "Applying the
+   maintenance switch" above).
+2. Cordon the node. Prepare two-instance Clusters and check the budgets as in
+   upgrade step 3, parts a to d.
+3. If the node hosts the Foundry database, move it now (see below).
+4. Drain, reboot, wait for the node to be Ready, then uncordon it:
+
+   ```sh
+   kubectl drain <node-name> --ignore-daemonsets --delete-emptydir-data --timeout=10m
+   talosctl -n <ip> reboot
+   kubectl uncordon <node-name>
+   ```
+
+5. Restore `cnpg_node_maintenance = false`, merge it, apply `k8s-platform`, then
+   `k8s-apps`, and confirm both.
+
+A single-instance Aether database is unavailable while it moves, probably for
+less than a minute. Nextcloud becomes unready during that time and is not
+restarted.
+
+**Foundry database (untested).** The switch does not cover this database. It is
+the Cluster `postgres-seven30` in the `vc-seven30` virtual cluster, and
+`seven30/infra` owns it (`tofu/postgres.tf`). Nobody has tested this move. It has
+one instance, and Foundry, Scout, Kestra and other Seven30 services share it.
+All of them lose the database during the move. The Cluster sets no
+`smartShutdownTimeout`, so expect an outage of about 2 to 6 minutes.
+
+Do this only in a window that the owner approved, after the capacity check:
+
+1. `kubectl cordon <node-name>`
+2. `kubectl delete pod -n vc-seven30 postgres-seven30-1-x-seven30-x-seven30`
+3. Wait until the new pod is Ready on another node. If `kubectl wait` returns
+   `NotFound`, run it again.
+
+   ```sh
+   kubectl wait -n vc-seven30 --for=condition=Ready \
+     pod/postgres-seven30-1-x-seven30-x-seven30 --timeout=10m
+   kubectl get pod -n vc-seven30 postgres-seven30-1-x-seven30-x-seven30 -o wide
+   ```
+
+4. Reboot the node and wait for it to be Ready.
+5. `kubectl uncordon <node-name>`
+
+Direct pod deletion does not use eviction budgets.
+
 ### Image auto-updates (`aether-k8s-roller`, retired polling Keel)
 
 `so/aether-k8s-roller` (`tofu/home/kubernetes/k8s_roller.tf`, a 333 KB Rust

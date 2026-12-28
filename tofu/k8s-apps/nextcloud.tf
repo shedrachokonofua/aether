@@ -81,6 +81,78 @@ locals {
   nextcloud_cnpg_cluster = "nextcloud-cnpg"
   nextcloud_cnpg_user    = "oc_admin"
   nextcloud_db_host      = "${local.nextcloud_cnpg_cluster}-rw.${local.nextcloud_namespace}.svc.cluster.local"
+  # Shell prelude for the server and the task worker. The shell is PID 1. It runs
+  # each command in the background, so a stop signal reaches its trap at once.
+  # WINCH is the stop signal of the Apache image.
+  nextcloud_prepare_script = <<-EOT
+    set -eu
+    child=
+    stop() {
+      trap '' TERM WINCH
+      if [ -n "$child" ]; then
+        kill -TERM "$child" 2>/dev/null || true
+        wait "$child" || true
+      fi
+      exit 0
+    }
+    trap stop TERM WINCH
+    run() {
+      "$@" &
+      child=$!
+      status=0
+      wait "$child" || status=$?
+      child=
+      return "$status"
+    }
+    # Excludes match the mount points; /config is NOT excluded because
+    # the image-stock config dir (CAN_INSTALL, .htaccess, .sample.php)
+    # ensures /var/www/html/config is www-data-writable. Our secret
+    # subPath mount of nextcloud-k8s.config.php overlays cleanly.
+    run rsync -rlDog --chown=www-data:www-data \
+      --exclude=/data/ \
+      --exclude=/custom_apps/ --exclude=/themes/ \
+      /usr/src/nextcloud/ /var/www/html/
+    run install -d -o www-data -g www-data /var/www/html/themes
+  EOT
+
+  # Exits 0 on a successful PostgreSQL login. Exits 3 when the libpq error
+  # matches a transient outage class: DNS failure, connection refusal, timeout,
+  # unreachable host or unreachable network, connection reset or unexpected
+  # close, or server startup, shutdown, not accepting connections, or recovery
+  # mode. Exits 1 on authentication rejection and any other reached-server or
+  # runtime error. SQLSTATE 08006 covers both classes, so the libpq message of
+  # this connection decides. It never prints the message.
+  nextcloud_db_probe = <<-EOT
+    try {
+      $merged = [];
+      $files = glob("/var/www/html/config/*.config.php");
+      if (is_file("/var/www/html/config/config.php")) {
+        array_unshift($files, "/var/www/html/config/config.php");
+      }
+      foreach ($files as $file) {
+        $CONFIG = [];
+        require $file;
+        $merged = array_merge($merged, $CONFIG);
+      }
+      [$host, $port] = array_pad(explode(":", $merged["dbhost"], 2), 2, $merged["dbport"] ?? "");
+      $port = $port ?: "5432";
+      new PDO(
+        "pgsql:host=$host;port=$port;dbname=" . $merged["dbname"],
+        $merged["dbuser"],
+        $merged["dbpassword"],
+        [PDO::ATTR_TIMEOUT => 5]
+      );
+    } catch (PDOException $e) {
+      $unreachable = "/could not translate host name|Connection refused|Connection timed out|timeout expired"
+        . "|No route to host|Host is unreachable|Network is unreachable|Connection reset by peer"
+        . "|server closed the connection unexpectedly"
+        . "|the database system is (starting up|shutting down|(not yet |not )accepting connections|in recovery mode)/";
+      exit(preg_match($unreachable, $e->getMessage()) ? 3 : 1);
+    } catch (Throwable $e) {
+      exit(1);
+    }
+  EOT
+
   nextcloud_install_state_config = templatefile("${path.module}/nextcloud_install_state.config.php.tftpl", {
     passwordsalt = local.secrets["nextcloud.passwordsalt"]
     secret       = local.secrets["nextcloud.secret"]
@@ -631,23 +703,42 @@ resource "kubernetes_deployment_v1" "nextcloud_server" {
           # every pod start. Mount points (data, config, custom_apps, themes)
           # are excluded so the rsync doesn't stomp our persistent volumes.
           command = ["/bin/sh", "-c", <<-EOT
-            set -eu
-            # Excludes match the mount points; /config is NOT excluded because
-            # the image-stock config dir (CAN_INSTALL, .htaccess, .sample.php)
-            # ensures /var/www/html/config is www-data-writable. Our secret
-            # subPath mount of nextcloud-k8s.config.php overlays cleanly.
-            rsync -rlDog --chown=www-data:www-data \
-              --exclude=/data/ \
-              --exclude=/custom_apps/ --exclude=/themes/ \
-              /usr/src/nextcloud/ /var/www/html/
-            install -d -o www-data -g www-data /var/www/html/themes
+            ${local.nextcloud_prepare_script}
+            occ() { run runuser -u www-data -- php /var/www/html/occ "$@"; }
+            database_unreachable() {
+              probe=0
+              run timeout -k 5 10 runuser -u www-data -- php -d display_errors=0 -r "$NEXTCLOUD_DB_PROBE" || probe=$?
+              # 3: the probe found no database. 124 and 137: the probe hung.
+              case "$probe" in 3 | 124 | 137) return 0 ;; *) return 1 ;; esac
+            }
             # Bundled apps can require migrations even when the core version matches.
             # This single Recreate server owns upgrades. The command is a no-op when current.
-            runuser -u www-data -- php /var/www/html/occ upgrade --no-interaction
-            runuser -u www-data -- php /var/www/html/occ status --exit-code
+            # occ writes straight to the container log, so its errors stay there.
+            while true; do
+              failed=0
+              occ upgrade --no-interaction || failed=$?
+              if [ "$failed" -eq 0 ]; then occ status --exit-code || failed=$?; fi
+              if [ "$failed" -eq 0 ]; then break; fi
+              if ! database_unreachable; then
+                echo "startup: occ exited $failed and this is not a database outage; stopping" >&2
+                exit "$failed"
+              fi
+              echo "startup: occ exited $failed and the database is unreachable; waiting" >&2
+              run sleep 5
+              while database_unreachable; do
+                echo "startup: database still unreachable; waiting" >&2
+                run sleep 5
+              done
+              echo "startup: database answers again; retrying" >&2
+            done
             exec apache2-foreground
           EOT
           ]
+
+          env {
+            name  = "NEXTCLOUD_DB_PROBE"
+            value = local.nextcloud_db_probe
+          }
 
           port {
             container_port = local.nextcloud_server_port
@@ -742,14 +833,20 @@ resource "kubernetes_deployment_v1" "nextcloud_server" {
             timeout_seconds       = 5
           }
 
-          liveness_probe {
-            http_get {
-              path = "/status.php"
+          # status.php answers 500 while the database is down, so only readiness
+          # uses it. TCP proves a listener, not a healthy application.
+          startup_probe {
+            tcp_socket {
               port = local.nextcloud_server_port
-              http_header {
-                name  = "Host"
-                value = local.nextcloud_host
-              }
+            }
+            period_seconds    = 10
+            failure_threshold = 60
+            timeout_seconds   = 5
+          }
+
+          liveness_probe {
+            tcp_socket {
+              port = local.nextcloud_server_port
             }
             initial_delay_seconds = 120
             period_seconds        = 30
@@ -1134,20 +1231,17 @@ resource "kubernetes_deployment_v1" "nextcloud_task_worker" {
           image = local.nextcloud_server_image
 
           command = ["/bin/sh", "-c", <<-EOT
-            set -eu
-            # Excludes match the mount points; /config is NOT excluded because
-            # the image-stock config dir (CAN_INSTALL, .htaccess, .sample.php)
-            # ensures /var/www/html/config is www-data-writable. Our secret
-            # subPath mount of nextcloud-k8s.config.php overlays cleanly.
-            rsync -rlDog --chown=www-data:www-data \
-              --exclude=/data/ \
-              --exclude=/custom_apps/ --exclude=/themes/ \
-              /usr/src/nextcloud/ /var/www/html/
-            install -d -o www-data -g www-data /var/www/html/themes
+            ${local.nextcloud_prepare_script}
             cd /var/www/html
             while true; do
-              runuser -u www-data -- php occ taskprocessing:worker --timeout=300 --interval=1
-              sleep 1
+              failed=0
+              run runuser -u www-data -- php occ taskprocessing:worker --timeout=300 --interval=1 || failed=$?
+              if [ "$failed" -ne 0 ]; then
+                echo "task worker: occ exited $failed; retrying in 5 s" >&2
+                run sleep 5
+              else
+                run sleep 1
+              fi
             done
           EOT
           ]
