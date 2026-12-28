@@ -18,10 +18,11 @@ locals {
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
   # 11622dd7 (pipeline 34033) rolls !225 (fail fast and bound retries on record-answer and block-external).
   # 8cf3a171 (pipeline 34073) rolls !226 (allowPushOptions: false on git-write grants in cicada-daimyo chart).
-  cicada_release        = "8cf3a1713a77d7f6a73f0f652e876cd7ee64eeed"
-  cicada_daimyo_release = "8cf3a1713a77d7f6a73f0f652e876cd7ee64eeed"
+  # a31882c7 (pipeline 34099) rolls !227 (lead.reconsider -> moira/frontier + fallbacks; 3 ops -> moira/balanced).
+  cicada_release        = "a31882c7a9d8365f2a6bc651bb82e016f5acf240"
+  cicada_daimyo_release = "a31882c7a9d8365f2a6bc651bb82e016f5acf240"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:2ead8d58295f94cb65f44bc8d8b2a2f35631b346d5ec89b2afb08057ccf81dd8"
+  cicada_image_digest   = "sha256:ba7b3f55d4d6dae87107e737330aa884ecf405a8aacb811bc9bd7cbfcef749af"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
