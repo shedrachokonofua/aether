@@ -21,10 +21,11 @@ locals {
   # a31882c7 (pipeline 34099) rolls !227 (lead.reconsider -> moira/frontier + fallbacks; 3 ops -> moira/balanced).
   # a9f30a4f (pipeline 34181) rolls !228 (verified person boolean on /v4/intake/turn, p1/p3 decide + 6m timeout, fail-closed turn.onFailure).
   # ef4638af (pipeline 34193) rolls !229 (fix P0 intent-swarm.yaml Daimyo 422 on blocked_external timeout and requiredAction.repo schema).
-  cicada_release        = "ef4638af38011590ba0ac7cb80864e9cb77b4ecc"
-  cicada_daimyo_release = "ef4638af38011590ba0ac7cb80864e9cb77b4ecc"
+  # b87bd940 (pipeline 34196) rolls !230 (separate runningSince, queuedSince, and silent-turn detection on Intents UI).
+  cicada_release        = "b87bd940360a834de5cba4306002543c444f0478"
+  cicada_daimyo_release = "b87bd940360a834de5cba4306002543c444f0478"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:e7f694a08bdfc3e6165bcf1f7ca7f5e86d518fbce7fff3c0823c945bdf36d28b"
+  cicada_image_digest   = "sha256:6c51f5095ed66e37a027a4659b251f535fbf313eeb67a5c3685b1d76e03659a6"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
