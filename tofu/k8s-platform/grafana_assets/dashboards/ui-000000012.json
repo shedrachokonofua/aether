@@ -214,7 +214,7 @@
      "editorType": "sql",
      "format": 1,
      "queryType": "sql",
-     "rawSql": "SELECT count() AS value FROM otel.otel_logs WHERE ServiceName LIKE 'matrix/%' AND ResourceAttributes['k8s.container.name']='synapse' AND Body LIKE '%Processed request:%' AND Timestamp > now() - INTERVAL 1 HOUR",
+     "rawSql": "SELECT count() AS value FROM otel.otel_logs WHERE ResourceAttributes['k8s.namespace.name']='matrix' AND ResourceAttributes['k8s.container.name']='synapse' AND Body LIKE '%Processed request:%' AND Timestamp > now() - INTERVAL 1 HOUR",
      "refId": "A"
     }
    ],
@@ -274,7 +274,7 @@
      "editorType": "sql",
      "format": 1,
      "queryType": "sql",
-     "rawSql": "SELECT count() AS value FROM otel.otel_logs WHERE ServiceName LIKE 'matrix/%' AND ResourceAttributes['k8s.container.name']='synapse' AND (Body LIKE '% - ERROR - %' OR Body LIKE '% - CRITICAL - %') AND Timestamp > now() - INTERVAL 1 HOUR",
+     "rawSql": "SELECT count() AS value FROM otel.otel_logs WHERE ResourceAttributes['k8s.namespace.name']='matrix' AND ResourceAttributes['k8s.container.name']='synapse' AND (Body LIKE '% - ERROR - %' OR Body LIKE '% - CRITICAL - %') AND Timestamp > now() - INTERVAL 1 HOUR",
      "refId": "A"
     }
    ],
@@ -363,7 +363,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'requests' AS series, count() AS value FROM otel.otel_logs WHERE ServiceName LIKE 'matrix/%' AND ResourceAttributes['k8s.container.name']='synapse' AND Body LIKE '%Processed request:%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'requests' AS series, count() AS value FROM otel.otel_logs WHERE ResourceAttributes['k8s.namespace.name']='matrix' AND ResourceAttributes['k8s.container.name']='synapse' AND Body LIKE '%Processed request:%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "A"
     }
    ],
@@ -452,7 +452,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, extract(Body, ' ([0-9]{3}) \"') AS series, count() AS value FROM otel.otel_logs WHERE ServiceName LIKE 'matrix/%' AND ResourceAttributes['k8s.container.name']='synapse' AND Body LIKE '%Processed request:%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, extract(Body, ' ([0-9]{3}) \"') AS series, count() AS value FROM otel.otel_logs WHERE ResourceAttributes['k8s.namespace.name']='matrix' AND ResourceAttributes['k8s.container.name']='synapse' AND Body LIKE '%Processed request:%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "A"
     }
    ],
@@ -541,7 +541,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'mean duration' AS series, avg(toFloat64OrZero(extract(Body, 'Processed request: ([0-9.]+)sec'))) AS value FROM otel.otel_logs WHERE ServiceName LIKE 'matrix/%' AND ResourceAttributes['k8s.container.name']='synapse' AND Body LIKE '%Processed request:%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'mean duration' AS series, avg(toFloat64OrZero(extract(Body, 'Processed request: ([0-9.]+)sec'))) AS value FROM otel.otel_logs WHERE ResourceAttributes['k8s.namespace.name']='matrix' AND ResourceAttributes['k8s.container.name']='synapse' AND Body LIKE '%Processed request:%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "A"
     }
    ],
@@ -630,7 +630,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'p95 duration' AS series, quantile(0.95)(toFloat64OrZero(extract(Body, 'Processed request: ([0-9.]+)sec'))) AS value FROM otel.otel_logs WHERE ServiceName LIKE 'matrix/%' AND ResourceAttributes['k8s.container.name']='synapse' AND Body LIKE '%Processed request:%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'p95 duration' AS series, quantile(0.95)(toFloat64OrZero(extract(Body, 'Processed request: ([0-9.]+)sec'))) AS value FROM otel.otel_logs WHERE ResourceAttributes['k8s.namespace.name']='matrix' AND ResourceAttributes['k8s.container.name']='synapse' AND Body LIKE '%Processed request:%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "A"
     }
    ],
@@ -1026,7 +1026,7 @@
      "editorType": "sql",
      "format": 1,
      "queryType": "sql",
-     "rawSql": "SELECT Timestamp AS time, Body AS body FROM otel.otel_logs WHERE ServiceName LIKE 'matrix/%' AND ResourceAttributes['k8s.container.name']='synapse' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 500",
+     "rawSql": "SELECT Timestamp AS time, Body AS body FROM otel.otel_logs WHERE ResourceAttributes['k8s.namespace.name']='matrix' AND ResourceAttributes['k8s.container.name']='synapse' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 500",
      "refId": "A"
     }
    ],
