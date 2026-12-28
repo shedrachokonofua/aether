@@ -1,0 +1,71 @@
+apiVersion: 1
+
+# Reads raw Postfix log lines for the five Proxmox hosts, so evaluate every 15m
+# rather than every minute (matches raw-log rules in infra-hosts.yml).
+# Look-back is 2h because Postfix retry backoff can exceed 1h.
+# Labels severity=warning and domain=monitoring route to apprise-standard
+# (ntfy alerts + Matrix #alerts, no email) and cicada-standard.
+groups:
+  - orgId: 1
+    name: Infrastructure — Host Mail
+    folder: Alerts
+    interval: 15m
+    rules:
+      - uid: proxmox-host-mail-stuck
+        title: Proxmox Host Mail Deferred or Expired
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 7200
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT ServiceName AS host, count() AS value
+                FROM otel.otel_logs
+                WHERE toStartOfFiveMinutes(Timestamp) >= toStartOfFiveMinutes(now() - INTERVAL 2 HOUR)
+                  AND Timestamp >= now() - INTERVAL 2 HOUR
+                  AND ServiceName IN ('niobe', 'trinity', 'oracle', 'smith', 'neo')
+                  AND ResourceAttributes['instance_type'] = 'proxmox_host'
+                  AND (
+                    position(Body, 'status=expired') > 0
+                    OR (
+                      position(Body, 'status=deferred') > 0
+                      AND toFloat64OrZero(extract(Body, 'delay=([0-9]+(?:\\.[0-9]+)?)')) > 1800
+                    )
+                  )
+                GROUP BY host
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          domain: monitoring
+        annotations:
+          summary: "Proxmox host {{ $labels.host }} has {{ $values.B.Value | printf \"%.0f\" }} expired or long-deferred mail line(s) in 2h"
+          description: "Postfix on {{ $labels.host }} logged status=expired or status=deferred with delay over 1800s (including alias database unavailable). Check postqueue -p, postconf relayhost, and /var/log/mail.log or journalctl -u postfix on {{ $labels.host }}."

@@ -258,6 +258,14 @@ Metrics on `127.0.0.1:9091` (`ojgf_*`) are scraped by the VM agent; the
 `Journal Forwarder` Grafana group alerts on poll-stale, poll-errors, and absent
 (all `severity: warning`).
 
+Host mail delivery is monitored by `tofu/k8s-platform/grafana_assets/alerting/rules/host-mail.yml`
+(`Proxmox Host Mail Deferred or Expired`). It checks `otel.otel_logs` over a 2-hour
+look-back for each Proxmox host (`instance_type = proxmox_host`) every 15 minutes
+and matches `status=expired` or `status=deferred` with `delay=` above 1800 seconds
+(including `alias database unavailable`). Labels `severity: warning` and
+`domain: monitoring` route to ntfy and Matrix with no email. The alert rule is
+declared, and the five Proxmox hosts have not been changed to use the mail relay yet.
+
 ### Continuous Talos CPU profiles
 
 The dedicated profiler samples on-CPU work at 19 Hz on every node. The

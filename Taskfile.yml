@@ -1206,6 +1206,10 @@ tasks:
           TARGET_IP: "{{.TARGET_IP}}"
           BUILD_IP: "{{.BUILD_IP}}"
           FLAKE_TARGET: openbao
+  configure:proxmox-mail:
+    desc: Configure Postfix mail relay on Proxmox hosts (passes tags, --limit, --check)
+    cmds:
+      - ansible-playbook ansible/playbooks/configure_proxmox_mail.yml {{.CLI_ARGS}}
   configure:ssh-ca:
     cmds: [ansible-playbook ansible/playbooks/configure_ssh_ca_trust.yml]
   configure:ssh-keys:

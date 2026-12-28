@@ -103,6 +103,23 @@ Postfix runs as an SMTP relay, allowing internal services to send email without 
 
 Internal services connect to `notifications-stack:25` (`10.0.2.6`, also `smtp.home.shdr.ch`) to send email, which Postfix relays through SES. GitLab (VLAN 3) reaches it via a dedicated `SERVICES-to-TRUSTED` firewall rule.
 
+The relay rejects an empty envelope sender (`<>` / `MAILER-DAEMON`). Accepted sender domains are `shdr.ch`, `home.shdr.ch`, and their subdomains (`nix/hosts/notifications-stack/default.nix`).
+
+### Proxmox Host Relay
+
+Playbook `ansible/playbooks/configure_proxmox_mail.yml` (`task configure:proxmox-mail`) configures the five Proxmox hosts (`niobe`, `trinity`, `oracle`, `smith`, `neo`) to use the `notifications-stack` relay from `config/vm.yml`. Amazon SES credentials stay off the hosts.
+
+The playbook and its alert rule (`tofu/k8s-platform/grafana_assets/alerting/rules/host-mail.yml`) exist in the repository. **The five Proxmox hosts have not been changed yet.**
+
+Run modes:
+
+- Preflight: `task configure:proxmox-mail -- --tags preflight --check`
+- Default run (snapshot once, preflight, hold existing unheld queue on first change, set `relayhost`, reload Postfix, run `newaliases` only if missing): `task configure:proxmox-mail`
+- Send one labeled test email per host (explicit tag): `task configure:proxmox-mail -- --tags test`
+- Release safe playbook-held messages and flush (explicit tag, only after the owner confirms receipt of all five tests): `task configure:proxmox-mail -- --tags flush`
+
+During `--tags flush`, `ansible/playbooks/files/proxmox_mail_release_filter.py` releases only playbook-held messages with all-local recipients or an accepted sender domain. Pre-existing holds stay untouched, and unsafe messages (including an empty sender with a remote recipient) remain on hold.
+
 ### Inbound (ProtonMail)
 
 Personal email uses ProtonMail with custom domain. DNS MX records managed in Cloudflare.

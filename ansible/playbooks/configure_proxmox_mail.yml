@@ -1,0 +1,612 @@
+---
+# =============================================================================
+# Configure Postfix mail relay on Proxmox hosts (niobe/trinity/oracle/smith/neo)
+# =============================================================================
+# Reads the internal SMTP relay address and port from `config/vm.yml`
+# (`notifications_stack.ip` and `notifications_stack.ports.smtp`).
+# Does NOT load SOPS secrets or copy Amazon SES credentials onto hosts.
+#
+# Run modes:
+#   Preflight only:  task configure:proxmox-mail -- --tags preflight --check
+#   Default run:     task configure:proxmox-mail
+#   Labeled tests:   task configure:proxmox-mail -- --tags test
+#   Flush safe mail: task configure:proxmox-mail -- --tags flush
+#
+# Safety order on a default run:
+#   1. Save the first pre-change `postconf -n`, `relayhost`, and queue listing
+#      in root-only files under `/var/lib/aether-proxmox-mail` (never overwritten).
+#   2. Preflight TCP reachability to the relay and the root mail route via
+#      `/etc/aliases` and `/root/.forward` (must reach `proxmox-mail-forward`).
+#      Fail and name the host and both files before any change.
+#   3. On the run that changes `relayhost`, record and hold only previously
+#      unheld messages (`postsuper -h <id>`). Existing holds stay untouched.
+#   4. Set `relayhost = [ip]:port` and reload Postfix.
+#   5. Run `newaliases` only when the alias database file is missing.
+#
+# No task in this playbook deletes mail.
+
+- name: Configure Postfix relay on Proxmox hosts
+  hosts: machines
+  become: true
+  gather_facts: false
+
+  vars:
+    aether_vm_config: "{{ lookup('file', playbook_dir ~ '/../../config/vm.yml') | from_yaml }}"
+    relay_ip: "{{ aether_vm_config.notifications_stack.ip }}"
+    relay_port: "{{ aether_vm_config.notifications_stack.ports.smtp | int }}"
+    expected_relayhost: "[{{ relay_ip }}]:{{ relay_port }}"
+    accepted_sender_domains:
+      - shdr.ch
+      - home.shdr.ch
+    state_dir: /var/lib/aether-proxmox-mail
+    snapshot_postconf_path: "{{ state_dir }}/postconf-n.initial"
+    snapshot_relayhost_path: "{{ state_dir }}/relayhost.initial"
+    snapshot_queue_text_path: "{{ state_dir }}/postqueue-p.initial"
+    snapshot_queue_json_path: "{{ state_dir }}/postqueue-j.initial"
+    held_ids_path: "{{ state_dir }}/held-by-playbook.ids"
+    test_subject: "[TEST intent 328] {{ inventory_hostname }} mail relay test"
+    test_sender: "root@{{ inventory_hostname }}.home.shdr.ch"
+
+  tasks:
+    # =========================================================================
+    # STEP 0: Validate relay configuration from config/vm.yml
+    # =========================================================================
+    - name: Validate relay host and port from config/vm.yml
+      ansible.builtin.assert:
+        that:
+          - relay_ip | string | trim | length > 0
+          - relay_port | int > 0
+          - relay_port | int <= 65535
+        fail_msg: >-
+          Missing or invalid notifications_stack.ip / ports.smtp in config/vm.yml
+          (got ip={{ relay_ip | default('') }}, port={{ relay_port | default('') }}).
+      tags: [preflight, test, flush]
+
+    # =========================================================================
+    # STEP 1: Save immutable first pre-change snapshot (root-only)
+    # =========================================================================
+    - name: Ensure root-only state directory exists
+      ansible.builtin.file:
+        path: "{{ state_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      when: not ansible_check_mode
+
+    - name: Check whether initial pre-change snapshot already exists
+      ansible.builtin.stat:
+        path: "{{ snapshot_postconf_path }}"
+      register: snapshot_postconf_stat
+      check_mode: false
+
+    - name: Save first pre-change Postfix config and queue listing (never overwrite)
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          umask 077
+          if [ ! -e "{{ snapshot_postconf_path }}" ]; then
+            postconf -n > "{{ snapshot_postconf_path }}"
+            chmod 0600 "{{ snapshot_postconf_path }}"
+          fi
+          if [ ! -e "{{ snapshot_relayhost_path }}" ]; then
+            postconf -h relayhost > "{{ snapshot_relayhost_path }}"
+            chmod 0600 "{{ snapshot_relayhost_path }}"
+          fi
+          if [ ! -e "{{ snapshot_queue_text_path }}" ]; then
+            postqueue -p > "{{ snapshot_queue_text_path }}"
+            chmod 0600 "{{ snapshot_queue_text_path }}"
+          fi
+          if [ ! -e "{{ snapshot_queue_json_path }}" ]; then
+            postqueue -j > "{{ snapshot_queue_json_path }}"
+            chmod 0600 "{{ snapshot_queue_json_path }}"
+          fi
+          echo "SNAPSHOT_SAVED"
+      register: snapshot_save
+      changed_when: "'SNAPSHOT_SAVED' in snapshot_save.stdout"
+      when:
+        - not ansible_check_mode
+        - not snapshot_postconf_stat.stat.exists
+
+    # =========================================================================
+    # STEP 2: Preflight checks (fail and name the host before any change)
+    # =========================================================================
+    - name: Verify host can open TCP to the mail relay
+      tags: [preflight]
+      block:
+        - name: Probe TCP connectivity to relay
+          ansible.builtin.wait_for:
+            host: "{{ relay_ip }}"
+            port: "{{ relay_port }}"
+            state: started
+            timeout: 5
+          check_mode: false
+      rescue:
+        - name: Fail with host name when relay TCP check fails
+          ansible.builtin.fail:
+            msg: >-
+              Preflight failed on host {{ inventory_hostname }}: cannot open TCP
+              to relay {{ expected_relayhost }}. No Postfix setting or queue
+              state was changed.
+
+    - name: Check that /etc/aliases exists
+      ansible.builtin.stat:
+        path: /etc/aliases
+      register: etc_aliases_stat
+      check_mode: false
+      tags: [preflight]
+
+    - name: Fail with host name when /etc/aliases is missing
+      ansible.builtin.fail:
+        msg: >-
+          Preflight failed on host {{ inventory_hostname }}: /etc/aliases does
+          not exist (checked /etc/aliases and /root/.forward for the
+          proxmox-mail-forward root route). No Postfix setting or queue state
+          was changed.
+      when: not etc_aliases_stat.stat.exists
+      tags: [preflight]
+
+    - name: Check root mail route in /etc/aliases and /root/.forward
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          python3 - /etc/aliases /root/.forward <<'PY'
+          import os
+          import re
+          import sys
+
+          aliases_path = sys.argv[1]
+          forward_path = sys.argv[2]
+
+          FORWARDER_RE = re.compile(r"^\|\s*/usr/(?:bin|libexec)/proxmox-mail-forward(?:\s|$)")
+
+
+          def split_targets(value: str) -> list[str]:
+              parts: list[str] = []
+              buf: list[str] = []
+              in_quote = False
+              escaped = False
+              for ch in value:
+                  if escaped:
+                      buf.append(ch)
+                      escaped = False
+                      continue
+                  if ch == "\\" and in_quote:
+                      buf.append(ch)
+                      escaped = True
+                      continue
+                  if ch == '"':
+                      in_quote = not in_quote
+                      buf.append(ch)
+                      continue
+                  if ch == "," and not in_quote:
+                      token = "".join(buf).strip()
+                      if token:
+                          parts.append(token)
+                      buf = []
+                      continue
+                  buf.append(ch)
+              tail = "".join(buf).strip()
+              if tail:
+                  parts.append(tail)
+              return parts
+
+
+          def unquote_once(token: str) -> str:
+              cleaned = token.strip()
+              if len(cleaned) >= 2 and cleaned[0] == '"' and cleaned[-1] == '"':
+                  cleaned = cleaned[1:-1].strip()
+              return cleaned
+
+
+          if not os.path.isfile(aliases_path):
+              print(f"FAIL:aliases_missing ({aliases_path})")
+              raise SystemExit(1)
+
+          logical_lines: list[str] = []
+          with open(aliases_path, "r", encoding="utf-8", errors="replace") as handle:
+              for raw_line in handle:
+                  line = raw_line.rstrip("\r\n")
+                  if not line.strip() or line.lstrip().startswith("#"):
+                      continue
+                  if line[0] in (" ", "\t") and logical_lines:
+                      logical_lines[-1] += " " + line.strip()
+                  else:
+                      logical_lines.append(line.strip())
+
+          root_aliases: list[str] = []
+          for entry in logical_lines:
+              if ":" not in entry:
+                  continue
+              name, value = entry.split(":", 1)
+              if name.strip().lower() == "root":
+                  root_aliases.append(value.strip())
+
+          if root_aliases:
+              if len(root_aliases) > 1:
+                  print(f"FAIL:multiple_root_aliases ({aliases_path})")
+                  raise SystemExit(1)
+              rhs = root_aliases[0]
+              targets = [unquote_once(t) for t in split_targets(rhs)]
+              if any("proxmox-mail-forward" in t for t in targets):
+                  print(f"PASS:aliases_forwarder ({aliases_path})")
+                  raise SystemExit(0)
+              if not targets or not all(t.lower() in ("root", r"\root") for t in targets):
+                  print(f"FAIL:root_alias_redirects ({aliases_path})")
+                  raise SystemExit(1)
+
+          if not os.path.isfile(forward_path):
+              print(f"FAIL:forward_missing ({forward_path})")
+              raise SystemExit(1)
+
+          with open(forward_path, "r", encoding="utf-8", errors="replace") as handle:
+              for raw_line in handle:
+                  line = raw_line.strip()
+                  if not line or line.startswith("#"):
+                      continue
+                  for token in split_targets(line):
+                      if FORWARDER_RE.match(unquote_once(token)):
+                          print(f"PASS:dot_forward ({forward_path})")
+                          raise SystemExit(0)
+
+          print(f"FAIL:forward_missing_pipe ({forward_path})")
+          raise SystemExit(1)
+          PY
+      register: root_route_check
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [preflight]
+
+    - name: Fail with host name when root mail does not reach proxmox-mail-forward
+      ansible.builtin.fail:
+        msg: >-
+          Preflight failed on host {{ inventory_hostname }}: root mail does not
+          reach proxmox-mail-forward via /etc/aliases or /root/.forward
+          ({{ root_route_check.stdout | trim }}). No Postfix setting or queue
+          state was changed.
+      when: root_route_check.rc != 0
+      tags: [preflight]
+
+    - name: Inspect current Postfix relayhost
+      ansible.builtin.command:
+        argv:
+          - postconf
+          - -h
+          - relayhost
+      register: current_relayhost
+      changed_when: false
+      check_mode: false
+      tags: [preflight]
+
+    - name: Determine whether relayhost needs to change
+      ansible.builtin.set_fact:
+        relayhost_needs_change: "{{ (current_relayhost.stdout | trim) != expected_relayhost }}"
+      tags: [preflight]
+
+    - name: Check alias database status
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          db_spec="$(postconf -x -h alias_database)"
+          missing=0
+          IFS=',' read -r -a entries <<< "$db_spec"
+          for entry in "${entries[@]}"; do
+            entry="$(printf '%s' "$entry" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            [ -n "$entry" ] || continue
+            map_type="${entry%%:*}"
+            map_path="${entry#*:}"
+            case "$map_type" in
+              hash|btree)
+                [ -f "${map_path}.db" ] || { echo "MISSING:${map_path}.db"; missing=1; }
+                ;;
+              lmdb)
+                [ -f "${map_path}.lmdb" ] || { echo "MISSING:${map_path}.lmdb"; missing=1; }
+                ;;
+              cdb)
+                [ -f "${map_path}.cdb" ] || { echo "MISSING:${map_path}.cdb"; missing=1; }
+                ;;
+              dbm)
+                [ -f "${map_path}.pag" ] && [ -f "${map_path}.dir" ] || { echo "MISSING:${map_path}.pag/.dir"; missing=1; }
+                ;;
+              *)
+                ;;
+            esac
+          done
+          if [ "$missing" -eq 0 ]; then
+            echo "OK"
+          fi
+      register: alias_db_status
+      changed_when: false
+      check_mode: false
+      tags: [preflight]
+
+    - name: Report preflight summary
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}: relay {{ expected_relayhost }} reachable,
+          root route verified ({{ root_route_check.stdout | trim }}),
+          current relayhost='{{ current_relayhost.stdout | trim }}',
+          needs_change={{ relayhost_needs_change }},
+          alias_db={{ 'missing' if ('MISSING:' in alias_db_status.stdout) else 'present' }}
+      tags: [preflight]
+
+    # =========================================================================
+    # STEP 3 & 4: Hold unheld queue before setting relayhost, then reload
+    # =========================================================================
+    - name: Hold existing unheld queue, set relayhost, and reload Postfix
+      when: relayhost_needs_change
+      block:
+        - name: Record and hold unheld queued messages before changing relayhost
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              set -euo pipefail
+              umask 077
+              mkdir -p "{{ state_dir }}"
+              chmod 0700 "{{ state_dir }}"
+              touch "{{ held_ids_path }}"
+              chmod 0600 "{{ held_ids_path }}"
+              tmp_new="$(mktemp)"
+              trap 'rm -f "$tmp_new"' EXIT
+              postqueue -j | python3 -c '
+              import json, re, sys
+              qid_re = re.compile(r"^[A-Za-z0-9]+$")
+              for line in sys.stdin:
+                  line = line.strip()
+                  if not line:
+                      continue
+                  rec = json.loads(line)
+                  if rec.get("queue_name") == "hold":
+                      continue
+                  qid = rec.get("queue_id", "")
+                  if not isinstance(qid, str) or not qid_re.match(qid):
+                      raise SystemExit(f"Invalid queue_id: {qid!r}")
+                  print(qid)
+              ' | sort -u > "$tmp_new"
+              if [ -s "$tmp_new" ]; then
+                while IFS= read -r qid; do
+                  postsuper -h "$qid"
+                  grep -Fxq "$qid" "{{ held_ids_path }}" || printf '%s\n' "$qid" >> "{{ held_ids_path }}"
+                done < "$tmp_new"
+                sort -u -o "{{ held_ids_path }}" "{{ held_ids_path }}"
+                chmod 0600 "{{ held_ids_path }}"
+                echo "HELD:$(wc -l < "$tmp_new" | tr -d ' ')"
+              else
+                echo "HELD:0"
+              fi
+          register: hold_result
+          changed_when: "'HELD:0' not in hold_result.stdout"
+          when: not ansible_check_mode
+
+        - name: Report hold preview in check mode
+          ansible.builtin.debug:
+            msg: >-
+              {{ inventory_hostname }} (check mode): would hold all currently
+              unheld queued messages before setting relayhost = {{ expected_relayhost }}.
+          changed_when: true
+          when: ansible_check_mode
+
+        - name: Set Postfix relayhost to notifications-stack relay
+          ansible.builtin.command:
+            argv:
+              - postconf
+              - -e
+              - "relayhost = {{ expected_relayhost }}"
+          register: set_relayhost
+          changed_when: true
+          when: not ansible_check_mode
+
+        - name: Report relayhost change in check mode
+          ansible.builtin.debug:
+            msg: >-
+              {{ inventory_hostname }} (check mode): would set relayhost = {{ expected_relayhost }}
+              and reload Postfix.
+          changed_when: true
+          when: ansible_check_mode
+
+        - name: Reload Postfix after changing relayhost
+          ansible.builtin.systemd:
+            name: postfix
+            state: reloaded
+          when: not ansible_check_mode
+
+    # =========================================================================
+    # STEP 5: Run newaliases only when the alias database is missing
+    # =========================================================================
+    - name: Build alias database when missing
+      ansible.builtin.command:
+        argv:
+          - newaliases
+      when:
+        - "'MISSING:' in alias_db_status.stdout"
+        - not ansible_check_mode
+      changed_when: true
+
+    - name: Report newaliases preview in check mode
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} (check mode): alias database is missing;
+          would run newaliases.
+      changed_when: true
+      when:
+        - "'MISSING:' in alias_db_status.stdout"
+        - ansible_check_mode
+
+    # =========================================================================
+    # TEST STEP (explicit tag only — never part of a default run)
+    # =========================================================================
+    - name: Send one labeled test email to root
+      tags: [never, test]
+      block:
+        - name: Send labeled test message through Postfix
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              set -euo pipefail
+              /usr/sbin/sendmail -i -f "{{ test_sender }}" -t <<EOF
+              From: {{ test_sender }}
+              To: root
+              Subject: {{ test_subject }}
+
+              Proxmox mail relay test from {{ inventory_hostname }} (intent 328).
+              Confirm receipt of all five host tests before running --tags flush.
+              EOF
+          changed_when: true
+          when: not ansible_check_mode
+
+        - name: Report test email preview in check mode
+          ansible.builtin.debug:
+            msg: >-
+              {{ inventory_hostname }} (check mode): would send '{{ test_subject }}'
+              from {{ test_sender }} to root.
+          when: ansible_check_mode
+
+    # =========================================================================
+    # FLUSH STEP (explicit tag only — run only after owner confirms 5 tests)
+    # =========================================================================
+    - name: Release safe playbook-held messages and flush queue
+      tags: [never, flush]
+      block:
+        - name: Check whether playbook hold record exists
+          ansible.builtin.stat:
+            path: "{{ held_ids_path }}"
+          register: held_ids_stat
+          check_mode: false
+
+        - name: Note missing playbook hold record
+          ansible.builtin.debug:
+            msg: >-
+              {{ inventory_hostname }}: {{ held_ids_path }} does not exist;
+              no playbook-held messages will be released.
+          when: not held_ids_stat.stat.exists
+
+        - name: Read expanded Postfix local destination domains
+          ansible.builtin.command:
+            argv:
+              - postconf
+              - -x
+              - -h
+              - myhostname
+              - mydestination
+          register: postfix_local_domains_cmd
+          changed_when: false
+          check_mode: false
+
+        - name: Capture current Postfix queue in JSON format
+          ansible.builtin.command:
+            argv:
+              - postqueue
+              - -j
+          register: flush_queue_json
+          changed_when: false
+          check_mode: false
+          no_log: true
+
+        - name: Create temporary directory for flush evaluation
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: .aether-mail-flush
+          register: flush_tmp_dir
+          check_mode: false
+
+        - name: Copy release filter script to temporary directory
+          ansible.builtin.copy:
+            src: proxmox_mail_release_filter.py
+            dest: "{{ flush_tmp_dir.path }}/proxmox_mail_release_filter.py"
+            owner: root
+            group: root
+            mode: "0700"
+          check_mode: false
+
+        - name: Write queue JSON snapshot to temporary file
+          ansible.builtin.copy:
+            content: "{{ flush_queue_json.stdout }}"
+            dest: "{{ flush_tmp_dir.path }}/queue.jsonl"
+            owner: root
+            group: root
+            mode: "0600"
+          check_mode: false
+          diff: false
+          no_log: true
+
+        - name: Evaluate playbook-held messages against safe-to-release rules
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ flush_tmp_dir.path }}/proxmox_mail_release_filter.py"
+              - --host
+              - "{{ inventory_hostname }}"
+              - --held-ids-file
+              - "{{ held_ids_path }}"
+              - --queue-file
+              - "{{ flush_tmp_dir.path }}/queue.jsonl"
+              - --allowed-domain
+              - "{{ accepted_sender_domains[0] }}"
+              - --allowed-domain
+              - "{{ accepted_sender_domains[1] }}"
+              - --local-domain
+              - "{{ postfix_local_domains_cmd.stdout_lines | join(' ') }}"
+          register: filter_eval
+          changed_when: false
+          check_mode: false
+
+        - name: Parse release filter decision
+          ansible.builtin.set_fact:
+            flush_decision: "{{ filter_eval.stdout | from_json }}"
+          check_mode: false
+
+        - name: Report kept messages by host, queue ID, and sender (no content)
+          ansible.builtin.debug:
+            msg: >-
+              KEPT host={{ item.host }} queue_id={{ item.queue_id }}
+              sender={{ item.sender | default('', true) | to_json }}
+              reason={{ item.reason }}
+          loop: "{{ flush_decision.kept }}"
+          loop_control:
+            label: "{{ item.queue_id }}"
+
+        - name: Report pre-existing holds left untouched
+          ansible.builtin.debug:
+            msg: >-
+              {{ inventory_hostname }}: leaving {{ flush_decision.preexisting_hold_ids | length }}
+              pre-existing hold(s) untouched (not held by this playbook).
+          when: flush_decision.preexisting_hold_ids | length > 0
+
+        - name: Release safe playbook-held messages
+          ansible.builtin.command:
+            argv:
+              - postsuper
+              - -H
+              - "{{ item }}"
+          loop: "{{ flush_decision.release_ids }}"
+          changed_when: true
+          when:
+            - flush_decision.release_ids | length > 0
+            - not ansible_check_mode
+
+        - name: Report release preview in check mode
+          ansible.builtin.debug:
+            msg: >-
+              {{ inventory_hostname }} (check mode): would release
+              {{ flush_decision.release_ids | length }} safe playbook-held message(s):
+              {{ flush_decision.release_ids | join(', ') }}.
+          when: ansible_check_mode
+
+        - name: Flush deferred queue after releasing safe holds
+          ansible.builtin.command:
+            argv:
+              - postqueue
+              - -f
+          changed_when: true
+          when: not ansible_check_mode
+      always:
+        - name: Remove temporary flush evaluation directory
+          ansible.builtin.file:
+            path: "{{ flush_tmp_dir.path }}"
+            state: absent
+          when: flush_tmp_dir is defined and flush_tmp_dir.path is defined
+          check_mode: false
