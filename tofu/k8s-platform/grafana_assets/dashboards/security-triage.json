@@ -370,7 +370,7 @@
             "uid": "clickhouse"
           },
           "format": 1,
-          "rawSql": "SELECT count() AS value FROM otel.otel_logs WHERE Timestamp >= now() - INTERVAL 15 MINUTE AND ResourceAttributes['k8s.namespace.name']='tetragon' AND ResourceAttributes['k8s.container.name']='export-stdout' AND JSONExtractString(Body,'process_kprobe','policy_name') IN ('tetragon-host-runtime-socket','tetragon-kernel-module-load','tetragon-unprivileged-userns-create')",
+          "rawSql": "SELECT count() AS value FROM otel.otel_logs WHERE Timestamp >= now() - INTERVAL 15 MINUTE AND ResourceAttributes['k8s.namespace.name']='tetragon' AND ResourceAttributes['k8s.container.name']='export-stdout' AND JSONExtractString(Body,'process_kprobe','policy_name') IN ('tetragon-host-runtime-socket-access','tetragon-kernel-module-load','tetragon-unprivileged-userns-create')",
           "refId": "A",
           "queryType": "sql",
           "editorType": "sql"

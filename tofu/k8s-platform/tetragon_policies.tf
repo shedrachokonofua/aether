@@ -124,7 +124,19 @@ resource "kubectl_manifest" "tetragon_unprivileged_userns" {
   })
 }
 
-# B. Pod touching the host container-runtime socket — clean escape signal, cluster-wide.
+# B. Connection attempts to a container-runtime socket from non-hostPID pods,
+# cluster-wide. security_socket_connect runs before the protocol connect, so an
+# event is an attempt. It can be an attempt that failed. The 30s rate limit and
+# export loss can lower the observed count.
+#
+# Matching compares the exact pathname that the caller passes: each runtime path
+# below, bare or under /host or /hostfs (common names for a host-root mount).
+# It does not resolve mounts or symlinks, so a match does not prove that the
+# destination is the host socket. Not covered: relative or non-canonical
+# spellings, other mount prefixes, abstract sockets, and already-connected
+# descriptors passed into the pod. A caller can leave the terminating NUL out of
+# the address length. Exact matching then relies on the byte after the path
+# being zero in kernel memory, which is not verified for the Talos kernel.
 resource "kubectl_manifest" "tetragon_host_runtime_socket" {
   depends_on = [helm_release.tetragon]
 
@@ -134,24 +146,32 @@ resource "kubectl_manifest" "tetragon_host_runtime_socket" {
     metadata   = { name = "tetragon-host-runtime-socket-access" }
     spec = {
       kprobes = [{
-        call      = "security_file_permission"
-        syscall   = false
-        return    = true
-        message   = "Pod accessed host container-runtime socket"
-        tags      = ["security.container-escape"]
-        args      = [{ index = 0, type = "file" }, { index = 1, type = "int" }]
-        returnArg = { index = 0, type = "int" }
+        call    = "security_socket_connect"
+        syscall = false
+        message = "Pod attempted to connect to a container-runtime socket path"
+        tags    = ["security.container-escape"]
+        args    = [{ index = 1, type = "sockaddr_un" }]
         selectors = [{
-          matchArgs = [{
-            index    = 0
-            operator = "Prefix"
-            values = [
-              "/run/containerd/containerd.sock",
-              "/run/docker.sock",
-              "/var/run/docker.sock",
-              "/run/crio/crio.sock",
-            ]
-          }]
+          # Both filters must match (AND).
+          matchArgs = [
+            {
+              index    = 1
+              operator = "Family"
+              values   = ["AF_UNIX"]
+            },
+            {
+              index    = 1
+              operator = "Equal"
+              values = [for pair in setproduct(["", "/host", "/hostfs"], [
+                "/run/containerd/containerd.sock",
+                "/var/run/containerd/containerd.sock",
+                "/run/docker.sock",
+                "/var/run/docker.sock",
+                "/run/crio/crio.sock",
+                "/var/run/crio/crio.sock",
+              ]) : join("", pair)]
+            },
+          ]
           matchNamespaces = [{ namespace = "Pid", operator = "NotIn", values = ["host_ns"] }]
           matchActions    = [{ action = "Post", rateLimit = "30s" }]
         }]
