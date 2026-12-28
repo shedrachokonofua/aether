@@ -21,7 +21,7 @@
 locals {
   # Pinned so/turmeric main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/turmeric/charts/turmeric:0.1.0-g<sha>.
-  turmeric_chart_release = "6072ec1479c67187f38ea165c5bdaca558c4ff59"
+  turmeric_chart_release = "77a0387907b46a9ca3c61b27a1b6a75f0fa67629"
 
   turmeric_namespace = local.namespaces["turmeric"]
   turmeric_host      = "turmeric.home.shdr.ch"

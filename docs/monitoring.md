@@ -558,6 +558,43 @@ stops log ingestion, the owner can approve `DROP VIEW
 aether.vigil_audit_arrivals_mv` as an emergency measure. The table stays. Restore
 the view from the statement in the 053 file.
 
+#### CloudTrail deduplicated table (Goose migration 054)
+
+Migration 054 adds a `Null` landing table and a deduplicated audit table keyed
+by `event_id`. The central collector does not route `aws.cloudtrail` to
+`aether.cloudtrail_ingest` until the five live AWS alert rules read
+`aether.vigil_audit_arrivals` and downstream readers cover both tables.
+
+| Object | Role |
+| ------ | ---- |
+| `aether.cloudtrail_ingest` | `Null` landing table with the 16 non-materialized `otel.otel_logs` columns. It stores nothing |
+| `aether.cloudtrail_events` | `ReplacingMergeTree(Timestamp)` ordered by `(event_id)` with the 16 columns, `event_id`, `event_time`, `event_name`, `event_source`, and `idx_event_time_bloom` |
+| `aether.cloudtrail_events_mv` | Keeps rows where `vigil_summary` is false (`= 0`) and `event_id` is a non-empty string |
+| `aether.cloudtrail_otel_fallback_mv` | Exact complement: writes summaries and rows with no usable `event_id` to `otel.otel_logs` with no collector or provider filter |
+| `aether.cloudtrail_arrivals_mv` | Copies qualifying landing rows directly to `aether.vigil_audit_arrivals` using the 053 columns and filters plus `JSONType(Body) = 'Object'` |
+
+- Exact-complement routing ensures every landing row is written once. Run
+  summaries stay in `otel.otel_logs`, where Metatron reads them. No
+  `aether.vigil_summaries` table exists.
+- Because kept rows never reach `otel.otel_logs`, the 053 view
+  (`aether.vigil_audit_arrivals_mv`) does not also count them. One landing
+  record produces one arrival row.
+- Partitioning uses
+  `toYYYYMM(coalesce(parseDateTime64BestEffortOrNull(event_time, 3, 'UTC'), Timestamp))`.
+  Repeated deliveries of the same `event_id` inside one monthly partition
+  collapse on merge or `FINAL`. The newest log `Timestamp` wins.
+- Routing checks JSON fields (`JSONExtractBool(Body, 'vigil_summary')` and
+  `JSONType`/`JSONExtractString` for `event_id`), never a text search across
+  `Body`. An audit record whose user agent contains `vigil_summary` stays in
+  `aether.cloudtrail_events`.
+- The table has no TTL. It keeps records until someone removes them.
+- `nix/hosts/monitoring-stack/clickhouse-goose.sh` allows the five 054
+  statements by exact formatted equality only.
+- `clickhouse/checks/sample.sql` stays read-only and unchanged from 053.
+  Behavioral checks run in `clickhouse/tests/rehearse.sh` (CI job
+  `vigil-arrival-goose`) by inserting through `aether.cloudtrail_ingest` and
+  reading with `FINAL`.
+
 ## API-Based Exporters
 
 Running in the monitoring stack pod, scraped by the central OTEL Collector:

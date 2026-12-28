@@ -19,10 +19,15 @@ No production release or live probe has been run as part of this rehearsal.
   events. 051 handles rotated Zeek SSH logs from !248. 052 replaces
   `aether.tailnet_attributed_conn` with IPv4/IPv6-compatible `::ffff:`
   normalization while keeping the 60-second attribution window. 053 adds the
-  Vigil audit arrival table and view. The preflight accepts `CREATE TABLE` and
-  `CREATE MATERIALIZED VIEW` only for `aether.vigil_audit_arrivals` and
-  `aether.vigil_audit_arrivals_mv`. Retain the producer changes from the IDS
-  MRs. Their older SQL and playbook diffs would conflict with these migrations.
+  Vigil audit arrival table and view. 054 adds the CloudTrail landing table
+  (`aether.cloudtrail_ingest`), the deduplicated table
+  (`aether.cloudtrail_events`), two exact-complement routing views
+  (`aether.cloudtrail_events_mv` and `aether.cloudtrail_otel_fallback_mv`), and
+  one arrival view (`aether.cloudtrail_arrivals_mv`). The preflight accepts
+  `CREATE TABLE` and `CREATE MATERIALIZED VIEW` for 053 by name prefix and for
+  the five 054 statements by exact formatted equality only. Retain the producer
+  changes from the IDS MRs. Their older SQL and playbook diffs would conflict
+  with these migrations.
 - A change to the SQL or sample checks needs a matching NixOS activation.
   Observation uses read-only queries. A successful migration requires
   separate `goose_apply`, `goose_status` and `goose_sample` receipts. After a
@@ -72,7 +77,7 @@ access changes. Dictionary reads target the disposable instance. It derives
 the final migration version, expected history count, and temporary
 interruption successor (`final + 1`) from `clickhouse/migrations/*.sql`. It
 rehearses both fresh baseline adoption (`0 -> final`) and an upgrade from
-`051` through `052` to `final` (`051 -> 052 -> 053`). It checks
+`051` through `052` and `053` to `final` (`051 -> 052 -> 053 -> 054`). It checks
 `aether.tailnet_attributed_conn` on both IPv4 and IPv6 `zeek.conn` schemas
 (inside and outside the 60-second window, plus native IPv6 preservation) and
 drops the disposable `zeek.conn_hourly` view only when swapping the test
@@ -94,15 +99,23 @@ GitHub binary need a `-version` shim stripping the leading `v`.
 
 ## What the script covers
 
-- Baseline to 053, and 051 to 052 to 053 on a second empty server.
-- A repeated run, and Goose killed after committed DDL in a test-only 054.
+- Baseline to 054, and 051 to 052 to 053 to 054 on a second empty server.
+- A repeated run, and Goose killed after committed DDL in a test-only 055.
 - Preflight refusals for `tailnet_attributed_conn` variants, other table or
-  view names, and `DROP`.
+  view names, altered 054 statements, and `DROP`.
 - IPv4 and IPv6 `zeek.conn` attribution via `aether.tailnet_attributed_conn`.
 - Two copies of late AWS, GCP and OCI records, with exact event time and body.
 - Rejected and malformed records, which must still reach `otel.otel_logs`.
 - The 7 day TTL on `ArrivedAt`, and a sample check that refuses another TTL.
 - A sample that an arrival from before the migration cannot satisfy.
+- `aether.cloudtrail_ingest` routing with `FINAL`: one kept audit row
+  (including `vigil_summary` text inside a user agent string), one run summary
+  only in `otel.otel_logs`, empty/non-string/missing `event_id` rows only in
+  `otel.otel_logs`, a repeated `event_id` collapsing to one `FINAL` row with the
+  newest `Timestamp`, an October `event_time` landing in partition `202610`, an
+  unparseable `event_time` falling back to the `Timestamp` month, one arrival
+  row per kept landing record (no double count with 053), and no
+  `aether.vigil_summaries` table.
 
 ## Evidence from 2026-12-24
 

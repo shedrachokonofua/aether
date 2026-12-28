@@ -32,7 +32,7 @@ for m in "${repo_migrations[@]}"; do
   mf=${m##*/}
   expected_versions+=",$((10#${mf%%_*}))"
 done
-expected_changed='aether.tailnet_attributed_conn,aether.vigil_audit_arrivals,aether.vigil_audit_arrivals_mv,suricata.alert,suricata.alert_mv,suricata.http_mv,zeek.ssh_mv'
+expected_changed='aether.cloudtrail_arrivals_mv,aether.cloudtrail_events,aether.cloudtrail_events_mv,aether.cloudtrail_ingest,aether.cloudtrail_otel_fallback_mv,aether.tailnet_attributed_conn,aether.vigil_audit_arrivals,aether.vigil_audit_arrivals_mv,suricata.alert,suricata.alert_mv,suricata.http_mv,zeek.ssh_mv'
 
 client() {
   kill -0 "$server_pid"
@@ -205,6 +205,14 @@ insert_vigil_record() {
     --param_ts="${4:-$(client -q 'SELECT now64(9)')}" --param_service="${5:-vigil}"
 }
 
+insert_cloudtrail_ingest_record() {
+  client -q "INSERT INTO aether.cloudtrail_ingest (Timestamp, ServiceName, ResourceAttributes, Body)
+             SELECT {ts:DateTime64(9)}, {service:String},
+                    map('provider', {provider:String}, 'collector', {collector:String}), unhex({body:String})" \
+    --param_provider="$1" --param_collector="$2" --param_body="$(hex "$3")" \
+    --param_ts="${4:-$(client -q 'SELECT now64(9)')}" --param_service="${5:-vigil}"
+}
+
 insert_fresh_samples() {
   # Synthetic inputs cross the actual materialized views and the exact masking
   # functions. Include a rotated Zeek SSH log and a near miss.
@@ -320,12 +328,12 @@ stub_delays=yes reject helper sample <<< "$cli $digest $last $last"
 [[ $(paste -sd, "$dataRoot/sample-delays") == 1,2,4,8,15 ]]
 echo "Historical rows alone failed the sample proof."
 catalog > "$dataRoot/after"
-[[ $(wc -l < "$dataRoot/after") -eq 234 ]]
+[[ $(wc -l < "$dataRoot/after") -eq 239 ]]
 changed=$(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/before" "$dataRoot/after" | paste -sd, -)
 [[ $changed == "$expected_changed" ]]
 [[ $(client -q "SELECT count() FROM suricata.alert WHERE community_id='before'
                   AND isNull(tx_id) AND xff='' AND http_url=''") == 1 ]]
-echo "232 before, 234 after, only $changed changed. Old alert preserved."
+echo "232 before, 239 after, only $changed changed. Old alert preserved."
 
 # Start verification before new events arrive. Insert in the following
 # second because Goose timestamps have one-second resolution.
@@ -412,6 +420,81 @@ client -q 'OPTIMIZE TABLE aether.vigil_audit_arrivals FINAL'
 [[ $(client -q "SELECT arrayStringConcat(groupArray(EventId), ',') FROM aether.vigil_audit_arrivals WHERE Collector = 'ttl'") == old-event ]]
 echo 'TTL removed the row that arrived 8 days ago and kept the old event that arrived now.'
 
+# CloudTrail landing table (054): exact-complement routing, FINAL dedupe,
+# event_time partitioning, single arrival per landing record, and no
+# aether.vigil_summaries table.
+[[ $(client -q 'EXISTS TABLE aether.vigil_summaries') == 0 ]]
+echo 'Confirmed no aether.vigil_summaries table exists.'
+
+ct_logs_before=$(logs)
+ct_arrivals_before=$(arrivals)
+ct_kept_body='{"event_id":"ct-kept-1","event_time":"2026-12-20T10:00:00.000Z","event_name":"AssumeRole","event_source":"sts.amazonaws.com","raw":{"userAgent":"vigil_summary-scanner/1.0"}}'
+insert_cloudtrail_ingest_record aws aws.cloudtrail "$ct_kept_body" '2026-12-20 10:05:00.000000000'
+client -q "SELECT throwIf(count() != 1, 'kept audit row missing from cloudtrail_events FINAL')
+           FROM aether.cloudtrail_events FINAL
+           WHERE event_id = 'ct-kept-1'
+             AND event_time = '2026-12-20T10:00:00.000Z'
+             AND event_name = 'AssumeRole'
+             AND event_source = 'sts.amazonaws.com'
+             AND hex(Body) = upper({body:String})" \
+  --param_body="$(hex "$ct_kept_body")"
+[[ $(logs) == "$ct_logs_before" ]]
+[[ $(client -q "SELECT count() FROM aether.vigil_audit_arrivals WHERE EventId = 'ct-kept-1'") == 1 ]]
+[[ $(arrivals) == $((ct_arrivals_before + 1)) ]]
+echo 'CloudTrail kept audit row (with vigil_summary in user agent): 1 row in cloudtrail_events FINAL, 0 in otel.otel_logs, 1 in vigil_audit_arrivals.'
+
+ct_logs_before=$(logs)
+ct_arrivals_before=$(arrivals)
+insert_cloudtrail_ingest_record aws aws.cloudtrail '{"vigil_summary":true,"collector":"aws.cloudtrail","event_id":"ct-summary-1"}' '2026-12-20 10:06:00.000000000'
+[[ $(client -q "SELECT count() FROM aether.cloudtrail_events FINAL WHERE event_id = 'ct-summary-1'") == 0 ]]
+[[ $(logs) == $((ct_logs_before + 1)) ]]
+[[ $(client -q "SELECT count() FROM otel.otel_logs WHERE position(Body, 'ct-summary-1') > 0") == 1 ]]
+[[ $(arrivals) == "$ct_arrivals_before" ]]
+echo 'CloudTrail summary row: landed only in otel.otel_logs (0 in cloudtrail_events, 0 in vigil_audit_arrivals).'
+
+ct_logs_before=$(logs)
+ct_arrivals_before=$(arrivals)
+ct_events_before=$(client -q 'SELECT count() FROM aether.cloudtrail_events FINAL')
+for bad_ct_body in \
+  '{"event_id":"","event_name":"EmptyId","event_source":"iam.amazonaws.com"}' \
+  '{"event_id":42,"event_name":"NumId","event_source":"iam.amazonaws.com"}' \
+  '{"other":"missing-id"}' \
+  '["not-an-object"]' \
+  '{not-json'; do
+  insert_cloudtrail_ingest_record aws aws.cloudtrail "$bad_ct_body" '2026-12-20 10:07:00.000000000'
+done
+[[ $(client -q 'SELECT count() FROM aether.cloudtrail_events FINAL') == "$ct_events_before" ]]
+[[ $(logs) == $((ct_logs_before + 5)) ]]
+[[ $(arrivals) == "$ct_arrivals_before" ]]
+echo 'CloudTrail empty, non-string, missing, non-object, and malformed event_id rows: landed only in otel.otel_logs.'
+
+ct_logs_before=$(logs)
+ct_arrivals_before=$(arrivals)
+insert_cloudtrail_ingest_record aws aws.cloudtrail '{"event_id":"ct-dup-1","event_time":"2026-12-20T11:00:00.000Z","event_name":"OldName","event_source":"iam.amazonaws.com"}' '2026-12-20 11:00:00.000000000'
+insert_cloudtrail_ingest_record aws aws.cloudtrail '{"event_id":"ct-dup-1","event_time":"2026-12-20T11:00:00.000Z","event_name":"NewName","event_source":"iam.amazonaws.com"}' '2026-12-20 11:05:00.000000000'
+[[ $(client -q "SELECT count() FROM aether.cloudtrail_events FINAL WHERE event_id = 'ct-dup-1'") == 1 ]]
+[[ $(client -q "SELECT event_name FROM aether.cloudtrail_events FINAL WHERE event_id = 'ct-dup-1'") == NewName ]]
+[[ $(logs) == "$ct_logs_before" ]]
+[[ $(client -q "SELECT count() FROM aether.vigil_audit_arrivals WHERE EventId = 'ct-dup-1'") == 2 ]]
+[[ $(arrivals) == $((ct_arrivals_before + 2)) ]]
+echo 'CloudTrail repeated event_id: FINAL collapsed 2 landing rows to 1 row (newest Timestamp won), 0 in otel.otel_logs, 2 arrival rows.'
+
+ct_logs_before=$(logs)
+insert_cloudtrail_ingest_record aws aws.cloudtrail '{"event_id":"ct-oct-1","event_time":"2026-10-06T12:00:00.000Z","event_name":"GetCallerIdentity","event_source":"sts.amazonaws.com"}' '2026-12-28 00:00:00.000000000'
+insert_cloudtrail_ingest_record aws aws.cloudtrail '{"event_id":"ct-fallback-ts","event_time":"not-a-date","event_name":"GetCallerIdentity","event_source":"sts.amazonaws.com"}' '2026-11-15 00:00:00.000000000'
+[[ $(client -q "SELECT _partition_id FROM aether.cloudtrail_events FINAL WHERE event_id = 'ct-oct-1'") == 202610 ]]
+[[ $(client -q "SELECT _partition_id FROM aether.cloudtrail_events FINAL WHERE event_id = 'ct-fallback-ts'") == 202611 ]]
+[[ $(logs) == "$ct_logs_before" ]]
+echo 'CloudTrail partitioning: October event_time landed in partition 202610; unparseable event_time fell back to Timestamp partition 202611.'
+
+ct_logs_before=$(logs)
+ct_arrivals_before=$(arrivals)
+insert_cloudtrail_ingest_record tailscale tailscale.audit '{"event_id":"ct-other-provider-1","event_time":"2026-12-20T12:00:00.000Z","event_name":"device.added","event_source":"tailscale"}' '2026-12-20 12:00:00.000000000'
+[[ $(client -q "SELECT count() FROM aether.cloudtrail_events FINAL WHERE event_id = 'ct-other-provider-1'") == 1 ]]
+[[ $(logs) == "$ct_logs_before" ]]
+[[ $(arrivals) == "$ct_arrivals_before" ]]
+echo 'CloudTrail non-arrival provider row: landed in cloudtrail_events only (0 in otel.otel_logs, 0 in vigil_audit_arrivals).'
+
 reject helper up <<< "$cli $digest 0 $last"
 reject helper up <<< "$cli $digest $last $last"
 reject helper status <<< "$cli $digest $previous $last"
@@ -458,6 +541,11 @@ for bad_sql in \
   "CREATE TABLE aether.vigil_audit_arrivals (x UInt8) ENGINE = Memory;" \
   "CREATE MATERIALIZED VIEW IF NOT EXISTS aether.other_mv TO aether.vigil_audit_arrivals AS SELECT Body FROM otel.otel_logs;" \
   "CREATE MATERIALIZED VIEW IF NOT EXISTS aether.vigil_audit_arrivals_mv TO aether.other AS SELECT Body FROM otel.otel_logs;" \
+  "CREATE TABLE IF NOT EXISTS aether.cloudtrail_ingest (Timestamp DateTime64(9)) ENGINE = Null;" \
+  "CREATE TABLE IF NOT EXISTS aether.cloudtrail_events (event_id String) ENGINE = ReplacingMergeTree ORDER BY (event_id);" \
+  "CREATE MATERIALIZED VIEW IF NOT EXISTS aether.cloudtrail_events_mv TO aether.cloudtrail_events AS SELECT Body FROM aether.cloudtrail_ingest;" \
+  "CREATE MATERIALIZED VIEW IF NOT EXISTS aether.cloudtrail_otel_fallback_mv TO otel.otel_logs AS SELECT Body FROM aether.cloudtrail_ingest;" \
+  "CREATE MATERIALIZED VIEW IF NOT EXISTS aether.cloudtrail_arrivals_mv TO aether.vigil_audit_arrivals AS SELECT Body FROM aether.cloudtrail_ingest;" \
   "DROP TABLE aether.vigil_audit_arrivals;" \
   "DROP VIEW aether.vigil_audit_arrivals_mv;" \
   "DROP TABLE zeek.conn;"
@@ -550,37 +638,54 @@ helper up <<< "$cli $digest 0 51"
 [[ $(client -q 'SELECT version_id FROM default.yuba_goose_version ORDER BY version_id' | paste -sd, -) == "0,47,48,49,50,51" ]]
 
 mkdir -p "$tmp/v52_bundle/migrations" "$tmp/v52_bundle/checks"
-cp -R "$repo_bundle/migrations/." "$tmp/v52_bundle/migrations/"
-rm "$tmp/v52_bundle/migrations/${last_padded}_vigil_audit_arrivals.sql"
+for m in "$repo_bundle"/migrations/04[7-9]_*.sql "$repo_bundle"/migrations/05[0-2]_*.sql; do
+  cp "$m" "$tmp/v52_bundle/migrations/"
+done
 awk '/^SELECT throwIf\(count\(\) != 6, .unexpected Vigil arrival column types.\)/{exit} {print}' \
   "$repo_bundle/checks/sample.sql" > "$tmp/v52_bundle/checks/sample.sql"
 
 bundle="$tmp/v52_bundle"
 read -r protocol cli digest current <<< "$(helper observe)"
 [[ $current == 51 ]]
-helper up <<< "$cli $digest 51 $previous"
+helper up <<< "$cli $digest 51 52"
 [[ $(client -q 'SELECT version_id FROM default.yuba_goose_version ORDER BY version_id' | paste -sd, -) == "0,47,48,49,50,51,52" ]]
 
 insert_vigil_record aws aws.cloudtrail '{"event_id":"before-migration"}'
 catalog > "$dataRoot/before"
 
-# Upgrade from previous (052) to the full integrated repo bundle (last=053).
+mkdir -p "$tmp/v53_bundle/migrations" "$tmp/v53_bundle/checks"
+cp -R "$repo_bundle/migrations/." "$tmp/v53_bundle/migrations/"
+rm "$tmp/v53_bundle/migrations/${last_padded}_cloudtrail_events.sql"
+cp "$repo_bundle/checks/sample.sql" "$tmp/v53_bundle/checks/sample.sql"
+
+bundle="$tmp/v53_bundle"
+read -r protocol cli digest current <<< "$(helper observe)"
+[[ $current == 52 ]]
+helper up <<< "$cli $digest 52 $previous"
+helper status <<< "$cli $digest $previous $previous"
+catalog > "$dataRoot/after_v53"
+[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/before" "$dataRoot/after_v53" | paste -sd, -) == \
+    'aether.vigil_audit_arrivals,aether.vigil_audit_arrivals_mv' ]]
+[[ $(client -q 'SELECT count() FROM aether.vigil_audit_arrivals') == 0 ]]
+echo "Upgrade 051 -> 52 -> $previous converged. Two new arrival objects, no backfill."
+
+# Upgrade from previous (053) to the full integrated repo bundle (last=054).
 bundle="$repo_bundle"
 read -r protocol cli digest current <<< "$(helper observe)"
 [[ $current == "$previous" ]]
 helper up <<< "$cli $digest $previous $last"
 helper status <<< "$cli $digest $last $last"
 catalog > "$dataRoot/after"
-[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/before" "$dataRoot/after" | paste -sd, -) == \
-    'aether.vigil_audit_arrivals,aether.vigil_audit_arrivals_mv' ]]
-[[ $(client -q 'SELECT count() FROM aether.vigil_audit_arrivals') == 0 ]]
+[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/after_v53" "$dataRoot/after" | paste -sd, -) == \
+    'aether.cloudtrail_arrivals_mv,aether.cloudtrail_events,aether.cloudtrail_events_mv,aether.cloudtrail_ingest,aether.cloudtrail_otel_fallback_mv' ]]
+[[ $(client -q 'SELECT count() FROM aether.cloudtrail_events FINAL') == 0 ]]
 versions=$(client -q 'SELECT version_id FROM default.yuba_goose_version ORDER BY version_id' | paste -sd, -)
 [[ $versions == "$expected_versions" ]]
-echo "Upgrade 051 -> $previous -> $last converged. History $versions. Two new objects, no backfill."
+echo "Upgrade 051 -> 52 -> $previous -> $last converged. History $versions. Five new CloudTrail objects, no backfill."
 
 # A repeat finds nothing to apply, and the file itself is safe to run again.
 reject helper up <<< "$cli $digest $last $last"
-client --multiquery < "migrations/${last_padded}_vigil_audit_arrivals.sql"
+client --multiquery < "migrations/${last_padded}_cloudtrail_events.sql"
 [[ $(helper observe) == "v1 $cli $digest $last" ]]
 catalog | cmp - "$dataRoot/after"
 echo 'Repeat: no replay, no catalog change.'
@@ -598,7 +703,7 @@ echo 'An arrival from before the migration did not satisfy the sample. A new one
 
 verify_tailnet_attribution ipv4
 verify_tailnet_attribution ipv6
-echo "Upgrade from 051 -> $previous -> $last passed IPv4/IPv6 attribution."
+echo "Upgrade from 051 -> 52 -> $previous -> $last passed IPv4/IPv6 attribution."
 
 # A table with another retention must not pass the schema check.
 client -q 'ALTER TABLE aether.vigil_audit_arrivals MODIFY TTL toDateTime(ArrivedAt) + INTERVAL 8 DAY'
