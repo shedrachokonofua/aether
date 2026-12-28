@@ -2,9 +2,9 @@
   "schema_version": 1,
   "platform": "linux/amd64",
   "repository": "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-molecule",
-  "image": "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-molecule@sha256:edd1a076b9ae2119e3b8362387ba211256bfdd66e28afcd701a2c82e582314d2",
-  "image_digest": "sha256:edd1a076b9ae2119e3b8362387ba211256bfdd66e28afcd701a2c82e582314d2",
+  "image": "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-molecule@sha256:bc466fe1253483327a69d3508835ba7a8780d94903c343d4b7f1b9e9d1ff0331",
+  "image_digest": "sha256:bc466fe1253483327a69d3508835ba7a8780d94903c343d4b7f1b9e9d1ff0331",
   "agent_component": "molecule-agent@sha256:270b60f8ddd4d504aea042f12c1b8cf4b5bd296f5b19128f3df5139ecfa41e40",
-  "source_sha": "e7a9760cbad24ca8e729c8364a28cc337d3c06f4",
+  "source_sha": "cac5635df7e7fc7ba04371ea790014e061129d78",
   "molecule_rev": "522158567a98278f6c759765cfc003bb900e44cb"
 }
