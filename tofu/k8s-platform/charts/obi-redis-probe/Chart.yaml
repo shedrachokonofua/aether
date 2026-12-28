@@ -1,0 +1,5 @@
+apiVersion: v2
+name: obi-redis-probe
+description: Controlled Redis trace-loss probe for OBI v1.0.1.
+type: application
+version: 0.1.0

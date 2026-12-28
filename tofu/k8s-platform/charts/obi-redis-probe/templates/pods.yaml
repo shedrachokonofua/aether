@@ -1,0 +1,286 @@
+{{- if .Values.active }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: obi-redis-probe-client-sidecar
+  namespace: obi-redis-probe
+  labels:
+    app: obi-redis-probe-client-sidecar
+    topology: sidecar
+spec:
+  serviceAccountName: obi-redis-probe
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 7200
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: ghcr.io/cedya77/aiometadata@sha256:ef01baa501ac228e7024553842d48108b87620a03160797105143519e0ed43e9
+      command:
+        - node
+      args:
+        - /probe/client.cjs
+      env:
+        - name: TOPOLOGY
+          value: "sidecar"
+        - name: REDIS_URL
+          value: "redis://127.0.0.1:6379"
+        - name: MONGO_HOST
+          value: "obi-redis-probe-mongo.obi-redis-probe.svc.cluster.local"
+        - name: MONGO_PORT
+          value: "27017"
+        - name: HTTPS_URL
+          value: "https://obi-redis-probe-https.obi-redis-probe.svc.cluster.local:8443/"
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: scripts
+          mountPath: /probe
+          readOnly: true
+    - name: redis
+      image: docker.io/library/redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+      command:
+        - redis-server
+      args:
+        - --bind
+        - 0.0.0.0
+        - --protected-mode
+        - "no"
+        - --save
+        - ""
+        - --appendonly
+        - "no"
+      ports:
+        - name: redis
+          containerPort: 6379
+          protocol: TCP
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+  volumes:
+    - name: scripts
+      configMap:
+        name: obi-redis-probe-scripts
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: obi-redis-probe-client-separate
+  namespace: obi-redis-probe
+  labels:
+    app: obi-redis-probe-client-separate
+    topology: separate
+spec:
+  serviceAccountName: obi-redis-probe
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 7200
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: ghcr.io/cedya77/aiometadata@sha256:ef01baa501ac228e7024553842d48108b87620a03160797105143519e0ed43e9
+      command:
+        - node
+      args:
+        - /probe/client.cjs
+      env:
+        - name: TOPOLOGY
+          value: "separate"
+        - name: REDIS_URL
+          value: "redis://obi-redis-probe-redis.obi-redis-probe.svc.cluster.local:6379"
+        - name: MONGO_HOST
+          value: "obi-redis-probe-mongo.obi-redis-probe.svc.cluster.local"
+        - name: MONGO_PORT
+          value: "27017"
+        - name: HTTPS_URL
+          value: "https://obi-redis-probe-https.obi-redis-probe.svc.cluster.local:8443/"
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: scripts
+          mountPath: /probe
+          readOnly: true
+  volumes:
+    - name: scripts
+      configMap:
+        name: obi-redis-probe-scripts
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: obi-redis-probe-redis
+  namespace: obi-redis-probe
+  labels:
+    app: obi-redis-probe-redis
+spec:
+  serviceAccountName: obi-redis-probe
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 7200
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: redis
+      image: docker.io/library/redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+      command:
+        - redis-server
+      args:
+        - --bind
+        - 0.0.0.0
+        - --protected-mode
+        - "no"
+        - --save
+        - ""
+        - --appendonly
+        - "no"
+      ports:
+        - name: redis
+          containerPort: 6379
+          protocol: TCP
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: obi-redis-probe-mongo
+  namespace: obi-redis-probe
+  labels:
+    app: obi-redis-probe-mongo
+spec:
+  serviceAccountName: obi-redis-probe
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 7200
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: mongo
+      image: docker.io/library/mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+      command:
+        - mongod
+      args:
+        - --bind_ip_all
+        - --port
+        - "27017"
+      ports:
+        - name: mongo
+          containerPort: 27017
+          protocol: TCP
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: data
+          mountPath: /data/db
+  volumes:
+    - name: data
+      emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: obi-redis-probe-https
+  namespace: obi-redis-probe
+  labels:
+    app: obi-redis-probe-https
+spec:
+  serviceAccountName: obi-redis-probe
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 7200
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: https
+      image: ghcr.io/cedya77/aiometadata@sha256:ef01baa501ac228e7024553842d48108b87620a03160797105143519e0ed43e9
+      command:
+        - node
+      args:
+        - /probe/server.cjs
+      ports:
+        - name: https
+          containerPort: 8443
+          protocol: TCP
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: scripts
+          mountPath: /probe
+          readOnly: true
+        - name: tls
+          mountPath: /tls
+          readOnly: true
+  volumes:
+    - name: scripts
+      configMap:
+        name: obi-redis-probe-scripts
+    - name: tls
+      secret:
+        secretName: obi-redis-probe-https-tls
+{{- end }}

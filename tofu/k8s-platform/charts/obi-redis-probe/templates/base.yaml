@@ -1,0 +1,31 @@
+{{- if .Values.active }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: obi-redis-probe
+  labels:
+    aether.shdr.ch/tier: "sandbox"
+    aether.shdr.ch/owner: "aether"
+    aether.shdr.ch/backup: "none"
+    aether.shdr.ch/exposure: "none"
+    aether.shdr.ch/registry-access: "dockerhub"
+    pod-security.kubernetes.io/enforce: "baseline"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: obi-redis-probe
+  namespace: obi-redis-probe
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: obi-redis-probe-scripts
+  namespace: obi-redis-probe
+data:
+  client.cjs: |
+{{ .Files.Get "files/client.cjs" | indent 4 }}
+  server.cjs: |
+{{ .Files.Get "files/server.cjs" | indent 4 }}
+{{- end }}

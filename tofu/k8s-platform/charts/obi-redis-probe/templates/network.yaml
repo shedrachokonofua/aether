@@ -1,0 +1,98 @@
+{{- if .Values.active }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: obi-redis-probe-redis
+  namespace: obi-redis-probe
+spec:
+  type: ClusterIP
+  selector:
+    app: obi-redis-probe-redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: obi-redis-probe-mongo
+  namespace: obi-redis-probe
+spec:
+  type: ClusterIP
+  selector:
+    app: obi-redis-probe-mongo
+  ports:
+    - name: mongo
+      port: 27017
+      targetPort: 27017
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: obi-redis-probe-https
+  namespace: obi-redis-probe
+spec:
+  type: ClusterIP
+  selector:
+    app: obi-redis-probe-https
+  ports:
+    - name: https
+      port: 8443
+      targetPort: 8443
+      protocol: TCP
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: obi-redis-probe-selfsigned
+  namespace: obi-redis-probe
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: obi-redis-probe-https
+  namespace: obi-redis-probe
+spec:
+  secretName: obi-redis-probe-https-tls
+  dnsNames:
+    - obi-redis-probe-https.obi-redis-probe.svc.cluster.local
+    - localhost
+  issuerRef:
+    name: obi-redis-probe-selfsigned
+    kind: Issuer
+    group: cert-manager.io
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: obi-redis-probe
+  namespace: obi-redis-probe
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- end }}
