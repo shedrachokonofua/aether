@@ -90,7 +90,7 @@ Remote Yuba plans archive the Git commit. Use an isolated local commit for phase
 
 Metatron and Moira passed owner-only logical restore checks and consistency checks on temporary volumes. After pausing both writers in each app, all table counts, row checksums and sequence values matched the dedicated PG19 copies. Preserve the original databases for recovery. Their data becomes stale after activation.
 
-The X-Bridge rehearsal restored the PG18 backup and WAL through CNPG on a separate volume. The six tables matched before and after the isolated upgrade and after the production upgrade. The recovery cluster is hibernated. X-Bridge, Pop and Helios now use the standard image. Pop retains its native Gnomon preload. These five PG19 archives completed base backups. Check live health and current backup freshness separately.
+The X-Bridge rehearsal restored the PG18 backup and WAL through CNPG on a separate volume. The six tables matched before and after the isolated upgrade and after the production upgrade. This change removes the recovery cluster and keeps its disk data on the retained volume `pvc-7adff2ce-ca61-4f87-907f-b1b30d1fd801`. X-Bridge, Pop and Helios now use the standard image. Pop retains its native Gnomon preload. These five PG19 archives completed base backups. Check live health and current backup freshness separately.
 
 For in-place upgrades managed by the shared backup map, add the key to `pg19_verified_primaries` in `cnpg_backups.tf` only after the new primary reports PG19 and successfully archives WAL. Check the resulting `-pg19-baseline` Backup for completion.
 

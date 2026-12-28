@@ -6,12 +6,6 @@
 
 locals {
   cnpg_backup_targets = merge({
-    pg19_recovery = {
-      server_name = "x-bridge-restore-18-pg19"
-      namespace   = local.x_bridge_ns
-      cluster     = local.pg19_recovery_name
-      retention   = "7d"
-    }
     assay = {
       namespace = local.assay_namespace
       cluster   = local.assay_cnpg
@@ -145,7 +139,7 @@ locals {
 
   cnpg_scheduled_backup_targets = {
     for name, target in local.cnpg_backup_targets : name => target
-    if !contains(["mnemo", "pg19_recovery"], name)
+    if name != "mnemo"
   }
 
   cnpg_barman_object_store_targets = local.cnpg_backup_targets

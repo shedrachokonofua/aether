@@ -127,8 +127,7 @@ Talos OS upgrades reboot every node, one at a time:
    `k8s-platform`, or via `platform_config.cnpg_node_maintenance` in
    `k8s-apps`). It does not remove application budgets (such as those that Helm charts create), and
    it does not control `daimyo-system/daimyo-pg` (created by the Daimyo Helm
-   chart), `osprey/osprey-cnpg`, or the recovery Cluster in
-   `tofu/k8s-apps/pg19_recovery.tf`. While a primary budget exists, it allows
+   chart) or `osprey/osprey-cnpg`. While a primary budget exists, it allows
    0 disruptions (`minAvailable: 1`), including for two-instance Clusters, which
    makes `talosctl upgrade`'s drain time out and abort without rebooting. For
    single-instance Clusters with the switch `true`, a drained primary restarts
@@ -317,9 +316,8 @@ kubectl get pdb -A -o json | jq -r '.items[]
   `daimyo-system/daimyo-pg-primary` budget stays listed.
 - With `false`: switch-controlled Clusters show `ENABLE_PDB` `true`, and their
   budgets are listed again.
-- Always `false`: `osprey/osprey-cnpg` and the recovery Cluster
-  (`x-bridge-restore-18` from `tofu/k8s-apps/pg19_recovery.tf`) always show
-  `ENABLE_PDB` `false` and have no budget.
+- Always `false`: `osprey/osprey-cnpg` always shows `ENABLE_PDB` `false` and
+  has no budget.
 - Any Cluster that no stack manages does not follow the switch. Its `ENABLE_PDB`
   value and budgets stay as its owner declares them.
 
