@@ -685,3 +685,77 @@ resource "kubectl_manifest" "tetragon_hostpid_trial_connect" {
     }
   })
 }
+
+# =============================================================================
+# 24-hour node-only NoPost trial (temporary)
+# =============================================================================
+# Counts node program starts that two rules would match if enforced. Unlike the
+# policies above, NoPost exports no events and nothing is blocked. The only
+# signal is tetragon_tracingpolicy_selector_actions_total, per selector index, so
+# selector order is part of the measurement. An empty hostSelector limits both
+# policies to host processes. Remove both resources when the window ends.
+
+resource "kubectl_manifest" "tetragon_node_trial_writable_exec" {
+  depends_on = [helm_release.tetragon]
+
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v1alpha1"
+    kind       = "TracingPolicy"
+    metadata   = { name = "tetragon-node-trial-writable-exec" }
+    spec = {
+      hostSelector = {}
+      kprobes = [{
+        call    = "security_bprm_check"
+        syscall = false
+        return  = false
+        args    = [{ index = 0, type = "linux_binprm" }]
+        selectors = [
+          for dir in ["/tmp/", "/var/tmp/", "/dev/shm/"] : {
+            matchArgs    = [{ index = 0, operator = "Prefix", values = [dir] }]
+            matchActions = [{ action = "NoPost" }]
+          }
+        ]
+      }]
+    }
+  })
+}
+
+# Equal, not Prefix: Prefix /usr/bin/sh also matches /usr/bin/sha256sum.
+resource "kubectl_manifest" "tetragon_node_trial_listed_exec" {
+  depends_on = [helm_release.tetragon]
+
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v1alpha1"
+    kind       = "TracingPolicy"
+    metadata   = { name = "tetragon-node-trial-listed-exec" }
+    spec = {
+      hostSelector = {}
+      kprobes = [{
+        call    = "security_bprm_check"
+        syscall = false
+        return  = false
+        args    = [{ index = 0, type = "linux_binprm" }]
+        selectors = [
+          # Selector 0: shells.
+          {
+            matchArgs = [{
+              index    = 0
+              operator = "Equal"
+              values   = ["/bin/sh", "/bin/bash", "/usr/bin/sh", "/usr/bin/bash"]
+            }]
+            matchActions = [{ action = "NoPost" }]
+          },
+          # Selector 1: listed tools.
+          {
+            matchArgs = [{
+              index    = 0
+              operator = "Equal"
+              values   = ["/usr/bin/curl", "/usr/bin/wget", "/usr/bin/nc", "/bin/nc", "/usr/bin/id", "/usr/bin/python3"]
+            }]
+            matchActions = [{ action = "NoPost" }]
+          },
+        ]
+      }]
+    }
+  })
+}
