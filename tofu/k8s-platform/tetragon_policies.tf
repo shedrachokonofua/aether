@@ -491,3 +491,177 @@ resource "kubectl_manifest" "tetragon_pentest_ssrf_connect_oracle" {
     }
   })
 }
+
+# Owner-approved 24-hour count-only trial (intent 259) for hostPID pods in the
+# storage and GPU namespaces. NoPost: no records or alerts, only selector hit
+# counters. A follow-up change removes these three policies.
+resource "kubectl_manifest" "tetragon_hostpid_trial_execve" {
+  count      = local.tetragon_enable_pentest_iast ? 1 : 0
+  depends_on = [helm_release.tetragon]
+
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v1alpha1"
+    kind       = "TracingPolicy"
+    metadata   = { name = "tetragon-hostpid-trial-execve" }
+    spec = {
+      podSelector = {
+        matchExpressions = [{
+          key      = "k8s:io.kubernetes.pod.namespace"
+          operator = "In"
+          values   = ["ceph-csi-cephfs", "system", "gpu-system"]
+        }]
+      }
+      kprobes = [{
+        call      = "security_bprm_check"
+        syscall   = false
+        return    = true
+        message   = "Unexpected shell, recon, or network binary executed in app workload pod"
+        tags      = ["metatron.iast", "metatron.iast.execve"]
+        args      = [{ index = 0, type = "linux_binprm" }]
+        returnArg = { index = 0, type = "int" }
+        selectors = [{
+          matchBinaries   = [{ operator = "NotIn", values = local.tetragon_container_runtime_binaries }]
+          matchNamespaces = [{ namespace = "Pid", operator = "In", values = ["host_ns"] }]
+          matchArgs = [{
+            index    = 0
+            operator = "Equal"
+            values = [
+              "/bin/sh",
+              "/bin/bash",
+              "/usr/bin/sh",
+              "/usr/bin/bash",
+              "/usr/bin/curl",
+              "/usr/bin/wget",
+              "/usr/bin/nc",
+              "/bin/nc",
+              "/usr/bin/id",
+              "/usr/bin/python3",
+            ]
+          }]
+          matchActions = [{ action = "NoPost" }]
+        }]
+      }]
+    }
+  })
+}
+
+resource "kubectl_manifest" "tetragon_hostpid_trial_file" {
+  count      = local.tetragon_enable_pentest_iast ? 1 : 0
+  depends_on = [helm_release.tetragon]
+
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v1alpha1"
+    kind       = "TracingPolicy"
+    metadata   = { name = "tetragon-hostpid-trial-file" }
+    spec = {
+      podSelector = {
+        matchExpressions = [{
+          key      = "k8s:io.kubernetes.pod.namespace"
+          operator = "In"
+          values   = ["ceph-csi-cephfs", "system", "gpu-system"]
+        }]
+      }
+      kprobes = [{
+        call      = "security_file_permission"
+        syscall   = false
+        return    = true
+        message   = "Sensitive or canary file read in app workload pod"
+        tags      = ["metatron.iast", "metatron.iast.file"]
+        args      = [{ index = 0, type = "file" }, { index = 1, type = "int" }]
+        returnArg = { index = 0, type = "int" }
+        selectors = [
+          {
+            matchBinaries   = [{ operator = "NotIn", values = local.tetragon_container_runtime_binaries }]
+            matchNamespaces = [{ namespace = "Pid", operator = "In", values = ["host_ns"] }]
+            matchArgs = [
+              {
+                index    = 0
+                operator = "Prefix"
+                values = [
+                  "/etc/passwd",
+                  "/proc/self/environ",
+                  "/var/run/secrets/kubernetes.io/serviceaccount/",
+                  "/run/secrets/kubernetes.io/serviceaccount/",
+                  "/tmp/.metatron-canary",
+                ]
+              },
+              {
+                index    = 1
+                operator = "Equal"
+                values   = ["4"]
+              },
+            ]
+            matchActions = [{ action = "NoPost" }]
+          },
+          {
+            matchBinaries   = [{ operator = "NotIn", values = local.tetragon_container_runtime_binaries }]
+            matchNamespaces = [{ namespace = "Pid", operator = "In", values = ["host_ns"] }]
+            matchArgs = [
+              {
+                index    = 0
+                operator = "Postfix"
+                values   = ["/environ"]
+              },
+              {
+                index    = 1
+                operator = "Equal"
+                values   = ["4"]
+              },
+            ]
+            matchActions = [{ action = "NoPost" }]
+          },
+        ]
+      }]
+    }
+  })
+}
+
+resource "kubectl_manifest" "tetragon_hostpid_trial_connect" {
+  count      = local.tetragon_enable_pentest_iast ? 1 : 0
+  depends_on = [helm_release.tetragon]
+
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v1alpha1"
+    kind       = "TracingPolicy"
+    metadata   = { name = "tetragon-hostpid-trial-connect" }
+    spec = {
+      podSelector = {
+        matchExpressions = [{
+          key      = "k8s:io.kubernetes.pod.namespace"
+          operator = "In"
+          values   = ["ceph-csi-cephfs", "system", "gpu-system"]
+        }]
+      }
+      kprobes = [{
+        call    = "tcp_connect"
+        syscall = false
+        return  = false
+        message = "Kernel TCP connect to metadata service or sensitive cluster control port"
+        tags    = ["metatron.iast", "metatron.iast.ssrf"]
+        args    = [{ index = 0, type = "sock" }]
+        selectors = [
+          {
+            matchBinaries   = [{ operator = "NotIn", values = local.tetragon_container_runtime_binaries }]
+            matchNamespaces = [{ namespace = "Pid", operator = "In", values = ["host_ns"] }]
+            matchArgs = [{
+              index    = 0
+              operator = "DAddr"
+              values   = ["169.254.169.254"]
+            }]
+            matchActions = [{ action = "NoPost" }]
+          },
+          {
+            matchBinaries   = [{ operator = "NotIn", values = local.tetragon_container_runtime_binaries }]
+            matchNamespaces = [{ namespace = "Pid", operator = "In", values = ["host_ns"] }]
+            matchArgs = [{
+              index    = 0
+              operator = "DPort"
+              values   = ["8200", "6443", "8123", "9000"]
+            }]
+            matchActions = [{ action = "NoPost" }]
+          },
+        ]
+      }]
+    }
+  })
+}
