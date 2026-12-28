@@ -1,0 +1,77 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: Augur
+    folder: Alerts
+    interval: 1m
+    rules:
+      - uid: augur-step-stall
+        title: Augur scoring step stalled or missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              # One row and no string columns, so there is at most one alert instance.
+              # 1 means Augur is expected to run (replicas unknown or >= 1) and its
+              # step is 600s old or has no fresh sample. Replicas 0 is a deliberate pause.
+              rawSql: |
+                SELECT toFloat64(if((s.spec_n = 0 OR s.spec >= 1) AND (a.age_n = 0 OR a.age >= 600), 1, 0)) AS value
+                FROM (
+                  SELECT count() AS age_n, argMax(Value, TimeUnix) AS age
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'augur' AND MetricName = 'augur_last_step_age_seconds'
+                    AND Attributes['namespace'] = 'augur' AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix > now() - INTERVAL 3 MINUTE
+                ) AS a
+                CROSS JOIN (
+                  SELECT count() AS spec_n, argMax(Value, TimeUnix) AS spec
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'kube-state-metrics' AND MetricName = 'kube_deployment_spec_replicas'
+                    AND Attributes['namespace'] = 'augur' AND Attributes['deployment'] = 'augur' AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                ) AS s
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: Alerting
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: critical
+          domain: ai
+        annotations:
+          summary: Augur committed scoring step is at least 600s old or its metric is missing
+          description: Augur is expected to run (desired replicas unknown or >= 1) and its latest fresh augur_last_step_age_seconds is >= 600s or absent for 3m.
