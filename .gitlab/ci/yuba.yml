@@ -39,6 +39,7 @@ yuba-validate:
         - config/vm.yml
         - scripts/technitium-apply.sh
         - tofu/home/talos_cluster.tf
+        - tofu/k8s-apps/metatron_release.tf
         - scripts/yuba-cred
         - scripts/ci-nix-run.sh
         - scripts/ci-yuba-env.sh

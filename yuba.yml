@@ -216,6 +216,7 @@ stacks:
       - "config/otel-collector-image.txt"
       - "config/tenants.yml"
       - "config/updates.yml"
+      - "tofu/k8s-apps/metatron_release.tf"
       - "ansible/playbooks/monitoring_stack/clickhouse/**"
       - "ansible/playbooks/monitoring_stack/clickhouse-config.d/**"
       - "ansible/playbooks/monitoring_stack/clickhouse-users.d/**"
