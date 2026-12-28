@@ -1253,6 +1253,45 @@ resource "helm_release" "otel_collector_deployment" {
                 ]
               },
               {
+                # Augur stall detection needs only the committed-step age. /metrics
+                # needs no headers; never send auth headers here because Augur
+                # trusts X-Forwarded-User from any peer that can reach it.
+                job_name        = "augur"
+                scrape_interval = "30s"
+                scrape_timeout  = "10s"
+                scheme          = "http"
+                metrics_path    = "/metrics"
+                kubernetes_sd_configs = [{
+                  role       = "endpoints"
+                  namespaces = { names = ["augur"] }
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_service_name"]
+                    action        = "keep"
+                    regex         = "augur"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_endpoint_port_name"]
+                    action        = "keep"
+                    regex         = "http"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_namespace"]
+                    target_label  = "namespace"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_name"]
+                    target_label  = "pod"
+                  },
+                ]
+                metric_relabel_configs = [{
+                  source_labels = ["__name__"]
+                  action        = "keep"
+                  regex         = "augur_last_step_age_seconds"
+                }]
+              },
+              {
                 # Tetragon agent is a DaemonSet behind a Service. Scrape
                 # endpoints directly so every node agent is represented rather
                 # than one load-balanced service target.

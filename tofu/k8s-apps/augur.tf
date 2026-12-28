@@ -293,7 +293,8 @@ resource "kubectl_manifest" "augur_nats_cert" {
 }
 
 # The API receives browser traffic through the home gateway and keyless
-# RFC 8693 OIDC-exchanged MCP traffic solely from Meridian.
+# RFC 8693 OIDC-exchanged MCP traffic solely from Meridian. The otel-cluster
+# collector also reaches the same port to scrape /metrics.
 resource "kubectl_manifest" "augur_api_ingress" {
   yaml_body = yamlencode({
     apiVersion = "cilium.io/v2"
@@ -311,6 +312,16 @@ resource "kubectl_manifest" "augur_api_ingress" {
             matchLabels = {
               "k8s:io.kubernetes.pod.namespace" = local.meridian_namespace
               "app.kubernetes.io/name"          = "meridian"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
+        },
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "k8s:io.kubernetes.pod.namespace" = local.namespaces["observability"]
+              "app.kubernetes.io/instance"      = "otel-cluster"
+              "app.kubernetes.io/name"          = "opentelemetry-collector"
             }
           }]
           toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
