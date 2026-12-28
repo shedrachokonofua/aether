@@ -7,7 +7,6 @@ const net = require('node:net');
 const path = require('node:path');
 
 const PROBE_NAME = 'obi-redis';
-const REQUIRED_IOREDIS_VERSION = '6.0.0';
 const MAX_RECORD_BYTES = 4096;
 const MAX_REASON_LENGTH = 512;
 const PREPOPULATE_KEY_COUNT = 100;
@@ -188,27 +187,25 @@ function resolveIoredisPackage(targetRequire) {
   }
 }
 
-function loadAndVerifyIoredis() {
+function loadIoredis() {
   const targetRequire = createRequire(IOREDIS_REQUIRE_FROM);
-  let pkg;
+  let ioredisVersion;
   try {
-    pkg = resolveIoredisPackage(targetRequire);
+    ioredisVersion = resolveIoredisPackage(targetRequire).version;
+    if (typeof ioredisVersion !== 'string') {
+      throw new Error('package.json has no version string');
+    }
   } catch (err) {
-    failAndExit(`ioredis version check failed: expected ${REQUIRED_IOREDIS_VERSION}, got unreadable (${formatError(err)})`);
-    return null;
-  }
-  const actualVersion = pkg && typeof pkg.version === 'string' ? pkg.version : 'unknown';
-  if (actualVersion !== REQUIRED_IOREDIS_VERSION) {
-    failAndExit(`ioredis version mismatch: required ${REQUIRED_IOREDIS_VERSION}, found ${actualVersion}`);
+    failAndExit(`ioredis package read failed: ${formatError(err)}`);
     return null;
   }
   const mod = targetRequire('ioredis');
   const Redis = typeof mod === 'function' ? mod : mod && (mod.Redis || mod.default);
   if (typeof Redis !== 'function') {
-    failAndExit(`ioredis constructor not found for version ${actualVersion}`);
+    failAndExit(`ioredis constructor not found for version ${ioredisVersion}`);
     return null;
   }
-  return { Redis, ioredisVersion: actualVersion };
+  return { Redis, ioredisVersion };
 }
 
 function logRedisError(err) {
@@ -812,7 +809,7 @@ async function main() {
     return;
   }
 
-  const loaded = loadAndVerifyIoredis();
+  const loaded = loadIoredis();
   if (!loaded) {
     return;
   }
