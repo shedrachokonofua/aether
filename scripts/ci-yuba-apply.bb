@@ -13,9 +13,10 @@
 
 ;; Source credentials and run Yuba in the same child. The parent receives only
 ;; the exit code and the last phase, never credential exports or command output.
-;; Check the Molecule pin pair whenever k8s-apps has unapplied changes to
-;; daimyo.tf or ci-molecule-pin.sh (or when its ledger SHA is missing/unknown),
-;; closing the push-diff gap where a later unrelated push catches up k8s-apps.
+;; Check the Molecule artifact manifest whenever k8s-apps has unapplied changes to
+;; daimyo.tf, config/daimyo-molecule-artifact.json, or ci-molecule-pin.sh (or when
+;; its ledger SHA is missing/unknown), closing the push-diff gap where a later
+;; unrelated push catches up k8s-apps.
 (def run-script
   "set -euo pipefail
    mark_phase() { printf '%s' \"$1\" > \"$YUBA_PHASE_FILE\"; }
@@ -25,11 +26,11 @@
    yuba status --why | tee \"$status_file\"
    mark_phase molecule-pin
    mainline_sha=\"$(awk '$1 == \"k8s-apps\" { print $3; exit }' \"$status_file\")\"
-   if [[ ! \"$mainline_sha\" =~ ^[0-9a-f]{7,40}$ ]] || ! git diff --quiet \"$mainline_sha..HEAD\" -- tofu/k8s-apps/daimyo.tf scripts/ci-molecule-pin.sh 2>/dev/null; then
-     if command -v crane >/dev/null 2>&1; then
+   if [[ ! \"$mainline_sha\" =~ ^[0-9a-f]{7,40}$ ]] || ! git diff --quiet \"$mainline_sha..HEAD\" -- tofu/k8s-apps/daimyo.tf config/daimyo-molecule-artifact.json scripts/ci-molecule-pin.sh 2>/dev/null; then
+     if command -v crane >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
        bash scripts/ci-molecule-pin.sh
      else
-       sh scripts/ci-nix-run.sh bash crane gnutar gnused coreutils -- bash scripts/ci-molecule-pin.sh
+       sh scripts/ci-nix-run.sh bash crane gnutar jq coreutils -- bash scripts/ci-molecule-pin.sh
      fi
    fi
    mark_phase apply

@@ -157,6 +157,7 @@ stacks:
     runner: management-stack
     watch:
       - "tofu/k8s-apps/**"
+      - "config/daimyo-molecule-artifact.json"
       - "secrets/secrets.yml"
     credentials:
       plan: [aws, bao]

@@ -128,6 +128,7 @@
              ["technitium module" ["nix/hosts/common/technitium-resolver.nix"] #{:adguard :adguard-secondary}]
              ["router" ["router/config.set"] #{:router}]
              ["collector image" ["config/otel-collector-image.txt"] #{:monitoring-stack :router}]
+             ["molecule artifact" ["config/daimyo-molecule-artifact.json"] #{:k8s-apps}]
              ["existing Tofu stack" ["tofu/k8s-apps/litellm.tf"] #{:k8s-apps}]
              ["unrelated" ["README.md" "docs/yuba.md"] #{}]
              ["unknown" ["nix/hosts/not-a-host/default.nix"] #{}]
@@ -200,6 +201,7 @@
                   "ansible/playbooks/monitoring_stack/argos/baseline.edn"
                   "config/updates.yml"
                   "clickhouse/migrations/047_baseline.sql"
+                  "config/daimyo-molecule-artifact.json"
                   "tofu/k8s-apps/litellm.tf"]]
       (let [res (deploy-obligations/classify-path obligations-cfg file)]
         (is (not (gated? file)) file)
@@ -366,6 +368,7 @@
     (is (str/includes? (:if push-mr-rule) "$CI_PIPELINE_SOURCE == \"merge_request_event\""))
     (is (str/includes? (:if push-mr-rule) "$CI_PIPELINE_SOURCE == \"push\""))
     (doseq [file ["tofu/k8s-apps/daimyo.tf"
+                  "config/daimyo-molecule-artifact.json"
                   "scripts/ci-molecule-pin.sh"
                   "scripts/ci-nix-run.sh"
                   "flake.lock"
@@ -386,6 +389,7 @@
     (let [bin (fs/create-dirs (fs/path dir "bin"))
           scripts (fs/create-dirs (fs/path dir "scripts"))
           daimyo (fs/path dir "tofu/k8s-apps/daimyo.tf")
+          artifact (fs/path dir "config/daimyo-molecule-artifact.json")
           readme (fs/path dir "README.md")
           marker (fs/path dir "applied")
           nix-marker (fs/path dir "nix-run")
@@ -395,7 +399,9 @@
       (doseq [file ["ci-yuba-env.sh" "ci-yuba-apply.bb"]]
         (fs/copy (fs/path "scripts" file) scripts))
       (fs/create-dirs (fs/parent daimyo))
+      (fs/create-dirs (fs/parent artifact))
       (spit (str daimyo) "pin = \"v1\"\n")
+      (spit (str artifact) "{}\n")
       (spit (str readme) "hello\n")
       (spit (str (fs/path scripts "ci-molecule-pin.sh"))
             "#!/usr/bin/env bash\nexit \"${PIN_RC:-0}\"\n")
@@ -411,66 +417,82 @@
       (run-git "add" ".")
       (run-git "commit" "-m" "baseline")
       (let [sha-base (subs (run-git "rev-parse" "HEAD") 0 8)]
-        ;; Push A updates daimyo.tf (failing molecule-pin); push B only touches README.md.
+        ;; Push A updates daimyo.tf (failing molecule-pin); push B only touches README.md;
+        ;; push C updates only config/daimyo-molecule-artifact.json; push D only touches README.md.
         (spit (str daimyo) "pin = \"v2-broken\"\n")
         (run-git "add" "tofu/k8s-apps/daimyo.tf")
         (run-git "commit" "-m" "push A")
         (spit (str readme) "updated\n")
         (run-git "add" "README.md")
         (run-git "commit" "-m" "push B")
-        (let [sha-head (subs (run-git "rev-parse" "HEAD") 0 8)]
-          (stub! bin "bao" "exit 0")
-          (stub! bin "crane" "exit 0")
-          (stub! bin "yuba"
-                 (str "if [[ $1 == status ]]; then printf '%s\\n' \"$STATUS_LINE\"; exit 0; fi\n"
-                      "touch " marker "\nexit 0"))
-          (let [base-env {"HOME" (str dir) "PATH" (str bin ":" (System/getenv "PATH"))
-                          "YUBA_OTLP_ENDPOINT" "" "YUBA_LEDGER_BUCKET" "test"
-                          "YUBA_LEDGER_KMS_KEY" "test" "YUBA_RUNNER_MANAGEMENT_STACK_HOST" "test"
-                          "AWS_ACCESS_KEY_ID" "test" "BAO_TOKEN" "test"}
-                run! (fn [extra]
-                       (fs/delete-if-exists marker)
-                       (fs/delete-if-exists nix-marker)
-                       (let [{:keys [exit out err]} @(proc/process ["bb" "scripts/ci-yuba-apply.bb"]
-                                                                   {:dir (str dir) :env (merge base-env extra)
-                                                                    :out :string :err :string})]
-                         {:exit exit :err err
-                          :event (json/parse-string (last (str/split-lines out)) true)
-                          :applied? (fs/exists? marker)
-                          :used-nix-run? (fs/exists? nix-marker)}))]
-            (testing "ledger lag with failing pin blocks yuba apply"
-              (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-base "  " sha-base "  -  converged")
-                             "PIN_RC" "1"})]
-                (is (= 1 (:exit r)) (:err r))
-                (is (= {:phase "molecule-pin" :outcome "failed"}
-                       (select-keys (:attributes (:event r)) [:phase :outcome])))
-                (is (not (:applied? r)))))
-            (testing "ledger lag falls back to ci-nix-run.sh when crane is absent"
-              (let [no-crane-bin (fs/create-dirs (fs/path dir "no-crane-bin"))]
-                (stub! no-crane-bin "bao" "exit 0")
-                (stub! no-crane-bin "yuba"
-                       (str "if [[ $1 == status ]]; then printf '%s\\n' \"$STATUS_LINE\"; exit 0; fi\n"
-                            "touch " marker "\nexit 0"))
-                (let [stripped-path (str/join ":" (cons (str no-crane-bin)
-                                                        (remove #(fs/exists? (fs/path % "crane"))
-                                                                (str/split (System/getenv "PATH") #":"))))
-                      r (run! {"PATH" stripped-path
-                               "STATUS_LINE" (str "k8s-apps  tofu  " sha-base "  " sha-base "  -  converged")
-                               "PIN_RC" "0"})]
+        (let [sha-after-b (subs (run-git "rev-parse" "HEAD") 0 8)]
+          (spit (str artifact) "{\"schema_version\":1}\n")
+          (run-git "add" "config/daimyo-molecule-artifact.json")
+          (run-git "commit" "-m" "push C")
+          (spit (str readme) "updated again\n")
+          (run-git "add" "README.md")
+          (run-git "commit" "-m" "push D")
+          (let [sha-head (subs (run-git "rev-parse" "HEAD") 0 8)]
+            (stub! bin "bao" "exit 0")
+            (stub! bin "crane" "exit 0")
+            (stub! bin "jq" "exit 0")
+            (stub! bin "yuba"
+                   (str "if [[ $1 == status ]]; then printf '%s\\n' \"$STATUS_LINE\"; exit 0; fi\n"
+                        "touch " marker "\nexit 0"))
+            (let [base-env {"HOME" (str dir) "PATH" (str bin ":" (System/getenv "PATH"))
+                            "YUBA_OTLP_ENDPOINT" "" "YUBA_LEDGER_BUCKET" "test"
+                            "YUBA_LEDGER_KMS_KEY" "test" "YUBA_RUNNER_MANAGEMENT_STACK_HOST" "test"
+                            "AWS_ACCESS_KEY_ID" "test" "BAO_TOKEN" "test"}
+                  run! (fn [extra]
+                         (fs/delete-if-exists marker)
+                         (fs/delete-if-exists nix-marker)
+                         (let [{:keys [exit out err]} @(proc/process ["bb" "scripts/ci-yuba-apply.bb"]
+                                                                     {:dir (str dir) :env (merge base-env extra)
+                                                                      :out :string :err :string})]
+                           {:exit exit :err err
+                            :event (json/parse-string (last (str/split-lines out)) true)
+                            :applied? (fs/exists? marker)
+                            :used-nix-run? (fs/exists? nix-marker)}))]
+              (testing "ledger lag with failing pin blocks yuba apply"
+                (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-base "  " sha-base "  -  converged")
+                               "PIN_RC" "1"})]
+                  (is (= 1 (:exit r)) (:err r))
+                  (is (= {:phase "molecule-pin" :outcome "failed"}
+                         (select-keys (:attributes (:event r)) [:phase :outcome])))
+                  (is (not (:applied? r)))))
+              (testing "ledger lag on manifest-only change blocks yuba apply"
+                (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-after-b "  " sha-after-b "  -  converged")
+                               "PIN_RC" "1"})]
+                  (is (= 1 (:exit r)) (:err r))
+                  (is (= {:phase "molecule-pin" :outcome "failed"}
+                         (select-keys (:attributes (:event r)) [:phase :outcome])))
+                  (is (not (:applied? r)))))
+              (testing "ledger lag falls back to ci-nix-run.sh when crane is absent"
+                (let [no-crane-bin (fs/create-dirs (fs/path dir "no-crane-bin"))]
+                  (stub! no-crane-bin "bao" "exit 0")
+                  (stub! no-crane-bin "yuba"
+                         (str "if [[ $1 == status ]]; then printf '%s\\n' \"$STATUS_LINE\"; exit 0; fi\n"
+                              "touch " marker "\nexit 0"))
+                  (let [stripped-path (str/join ":" (cons (str no-crane-bin)
+                                                          (remove #(fs/exists? (fs/path % "crane"))
+                                                                  (str/split (System/getenv "PATH") #":"))))
+                        r (run! {"PATH" stripped-path
+                                 "STATUS_LINE" (str "k8s-apps  tofu  " sha-base "  " sha-base "  -  converged")
+                                 "PIN_RC" "0"})]
+                    (is (= 0 (:exit r)) (:err r))
+                    (is (:used-nix-run? r))
+                    (is (:applied? r)))))
+              (testing "missing or unknown k8s-apps ledger SHA fails closed"
+                (let [r (run! {"STATUS_LINE" "k8s-apps  tofu  -  -  -  converged"
+                               "PIN_RC" "1"})]
+                  (is (= 1 (:exit r)) (:err r))
+                  (is (= "molecule-pin" (get-in r [:event :attributes :phase])))
+                  (is (not (:applied? r)))))
+              (testing "converged k8s-apps with no daimyo.tf or manifest diff skips pin check"
+                (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-head "  " sha-head "  -  converged")
+                               "PIN_RC" "1"})]
                   (is (= 0 (:exit r)) (:err r))
-                  (is (:used-nix-run? r))
-                  (is (:applied? r)))))
-            (testing "missing or unknown k8s-apps ledger SHA fails closed"
-              (let [r (run! {"STATUS_LINE" "k8s-apps  tofu  -  -  -  converged"
-                             "PIN_RC" "1"})]
-                (is (= 1 (:exit r)) (:err r))
-                (is (= "molecule-pin" (get-in r [:event :attributes :phase])))
-                (is (not (:applied? r)))))
-            (testing "converged k8s-apps with no daimyo.tf diff skips pin check"
-              (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-head "  " sha-head "  -  converged")
-                             "PIN_RC" "1"})]
-                (is (= 0 (:exit r)) (:err r))
-                (is (:applied? r))))))))))
+                  (is (:applied? r)))))))))))
 
 (let [{:keys [fail error]} (run-tests 'check-yuba-ci)]
   (System/exit (if (zero? (+ fail error)) 0 1)))

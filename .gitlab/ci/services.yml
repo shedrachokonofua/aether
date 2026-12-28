@@ -6,6 +6,7 @@ molecule-pin:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
       changes:
         - tofu/k8s-apps/daimyo.tf
+        - config/daimyo-molecule-artifact.json
         - scripts/ci-molecule-pin.sh
         - scripts/ci-nix-run.sh
         - flake.lock
@@ -18,7 +19,7 @@ molecule-pin:
   variables:
     NIX_CONFIG: "experimental-features = nix-command flakes"
   script:
-    - sh scripts/ci-nix-run.sh bash crane gnutar gnused coreutils -- bash scripts/ci-molecule-pin.sh
+    - sh scripts/ci-nix-run.sh bash crane gnutar jq coreutils -- bash scripts/ci-molecule-pin.sh
 
 # Runs the LiteLLM hook contract inside the LiteLLM image that
 # tofu/k8s-apps/litellm.tf pins. Change both image references together.
