@@ -275,7 +275,6 @@ in
     services.management-stack = {
       authenticationTokenConfigFile = "/run/secrets/gitlab-runner-management-stack.env";
       executor = "shell";
-      limit = 1;
       environmentVariables = {
         # Point jobs at L2-adjacent OpenBao (no router hop needed) and explicit
         # yuba apply role. Jobs exchange GitLab OIDC id_tokens per run.

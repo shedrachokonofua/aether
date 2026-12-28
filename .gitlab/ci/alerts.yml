@@ -6,7 +6,7 @@
 capacity-large-slot-sql:
   stage: test
   tags: [build-stack-medium]
-  image: nixos/nix:2.36.0
+  image: $NIX_CI_IMAGE
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
@@ -135,7 +135,7 @@ capacity-large-slot-sql:
 delphi-alert-sql:
   stage: test
   tags: [build-stack-medium]
-  image: nixos/nix:2.36.0
+  image: $NIX_CI_IMAGE
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
@@ -148,10 +148,13 @@ delphi-alert-sql:
   script:
     - sh scripts/ci-nix-run.sh clickhouse yq-go git coreutils gawk -- sh scripts/check-delphi-alert-sql.sh
 
-# Verifies alert rules against real Grafana 13.4.0 and ClickHouse with unchanged
-# rule files: the gpu-high-temp clear level (unloadEvaluator) and gpu-heat-slowdown
-# (infra-services.yml), and the intrusion sensor silence alerts with their page
-# label (infra-hosts.yml, infra-security.yml).
+# Verifies alert rules against real Grafana 13.4.0 and the active production
+# ClickHouse release pinned in nix/hosts/monitoring-stack/clickhouse.nix (parity
+# enforced by scripts/check-yuba-ci.bb). The 26.6.1.1193 rollback baseline is
+# omitted here to avoid doubling this multi-tick job's runtime.
+# Checks unchanged rule files: the gpu-high-temp clear level (unloadEvaluator)
+# and gpu-heat-slowdown (infra-services.yml), and the intrusion sensor silence
+# alerts with their page label (infra-hosts.yml, infra-security.yml).
 grafana-alerts-test:
   stage: test
   # Mostly waits for alert evaluation ticks, so it must not hold a heavy slot.
@@ -160,7 +163,7 @@ grafana-alerts-test:
     name: grafana/grafana:13.4.0
     entrypoint: [""]
   services:
-    - name: docker.io/clickhouse/clickhouse-server:26.6.1.1193
+    - name: docker.io/clickhouse/clickhouse-server:26.8.55.16@sha256:b183a9a48a572846da889d789c63645de57a3ee78b3bc2df72c723a42e2d3227
       alias: clickhouse
       variables:
         CLICKHOUSE_USER: ci_reader
@@ -182,6 +185,7 @@ grafana-alerts-test:
         - tofu/k8s-platform/grafana_assets/alerting/rules/infra-security.yml
         - tofu/k8s-platform/grafana_assets/alerting/rules/infra-services.yml
         - tofu/k8s-platform/grafana.tf
+        - nix/hosts/monitoring-stack/clickhouse.nix
         - scripts/check-grafana-gpu-alerts.sh
         - scripts/check-grafana-ids-alerts.sh
         - scripts/grafana-alert-check-lib.sh

@@ -347,6 +347,14 @@ locals {
         exchange = "daimyo"
         timeout  = "30m"
       }
+      # Cicada operator control plane (human callers only — excluded from
+      # daimyo/orion below and not in Org.spec.tokenExchange; discovery uses
+      # meridian-exchange gated to initialize/ping/tools/list only).
+      cicada = {
+        about    = "Cicada software factory operator control plane: intents, MRs, CI, deploys, approvals, priority, signals, and deploy holds."
+        mcp      = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}/api/v1/mcp"
+        exchange = "cicada"
+      }
       turmeric = {
         about    = "Product analytics, session replay inspection, frontend error/root-cause debugging, web vitals, heatmaps, AI scanners, alerts and SQL."
         mcp      = "http://turmeric-turmeric-api.${local.turmeric_namespace}.svc.cluster.local:8082/mcp"
@@ -411,8 +419,8 @@ locals {
     },
   )
 
-  # Orion agents get every Meridian source except Daimyo's human control plane.
-  meridian_orion_sources = sort([for name in keys(local.meridian_sources) : name if name != "daimyo"])
+  # Orion agents get every Meridian source except Daimyo's and Cicada's human control planes.
+  meridian_orion_sources = sort([for name in keys(local.meridian_sources) : name if name != "daimyo" && name != "cicada"])
 
   meridian_config = {
     # Where a person lands after signing a source in, and where the sign-ins

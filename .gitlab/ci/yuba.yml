@@ -7,7 +7,7 @@
 yuba-validate:
   stage: test
   tags: [build-stack-medium]
-  image: nixos/nix:2.36.0
+  image: $NIX_CI_IMAGE
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
       changes:
@@ -15,7 +15,9 @@ yuba-validate:
         - .gitlab/ci/yuba.yml
         - .gitlab/ci/deploy.yml
         - .gitlab/ci/services.yml
+        - .gitlab/ci/alerts.yml
         - .cicada/workflow.toml
+        - config/deploy-obligations.yml
         - flake.lock
         - yuba.yml
         - yuba.preview.yml
@@ -42,6 +44,7 @@ yuba-validate:
         - scripts/ci-yuba-env.sh
         - scripts/ci-yuba-apply.bb
         - scripts/check-yuba-ci.bb
+        - scripts/deploy-obligations.bb
         - scripts/check-runner-cache.sh
         - scripts/ci-otel-central-config.sh
         - scripts/talos-drain-for-reboot.sh
@@ -81,7 +84,7 @@ yuba-validate:
 yuba-config-loads:
   stage: test
   tags: [build-stack-medium]
-  image: nixos/nix:2.36.0
+  image: $NIX_CI_IMAGE
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
       changes:

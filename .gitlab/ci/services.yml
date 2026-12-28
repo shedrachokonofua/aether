@@ -1,7 +1,7 @@
 molecule-pin:
   stage: test
   tags: [build-stack-medium]
-  image: nixos/nix:2.36.0
+  image: $NIX_CI_IMAGE
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
       changes:
@@ -53,7 +53,7 @@ litellm-hooks-contract:
 router-validate:
   stage: test
   tags: [build-stack-medium]
-  image: nixos/nix:2.36.0
+  image: $NIX_CI_IMAGE
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
       changes:
@@ -94,7 +94,7 @@ apprise-matrix-requests-measure:
 siren-caddy-test:
   stage: test
   tags: [build-stack-medium]
-  image: nixos/nix:2.36.0
+  image: $NIX_CI_IMAGE
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   variables:

@@ -45,10 +45,17 @@
         (is (= 5 (count (str/split-lines history))))
         (is (not (str/includes? history "never-record-this")))))))
 
-;; Stack selection and the manual gate, read from yuba.yml, yuba.preview.yml and .gitlab-ci.yml.
-(def active-stacks (:stacks (yaml/parse-string (slurp "yuba.yml"))))
-(def preview-stacks (:stacks (yaml/parse-string (slurp "yuba.preview.yml"))))
-(def stacks (merge active-stacks preview-stacks))
+;; Shared obligation derivation/classification logic (single source of truth).
+(load-file "scripts/deploy-obligations.bb")
+
+;; Stack selection and the manual gate, read from yuba.yml, yuba.preview.yml,
+;; config/deploy-obligations.yml, and .gitlab-ci.yml.
+(def obligations-cfg (deploy-obligations/load-config))
+(def active-stacks (:active-stacks obligations-cfg))
+(def preview-stacks (:preview-stacks obligations-cfg))
+(def stacks (:stacks obligations-cfg))
+(def derived-manual-groups (deploy-obligations/derive-manual-groups obligations-cfg))
+(def derived-manual-paths (:all derived-manual-groups))
 (defn load-ci [path]
   (let [root (yaml/parse-string (slurp path))
         locals (keep :local (:include root))]
@@ -64,19 +71,12 @@
 (def new-stacks (remove (comp tofu-stacks key) stacks))
 (def hosts (into {} (filter #(= "nixos" (:engine (val %))) stacks)))
 
-(def glob->regex
-  "Covers the glob forms that yuba.yml, yuba.preview.yml and the CI `changes` lists use."
-  (memoize
-   (fn [glob]
-     (re-pattern
-      (str/replace glob #"\*\*/|\*\*|\*|\{|\}|,|[^*{},]+"
-                   #(get {"**/" "(?:.*/)?" "**" ".*" "*" "[^/]*" "{" "(?:" "}" ")" "," "|"}
-                         % (java.util.regex.Pattern/quote %)))))))
-(defn matches? [globs file] (boolean (some #(re-matches (glob->regex %) file) globs)))
+(def glob->regex deploy-obligations/glob->regex)
+(def matches? deploy-obligations/matches?)
 (defn select [& files]
   (set (for [[name {:keys [watch]}] stacks :when (some #(matches? watch %) files)] name)))
 (defn ci-changes [job] (mapcat :changes (get-in ci [job :rules])))
-(defn gated? [& files] (boolean (some #(matches? (ci-changes :manual-deploy-required) %) files)))
+(defn gated? [& files] (boolean (some #(matches? (ci-changes :deploy-obligations-report) %) files)))
 (defn auto-applied? [name]
   (let [{:keys [engine run apply_enabled]} (stacks name)]
     (and (not= run "local") (or (= engine "tofu") apply_enabled))))
@@ -183,13 +183,94 @@
                       :when (and (some #(matches? (:watch (stacks %)) file) unapplied)
                                  (not (gated? file)))]
                   file))))
-  (testing "hosts without a stack"
-    (is (gated? "nix/hosts/morpheus/default.nix"))
-    (is (gated? "nix/hosts/not-a-host/default.nix")))
-  (testing "an auto-applied change does not hide an unapplied one"
-    (is (gated? "tofu/k8s-apps/litellm.tf" "router/config.set")))
+  (testing "static checklist play buttons are removed and replaced by non-manual report"
+    (is (nil? (get ci :manual-deploy-required)))
+    (is (nil? (get ci :manual-deploy-pending)))
+    (is (some? (get ci :deploy-obligations-report)))
+    (is (false? (get-in ci [:deploy-obligations-report :allow_failure])))
+    (is (every? #(not= "manual" (:when %)) (get-in ci [:deploy-obligations-report :rules])))
+    (is (= "$NIX_CI_IMAGE" (get-in ci [:deploy-obligations-report :image])))
+    (is (not (str/includes? (str/join "\n" (get-in ci [:owner-approval :script]))
+                            "It goes live with the merge."))))
+  (testing "active Yuba-only paths are auto-applied and NOT manual"
+    (doseq [file ["nix/hosts/monitoring-stack/collector.nix"
+                  "nix/hosts/monitoring-stack/default.nix"
+                  "nix/hosts/notifications-stack/default.nix"
+                  "ansible/playbooks/monitoring_stack/blackbox.yml"
+                  "ansible/playbooks/monitoring_stack/argos/baseline.edn"
+                  "config/updates.yml"
+                  "clickhouse/migrations/047_baseline.sql"
+                  "tofu/k8s-apps/litellm.tf"]]
+      (let [res (deploy-obligations/classify-path obligations-cfg file)]
+        (is (not (gated? file)) file)
+        (is (seq (:auto res)) file)
+        (is (empty? (:manual res)) file))))
+  (testing "preview, core, shared, and non-Yuba paths stay manual"
+    (doseq [file ["nix/hosts/ids-stack/suricata.nix"
+                  "ansible/playbooks/backup_stack/sanoid.conf.j2"
+                  "ansible/playbooks/network_file_server/configure_zfs.yml"
+                  "tofu/main.tf"
+                  "tofu/.terraform.lock.hcl"
+                  "flake.lock"
+                  "config/tenants.yml"
+                  "config/otel-collector-image.txt"
+                  "router/config.set"
+                  "nix/hosts/morpheus/default.nix"]]
+      (let [res (deploy-obligations/classify-path obligations-cfg file)]
+        (is (gated? file) file)
+        (is (seq (:manual res)) file))))
+  (testing "unclassified host is flagged manual by classify-paths"
+    (let [res (deploy-obligations/classify-paths obligations-cfg ["nix/hosts/not-a-host/default.nix"])]
+      (is (:manual? res))
+      (is (= ["unclassified"] (map :target (:manual-targets res))))))
+  (testing "every tracked host and non-doc monitoring_stack file is classified"
+    (is (empty? (for [file tracked
+                      :when (or (str/starts-with? file "nix/hosts/")
+                                (and (str/starts-with? file "ansible/playbooks/monitoring_stack/")
+                                     (not (str/ends-with? file ".md"))))
+                      :when (:unclassified? (deploy-obligations/classify-path obligations-cfg file))]
+                  file))))
+  (testing "mixed changes stay manual while reporting auto-applied stacks too"
+    (is (gated? "nix/hosts/monitoring-stack/collector.nix" "nix/hosts/ids-stack/suricata.nix"))
+    (let [res (deploy-obligations/classify-paths
+               obligations-cfg
+               ["nix/hosts/monitoring-stack/collector.nix" "nix/hosts/ids-stack/suricata.nix"])]
+      (is (:manual? res))
+      (is (= ["monitoring-stack"] (:auto-targets res)))
+      (is (= ["ids-stack"] (map :target (:manual-targets res))))))
   (testing "auto-applied and unrelated changes stay free"
-    (is (not (gated? "tofu/k8s-apps/litellm.tf" "README.md")))))
+    (is (not (gated? "tofu/k8s-apps/litellm.tf" "README.md")))
+    (is (not (gated? "nix/hosts/monitoring-stack/collector.nix" "README.md"))))
+  (testing "rename, deletion, and incomplete diff reporting"
+    (fs/with-temp-dir [dir {}]
+      (let [run-git (fn [& args]
+                      (str/trim (:out (apply proc/shell {:dir (str dir) :out :string :err :string} "git" args))))
+            ids-file (fs/path dir "nix/hosts/ids-stack/suricata.nix")
+            readme (fs/path dir "README.md")]
+        (fs/create-dirs (fs/parent ids-file))
+        (spit (str ids-file) "{}\n")
+        (run-git "init" "-b" "main")
+        (run-git "config" "user.name" "Test")
+        (run-git "config" "user.email" "test@example.invalid")
+        (run-git "add" ".")
+        (run-git "commit" "-m" "base")
+        (let [base-sha (run-git "rev-parse" "HEAD")]
+          (run-git "mv" "nix/hosts/ids-stack/suricata.nix" "README.md")
+          (run-git "commit" "-m" "rename preview host file")
+          (let [diff (proc/shell {:dir (str dir) :out :string}
+                                 "git" "diff" "--name-only" "-z" "--no-renames" base-sha "HEAD")
+                changed (vec (remove str/blank? (str/split (:out diff) #"\u0000")))
+                res (deploy-obligations/classify-paths obligations-cfg changed)
+                report (deploy-obligations/format-report {:incomplete? false :base base-sha :head "HEAD"} res)]
+            (is (= ["README.md" "nix/hosts/ids-stack/suricata.nix"] (sort changed)))
+            (is (:manual? res))
+            (is (= ["ids-stack"] (map :target (:manual-targets res))))
+            (is (str/includes? report "ids-stack [yuba-manual]"))))
+        (let [incomplete (deploy-obligations/format-report
+                          {:incomplete? true :base "0000000000000000" :head "HEAD" :reason "missing or all-zero base SHA"}
+                          nil)]
+          (is (str/includes? incomplete "WARNING: incomplete diff"))
+          (is (not (str/includes? incomplete "Unsatisfied manual obligations: none"))))))))
 
 (defn cicada-manual-deploy-paths []
   (let [lines (str/split-lines (slurp ".cicada/workflow.toml"))
@@ -212,35 +293,58 @@
 
 (deftest cicada-manual-deploy-paths-parity
   (let [paths (cicada-manual-deploy-paths)
-        path-set (set paths)
-        manual? (fn [& files] (boolean (some #(matches? paths %) files)))
-        ci-manual (set (ci-changes :manual-deploy-required))]
+        ci-yuba (vec (get ci :.manual-deploy-yuba-changes))
+        ci-non-yuba (vec (get ci :.manual-deploy-non-yuba-changes))]
     (is (seq paths))
-    (testing "every glob satisfies cicada-policy validate_safe_path_pattern rules"
+    (testing "every glob satisfies cicada-policy and check-yuba-ci safety rules"
       (doseq [p paths]
-        (is (not (str/blank? p)) (pr-str p))
-        (is (not (str/starts-with? p "/")) (str "leading slash in " p))
-        (is (not (some #{".."} (str/split p #"/"))) (str "parent traversal in " p))
-        (is (not (str/includes? p ":")) (str "unexpected repo-qualified prefix in " p))))
-    (testing "covers every .manual-deploy-changes entry from .gitlab/ci/deploy.yml"
-      (is (set/subset? ci-manual path-set)
-          (str "missing from .cicada/workflow.toml: " (sort (set/difference ci-manual path-set)))))
-    (testing "covers Ansible backup and Sanoid paths not managed by yuba-apply"
-      (doseq [p ["ansible/playbooks/backup_stack/**"
-                 "ansible/playbooks/network_file_server/**"]]
-        (is (contains? path-set p) p))
-      (doseq [file ["ansible/playbooks/backup_stack/sanoid.conf.j2"
-                    "ansible/playbooks/backup_stack/configure_offsite_backups/site.yml"
-                    "ansible/playbooks/network_file_server/configure_zfs.yml"
-                    "nix/hosts/ids-stack/suricata.nix"]]
-        (is (manual? file) file)))
-    (testing "mixed changes stay manual; auto-applied and unrelated changes stay auto"
-      (is (manual? "tofu/k8s-apps/litellm.tf" "nix/hosts/ids-stack/suricata.nix"))
-      (is (manual? "tofu/k8s-apps/litellm.tf" "ansible/playbooks/backup_stack/sanoid.conf.j2"))
-      (is (manual? "tofu/k8s-apps/litellm.tf" "ansible/playbooks/network_file_server/configure_zfs.yml"))
-      (is (not (manual? "tofu/k8s-apps/litellm.tf" "README.md"))))
-    (testing "yuba-validate runs when .cicada/workflow.toml changes"
-      (is (matches? (ci-changes :yuba-validate) ".cicada/workflow.toml")))))
+        (is (nil? (deploy-obligations/valid-cicada-glob? p)) (str p ": " (deploy-obligations/valid-cicada-glob? p)))))
+    (testing "exact canonical parity between derived manifest, .gitlab/ci/deploy.yml, and .cicada/workflow.toml"
+      (is (= (:yuba derived-manual-groups) ci-yuba)
+          "update .manual-deploy-yuba-changes in .gitlab/ci/deploy.yml")
+      (is (= (:non-yuba derived-manual-groups) ci-non-yuba)
+          "update .manual-deploy-non-yuba-changes in .gitlab/ci/deploy.yml")
+      (is (= derived-manual-paths (vec (sort (concat ci-yuba ci-non-yuba)))))
+      (is (= derived-manual-paths paths)
+          "run `bb scripts/deploy-obligations.bb derive` and update .cicada/workflow.toml"))
+    (testing "every CI rules:changes block stays within GitLab's 50-entry limit"
+      (doseq [job [:deploy-obligations-report :yuba-validate]
+              rule (get-in ci [job :rules])
+              :when (:changes rule)]
+        (is (<= (count (:changes rule)) 50)
+            (str (name job) " rule has " (count (:changes rule)) " entries (GitLab max is 50)"))))
+    (testing "yuba-validate runs when obligation inputs change"
+      (doseq [file [".cicada/workflow.toml"
+                    "config/deploy-obligations.yml"
+                    "scripts/deploy-obligations.bb"
+                    ".gitlab/ci/deploy.yml"
+                    ".gitlab/ci/alerts.yml"]]
+        (is (matches? (ci-changes :yuba-validate) file) file)))))
+
+(deftest ci-image-pins-and-defaults
+  (testing "shared NIX_CI_IMAGE variable is used across .gitlab/ci/*.yml"
+    (is (= "nixos/nix:2.36.0" (get-in ci [:variables :NIX_CI_IMAGE])))
+    (doseq [f (fs/glob ".gitlab/ci" "*.yml")]
+      (is (not (re-find #"(?m)^\s*image:\s*nixos/nix:" (slurp (str f))))
+          (str f " must reference $NIX_CI_IMAGE instead of hardcoding nixos/nix"))))
+  (testing "grafana-alerts-test tracks clickhouse.nix image pin"
+    (let [ch-nix (slurp "nix/hosts/monitoring-stack/clickhouse.nix")
+          [_ ch-image] (re-find #"(?m)^\s*image\s*=\s*\"([^\"]+)\";" ch-nix)
+          service-image (-> ci :grafana-alerts-test :services first :name)]
+      (is (some? ch-image))
+      (is (= ch-image service-image))
+      (is (= [""] (get-in ci [:grafana-alerts-test :image :entrypoint])))
+      (is (matches? (ci-changes :grafana-alerts-test) "nix/hosts/monitoring-stack/clickhouse.nix"))))
+  (testing "yuba.yml and management-stack omit redundant defaults"
+    (let [yuba-cfg (yaml/parse-string (slurp "yuba.yml"))
+          runner-nix (slurp "nix/hosts/management-stack/default.nix")]
+      (is (= "30m" (get-in yuba-cfg [:defaults :max_duration])))
+      (doseq [s [:core :k8s-platform :k8s-apps]]
+        (is (nil? (get-in yuba-cfg [:stacks s :max_duration])) (str s " must inherit defaults.max_duration")))
+      (doseq [s [:identity :kestra-flows]]
+        (is (= "15m" (get-in yuba-cfg [:stacks s :max_duration])) (str s " must keep 15m override")))
+      (is (re-find #"(?m)^\s*concurrent\s*=\s*1;" runner-nix))
+      (is (not (re-find #"(?m)^\s*limit\s*=\s*1;" runner-nix))))))
 
 (deftest this-check-runs-when-its-inputs-change
   (is (empty? (for [file tracked

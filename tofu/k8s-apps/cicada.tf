@@ -16,11 +16,11 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  # 4b04abb7 (pipeline 33771) rolls !217 and !218 (controller clocks/recovery/priority, machine retries/timers).
-  cicada_release        = "4b04abb733649bdbc7cdaed7d3868cbbc031ff6d"
-  cicada_daimyo_release = "4b04abb733649bdbc7cdaed7d3868cbbc031ff6d"
+  # 454ddeff (pipeline 33825) rolls !219 and !220 (intent replan UI/signal, MCP discovery gate, Meridian ingress).
+  cicada_release        = "454ddeffe450129755e1d5cdaf1142cb9b0b11a2"
+  cicada_daimyo_release = "454ddeffe450129755e1d5cdaf1142cb9b0b11a2"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:aac9cc534fad7a0c0915f0f0d313ae36b876659105ccb684738aa905dbfb1274"
+  cicada_image_digest   = "sha256:09c30cdc7d52a84e68307453dc151cdbb12fb50e50a0bc8acfcac0be6f4604ee"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -532,25 +532,27 @@ resource "kubernetes_secret_v1" "cicada_secrets" {
   type = "Opaque"
 
   data = {
-    DATABASE_URL                  = "postgres://${local.cicada_database_user}:${random_password.cicada_cnpg_password.result}@${local.cicada_db_host}:5432/${local.cicada_v3_database}?sslmode=disable"
-    CICADA_LISTEN                 = "0.0.0.0:${local.cicada_port}"
-    CICADA_GITLAB_URL             = "https://gitlab.home.shdr.ch"
-    CICADA_GITLAB_TOKEN           = data.vault_kv_secret_v2.cicada_gitlab.data["token"]
-    CICADA_DAIMYO_ISSUER_BASE     = "https://daimyo.home.shdr.ch"
-    CICADA_DAIMYO_URL             = "http://daimyo-api.daimyo-system.svc.cluster.local"
-    CICADA_DAIMYO_TOKEN_URL       = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
-    CICADA_DAIMYO_CLIENT_ID       = "cicada"
-    CICADA_DAIMYO_CLIENT_SECRET   = data.vault_kv_secret_v2.cicada_gitlab.data["client_secret"]
-    CICADA_OPERATOR_ISSUER        = "https://auth.shdr.ch/realms/aether"
-    CICADA_OPERATOR_CLIENT_ID     = "cicada-operator"
-    CICADA_POP_DOMAIN             = "pop.home.shdr.ch"
-    CICADA_DESIGN_DESKPLANE_URL   = "http://deskplane.deskplane.svc.cluster.local"
-    CICADA_GRAFANA_WEBHOOK_SECRET = local.cicada_grafana_webhook_secret
-    CICADA_AUGUR_MODE             = "live"
-    CICADA_SEMI_LINEAR_REPOS      = "so/aether,so/daimyo,so/minos"
-    CICADA_NATS_URL               = local.events_nats_url
-    OTEL_EXPORTER_OTLP_ENDPOINT   = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
-    OTEL_EXPORTER_OTLP_PROTOCOL   = "http/protobuf"
+    DATABASE_URL                               = "postgres://${local.cicada_database_user}:${random_password.cicada_cnpg_password.result}@${local.cicada_db_host}:5432/${local.cicada_v3_database}?sslmode=disable"
+    CICADA_LISTEN                              = "0.0.0.0:${local.cicada_port}"
+    CICADA_GITLAB_URL                          = "https://gitlab.home.shdr.ch"
+    CICADA_GITLAB_TOKEN                        = data.vault_kv_secret_v2.cicada_gitlab.data["token"]
+    CICADA_DAIMYO_ISSUER_BASE                  = "https://daimyo.home.shdr.ch"
+    CICADA_DAIMYO_URL                          = "http://daimyo-api.daimyo-system.svc.cluster.local"
+    CICADA_DAIMYO_TOKEN_URL                    = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+    CICADA_DAIMYO_CLIENT_ID                    = "cicada"
+    CICADA_DAIMYO_CLIENT_SECRET                = data.vault_kv_secret_v2.cicada_gitlab.data["client_secret"]
+    CICADA_OPERATOR_ISSUER                     = "https://auth.shdr.ch/realms/aether"
+    CICADA_OPERATOR_CLIENT_ID                  = "cicada-operator"
+    CICADA_OPERATOR_DISCOVERY_CLIENTS          = "meridian-exchange"
+    CICADA_OPERATOR_DISCOVERY_SERVICE_ACCOUNTS = "service-account-meridian-exchange"
+    CICADA_POP_DOMAIN                          = "pop.home.shdr.ch"
+    CICADA_DESIGN_DESKPLANE_URL                = "http://deskplane.deskplane.svc.cluster.local"
+    CICADA_GRAFANA_WEBHOOK_SECRET              = local.cicada_grafana_webhook_secret
+    CICADA_AUGUR_MODE                          = "live"
+    CICADA_SEMI_LINEAR_REPOS                   = "so/aether,so/daimyo,so/minos"
+    CICADA_NATS_URL                            = local.events_nats_url
+    OTEL_EXPORTER_OTLP_ENDPOINT                = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318"
+    OTEL_EXPORTER_OTLP_PROTOCOL                = "http/protobuf"
   }
 }
 
@@ -610,6 +612,7 @@ resource "helm_release" "cicada" {
       metatronNamespace      = local.metatron_ns
       grafanaNamespace       = local.namespaces["grafana"]
       popNamespace           = local.pop_namespace
+      meridianNamespace      = local.meridian_namespace
     }
     natsBridge = {
       enabled             = true

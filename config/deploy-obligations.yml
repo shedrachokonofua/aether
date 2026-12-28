@@ -1,0 +1,94 @@
+# Explicit deployment obligations NOT fully satisfied by an active, non-local
+# Yuba stack in yuba.yml.
+#
+# Combined with the watches of local and preview stacks in yuba.yml and
+# yuba.preview.yml, this manifest is the single source of truth for:
+#   - .manual-deploy-changes in .gitlab/ci/deploy.yml
+#   - [repo].manual_deploy_paths in .cicada/workflow.toml
+#   - scripts/deploy-obligations.bb (derive, check, and CI diff report)
+#
+# scripts/check-yuba-ci.bb verifies exact equality with both consumer lists,
+# checks Cicada path-matcher safety (no braces, no trailing `/*`, no leading
+# `/`, no `..`, no `:`), and fails if any tracked file under nix/hosts/ or
+# non-doc ansible/playbooks/monitoring_stack/ is left unclassified.
+#
+# Remove an entry only after an active, non-local Yuba stack owns every
+# consumer of those paths (or the consumer itself is retired).
+obligations:
+  core-lockfile:
+    reason: "OpenTofu lockfile for local stack `core` (not listed in yuba.yml core.watch)"
+    action: "yuba apply core"
+    paths:
+      - tofu/.terraform.lock.hcl
+
+  tenants-shared:
+    reason: "Read by local stack `core` (tofu/home/monitoring_stack_nix.tf) and Ansible common role (ansible/roles/common/tasks/main.yml) in addition to auto-applied k8s-platform and monitoring-stack"
+    action: "yuba apply core (and re-run affected Ansible playbooks)"
+    paths:
+      - config/tenants.yml
+
+  morpheus:
+    reason: "No Yuba stack (accepts no SSH; self-upgrades via self-upgrade.sh)"
+    action: "publish/stage signed morpheus artifact for self-upgrade"
+    paths:
+      - nix/hosts/morpheus/**
+
+  nix-images:
+    reason: "Proxmox VM/LXC base images imported by flake.nix without a Yuba host stack"
+    action: "rebuild/import affected base image(s)"
+    paths:
+      - nix/images/**
+
+  backup-stack-ansible:
+    reason: "Backup, Sanoid, PBS, and offsite backup playbooks not managed by Yuba"
+    action: "run the relevant ansible/playbooks/backup_stack playbook"
+    paths:
+      - ansible/playbooks/backup_stack/**
+
+  network-file-server-ansible:
+    reason: "ZFS, CephFS, and LXC provisioning playbooks not managed by Yuba"
+    action: "run the relevant ansible/playbooks/network_file_server playbook"
+    paths:
+      - ansible/playbooks/network_file_server/**
+
+  home-gateway-stack-ansible:
+    reason: "Gateway Ansible playbooks (also covers caddy/Caddyfile.j2 and unifi/init-mongo.sh watched by preview home-gateway-stack)"
+    action: "run the relevant ansible/playbooks/home_gateway_stack playbook (or task configure:home-gateway-stack)"
+    paths:
+      - ansible/playbooks/home_gateway_stack/**
+
+  home-router-ansible:
+    reason: "Router Ansible playbooks (gated by owner-approval; covers configure_router.yml watched by preview ids-stack)"
+    action: "after owner-approval, run the relevant ansible/playbooks/home_router playbook"
+    paths:
+      - ansible/playbooks/home_router/**
+
+  monitoring-stack-legacy-ansible:
+    reason: "Legacy monitoring_stack playbooks/templates not watched by active Yuba monitoring-stack (argos/**, blackbox.yml, clickhouse/**, clickhouse-config.d/**, and clickhouse-users.d/** are auto-applied)"
+    action: "run the relevant legacy task configure:monitoring target if still used"
+    paths:
+      - ansible/playbooks/monitoring_stack/argos.yml
+      - ansible/playbooks/monitoring_stack/clickhouse-access/**
+      - ansible/playbooks/monitoring_stack/clickhouse-migrations/**
+      - ansible/playbooks/monitoring_stack/configure_vyos_observations.yml
+      - ansible/playbooks/monitoring_stack/estate_scan/**
+      - ansible/playbooks/monitoring_stack/estate_scan.yml
+      - ansible/playbooks/monitoring_stack/fleet.yml
+      - ansible/playbooks/monitoring_stack/gigahub_exporter.yml
+      - ansible/playbooks/monitoring_stack/journal_forwarder.yml
+      - ansible/playbooks/monitoring_stack/otel_config.yml.j2
+      - ansible/playbooks/monitoring_stack/qss_exporter.yml
+      - ansible/playbooks/monitoring_stack/site.yml
+      - ansible/playbooks/monitoring_stack/templates/**
+
+  ssh-known-hosts:
+    reason: "Shared SSH known_hosts under config/ssh/ (preview metatron-vantage watches only kestra-estate-scanner.pub)"
+    action: "update consuming host/playbook manually"
+    paths:
+      - config/ssh/**
+
+  docker-images:
+    reason: "Container Dockerfiles built and pushed outside Yuba"
+    action: "rebuild and push affected container image(s)"
+    paths:
+      - docker/**

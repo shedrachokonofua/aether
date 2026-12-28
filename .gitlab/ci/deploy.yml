@@ -1,67 +1,95 @@
-# Paths NOT auto-deployed by `yuba-apply` on `main` (core local stack, NixOS
-# hosts/flake.lock, ClickHouse migrations, the router, and Dockerfiles). A stack
-# leaves this list only after a real apply and its probes passed;
-# scripts/check-yuba-ci.bb checks this list against yuba.yml and yuba.preview.yml.
-.manual-deploy-changes: &manual-deploy-changes
-  - flake.lock
-  - flake.nix
-  - nix/**/*
-  - router/**/*
-  - ansible/playbooks/home_gateway_stack/**/*
-  - ansible/playbooks/home_router/**/*
-  - ansible/playbooks/monitoring_stack/**/*
+# Paths NOT fully auto-deployed by `yuba-apply` on `main`.
+# Derived from local/preview watches in yuba.yml and yuba.preview.yml plus
+# explicit non-Yuba obligations in config/deploy-obligations.yml. Split into two
+# disjoint anchors so each GitLab CI `rules:changes` block stays under GitLab's
+# 50-entry maximum; scripts/check-yuba-ci.bb verifies exact parity of both
+# anchors and their union with [repo].manual_deploy_paths in .cicada/workflow.toml.
+.manual-deploy-yuba-changes: &manual-deploy-yuba-changes
   - config/adguard-settings.json
   - config/authorized_keys
   - config/openbao-aws.json
   - config/otel-collector-image.txt
-  - config/ssh/**/*
   - config/technitium-settings.json
-  - config/tenants.yml
-  - config/updates.yml
   - config/vm.yml
+  - flake.lock
+  - flake.nix
+  - nix/hosts/adguard-secondary/**
+  - nix/hosts/adguard/**
+  - nix/hosts/bastion/**
+  - nix/hosts/build-stack/**
+  - nix/hosts/common/**
+  - nix/hosts/estate-scanner/**
+  - nix/hosts/home-gateway-stack/**
+  - nix/hosts/ids-stack/**
+  - nix/hosts/iot-management-stack/**
+  - nix/hosts/keycloak/**
+  - nix/hosts/management-stack/**
+  - nix/hosts/metatron-vantage/**
+  - nix/hosts/network-file-server/**
+  - nix/hosts/nix-builder/**
+  - nix/hosts/openbao/**
+  - nix/hosts/seaweedfs/**
+  - nix/hosts/step-ca/**
+  - nix/lib/**
+  - nix/modules/**
+  - router/**
   - scripts/technitium-apply.sh
-  - docker/**/*
   - secrets/secrets.yml
   - tofu/*.tf
-  - tofu/.terraform.lock.hcl
-  - tofu/aws/**/*
-  - tofu/google/**/*
-  - tofu/oci/**/*
+  - tofu/aws/**
+  - tofu/google/**
   - tofu/home/*.tf
-  - tofu/home/modules/**/*
+  - tofu/home/modules/**
+  - tofu/oci/**
 
-# Warns on MRs targeting main that touch components NOT auto-deployed by
-# `yuba-apply` on `main` without blocking merge or masking failed CI jobs as
-# `manual`. Real authority gates live in `owner-approval` (allow_failure: false),
-# and post-merge follow-up reminders appear in `manual-deploy-pending` on `main`.
-manual-deploy-required:
+.manual-deploy-non-yuba-changes: &manual-deploy-non-yuba-changes
+  - ansible/playbooks/backup_stack/**
+  - ansible/playbooks/home_gateway_stack/**
+  - ansible/playbooks/home_router/**
+  - ansible/playbooks/monitoring_stack/argos.yml
+  - ansible/playbooks/monitoring_stack/clickhouse-access/**
+  - ansible/playbooks/monitoring_stack/clickhouse-migrations/**
+  - ansible/playbooks/monitoring_stack/configure_vyos_observations.yml
+  - ansible/playbooks/monitoring_stack/estate_scan.yml
+  - ansible/playbooks/monitoring_stack/estate_scan/**
+  - ansible/playbooks/monitoring_stack/fleet.yml
+  - ansible/playbooks/monitoring_stack/gigahub_exporter.yml
+  - ansible/playbooks/monitoring_stack/journal_forwarder.yml
+  - ansible/playbooks/monitoring_stack/otel_config.yml.j2
+  - ansible/playbooks/monitoring_stack/qss_exporter.yml
+  - ansible/playbooks/monitoring_stack/site.yml
+  - ansible/playbooks/monitoring_stack/templates/**
+  - ansible/playbooks/network_file_server/**
+  - config/ssh/**
+  - config/tenants.yml
+  - docker/**
+  - nix/hosts/morpheus/**
+  - nix/images/**
+  - tofu/.terraform.lock.hcl
+
+# Non-blocking, non-manual report printed on MRs targeting main and on pushes
+# to main whenever a change touches manual Yuba or non-Yuba paths. Computes the
+# actual changed paths (including deletions and renames) and prints which
+# auto-applied Yuba stacks cover them vs which unsatisfied manual targets remain.
+deploy-obligations-report:
   stage: test
-  tags: [build-stack-light]
-  image: alpine:3.21
-  allow_failure: true
+  tags: [build-stack-medium]
+  image: $NIX_CI_IMAGE
+  needs: []
+  allow_failure: false
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH'
-      changes: *manual-deploy-changes
-      when: manual
-      allow_failure: true
+      changes: *manual-deploy-yuba-changes
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH'
+      changes: *manual-deploy-non-yuba-changes
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
+      changes: *manual-deploy-yuba-changes
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
+      changes: *manual-deploy-non-yuba-changes
   variables:
-    GIT_STRATEGY: none
+    NIX_CONFIG: "experimental-features = nix-command flakes"
   script:
-    - |
-      cat <<'EOF'
-      This MR touches paths NOT auto-deployed by yuba-apply on main:
-        - tofu/ (core stack), config/vm.yml, secrets/ -> run locally after merge: yuba apply core
-        - flake.lock / nix/** and the config/, scripts/ and ansible/ files hosts read
-                                 -> deploy affected NixOS hosts: task configure:<host>
-        - clickhouse/**          -> deploy monitoring-stack first, then run the migrations
-        - router/**              -> gated by owner-approval; Yuba cutover NOT deployable yet
-                                    (needs cutover approval and a repeat of the exporter rollback drill)
-        - ansible/playbooks/home_router/**
-                                 -> gated by owner-approval; existing router playbooks (e.g.
-                                    `task configure:vyos-exporter`) remain deployable once approved
-        - docker/**              -> rebuild/push affected container image(s)
-      Manual follow-up noted (non-blocking warning; see manual-deploy-pending on main after merge).
-      EOF
+    - sh scripts/ci-nix-run.sh babashka git -- bb scripts/deploy-obligations.bb report
 
 # Changes to these files merge only after the owner approves. A release that
 # waits here lets the next one go, and Cicada asks the owner. Their Approve in
@@ -93,37 +121,7 @@ owner-approval:
   variables:
     GIT_STRATEGY: none
   script:
-    - echo "The owner approved this change. It goes live with the merge."
-
-# Post-merge non-blocking reminder on `main` when a push touches paths NOT
-# auto-deployed by `yuba-apply`. Optional manual job (`allow_failure: true`)
-# so pipeline status stays `success` (with warnings) and Cicada never hangs.
-manual-deploy-pending:
-  stage: apply
-  image: alpine:3.21
-  allow_failure: true
-  needs: []
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
-      changes: *manual-deploy-changes
-      when: manual
-      allow_failure: true
-  variables:
-    GIT_STRATEGY: none
-  script:
     - |
-      cat <<'EOF'
-      Manual post-merge follow-up required for paths NOT auto-deployed by yuba-apply:
-        - tofu/ (core stack), config/vm.yml, secrets/secrets.yml
-                                 -> run locally: yuba apply core
-        - flake.lock / nix/** and the config/, scripts/ and ansible/ files hosts read
-                                 -> deploy affected NixOS hosts: task configure:<host>
-        - clickhouse/**          -> deploy monitoring-stack first, then run the migrations
-        - router/**              -> Yuba cutover NOT deployable yet: needs the owner's cutover
-                                    approval and a repeat of the exporter rollback drill
-        - ansible/playbooks/home_router/**
-                                 -> gated by owner-approval; run the relevant router playbook
-                                    (e.g. `task configure:vyos-exporter`) if approved for deploy
-        - docker/**              -> rebuild/push affected container image(s)
-      Click Play after completing the manual follow-up (optional; does not block CI).
-      EOF
+      echo "The owner approved this change for merge."
+      echo "On main, yuba-apply deploys active non-local Yuba stacks automatically."
+      echo "Local, preview, and non-Yuba paths (e.g. core, router/**, ansible/playbooks/home_router/**, preview NixOS hosts) remain manual — see deploy-obligations-report and .cicada/workflow.toml."

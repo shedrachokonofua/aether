@@ -12,6 +12,9 @@ include:
   - local: .gitlab/ci/clickhouse.yml
   - local: .gitlab/ci/services.yml
 
+variables:
+  NIX_CI_IMAGE: "nixos/nix:2.36.0"
+
 stages:
   - test
   - publish

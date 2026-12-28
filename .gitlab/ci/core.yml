@@ -19,7 +19,7 @@ mr-pipeline:
 .on-main-push:
   stage: publish
   tags: [build-stack-protected]
-  image: nixos/nix:2.36.0
+  image: $NIX_CI_IMAGE
   needs: []
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")'

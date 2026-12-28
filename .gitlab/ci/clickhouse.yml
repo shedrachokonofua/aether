@@ -4,7 +4,7 @@
 vigil-arrival-goose:
   stage: test
   tags: [build-stack-medium]
-  image: nixos/nix:2.36.0
+  image: $NIX_CI_IMAGE
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:

@@ -9,8 +9,9 @@
 #
 # Use `YUBA_CONFIG=yuba.preview.yml yuba select <files>` to check selection.
 # All stacks have `apply_enabled: false`: task configure:<host> and the existing
-# playbooks still deploy those targets, and manual-deploy-required in
-# .gitlab-ci.yml still covers their files.
+# playbooks still deploy those targets, and .manual-deploy-yuba-changes /
+# .manual-deploy-non-yuba-changes in .gitlab/ci/deploy.yml and
+# manual_deploy_paths in .cicada/workflow.toml cover their files.
 #
 # Before a stack moves into yuba.yml with `apply_enabled: true`, it needs an
 # external `probe`, a `host_key` read over a trusted path (never a placeholder,

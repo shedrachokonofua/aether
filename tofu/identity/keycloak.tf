@@ -2793,6 +2793,15 @@ resource "keycloak_openid_audience_protocol_mapper" "meridian_exchange_augur_aud
   add_to_access_token      = true
 }
 
+resource "keycloak_openid_audience_protocol_mapper" "meridian_exchange_cicada_audience" {
+  realm_id  = keycloak_realm.aether.id
+  client_id = keycloak_openid_client.meridian_exchange.id
+  name      = "cicada-audience"
+
+  included_client_audience = keycloak_openid_client.cicada.client_id
+  add_to_access_token      = true
+}
+
 # Realm roles as `roles`, the claim pop's org reads (kubernetes/pop.tf).
 resource "keycloak_openid_user_realm_role_protocol_mapper" "meridian_exchange_roles" {
   realm_id  = keycloak_realm.aether.id

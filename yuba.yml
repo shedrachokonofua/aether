@@ -102,7 +102,6 @@ stacks:
     credentials:
       plan: [aws, bao, gcp, oci]
       apply: [aws, bao, gcp, oci]
-    max_duration: 30m
     gate:
       allow_replace:
         - "terraform_data"
@@ -135,7 +134,6 @@ stacks:
     credentials:
       plan: [aws, bao]
       apply: [aws, bao]
-    max_duration: 30m
     gate:
       allow_replace:
         - "terraform_data"
@@ -163,7 +161,6 @@ stacks:
     credentials:
       plan: [aws, bao]
       apply: [aws, bao]
-    max_duration: 30m
     gate:
       allow_replace:
         - "terraform_data"

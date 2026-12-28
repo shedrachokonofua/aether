@@ -6,40 +6,73 @@ auto_land_max_risk = "medium"
 # `locked_paths` would hold up every other release instead of asking me.
 
 [repo]
-# yuba-apply deploys every merge to main. A merge is live once that worked,
-# unless the change touches a path below that still needs manual deployment
-# (mirrors .manual-deploy-changes in .gitlab/ci/deploy.yml plus backup/Sanoid
-# playbooks not managed by yuba-apply).
+# yuba-apply deploys active non-local Yuba stacks on merge to main. A merge is
+# live once that succeeds, unless the change touches a path below.
+# Derived from local/preview watches in yuba.yml and yuba.preview.yml plus
+# explicit non-Yuba obligations in config/deploy-obligations.yml; exact parity
+# with .manual-deploy-yuba-changes + .manual-deploy-non-yuba-changes in
+# .gitlab/ci/deploy.yml is enforced by scripts/check-yuba-ci.bb.
 auto_deploys_on_merge = true
 manual_deploy_paths = [
-  "flake.lock",
-  "flake.nix",
-  "nix/**/*",
-  "router/**/*",
   "ansible/playbooks/backup_stack/**",
-  "ansible/playbooks/home_gateway_stack/**/*",
-  "ansible/playbooks/home_router/**/*",
-  "ansible/playbooks/monitoring_stack/**/*",
+  "ansible/playbooks/home_gateway_stack/**",
+  "ansible/playbooks/home_router/**",
+  "ansible/playbooks/monitoring_stack/argos.yml",
+  "ansible/playbooks/monitoring_stack/clickhouse-access/**",
+  "ansible/playbooks/monitoring_stack/clickhouse-migrations/**",
+  "ansible/playbooks/monitoring_stack/configure_vyos_observations.yml",
+  "ansible/playbooks/monitoring_stack/estate_scan.yml",
+  "ansible/playbooks/monitoring_stack/estate_scan/**",
+  "ansible/playbooks/monitoring_stack/fleet.yml",
+  "ansible/playbooks/monitoring_stack/gigahub_exporter.yml",
+  "ansible/playbooks/monitoring_stack/journal_forwarder.yml",
+  "ansible/playbooks/monitoring_stack/otel_config.yml.j2",
+  "ansible/playbooks/monitoring_stack/qss_exporter.yml",
+  "ansible/playbooks/monitoring_stack/site.yml",
+  "ansible/playbooks/monitoring_stack/templates/**",
   "ansible/playbooks/network_file_server/**",
   "config/adguard-settings.json",
   "config/authorized_keys",
   "config/openbao-aws.json",
   "config/otel-collector-image.txt",
-  "config/ssh/**/*",
+  "config/ssh/**",
   "config/technitium-settings.json",
   "config/tenants.yml",
-  "config/updates.yml",
   "config/vm.yml",
+  "docker/**",
+  "flake.lock",
+  "flake.nix",
+  "nix/hosts/adguard-secondary/**",
+  "nix/hosts/adguard/**",
+  "nix/hosts/bastion/**",
+  "nix/hosts/build-stack/**",
+  "nix/hosts/common/**",
+  "nix/hosts/estate-scanner/**",
+  "nix/hosts/home-gateway-stack/**",
+  "nix/hosts/ids-stack/**",
+  "nix/hosts/iot-management-stack/**",
+  "nix/hosts/keycloak/**",
+  "nix/hosts/management-stack/**",
+  "nix/hosts/metatron-vantage/**",
+  "nix/hosts/morpheus/**",
+  "nix/hosts/network-file-server/**",
+  "nix/hosts/nix-builder/**",
+  "nix/hosts/openbao/**",
+  "nix/hosts/seaweedfs/**",
+  "nix/hosts/step-ca/**",
+  "nix/images/**",
+  "nix/lib/**",
+  "nix/modules/**",
+  "router/**",
   "scripts/technitium-apply.sh",
-  "docker/**/*",
   "secrets/secrets.yml",
   "tofu/*.tf",
   "tofu/.terraform.lock.hcl",
-  "tofu/aws/**/*",
-  "tofu/google/**/*",
-  "tofu/oci/**/*",
+  "tofu/aws/**",
+  "tofu/google/**",
   "tofu/home/*.tf",
-  "tofu/home/modules/**/*",
+  "tofu/home/modules/**",
+  "tofu/oci/**",
 ]
 
 [[repo.path_rules]]
