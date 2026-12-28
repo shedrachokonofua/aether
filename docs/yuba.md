@@ -34,6 +34,144 @@ They live in `yuba.preview.yml` rather than `yuba.yml` because pinned Yuba `8256
 
 `yuba select <files>` shows which active stacks a change selects, without credentials. For preview-only stacks, run `YUBA_CONFIG=yuba.preview.yml yuba select <files>`.
 
+## NixOS Activation Decisions
+
+### Mechanism: Yuba NixOS engine on `management-stack`
+
+Aether uses the existing Yuba NixOS engine (`internal/engine/nixos.go`, `internal/engine/nixos_apply.go`) run by the `yuba-apply` CI job on `management-stack` (`scripts/ci-yuba-apply.bb`). That engine already dry-activates, test-activates with a rollback watchdog timer, runs the external health probe, promotes the boot profile, and writes run receipts to the S3 ledger.
+
+- **`comin` was rejected** because it introduces a second deploy controller with no shared S3 ledger, lock, or fencing with `yuba-apply`.
+- **A second CI activation job was rejected** because it creates a second deploy path for the same hosts instead of extending `yuba-apply`.
+- **`notifications-stack` is already live on `yuba-apply`** (`yuba.yml`, `apply_enabled: true`). Do not run `task configure:notifications-stack` after a merge.
+
+### Sanoid snapshot policy (`sanoid.conf`)
+
+Keep `sanoid.conf` managed by Ansible on `smith`. Do not move it into NixOS on `network-file-server`.
+
+- `nix/hosts/network-file-server/default.nix` defines a privileged LXC container on `smith` that only bind-mounts `hdd/data` (lines 3–4). The ZFS pools belong to `smith`.
+- `ansible/playbooks/network_file_server/configure_zfs.yml` runs on `hosts: smith` (lines 2–3) and templates `ansible/playbooks/backup_stack/sanoid.conf.j2` to `/etc/sanoid/sanoid.conf` under `tags: [sanoid]` (lines 137–144).
+- To deploy `sanoid.conf.j2`, run `ansible-playbook ansible/playbooks/network_file_server/configure_zfs.yml --tags sanoid`.
+- `config/deploy-obligations.yml` records that action under `backup-stack-ansible`.
+
+## Promoting `ids-stack` and `home-gateway-stack`
+
+Both stacks currently stay in [`yuba.preview.yml`](../yuba.preview.yml) with `apply_enabled: false`. All commands and flags below match pinned Yuba `8256654fa844a6b9539751862e3ebd67672dcdc7` (see `flake.lock`).
+
+### Preconditions and SSH trust state
+
+| Host | Probe target & firewall rule | CI principal `gitlab-ci/so/aether/main` | Extra step before enablement |
+| --- | --- | --- | --- |
+| `ids-stack` | `http://10.0.2.7:9917/metrics` over VLAN 2 L2. `nix/hosts/ids-stack/suricata.nix` allows TCP `9917` from `10.0.2.15` (`management-stack` `eth1`). | Present in `aether.base.additionalPrincipals` (`nix/hosts/ids-stack/default.nix:56`). | Measure Suricata restart time to `suricata_up 1` (see below). |
+| `home-gateway-stack` | `https://otel.home.shdr.ch/loki/api/v1/labels` (`--resolve` to `10.0.2.2:443`) over VLAN 2 L2. `nix/hosts/home-gateway-stack/default.nix:502` opens TCP `443`. | **Missing** from `nix/hosts/home-gateway-stack/default.nix`. | Add the principal in a separate change, get owner approval, and run one last manual `task configure:home-gateway-stack`. |
+
+**Probe time limit (45 seconds) and Suricata startup gate:**
+
+- Yuba runs each external probe once after activation and cancels it after 45 seconds (`context.WithTimeout(ctx, 45*time.Second)` in `internal/engine/nixos_apply.go:193`, `WaitDelay = 5*time.Second`).
+- Both preview probes bound their own wait and last 3-second request to 40 seconds or less (`deadline=$((SECONDS + 36))`, `--connect-timeout 2 --max-time 3`).
+- A failed probe rolls the host back automatically (`internal/engine/nixos_apply.go:176-178`). If Suricata takes longer than the probe wait to answer its command socket, Yuba rolls back a healthy system.
+- Metrics show that this can happen: after the telemetry gap at `2026-12-27 19:43 UTC`, `suricata_up` was still `0` about 65 seconds after engine start. After the gap at `2026-12-25 01:21 UTC`, it reached `1` at 38 seconds.
+- **Before enabling `ids-stack`:** measure the time from a Suricata restart to `suricata_up 1`. If it does not fit inside the probe wait, do not enable `ids-stack`. First change the `suricata` systemd unit to wait for its command socket in a separate MR.
+
+**Recorded probe runs:**
+
+In each command, `$IDS_PROBE` and `$GATEWAY_PROBE` are the third argv item of the `ids-stack` and `home-gateway-stack` probe in [`yuba.preview.yml`](../yuba.preview.yml). A YAML parser read them. Only the arguments after `_` differ from the file.
+
+| Case | Command with target arguments | What the target served | Exit code | Duration (seconds) |
+| --- | --- | --- | --- | --- |
+| `ids-bad` | `bash -c "$IDS_PROBE" _ http://127.0.0.1:20011/metrics` | The real `suricata-exporter.py` with a `--socket` path that does not exist: HTTP 200, the line `# HELP suricata_up 1 when the command socket answered this scrape.` and the line `suricata_up 0`. | 1 | 35.31 |
+| `ids-good` | `bash -c "$IDS_PROBE" _ http://127.0.0.1:20012/metrics` | The exporter's `render({})` output from `python3 -m http.server`, with the line `suricata_up 1`. | 0 | 0.18 |
+| `ids-0-to-1` | `bash -c "$IDS_PROBE" _ http://127.0.0.1:20013/metrics` | `render(None)` output (`suricata_up 0`), replaced with `render({})` output (`suricata_up 1`) 10.14 seconds after the probe started. | 0 | 11.39 |
+| `gateway-good` | `bash -c "$GATEWAY_PROBE" _ 10.0.2.2 443` | The real gateway (Caddy), not a local copy: HTTP 200 with `{"status":"success","data":[]}`. | 0 | 0.22 |
+| `gateway-bad` | `bash -c "$GATEWAY_PROBE" _ 127.0.0.1 20019` | Nothing listens on the port: connection refused. | 1 | 35.43 |
+
+- Run date: 2026-12-28 (UTC).
+- SHA-256 of `$IDS_PROBE`: `e97c70edf0e8ab4e7600a532baf1ce7bef3685fd47f520060c026e54b7295cd7`
+- SHA-256 of `$GATEWAY_PROBE`: `51028f81c43719dd03b78a95a16e42f6a9f22d8b0b9156e03459d2d029d417d8`
+- These are local runs from a development sandbox with the Nix dev shell tools. They are not live activations. `gateway-good` sent read-only GET requests to the real gateway.
+
+### Promotion steps
+
+1. **Read the host's ed25519 public key over an already trusted path.**
+   Never use a placeholder `host_key`, and never take the first reply from `ssh-keyscan`. Open a trusted session (such as the Proxmox host console / `qm guest exec` or an already verified SSH connection) and read:
+
+   ```bash
+   cat /etc/ssh/ssh_host_ed25519_key.pub
+   ```
+
+   Yuba parses this value with `ssh.ParseAuthorizedKey` (`internal/config/nixos.go:40`) and enforces `StrictHostKeyChecking=yes` with `HostKeyAlias=yuba-host` (`internal/engine/pinned_ssh.go:37`).
+
+2. **Check selection and run a local plan.**
+   `yuba plan` honors `YUBA_CONFIG` (`internal/config/config.go:243`) and runs on preview stacks with `preview_only: true` (`internal/engine/nixos.go:77`). Add the trusted `host_key` from step 1 to the host entry first. Without `host_key`, `withPinnedSSH` refuses to connect (`internal/engine/pinned_ssh.go:21-24`), and `yuba plan` reports the host status as `unknown` (`internal/engine/nixos.go:93-100`).
+
+   Run the plan locally (with `nix`, `task login`, and `SSH_AUTH_SOCK` ready). You may also pass `--json <file>` to write a redacted JSON summary (`cmd/yuba/main.go:220-265`):
+
+   ```bash
+   YUBA_CONFIG=yuba.preview.yml yuba select nix/hosts/<host>/default.nix
+   YUBA_CONFIG=yuba.preview.yml yuba plan --local <host>
+   ```
+
+   Do **not** pass `--profile remote` or `--remote` with `yuba.preview.yml`. That file defines no `profiles` or `runners` block, so `--profile remote` fails with `unknown profile "remote"` (`internal/config/config.go:376-379`) and `--remote` fails with `no remote runner configured for stack` (`internal/config/config.go:503-506`). Even with a profile added, the remote runner calls `config.Discover` on the unpacked bundle (`internal/runner/executor.go:48`), which reads `yuba.yml` rather than `YUBA_CONFIG`.
+
+   Note that `yuba apply` refuses stacks with `apply_enabled: false` (`ErrPreviewOnly`, `internal/engine/nixos.go:23`, `internal/orchestrator/orchestrator.go:157-158`).
+
+3. **Open the enabling MR (owner approval required).**
+   In one change, update all four places together:
+   - Move the stack from `yuba.preview.yml` into `yuba.yml` with `apply_enabled: true`, the trusted `host_key`, and the verified `probe`.
+   - Add the stack keyword to the `verified` set in [`scripts/check-yuba-ci.bb`](../scripts/check-yuba-ci.bb).
+   - Regenerate and update both manual-deploy lists (`.manual-deploy-yuba-changes` / `.manual-deploy-non-yuba-changes` in `.gitlab/ci/deploy.yml` and `[repo].manual_deploy_paths` in `.cicada/workflow.toml`) using `bb scripts/deploy-obligations.bb derive`.
+   - Confirm `bb scripts/check-yuba-ci.bb` passes and `yuba-config-loads` passes in CI.
+
+   Because the enabling MR edits `yuba.yml`, the manual `owner-approval` CI job (`.gitlab/ci/deploy.yml:97-120`) gates the merge.
+
+   **Approval gate after enablement:** `nix/hosts/**` is not listed in `owner-approval` (`.gitlab/ci/deploy.yml:104-120`). Once a host is enabled in `yuba.yml`, later changes to its firewall rules or SSH trust (`aether.base.additionalPrincipals`) under `nix/hosts/<host>/**` deploy on merge via `yuba-apply`, with no laptop step and no `owner-approval` gate.
+
+4. **Run the first real apply.**
+   Because `yuba apply` refuses stacks with `apply_enabled: false` (`ErrPreviewOnly`), **merging the enabling MR triggers the first real apply automatically** via the `yuba-apply` CI job on `management-stack`. Make sure the preconditions above (trusted `host_key`, SSH trust, and Suricata start-time check) are complete before you merge.
+
+   In CI, `scripts/ci-yuba-env.sh` starts an `ssh-agent` loaded with a short-lived `step-ca` SSH user cert (`STEP_SSH_TOKEN`), and `scripts/ci-yuba-apply.bb:37` runs under the `gitlab-runner` shell executor (which has both `nix` and `openssh` in `extraPackages`):
+
+   ```bash
+   yuba apply --local --changed --skip-local --defer-wip --wait-lease 10m --yes
+   ```
+
+   Do **not** use `yuba --profile remote apply <host>` for NixOS hosts at this revision. The `yuba-run@` unit has no `nix` in its `path` (`deploy/nix/module.nix:114-119`, `nix/hosts/management-stack/default.nix:323-333`), and Yuba SSH sets `IdentityFile=none` using an SSH agent (`internal/engine/pinned_ssh.go:20,35`) while `ForceCommand` disables forwarding (`AllowAgentForwarding no`, `deploy/nix/module.nix:86`).
+
+   If you must run an approved first apply manually after moving the stack into `yuba.yml` with `apply_enabled: true`, run it with `--local` from a host that has `nix`, `task login` credentials, `SSH_AUTH_SOCK`, and `YUBA_ACTOR_KIND` unset (setting `YUBA_ACTOR_KIND=agent` hard-blocks `apply` and `reconcile`, `internal/orchestrator/orchestrator.go:545`):
+
+   ```bash
+   yuba apply --local <host>
+   ```
+
+   Available `apply` flags at `8256654` (`cmd/yuba/main.go:275-303`) are `--fast`, `--target`, `--local`, `--remote`, `--changed`, `--skip-local`, `--defer-wip`, `--wait-lease`, `--allow`, `--ack-revert`, `--take`, `--ignore-ttl`, and `--yes`.
+
+   During `apply`, Yuba executes `dry-activate`, arms `yuba-nixos-rollback.timer` (5-minute default window, `internal/engine/nixos_apply.go:86`), runs `switch-to-configuration test`, runs `verify`, executes `probe` once (45-second timeout), then promotes the system profile and boot entry (`internal/engine/nixos_apply.go:126-190`, `internal/engine/nixos_watchdog.sh:191-238`).
+
+5. **Read the receipt.**
+   ```bash
+   yuba runs list <host>
+   yuba runs history
+   yuba runs history <invocation-id>
+   ```
+
+   - `yuba runs list <host>` (`cmd/yuba/main.go:525-553`) lists up to 20 recent ledger run records (`RUN`, `MODE`, `STATUS`, `SHA`, `ACTOR`, `FINISHED`, `OUTCOME`, `REASON`, `INVOCATION`, `JOB`).
+   - On pinned Yuba `8256654`, `yuba runs list` prints per-phase `receipts` (`timestamp target phase outcome`) inline **only** when `Status != "SUCCEEDED"` (`cmd/yuba/main.go:547`). For succeeded runs, check the JSONL audit file (`~/.aether-toolbox/yuba/` or `~/.local/state/yuba/`), ClickHouse via `nix develop --command bb scripts/yuba-history.bb <invocation-id>`, or the S3 ledger object under `prefix: yuba/`.
+   - `yuba --profile remote runs show <run-id>` and `yuba --profile remote runs tail <run-id>` (`cmd/yuba/main.go:556,590`) apply only to runs executed on `yuba-runner` (using `yuba.yml`). Use `yuba runs list <host>` and `yuba runs history` for `yuba-apply` CI `--local` runs.
+   - `yuba ledger repair <host>` prints receipts for an interrupted run (`cmd/yuba/main.go:756`).
+
+6. **How rollback works and how to confirm it.**
+   Before activation, `stage` installs `/var/lib/yuba/nixos/watch`, pins `/nix/var/nix/gcroots/yuba-nixos-old` (and `arm` pins `yuba-nixos-new`), and starts `yuba-nixos-rollback.timer` (`internal/engine/nixos_watchdog.sh:10,136-184,196`). If the probe fails, times out, or `confirm` fails, `recover()` sends `abort` (setting `deadline=0` and starting `yuba-nixos-rollback.service`), waits for a terminal status, and runs `old/bin/switch-to-configuration switch` (`internal/engine/nixos_apply.go:261-288`, `internal/engine/nixos_watchdog.sh:100-120`).
+
+   Confirm rollback in two places:
+   - Run `yuba runs list <host>` and `yuba status --why` (`cmd/yuba/main.go:342`). Expect a failed run with receipt `recover rolled_back` (or `recovery_probe failed` if the host entered `rollback_degraded`).
+   - On the host, check that `/var/lib/yuba/nixos/state` records `rolled_back` (other terminal states are `promoted`, `rollback_degraded`, and `superseded`), `systemctl show -p ActiveState --value yuba-nixos-rollback.timer` prints `inactive`, and `/run/current-system`, `/nix/var/nix/profiles/system`, and the bootloader entry all match the previous generation.
+
+7. **Disable the stack again.**
+   Do not leave `apply_enabled: false` inside `yuba.yml` — pinned Yuba `8256654` still selects it during `yuba plan --changed`. In one MR (gated by `owner-approval`):
+   - Move the stack back from `yuba.yml` to `yuba.preview.yml` with `apply_enabled: false`.
+   - Remove the stack from `verified` in [`scripts/check-yuba-ci.bb`](../scripts/check-yuba-ci.bb).
+   - Run `bb scripts/deploy-obligations.bb derive` and update `.gitlab/ci/deploy.yml` and `.cicada/workflow.toml`.
+   - Verify `bb scripts/check-yuba-ci.bb` passes.
+
 ## Day-to-Day Commands
 
 Run directly inside `nix develop` after `task login`:

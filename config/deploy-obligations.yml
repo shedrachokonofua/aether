@@ -40,8 +40,8 @@ obligations:
       - nix/images/**
 
   backup-stack-ansible:
-    reason: "Backup, Sanoid, PBS, and offsite backup playbooks not managed by Yuba"
-    action: "run the relevant ansible/playbooks/backup_stack playbook"
+    reason: "Backup, Sanoid, PBS, and offsite backup playbooks not managed by Yuba (sanoid policy deploys to smith, not the network-file-server LXC)"
+    action: "for ansible/playbooks/backup_stack/sanoid.conf.j2 run ansible-playbook ansible/playbooks/network_file_server/configure_zfs.yml --tags sanoid; for other files run the relevant ansible/playbooks/backup_stack playbook"
     paths:
       - ansible/playbooks/backup_stack/**
 

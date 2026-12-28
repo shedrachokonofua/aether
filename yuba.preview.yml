@@ -186,6 +186,17 @@ stacks:
       ids-stack:
         address: root@10.0.2.7
         ssh_ca_fingerprint: *user-ca
+        # Suricata metrics on VLAN 2 (nix/hosts/ids-stack/suricata.nix allows
+        # 10.0.2.15 -> 9917). Capture body before matching so early grep exit
+        # cannot cause SIGPIPE. Match one exact line so the # HELP line cannot
+        # pass when suricata_up is 0. Last 3s request ends by ~39s (<= 40s,
+        # under Yuba's 45s probe timeout).
+        probe:
+          - bash
+          - -c
+          - 'set -u; url="$1"; deadline=$((SECONDS + 36)); while [ "$SECONDS" -lt "$deadline" ]; do if body=$(curl -fsS --connect-timeout 2 --max-time 3 "$url") && printf "%s\n" "$body" | grep -qxF "suricata_up 1"; then exit 0; fi; remaining=$((deadline - SECONDS)); [ "$remaining" -le 0 ] && break; if [ "$remaining" -lt 2 ]; then sleep "$remaining"; else sleep 2; fi; done; exit 1'
+          - _
+          - "http://10.0.2.7:9917/metrics"
     watch:
       - *nixos-shared
       - "nix/hosts/ids-stack/**"
@@ -235,6 +246,17 @@ stacks:
       home-gateway-stack:
         address: root@10.0.2.2
         ssh_ca_fingerprint: *user-ca
+        # Caddy responds directly on otel.home.shdr.ch /loki/api/v1/labels
+        # (Caddyfile.j2:478-481): no backend, no redirect, no access log.
+        # Firewall opens TCP 443 (home-gateway-stack/default.nix:502).
+        # Last 3s request ends by ~39s (<= 40s, under Yuba's 45s timeout).
+        probe:
+          - bash
+          - -c
+          - 'set -u; addr="$1"; port="$2"; deadline=$((SECONDS + 36)); while [ "$SECONDS" -lt "$deadline" ]; do if body=$(curl -fsS --connect-timeout 2 --max-time 3 --resolve "otel.home.shdr.ch:${port}:${addr}" "https://otel.home.shdr.ch:${port}/loki/api/v1/labels") && [ "$body" = ''{"status":"success","data":[]}'' ]; then exit 0; fi; remaining=$((deadline - SECONDS)); [ "$remaining" -le 0 ] && break; if [ "$remaining" -lt 2 ]; then sleep "$remaining"; else sleep 2; fi; done; exit 1'
+          - _
+          - "10.0.2.2"
+          - "443"
     watch:
       - *nixos-shared
       - "nix/hosts/home-gateway-stack/**"
