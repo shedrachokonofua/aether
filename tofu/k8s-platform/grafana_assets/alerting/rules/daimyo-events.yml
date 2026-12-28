@@ -130,9 +130,13 @@ groups:
           summary: "{{ $labels.org }}: events dropped for good. See outbox.last_error"
           description: "Daimyo will not retry these events. Read last_error on the outbox rows for {{ $labels.org }} where dead_at IS NOT NULL."
 
-      # On 2026-12-23 this level was passed 13 hours before the account was full.
-      # Every account on aether-nats, not only Daimyo's: a full one refuses
-      # new events whoever owns it.
+      # On 2026-12-23 the warning level was passed 13 hours before the account
+      # was full. Both rules cover every account on aether-nats, not only
+      # Daimyo's: a full one refuses new events whoever owns it.
+      #
+      # The ratio is the fullest pod of each account. Usage and limit come from
+      # the same pod, so a pod with only one of them counts for nothing. No usable
+      # row at all alerts. One silent account among reporting ones does not.
       - uid: nats-account-filling
         title: NATS JetStream — account filling up
         condition: C
@@ -150,7 +154,20 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT account, used / total AS value FROM (SELECT Attributes['account_name'] AS account, argMaxIf(Value, TimeUnix, MetricName = 'nats_account_storage_used') AS used, argMaxIf(Value, TimeUnix, MetricName = 'nats_account_max_storage') AS total FROM otel.otel_metrics_gauge WHERE MetricName IN ('nats_account_storage_used', 'nats_account_max_storage') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY account) WHERE total > 0
+                SELECT account, max(used / total) AS value
+                FROM (
+                  SELECT Attributes['account_name'] AS account, Attributes['pod'] AS pod,
+                         argMaxIf(Value, TimeUnix, MetricName = 'nats_account_storage_used') AS used,
+                         argMaxIf(Value, TimeUnix, MetricName = 'nats_account_max_storage') AS total
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'aether-nats'
+                    AND MetricName IN ('nats_account_storage_used', 'nats_account_max_storage')
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE AND TimeUnix <= now()
+                    AND Attributes['pod'] != '' AND bitAnd(Flags, 1) = 0
+                  GROUP BY account, pod
+                  HAVING countIf(MetricName = 'nats_account_storage_used') > 0 AND total > 0
+                )
+                GROUP BY account
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -169,12 +186,71 @@ groups:
                     type: gt
                     params: [0.75]
               refId: C
-        noDataState: OK
-        execErrState: OK
-        for: 0s
+        noDataState: Alerting
+        execErrState: Error
+        for: 15m
         labels:
           severity: warning
           domain: ai
         annotations:
-          summary: "NATS account {{ $labels.account }} is {{ $values.B.Value | humanizePercentage }} full"
-          description: "At 100% NATS refuses every new event of the account. The limit counts all replicas (max_file in tofu/k8s-platform/events_nats.tf). Find the stream that grew: nats_stream_total_bytes by stream_name."
+          summary: '{{ if $labels.account }}NATS account {{ $labels.account }} is {{ $values.B.Value | humanizePercentage }} full{{ else }}NATS account storage is unknown: no usable data or the query failed{{ end }}'
+          description: "At 100% NATS refuses every new event of the account. The limit counts all replicas (max_file in tofu/k8s-platform/events_nats.tf). Find the stream that grew: nats_stream_total_bytes by stream_name. With no account named, check the aether-nats scrape and the rule's query error."
+
+      - uid: nats-account-critical
+        title: NATS JetStream — account almost full
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT account, max(used / total) AS value
+                FROM (
+                  SELECT Attributes['account_name'] AS account, Attributes['pod'] AS pod,
+                         argMaxIf(Value, TimeUnix, MetricName = 'nats_account_storage_used') AS used,
+                         argMaxIf(Value, TimeUnix, MetricName = 'nats_account_max_storage') AS total
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'aether-nats'
+                    AND MetricName IN ('nats_account_storage_used', 'nats_account_max_storage')
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE AND TimeUnix <= now()
+                    AND Attributes['pod'] != '' AND bitAnd(Flags, 1) = 0
+                  GROUP BY account, pod
+                  HAVING countIf(MetricName = 'nats_account_storage_used') > 0 AND total > 0
+                )
+                GROUP BY account
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0.90]
+              refId: C
+        noDataState: Alerting
+        execErrState: Error
+        for: 15m
+        labels:
+          severity: critical
+          domain: ai
+        annotations:
+          summary: '{{ if $labels.account }}NATS account {{ $labels.account }} is {{ $values.B.Value | humanizePercentage }} full{{ else }}NATS account storage is unknown: no usable data or the query failed{{ end }}'
+          description: "At 100% NATS refuses every new event of the account. The limit counts all replicas (max_file in tofu/k8s-platform/events_nats.tf). Find the stream that grew: nats_stream_total_bytes by stream_name. With no account named, check the aether-nats scrape and the rule's query error."

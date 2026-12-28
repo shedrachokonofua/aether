@@ -746,7 +746,8 @@ overrides. Current app rules:
 | Daimyo memory eval — cases that never ran | warning, digest | errored share of the `memory` or `observed` arm > 15% in the private and canary suites | ClickHouse metrics (memory-eval CronJobs) |
 | Daimyo events — publishing fails | critical | `daimyo_outbox_failing_rows` stays positive across at least 10 observed minutes in 15 (maximum across replicas per minute, latest reading within 5 minutes), per org except `qa` | ClickHouse metrics (daimyo-server) |
 | Daimyo events — dropped for good | warning | `daimyo_outbox_dead_rows_total` increases in 15 minutes, per org except `qa`. Read `outbox.last_error` where `dead_at` is set. | ClickHouse metrics (daimyo-server) |
-| NATS JetStream — account filling up | warning | `nats_account_storage_used` / `nats_account_max_storage` > 0.75, per account | ClickHouse metrics (aether-nats exporter) |
+| NATS JetStream — account filling up | warning | An account's storage ratio stays > 0.75 for 15m. No usable data alerts. A query error shows as Error. | ClickHouse metrics (aether-nats exporter) |
+| NATS JetStream — account almost full | critical | An account's storage ratio stays > 0.90 for 15m. No usable data alerts. A query error shows as Error. | ClickHouse metrics (aether-nats exporter) |
 
 Author rules against datasource UID `clickhouse` with SQL; PromQL/LogQL are no
 longer dashboard or alert query languages in this deployment. Provisioning is
@@ -773,6 +774,33 @@ logged `addon=3` and `addon=19` instead of `addon=0`. AIOStreams logging
 `failed to fetch manifest, skipping` for AIOMetadata is the signal to look for.
 
 
+
+### NATS account storage alerts
+
+Two rules watch how full each NATS account's JetStream storage is. A full account
+refuses new events. The warning rule (`nats-account-filling`) needs a ratio above
+0.75. The critical rule (`nats-account-critical`) needs a ratio above 0.90. Both
+wait 15 minutes, so a shorter crossing does not alert. Exactly 0.75 or 0.90 does
+not alert. A sustained 0.96 fires both rules.
+
+The ratio is `nats_account_storage_used` / `nats_account_max_storage`, both in
+bytes, from `otel.otel_metrics_gauge` for service `aether-nats`:
+
+- For each account and pod, the query takes the latest sample of each metric
+  from the last five minutes.
+- A pod counts only when it has both samples and a positive limit. Missing usage
+  is not zero.
+- The account's value is the highest ratio of its pods. Usage and limit are never
+  mixed between pods.
+
+Limits of the promise:
+
+- If no account has usable data for 15 minutes, both rules alert. That alert names
+  no account.
+- A query error makes the rule state Error. It is not healthy. It can restart the
+  15-minute wait.
+- One account can stop reporting while other accounts still report. That need not
+  alert.
 
 ## Alert routing contract
 
