@@ -2949,14 +2949,15 @@ resource "kubectl_manifest" "daimyo_org" {
       contains(local.daimyo_litellm_team_orgs, each.key) ? { litellm = { team = each.key } } : {},
       contains(["personal", "seven30"], each.key) ? {
         # Lowered cicada-agents 1000 -> 10 after 3h50m+ clean soak (2026-12-25).
-        # Share all ten turns. Finishing operations go first until overdue promotion (24h kernel default).
+        # Share all ten turns. Finishing operations and triage decide go first until overdue promotion (24h kernel default).
+        # Cap cicada-triage at 3 so admitted decide turns never stall behind cicada-agents or starve builds.
         leaseGroups = {
-          cicada-triage = { capacity = 5, projects = ["cicada"] }
+          cicada-triage = { capacity = 3, projects = ["cicada"] }
           cicada-agents = {
             capacity            = 10
             projects            = ["cicada"]
             lifetime            = "turn"
-            preferredOperations = ["verify-integration", "rebase"]
+            preferredOperations = ["verify-integration", "rebase", "decide"]
           }
         }
       } : {},
