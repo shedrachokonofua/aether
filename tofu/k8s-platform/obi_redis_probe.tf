@@ -7,7 +7,7 @@
 # normal Helm upgrade without manual release repair.
 
 locals {
-  obi_redis_probe_active = true
+  obi_redis_probe_active = false
 }
 
 resource "helm_release" "obi_redis_probe" {
