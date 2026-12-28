@@ -16,11 +16,11 @@
 locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
-  # bc3e9a34 (pipeline 34009) rolls !224 (fail fast on mr_not_owned and forbid agent MR creation; includes a18e4e7c).
-  cicada_release        = "bc3e9a34eece33a47a0e5e3dbb923f79db8e06a9"
-  cicada_daimyo_release = "bc3e9a34eece33a47a0e5e3dbb923f79db8e06a9"
+  # 11622dd7 (pipeline 34033) rolls !225 (fail fast and bound retries on record-answer and block-external).
+  cicada_release        = "11622dd7ac5eb0edb848ef4f9bad13418c1cc36d"
+  cicada_daimyo_release = "11622dd7ac5eb0edb848ef4f9bad13418c1cc36d"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:022afdd4da66bc5bc9ff91d0669e3b9fb803dc958495e609e9bf191b3b26a164"
+  cicada_image_digest   = "sha256:2ead8d58295f94cb65f44bc8d8b2a2f35631b346d5ec89b2afb08057ccf81dd8"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
