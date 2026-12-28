@@ -38,6 +38,7 @@ k8s-platform-tofu-validate:
         - .gitlab-ci.yml
         - .gitlab/ci/tofu.yml
         - scripts/ci-otel-node-config.sh
+        - scripts/ci-grafana-alert-rules.sh
         - scripts/ci-nix-run.sh
         - flake.lock
   variables:
@@ -45,7 +46,7 @@ k8s-platform-tofu-validate:
   script:
     - |
       set -eu
-      sh scripts/ci-nix-run.sh bash opentofu kubernetes-helm crane yq-go jq curl gnutar gzip gawk gnused coreutils findutils python3 openssl -- bash -c '
+      sh scripts/ci-nix-run.sh bash opentofu kubernetes-helm crane yq-go git jq curl gnutar gzip gawk gnused coreutils findutils diffutils python3 openssl -- bash -c '
         set -euo pipefail
         tofu -chdir=tofu/k8s-platform fmt -check -recursive -diff
         echo "PASS: tofu fmt -check -recursive -diff (tofu/k8s-platform)"
@@ -115,4 +116,5 @@ k8s-platform-tofu-validate:
         tofu -chdir=tofu/k8s-platform validate
         echo "PASS: tofu validate (tofu/k8s-platform)"
         bash scripts/ci-otel-node-config.sh
+        bash scripts/ci-grafana-alert-rules.sh
       '

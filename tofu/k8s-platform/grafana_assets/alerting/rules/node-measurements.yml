@@ -1,0 +1,192 @@
+apiVersion: 1
+# Warns when an expected node-exporter measurement stops or goes stale. grafana.tf
+# builds the roster from config/vm.yml. A config/vm.yml change reaches this rule at
+# the next k8s-platform apply. yuba.yml is not changed.
+groups:
+  - orgId: 1
+    name: Node measurements
+    folder: Alerts
+    interval: 1m
+    rules:
+      - uid: node-measurement-source-missing
+        title: Node Measurement Source Stale Or Missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                -- Keep this SQL free of dollar signs: Grafana provisioning expands them.
+                WITH
+                  roster AS (
+                    __NODE_ROSTER_SQL__
+                  ),
+                  points AS (
+                    SELECT Attributes['node'] AS node, Attributes['mountpoint'] AS mountpoint, Attributes['device'] AS device, TimeUnix,
+                      countIf(MetricName = 'node_memory_MemAvailable_bytes' AND Value > 0) > 0 AS memory,
+                      countIf(MetricName = 'node_filesystem_size_bytes' AND Value > 0) > 0 AS size,
+                      -- A full disk (0 available) is valid only with a valid size at the same time.
+                      countIf(MetricName = 'node_filesystem_avail_bytes' AND Value > 0) > 0
+                        OR (size AND countIf(MetricName = 'node_filesystem_avail_bytes' AND Value = 0) > 0) AS available
+                    FROM otel.otel_metrics_gauge
+                    WHERE ServiceName = 'node-exporter'
+                      AND MetricName IN ('node_memory_MemAvailable_bytes', 'node_filesystem_avail_bytes', 'node_filesystem_size_bytes')
+                      AND TimeUnix > now() - INTERVAL 5 MINUTE AND TimeUnix <= now()
+                      AND isFinite(Value) AND bitAnd(Flags, 1) = 0
+                    GROUP BY node, mountpoint, device, TimeUnix
+                  ),
+                  mounts AS (
+                    SELECT node, mountpoint,
+                      groupUniqArrayIf(device, memory) AS memory_devices,
+                      groupUniqArrayIf(device, available) AS available_devices,
+                      groupUniqArrayIf(device, size) AS size_devices
+                    FROM points
+                    GROUP BY node, mountpoint
+                  )
+                SELECT node, measurement, mountpoint,
+                  toFloat64(NOT multiIf(
+                    measurement = 'node_memory_MemAvailable_bytes', notEmpty(memory_devices),
+                    -- A filesystem gauge also fails when the other gauge reports only other devices.
+                    measurement = 'node_filesystem_avail_bytes',
+                      notEmpty(available_devices) AND (empty(size_devices) OR hasAny(available_devices, size_devices)),
+                    notEmpty(size_devices) AND (empty(available_devices) OR hasAny(available_devices, size_devices))
+                  )) AS value
+                FROM roster
+                LEFT JOIN mounts USING (node, mountpoint)
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ if $labels.node }}{{ $labels.measurement }} of {{ $labels.node }} {{ $labels.mountpoint }} is stale or missing in the raw table{{ else }}The node measurement roster returned no rows: this check is blind{{ end }}"
+          description: "{{ if $labels.node }}otel.otel_metrics_gauge has no valid {{ $labels.measurement }} sample from {{ $labels.node }} {{ $labels.mountpoint }} in the last 5 minutes, or the filesystem devices do not match. Read the node-exporter scrape and the metric ingestion of this node.{{ else }}The roster from config/vm.yml is empty, so no node is checked. Read the deployed rule file and config/vm.yml.{{ end }}"
+
+      - uid: node-measurement-copy-missing
+        title: Node Measurement Copy Stale Or Missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                -- Keep this SQL free of dollar signs: Grafana provisioning expands them.
+                WITH
+                  roster AS (
+                    __NODE_ROSTER_SQL__
+                  ),
+                  points AS (
+                    SELECT source, Attributes['node'] AS node, Attributes['mountpoint'] AS mountpoint, Attributes['device'] AS device, TimeUnix,
+                      countIf(MetricName = 'node_memory_MemAvailable_bytes' AND Value > 0) > 0 AS memory,
+                      countIf(MetricName = 'node_filesystem_size_bytes' AND Value > 0) > 0 AS size,
+                      -- A full disk (0 available) is valid only with a valid size at the same time.
+                      countIf(MetricName = 'node_filesystem_avail_bytes' AND Value > 0) > 0
+                        OR (size AND countIf(MetricName = 'node_filesystem_avail_bytes' AND Value = 0) > 0) AS available
+                    FROM (
+                      SELECT 'raw' AS source, Attributes, MetricName, TimeUnix, Value
+                      FROM otel.otel_metrics_gauge
+                      WHERE ServiceName = 'node-exporter'
+                        AND MetricName IN ('node_memory_MemAvailable_bytes', 'node_filesystem_avail_bytes', 'node_filesystem_size_bytes')
+                        AND TimeUnix > now() - INTERVAL 5 MINUTE AND TimeUnix <= now()
+                        AND isFinite(Value) AND bitAnd(Flags, 1) = 0
+                      UNION ALL
+                      SELECT 'copy' AS source, Attributes, MetricName, TimeUnix, Value
+                      FROM aether.alert_metrics_gauge
+                      WHERE ServiceName = 'node-exporter'
+                        AND MetricName IN ('node_memory_MemAvailable_bytes', 'node_filesystem_avail_bytes', 'node_filesystem_size_bytes')
+                        AND TimeUnix > now() - INTERVAL 5 MINUTE AND TimeUnix <= now()
+                        AND isFinite(Value)
+                    )
+                    GROUP BY source, node, mountpoint, device, TimeUnix
+                  ),
+                  mounts AS (
+                    SELECT source, node, mountpoint,
+                      groupUniqArrayIf(device, memory) AS memory_devices,
+                      groupUniqArrayIf(device, available) AS available_devices,
+                      groupUniqArrayIf(device, size) AS size_devices
+                    FROM points
+                    GROUP BY source, node, mountpoint
+                  ),
+                  health AS (
+                    SELECT source, node, measurement, mountpoint,
+                      multiIf(
+                        measurement = 'node_memory_MemAvailable_bytes', notEmpty(memory_devices),
+                        -- A filesystem gauge also fails when the other gauge reports only other devices.
+                        measurement = 'node_filesystem_avail_bytes',
+                          notEmpty(available_devices) AND (empty(size_devices) OR hasAny(available_devices, size_devices)),
+                        notEmpty(size_devices) AND (empty(available_devices) OR hasAny(available_devices, size_devices))
+                      ) AS healthy
+                    FROM (SELECT arrayJoin(['raw', 'copy']) AS source, node, measurement, mountpoint FROM roster) AS expected
+                    LEFT JOIN mounts USING (source, node, mountpoint)
+                  )
+                -- A failed source is reported by the source rule only.
+                SELECT node, measurement, mountpoint,
+                  toFloat64(maxIf(healthy, source = 'raw') AND NOT maxIf(healthy, source = 'copy')) AS value
+                FROM health
+                GROUP BY node, measurement, mountpoint
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ if $labels.node }}{{ $labels.measurement }} of {{ $labels.node }} {{ $labels.mountpoint }} is stale or missing in the alert copy{{ else }}The node measurement roster returned no rows: this check is blind{{ end }}"
+          description: "{{ if $labels.node }}aether.alert_metrics_gauge has no valid {{ $labels.measurement }} sample from {{ $labels.node }} {{ $labels.mountpoint }} in the last 5 minutes, or the filesystem devices do not match. The raw table is healthy for this series, so read the materialized view aether.alert_metrics_gauge_mv.{{ else }}The roster from config/vm.yml is empty, so no node is checked. Read the deployed rule file and config/vm.yml.{{ end }}"

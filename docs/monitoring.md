@@ -731,6 +731,10 @@ always-firing Uptime Kuma heartbeat; it is not an incident source.
 | GPU High Temperature   | warning  | >85°C for 2m                     |
 | GPU High Memory        | warning  | >95% VRAM for 5m                 |
 | Talos Node Kernel CPU Above User CPU | warning | On any Talos node, the trailing one-hour system/user CPU ratio stays above 1 for two hours. This is a symptom, not a diagnosis: the rule does not measure the clocksource or identify the source of kernel work. On x86, a TSC watchdog demotion to `acpi_pm` is one possible cause; this mechanism does not apply to ARM. The November 2026 `talos-neo` demotion is historical precedent, not what the rule measures. Check clocksource state and kernel logs on x86, and I/O wait and cgroup OOM/restart activity on any architecture. |
+| Node Measurement Source Stale | warning | A provisioned Talos node or workload mount has no valid raw sample of available memory, filesystem available bytes or filesystem size bytes in the last 5 minutes, held for 2 minutes |
+| Node Measurement Copy Stale | warning | The same check on `aether.alert_metrics_gauge` while the raw table is fresh |
+
+The two node measurement rules take their roster from the `talos_*` entries of `config/vm.yml`. A change reaches the rules at the next `k8s-platform` apply, and a change to `config/vm.yml` alone does not start one. Failures of one rule arrive as one notification every 5 minutes and repeat after 4 hours. The rules do not cover a node that is not in `config/vm.yml` (today `talos-oracle`, merge request 383).
 
 ### App-level alert rules
 

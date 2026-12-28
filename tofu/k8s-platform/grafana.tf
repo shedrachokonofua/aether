@@ -5,7 +5,6 @@ locals {
   grafana_host         = "grafana.home.shdr.ch"
   grafana_tenants      = { for tenant in yamldecode(file("${path.module}/../../config/tenants.yml")).tenants : tenant.name => tenant }
   grafana_dashboards   = fileset("${path.module}/grafana_assets/dashboards", "*.json")
-  grafana_alert_rules  = fileset("${path.module}/grafana_assets/alerting/rules", "*.yml")
   # Inquest v2/v3 webhook cutover retired (§16.4): Grafana alerts no longer
   # trigger Daimyo `Workflow/inquest-triage`. Human paging (`apprise-*`,
   # `kuma-deadman`) stays independent and unchanged (§16.3), while incident
@@ -32,6 +31,51 @@ locals {
     volkovlabs-form-panel           = "6.3.5"
     grafana-clock-panel             = "3.2.4"
     lework-lenav-panel              = "1.1.0"
+  }
+}
+
+# Alert rule files as provisioned. scripts/ci-grafana-alert-rules.sh evaluates this
+# block alone with tofu console, so it reads only files below path.module.
+locals {
+  grafana_alert_rules = fileset("${path.module}/grafana_assets/alerting/rules", "*.yml")
+
+  # tofu/home/talos_cluster.tf mounts these paths on nodes that have the disk.
+  grafana_talos_ci_mount          = "/var/mnt/ci"
+  grafana_talos_gpu_storage_mount = "/var/mnt/gpu-storage"
+
+  # Every measurement that node-exporter must send, from the provisioning inventory.
+  grafana_node_roster = flatten([
+    for key, vm in yamldecode(file("${path.module}/../../config/vm.yml")) : concat(
+      [{ node = vm.name, measurement = "node_memory_MemAvailable_bytes", mountpoint = "" }],
+      [for pair in setproduct(
+        concat(
+          contains(keys(vm), "ci_disk_gb") ? [local.grafana_talos_ci_mount] : [],
+          contains(keys(vm), "gpu_storage_disk_gb") ? [local.grafana_talos_gpu_storage_mount] : [],
+        ),
+        ["node_filesystem_avail_bytes", "node_filesystem_size_bytes"],
+      ) : { node = vm.name, measurement = pair[1], mountpoint = pair[0] }],
+    ) if startswith(key, "talos_")
+  ])
+
+  # An empty roster must stay valid SQL that returns no rows (noDataState reports it).
+  grafana_node_roster_sql = coalesce(
+    join("\nUNION ALL\n", [for series in local.grafana_node_roster :
+      "SELECT '${series.node}' AS node, '${series.measurement}' AS measurement, '${series.mountpoint}' AS mountpoint"
+    ]),
+    "SELECT '' AS node, '' AS measurement, '' AS mountpoint WHERE 0",
+  )
+
+  # Inject the roster and the same query used by task ctl -- cpu. Preserve YAML block indentation.
+  grafana_alert_rule_files = {
+    for name in local.grafana_alert_rules : name => replace(
+      replace(
+        file("${path.module}/grafana_assets/alerting/rules/${name}"),
+        "__NODE_ROSTER_SQL__",
+        indent(20, local.grafana_node_roster_sql)
+      ),
+      "__FLEET_SQL__",
+      indent(20, trimsuffix(trimspace(file("${path.module}/grafana_assets/sql/workload-regressions.sql")), ";"))
+    )
   }
 }
 
@@ -182,14 +226,7 @@ resource "kubernetes_config_map_v1" "grafana_alert_rule" {
     name      = "grafana-alert-${substr(sha256(each.value), 0, 16)}"
     namespace = local.grafana_namespace
   }
-  # Inject the same query used by task ctl -- cpu. Preserve YAML block indentation.
-  data = {
-    (each.value) = replace(
-      file("${path.module}/grafana_assets/alerting/rules/${each.value}"),
-      "__FLEET_SQL__",
-      indent(20, trimsuffix(trimspace(file("${path.module}/grafana_assets/sql/workload-regressions.sql")), ";"))
-    )
-  }
+  data = { (each.value) = local.grafana_alert_rule_files[each.value] }
 }
 
 resource "kubernetes_config_map_v1" "grafana_policies" {
