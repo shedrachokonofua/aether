@@ -76,6 +76,12 @@ locals {
   nextcloud_postgres_port = 5432
   nextcloud_redis_port    = 6379
 
+  # All long-running pods mounting the RWO nextcloud-custom-apps volume must
+  # stay on one node across independent Recreate rollouts.
+  nextcloud_rwo_node_selector = {
+    "kubernetes.io/hostname" = "talos-trinity"
+  }
+
   nextcloud_db_name      = "nextcloud"
   nextcloud_db_user      = "nextcloud"
   nextcloud_cnpg_cluster = "nextcloud-cnpg"
@@ -692,6 +698,8 @@ resource "kubernetes_deployment_v1" "nextcloud_server" {
         # No container here calls the Kubernetes API; do not mount a token.
         automount_service_account_token = false
 
+        node_selector = local.nextcloud_rwo_node_selector
+
         termination_grace_period_seconds = 120
 
         container {
@@ -997,7 +1005,10 @@ resource "kubernetes_service_v1" "nextcloud_server" {
 # (default, but worth knowing) so that scheduled tasks run via this loop.
 
 resource "kubernetes_deployment_v1" "nextcloud_cron" {
-  depends_on = [kubernetes_deployment_v1.nextcloud_server]
+  # Update concurrently with nextcloud_server so tofu never waits on a server
+  # rollout while an old cron pod still holds the RWO nextcloud-custom-apps
+  # volume on another node. crond runs cron.php on schedule and skips while
+  # maintenance mode is active.
 
   metadata {
     name      = "nextcloud-cron"
@@ -1029,22 +1040,9 @@ resource "kubernetes_deployment_v1" "nextcloud_cron" {
         # No container here calls the Kubernetes API; do not mount a token.
         automount_service_account_token = false
 
-        # Co-locate with the server pod so we can share the RWO custom-apps
-        # PVC. RWO mounts a single node; pod affinity keeps us there.
-        affinity {
-          pod_affinity {
-            required_during_scheduling_ignored_during_execution {
-              label_selector {
-                match_expressions {
-                  key      = "app"
-                  operator = "In"
-                  values   = [local.nextcloud_server_labels.app]
-                }
-              }
-              topology_key = "kubernetes.io/hostname"
-            }
-          }
-        }
+        # Pin to talos-trinity with node_selector so all long-running pods
+        # share the RWO custom-apps PVC on one node across Recreate rollouts.
+        node_selector = local.nextcloud_rwo_node_selector
 
         container {
           name  = "cron"
@@ -1210,21 +1208,9 @@ resource "kubernetes_deployment_v1" "nextcloud_task_worker" {
         # No container here calls the Kubernetes API; do not mount a token.
         automount_service_account_token = false
 
-        # Co-locate with the server pod for RWO custom-apps PVC sharing.
-        affinity {
-          pod_affinity {
-            required_during_scheduling_ignored_during_execution {
-              label_selector {
-                match_expressions {
-                  key      = "app"
-                  operator = "In"
-                  values   = [local.nextcloud_server_labels.app]
-                }
-              }
-              topology_key = "kubernetes.io/hostname"
-            }
-          }
-        }
+        # Pin to talos-trinity with node_selector so all long-running pods
+        # share the RWO custom-apps PVC on one node across Recreate rollouts.
+        node_selector = local.nextcloud_rwo_node_selector
 
         container {
           name  = "worker"
