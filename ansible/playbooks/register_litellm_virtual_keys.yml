@@ -165,13 +165,15 @@
         - gemini/gemini-decision-1
         - gemini/gemini-decision-2
       # Orion Next (its worker, judge.js): one decision model for small choices,
-      # and the local reranker for what must not leave the house. No generative
-      # model. Its budget and rate stand in litellm_orion_next_limits.
+      # and the local reranker for what must not leave the house. The local
+      # speech model writes down what the owner dictates. No generative model.
+      # Its budget and rate stand in litellm_orion_next_limits.
       orion_next:
         - gemini/gemini-decision-2
         - gemini/gemini-decision-1
         - aether/qwen3-vl-reranker-8b
         - aether/qwen3-embedding-0.6b
+        - aether/qwen3-asr
       # Daimyo memory eval (tofu/home/kubernetes/daimyo_memory_eval.tf): the
       # answering model of its baseline arms and the judge.
       memory_eval:
