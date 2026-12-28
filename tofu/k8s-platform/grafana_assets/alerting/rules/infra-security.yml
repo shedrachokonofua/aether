@@ -660,6 +660,91 @@ groups:
           summary: "Tetragon untrusted-tier activity {{ $labels.policy }} observed"
           description: "Policy fired in {{ $labels.namespace }} in the last 12 hours"
 
+      # One row for each node: 1 = losing or unknown, 0 = clean. A node that
+      # stops reporting stays in the result, so the alert cannot resolve on
+      # missing data. The node set is the newest kube_node_info snapshot, which
+      # survives a collection gap. Tetragon is scraped every 30 s: a gap above
+      # 90 s (three intervals) makes the 15 min window incomplete.
+      - uid: tetragon-export-loss
+        title: Tetragon Export Loss
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 990
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                WITH (
+                  SELECT max(TimeUnix)
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'kube-state-metrics' AND MetricName = 'kube_node_info' AND bitAnd(Flags, 1) = 0
+                ) AS node_snapshot
+                SELECT expected.node AS node, toFloat64(if(observed.clean = 1, 0, 1)) AS value
+                FROM (
+                  SELECT DISTINCT Attributes['node'] AS node
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'kube-state-metrics' AND MetricName = 'kube_node_info' AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix > node_snapshot - INTERVAL 2 MINUTE
+                ) AS expected
+                LEFT JOIN (
+                  SELECT node,
+                    times[1] <= toUnixTimestamp64Milli(now64(3) - INTERVAL 15 MINUTE)
+                      AND times[-1] >= toUnixTimestamp64Milli(now64(3) - INTERVAL 90 SECOND)
+                      AND arrayMax(arrayDifference(times)) <= 90000
+                      AND arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(totals), totals)) = 0 AS clean
+                  FROM (
+                    SELECT Attributes['node'] AS node,
+                      arraySort(groupArray((toUnixTimestamp64Milli(TimeUnix), Value))) AS samples,
+                      arrayMap(s -> s.1, samples) AS times,
+                      arrayMap(s -> s.2, samples) AS totals
+                    FROM otel.otel_metrics_sum
+                    WHERE ServiceName = 'tetragon' AND MetricName = 'tetragon_export_ratelimit_events_dropped_total'
+                      AND bitAnd(Flags, 1) = 0
+                      AND TimeUnix >= now() - INTERVAL 990 SECOND
+                    GROUP BY node
+                  )
+                ) AS observed ON observed.node = expected.node
+                ORDER BY node
+              queryType: sql
+              editorType: sql
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        # A query error is also an unknown state. Both settings apply Alerting to
+        # every existing node instance, so neither one resolves an active alert.
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 0s
+        labels:
+          severity: warning
+          domain: security
+        annotations:
+          summary: "Tetragon on {{ $labels.node }} is losing events or has incomplete metrics"
+          description: "In the last 15 minutes the export rate limit dropped events, or samples are missing. Only a complete window with no drop resolves this alert."
+
       - uid: tetragon-pipeline-dead
         title: Tetragon Pipeline Dead
         condition: C

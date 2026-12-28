@@ -118,6 +118,15 @@ resource "helm_release" "tetragon" {
       enableProcessCred = true
       enableProcessNs   = true
       exportRateLimit   = 1200
+      # One filter per line. An event that matches any line is not exported.
+      # The first two lines are the chart defaults. The third line drops only
+      # the exec and exit records of the shell helpers that the game-server udev
+      # script starts in a loop. Policy events from the same processes pass.
+      exportDenyList = <<-EOT
+        {"health_check":true}
+        {"namespace":["", "cilium", "kube-system"]}
+        {"event_set":["PROCESS_EXEC","PROCESS_EXIT"],"namespace":["games"],"pod_regex":["^game-server-"],"binary_regex":["^/usr/bin/(sleep|mkdir|dirname|basename|cat)$"],"parent_binary_regex":["^/usr/bin/bash$"],"parent_arguments_regex":["^/usr/bin/start-dumb-udev\\.sh$"]}
+      EOT
       # Tetragon masks each captured group before it writes a record.
       # This list covers known credential formats only.
       redactionFilters = jsonencode({
