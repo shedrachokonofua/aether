@@ -687,6 +687,292 @@ groups:
           summary: "SMART failure on {{ $labels.instance }} {{ $labels.device }}"
           description: "Disk SMART status indicates failure - replace disk immediately"
 
+      # Pool and disk damage on smith. A disk is known by its serial number, because
+      # device names can move. The serial comes from smartctl_device in the same
+      # scrape. The disk rules and the data-missing rule must keep the same filters,
+      # so that a quiet data-missing rule shows that they match live rows.
+      # bitAnd(Flags, 1) = 0 drops the Value=0 marker rows of a scrape gap.
+      - uid: smith-hdd-pool-not-online
+        title: Smith HDD Pool Not Online
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT Attributes['zpool'] AS zpool, argMax(Value, TimeUnix) AS value
+                FROM otel.otel_metrics_gauge
+                WHERE MetricName = 'node_zfs_zpool_state'
+                  AND ServiceName = 'proxmox-hosts-node'
+                  AND ResourceAttributes['host.name'] = 'smith'
+                  AND Attributes['zpool'] = 'hdd'
+                  AND Attributes['state'] = 'online'
+                  AND bitAnd(Flags, 1) = 0
+                  AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                GROUP BY zpool
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ZFS pool hdd on smith is not online"
+          description: "Check the pool with zpool status hdd on smith."
+
+      - uid: smith-hdd-disk-reallocated-rise
+        title: Smith HDD Disk Reallocated Sectors Rose
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 86400
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT
+                  d.serial AS serial,
+                  if(
+                    countIf(a.TimeUnix < $__toTime - INTERVAL 3 HOUR) = 0,
+                    0,
+                    argMax(a.Value, a.TimeUnix) - argMaxIf(a.Value, a.TimeUnix, a.TimeUnix < $__toTime - INTERVAL 3 HOUR)
+                  ) AS value
+                FROM (
+                  SELECT TimeUnix, Attributes['device'] AS device, Attributes['attribute_id'] AS attribute_id, Value
+                  FROM otel.otel_metrics_gauge
+                  WHERE MetricName = 'smartctl_device_attribute'
+                    AND ServiceName = 'proxmox-hosts-smart'
+                    AND ResourceAttributes['host.name'] = 'smith'
+                    AND Attributes['attribute_id'] = '5'
+                    AND Attributes['attribute_value_type'] = 'raw'
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                ) AS a
+                INNER JOIN (
+                  SELECT TimeUnix, Attributes['device'] AS device, Attributes['serial_number'] AS serial
+                  FROM otel.otel_metrics_gauge
+                  WHERE MetricName = 'smartctl_device'
+                    AND ServiceName = 'proxmox-hosts-smart'
+                    AND ResourceAttributes['host.name'] = 'smith'
+                    AND Attributes['serial_number'] IN ('Y6GV148C', 'Y5JEBNVC', '7LG49D1K', '9RH1MV0C')
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                ) AS d ON a.device = d.device AND a.TimeUnix = d.TimeUnix
+                GROUP BY serial
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Pool hdd on smith: disk {{ $labels.serial }} has new reallocated sectors'
+          description: 'The raw value of SMART attribute 5 rose by {{ $values.B.Value | printf "%.0f" }} against its value from more than 3 hours ago. This rule cannot see a rise across a data outage longer than about 21 hours.'
+
+      - uid: smith-hdd-disk-pending-sectors
+        title: Smith HDD Disk Pending Sectors
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT d.serial AS serial, argMax(a.Value, a.TimeUnix) AS value
+                FROM (
+                  SELECT TimeUnix, Attributes['device'] AS device, Attributes['attribute_id'] AS attribute_id, Value
+                  FROM otel.otel_metrics_gauge
+                  WHERE MetricName = 'smartctl_device_attribute'
+                    AND ServiceName = 'proxmox-hosts-smart'
+                    AND ResourceAttributes['host.name'] = 'smith'
+                    AND Attributes['attribute_id'] = '197'
+                    AND Attributes['attribute_value_type'] = 'raw'
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                ) AS a
+                INNER JOIN (
+                  SELECT TimeUnix, Attributes['device'] AS device, Attributes['serial_number'] AS serial
+                  FROM otel.otel_metrics_gauge
+                  WHERE MetricName = 'smartctl_device'
+                    AND ServiceName = 'proxmox-hosts-smart'
+                    AND ResourceAttributes['host.name'] = 'smith'
+                    AND Attributes['serial_number'] IN ('Y6GV148C', 'Y5JEBNVC', '7LG49D1K', '9RH1MV0C')
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                ) AS d ON a.device = d.device AND a.TimeUnix = d.TimeUnix
+                GROUP BY serial
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Pool hdd on smith: disk {{ $labels.serial }} has pending sectors'
+          description: 'SMART attribute 197 is {{ $values.B.Value | printf "%.0f" }}. The disk could not read these sectors.'
+
+      - uid: smith-hdd-disk-data-missing
+        title: Smith HDD Disk Data Missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT series, serial, toUInt8(max(seen) = 0) AS value
+                FROM (
+                  SELECT 'pool_state' AS series, '' AS serial, 0 AS seen
+                  UNION ALL
+                  SELECT
+                    concat('attribute_', arrayJoin(['5', '197'])) AS series,
+                    arrayJoin(['Y6GV148C', 'Y5JEBNVC', '7LG49D1K', '9RH1MV0C']) AS serial,
+                    0 AS seen
+                  UNION ALL
+                  SELECT 'pool_state' AS series, '' AS serial, 1 AS seen
+                  FROM otel.otel_metrics_gauge
+                  WHERE MetricName = 'node_zfs_zpool_state'
+                    AND ServiceName = 'proxmox-hosts-node'
+                    AND ResourceAttributes['host.name'] = 'smith'
+                    AND Attributes['zpool'] = 'hdd'
+                    AND Attributes['state'] = 'online'
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                  UNION ALL
+                  SELECT concat('attribute_', a.attribute_id) AS series, d.serial AS serial, 1 AS seen
+                  FROM (
+                    SELECT TimeUnix, Attributes['device'] AS device, Attributes['attribute_id'] AS attribute_id, Value
+                    FROM otel.otel_metrics_gauge
+                    WHERE MetricName = 'smartctl_device_attribute'
+                      AND ServiceName = 'proxmox-hosts-smart'
+                      AND ResourceAttributes['host.name'] = 'smith'
+                      AND Attributes['attribute_id'] IN ('5', '197')
+                      AND Attributes['attribute_value_type'] = 'raw'
+                      AND bitAnd(Flags, 1) = 0
+                      AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                  ) AS a
+                  INNER JOIN (
+                    SELECT TimeUnix, Attributes['device'] AS device, Attributes['serial_number'] AS serial
+                    FROM otel.otel_metrics_gauge
+                    WHERE MetricName = 'smartctl_device'
+                      AND ServiceName = 'proxmox-hosts-smart'
+                      AND ResourceAttributes['host.name'] = 'smith'
+                      AND Attributes['serial_number'] IN ('Y6GV148C', 'Y5JEBNVC', '7LG49D1K', '9RH1MV0C')
+                      AND bitAnd(Flags, 1) = 0
+                      AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                  ) AS d ON a.device = d.device AND a.TimeUnix = d.TimeUnix
+                )
+                GROUP BY series, serial
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Pool hdd on smith: no data for {{ $labels.series }}{{ if $labels.serial }} of disk {{ $labels.serial }}{{ end }}'
+          description: 'No sample in the last 10 minutes, so the pool and disk damage alerts may be blind. A planned disk replacement needs an update to the serial list in the smith-hdd-disk rules.'
+
       - uid: proxmox-node-exporter-down
         title: Proxmox Node Exporter Down
         condition: C
