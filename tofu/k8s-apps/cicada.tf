@@ -17,8 +17,9 @@ locals {
   # Pinned so/cicada main commit SHA whose CI published OCI charts
   # (`cicada` + `cicada-daimyo`) at version `0.1.0-g<sha>`.
   # 11622dd7 (pipeline 34033) rolls !225 (fail fast and bound retries on record-answer and block-external).
-  cicada_release        = "11622dd7ac5eb0edb848ef4f9bad13418c1cc36d"
-  cicada_daimyo_release = "11622dd7ac5eb0edb848ef4f9bad13418c1cc36d"
+  # 8cf3a171 (pipeline 34073) rolls !226 (allowPushOptions: false on git-write grants in cicada-daimyo chart).
+  cicada_release        = "8cf3a1713a77d7f6a73f0f652e876cd7ee64eeed"
+  cicada_daimyo_release = "8cf3a1713a77d7f6a73f0f652e876cd7ee64eeed"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
   cicada_image_digest   = "sha256:2ead8d58295f94cb65f44bc8d8b2a2f35631b346d5ec89b2afb08057ccf81dd8"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
