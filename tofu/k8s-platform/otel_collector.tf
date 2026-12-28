@@ -761,6 +761,20 @@ resource "helm_release" "otel_collector_deployment" {
         k8s_cluster = {
           metadata_collection_interval = "5m"
         }
+        # Pull core v1 Pods every 30s so ClickHouse receives complete per-pod
+        # request, init-order, restartPolicy, pod-level override, overhead, and
+        # status/resize fields (uses existing pods get/list/watch RBAC).
+        # transform/pod_requests strictly allowlists those keys before export.
+        "k8sobjects/pods" = {
+          auth_type = "serviceAccount"
+          objects = [{
+            name           = "pods"
+            group          = ""
+            mode           = "pull"
+            interval       = "30s"
+            field_selector = "status.phase!=Succeeded,status.phase!=Failed"
+          }]
+        }
         prometheus = {
           config = {
             scrape_configs = [
@@ -1545,6 +1559,48 @@ resource "helm_release" "otel_collector_deployment" {
             ]
           }]
         }
+        # Strict allowlist minimization for pulled v1 Pod objects: exports only
+        # identity, container/init-container request specs (preserving index and
+        # restartPolicy), pod-level requests, overhead, and Kubernetes v1.36.5
+        # PodRequests status/resize fields. A present requests, overhead,
+        # resources or allocatedResources object that has no other exported key
+        # exports <path>.present=true.
+        # Never exports env, command, args, annotations, labels, images, volumes,
+        # or messages. error_mode=propagate ensures a transform failure drops the
+        # record instead of exporting a full Pod object.
+        "transform/pod_requests" = {
+          error_mode = "propagate"
+          log_statements = [
+            {
+              context = "resource"
+              statements = [
+                "set(attributes[\"service.name\"], \"k8s-pod-requests\")",
+                "set(attributes[\"service.namespace\"], \"observability\")",
+                "set(attributes[\"log.source\"], \"k8s_pod_requests\")",
+              ]
+            },
+            {
+              context = "log"
+              statements = [
+                "set(attributes[\"aether.pod_requests.schema\"], \"1\")",
+                "set(body, \"{}\") where not IsMap(body)",
+                # flatten drops empty maps, but Kubernetes reads a present
+                # resources object differently from a missing one. Mark every
+                # present object, then drop the marker where a cpu, memory or
+                # requests key already proves presence (row size). Quotes inside
+                # string values are escaped, so these match only real keys.
+                "set(cache[\"pod\"], String(body)) where IsMap(body)",
+                "replace_pattern(cache[\"pod\"], \"\\\"(requests|overhead|resources|allocatedResources)\\\":\\\\{\", \"\\\"$$1\\\":{\\\"present\\\":true,\") where IsMap(body)",
+                "replace_pattern(cache[\"pod\"], \"\\\"present\\\":true,\\\\}\", \"\\\"present\\\":true}\") where IsMap(body)",
+                "replace_pattern(cache[\"pod\"], \"\\\"present\\\":true,\\\"(cpu|memory)\\\":\", \"\\\"$$1\\\":\") where IsMap(body)",
+                "replace_pattern(cache[\"pod\"], \"\\\"present\\\":true,((?:\\\"claims\\\":\\\\[[^\\\\[\\\\]]*\\\\],)?(?:\\\"limits\\\":\\\\{[^{}]*\\\\},)?\\\"requests\\\":\\\\{)\", \"$$1\") where IsMap(body)",
+                "set(body, ParseJSON(cache[\"pod\"])) where IsMap(body)",
+                "flatten(body) where IsMap(body)",
+                "keep_matching_keys(body, \"^(metadata\\\\.(namespace|name|uid)|spec\\\\.(nodeName|resources\\\\.present|(resources\\\\.requests|overhead)\\\\.(cpu|memory|present)|(containers|initContainers)\\\\.\\\\d+\\\\.(name|resources\\\\.present|resources\\\\.requests\\\\.(cpu|memory|present))|initContainers\\\\.\\\\d+\\\\.restartPolicy)|status\\\\.(phase|resources\\\\.present|(allocatedResources|resources\\\\.requests)\\\\.(cpu|memory|present)|(containerStatuses|initContainerStatuses)\\\\.\\\\d+\\\\.(name|resources\\\\.present|(allocatedResources|resources\\\\.requests)\\\\.(cpu|memory|present))|conditions\\\\.\\\\d+\\\\.(type|reason|status)|nodeAllocatableResourceClaimStatuses\\\\.\\\\d+\\\\.resources\\\\.(cpu|memory|present)))$\") where IsMap(body)",
+              ]
+            },
+          ]
+        }
       })
       exporters = local.otel_cluster_exporters
       service = {
@@ -1552,6 +1608,7 @@ resource "helm_release" "otel_collector_deployment" {
         pipelines = {
           logs                 = { receivers = ["k8sobjects"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
           "logs/entity_events" = { receivers = ["k8s_cluster"], processors = ["memory_limiter", "resource", "transform/entity_events"], exporters = ["otlphttp"] }
+          "logs/pod_requests"  = { receivers = ["k8sobjects/pods"], processors = ["memory_limiter", "resource", "transform/pod_requests"], exporters = ["otlphttp"] }
           metrics              = { receivers = ["k8s_cluster", "prometheus"], processors = local.otel_processor_chain, exporters = ["otlphttp"] }
           traces               = null
         }
