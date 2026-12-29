@@ -30,7 +30,7 @@ home_gateway_stack:
   node: "trinity"
   admin: "aether"
   cores: 4
-  memory: 4096
+  memory: 8192
   disk_gb: 48
   ip: "10.0.2.2"
   gateway: "10.0.2.1"
