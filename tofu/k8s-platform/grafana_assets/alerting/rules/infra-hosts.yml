@@ -1063,6 +1063,71 @@ groups:
           summary: "Site exporter down: {{ $labels.service }} on {{ $labels.host }} ({{ $labels.site }})"
           description: "Not scraped for 5 min. Home reaches each site host only over its own tunnel from the router (link wg10, vigilant wg11, rama wg12), so either the host is down or that tunnel is. If WireGuard Tunnel Not Handshaking also fires for this host's tunnels to the other sites, the host is down; if not, its tunnel from home is."
 
+      # link is the AWS hub. Its Caddy serves the AWS sign-in through Keycloak.
+      # The 120 s window is four 30 s scrapes. It is shorter than the pending
+      # period, so an old low sample cannot fire the alert after scrapes stop.
+      # No samples give no row. Site Exporter Down reports that case.
+      # A failed scrape writes Value 0 with Flags 1. The query drops that row
+      # before argMax, so it cannot hide an earlier valid reading.
+      #
+      # Read-only runtime check, with a Grafana Viewer token (grafana_sa_token):
+      #   GET /api/prometheus/grafana/api/v1/rules?rule_uid=link-low-available-memory
+      #     Expect one rule: duration 300, health "ok", isPaused false, no
+      #     lastError, and the query and threshold below. Read it again after
+      #     more than 1 minute: lastEvaluation must advance. Normal memory
+      #     gives state "inactive".
+      #   POST /api/ds/query with the rawSql below over the last 120 s gives the
+      #     value that the rule reads.
+      - uid: link-low-available-memory
+        title: Link Low Available Memory
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT Attributes['host'] AS host, argMax(Value, TimeUnix) AS value
+                FROM otel.otel_metrics_gauge
+                WHERE ServiceName = 'site-node-exporter' AND MetricName = 'node_memory_MemAvailable_bytes' AND Attributes['host'] = 'link' AND TimeUnix BETWEEN $__fromTime AND $__toTime AND bitAnd(Flags, 1) = 0
+                GROUP BY host
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [125829120]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low available memory on {{ $labels.host }}"
+          description: 'Available memory is {{ humanize1024 $values.B.Value }}B. The limit is 120 MiB. Caddy on this host serves the AWS sign-in through Keycloak.'
+
       # Every site tunnel sends a keepalive every 25 s and re-handshakes about
       # every 2 min, so on a healthy tunnel the last handshake is never more
       # than ~135 s old (14-day backtest to 2026-12-07: only rama's outage
