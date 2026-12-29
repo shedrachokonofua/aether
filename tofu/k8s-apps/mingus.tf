@@ -174,12 +174,25 @@ resource "kubectl_manifest" "mingus_cnpg_cluster" {
       imageName            = local.mingus_cnpg_image
       imagePullSecrets     = [{ name = kubernetes_secret_v1.mingus_registry.metadata[0].name }]
       resources = {
-        requests = { cpu = "250m", memory = "512Mi" }
-        limits   = { cpu = "2", memory = "3Gi" }
+        requests = { cpu = "250m", memory = "1536Mi" }
+        limits   = { cpu = "4", memory = "3Gi" }
       }
       storage = {
         size         = "20Gi"
         storageClass = local.cnpg_storage_class
+      }
+      postgresql = {
+        shared_preload_libraries = ["pg_stat_statements"]
+        parameters = {
+          shared_buffers             = "1GB"
+          work_mem                   = "16MB"
+          effective_cache_size       = "2GB"
+          random_page_cost           = "1.1"
+          track_io_timing            = "on"
+          log_temp_files             = "0"
+          compute_query_id           = "on"
+          "pg_stat_statements.track" = "top"
+        }
       }
       plugins = local.cnpg_plugin_specs["mingus"]
       bootstrap = {
@@ -224,6 +237,7 @@ resource "kubernetes_persistent_volume_claim_v1" "mingus_mmap" {
 resource "kubernetes_deployment_v1" "mingus_service" {
   depends_on = [
     kubernetes_secret_v1.mingus_env,
+    kubernetes_secret_v1.mingus_s3,
     kubernetes_secret_v1.mingus_registry,
     kubernetes_persistent_volume_claim_v1.mingus_mmap,
     kubectl_manifest.mingus_cnpg_cluster,
@@ -314,6 +328,25 @@ resource "kubernetes_deployment_v1" "mingus_service" {
             }
           }
 
+          env_from {
+            secret_ref {
+              name = kubernetes_secret_v1.mingus_s3.metadata[0].name
+            }
+          }
+
+          # Bypass Caddy/gateway 10.0.2.2 for internal S3 bundle sync.
+          env {
+            name  = "S3_ENDPOINT"
+            value = "http://10.0.2.11:8333"
+          }
+          env {
+            name  = "MINGUS_MMAP_CACHE_DIR"
+            value = "/tmp/mingus-mmap"
+          }
+          env {
+            name  = "MINGUS_RELOAD_POLL_SECONDS"
+            value = "60"
+          }
           env {
             name  = "OPENBLAS_NUM_THREADS"
             value = "2"
@@ -386,7 +419,7 @@ resource "kubernetes_deployment_v1" "mingus_service" {
         volume {
           name = "tmp"
           empty_dir {
-            size_limit = "256Mi"
+            size_limit = "4Gi"
           }
         }
       }
@@ -467,5 +500,171 @@ resource "kubernetes_manifest" "pop_mingus_egress" {
         toPorts = [{ ports = [{ port = tostring(local.mingus_port), protocol = "TCP" }] }]
       }]
     }
+  }
+}
+
+# --- Automatic shard-to-catalog promoter & S3 index publisher ----------------
+# Promotes pipeline_recordings state='heard' -> 'live' in shard batches,
+# places new songs on the frozen 2D map via k-NN, and auto-publishes versioned
+# mmap bundles to SeaweedFS every 25,000 songs or after 30 min idle.
+
+resource "kubernetes_deployment_v1" "mingus_promoter" {
+  depends_on = [
+    kubernetes_secret_v1.mingus_env,
+    kubernetes_secret_v1.mingus_s3,
+    kubernetes_secret_v1.mingus_registry,
+    kubectl_manifest.mingus_cnpg_cluster,
+  ]
+
+  wait_for_rollout = false
+
+  metadata {
+    name      = "mingus-promoter"
+    namespace = local.mingus_namespace
+    labels = {
+      "app.kubernetes.io/name"       = "mingus-promoter"
+      "app.kubernetes.io/part-of"    = "mingus"
+      "app.kubernetes.io/managed-by" = "opentofu"
+    }
+    annotations = {
+      "roller.aether.sh/enabled" = "true"
+    }
+  }
+
+  spec {
+    replicas = 1
+
+    strategy {
+      type = "Recreate"
+    }
+
+    selector {
+      match_labels = {
+        "app.kubernetes.io/name" = "mingus-promoter"
+      }
+    }
+
+    template {
+      metadata {
+        labels = {
+          "app.kubernetes.io/name"       = "mingus-promoter"
+          "app.kubernetes.io/part-of"    = "mingus"
+          "app.kubernetes.io/managed-by" = "opentofu"
+        }
+        annotations = {
+          "aether.shdr.ch/env-sha" = nonsensitive(sha256(jsonencode(merge(
+            kubernetes_secret_v1.mingus_env.data,
+            kubernetes_secret_v1.mingus_s3.data,
+          ))))
+        }
+      }
+
+      spec {
+        automount_service_account_token = false
+        enable_service_links            = false
+
+        affinity {
+          node_affinity {
+            required_during_scheduling_ignored_during_execution {
+              node_selector_term {
+                match_expressions {
+                  key      = "kubernetes.io/arch"
+                  operator = "In"
+                  values   = ["amd64"]
+                }
+              }
+            }
+          }
+        }
+
+        security_context {
+          run_as_non_root = true
+          run_as_user     = 65532
+          run_as_group    = 65532
+          seccomp_profile { type = "RuntimeDefault" }
+        }
+
+        image_pull_secrets {
+          name = kubernetes_secret_v1.mingus_registry.metadata[0].name
+        }
+
+        container {
+          name              = "mingus-promoter"
+          image             = local.mingus_image
+          image_pull_policy = "Always"
+          command = [
+            "python", "-m", "mingus.pipeline.cli", "promote",
+            "--model-version", local.mingus_model_version,
+            "--s3-endpoint", "http://10.0.2.11:8333",
+            "--mmap-dir", "/tmp/mingus-mmap-build",
+            "--batch-shards", "24",
+            "--publish-every", "25000",
+            "--publish-idle-seconds", "1800",
+            "--poll-seconds", "10",
+          ]
+
+          env_from {
+            secret_ref {
+              name = kubernetes_secret_v1.mingus_env.metadata[0].name
+            }
+          }
+
+          env_from {
+            secret_ref {
+              name = kubernetes_secret_v1.mingus_s3.metadata[0].name
+            }
+          }
+
+          env {
+            name  = "S3_ENDPOINT"
+            value = "http://10.0.2.11:8333"
+          }
+          env {
+            name  = "OPENBLAS_NUM_THREADS"
+            value = "2"
+          }
+          env {
+            name  = "OMP_NUM_THREADS"
+            value = "2"
+          }
+          env {
+            name  = "MKL_NUM_THREADS"
+            value = "2"
+          }
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            run_as_non_root            = true
+            capabilities { drop = ["ALL"] }
+          }
+
+          resources {
+            requests = { cpu = "250m", memory = "512Mi" }
+            limits   = { cpu = "2", memory = "3Gi" }
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "4Gi"
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      spec[0].template[0].spec[0].priority_class_name,
+      spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
+      metadata[0].annotations["kubernetes.io/change-cause"],
+    ]
   }
 }
