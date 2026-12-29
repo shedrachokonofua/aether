@@ -406,6 +406,7 @@ resource "talos_machine_configuration_apply" "this" {
                 cpu    = "200m"
                 memory = "3Gi"
               }
+              limits = { memory = "10Gi" }
             }
           }
           etcd = {

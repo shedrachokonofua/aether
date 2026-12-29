@@ -1,14 +1,30 @@
-# talos-neo eviction floor: owner handover
+# talos-neo eviction floor and API server limit: owner handover
 
 This note hands over one owner task. It does not apply anything. Only the owner
-applies `core`. No agent runs `yuba apply`.
+applies `core`. No agent runs `yuba apply`. A merge to `main` does not apply
+`core`.
 
-The goal is that kubelet (the node agent) evicts a pod before Talos (the node
-operating system) kills pods on `talos-neo` (the GPU node).
+The goal is that Talos (the node operating system) does not kill important pods
+when node memory stalls. The API server memory limit takes `kube-apiserver` off
+the list of pods that Talos can select. The eviction floor lets kubelet (the
+node agent) evict a pod on `talos-neo` (the GPU node) before memory runs out.
 
-Two changes are on `main` and wait for `core`: a 14 GiB eviction floor and a
-384 GB system disk. **Apply the disk first. Apply the floor second.** Use two
-checkouts. Do not apply `main` as written.
+Three changes are on `main` and wait for `core`: a 384 GB system disk, a 10 GiB
+API server limit and a 14 GiB eviction floor. Do not apply `main` as written.
+Use this order:
+
+1. [Disk apply](#1-disk-apply): 256 to 384 GB.
+2. [Controlled restart](#2-controlled-restart).
+3. [API server limit apply](#3-api-server-limit-apply), one node at a time.
+4. [Floor apply](#4-floor-apply).
+
+None of the four steps is done (see [Ledger](#ledger)).
+
+| Step | `disk_gb: 384` | API server limit | Floor line |
+| --- | --- | --- | --- |
+| 1. Disk | yes | **removed** | **removed** |
+| 3. Limit | yes | yes | **removed** |
+| 4. Floor | yes | yes | yes |
 
 ## State
 
@@ -42,46 +58,77 @@ December. It changes `talos_neo.disk_gb` from 256 to 384.
 `disk[0].file_id`. Proxmox cannot shrink the disk. A checkout with
 `disk_gb: 256` asks for a shrink of a grown disk.
 
+### API server limit
+
+`tofu/home/talos_cluster.tf` sets
+`cluster.apiServer.resources.limits.memory: 10Gi` for every control-plane node:
+`talos-trinity`, `talos-neo` and `talos-oracle`. The requests stay 3Gi and
+200m CPU. `GOMEMLIMIT` stays 7 GiB. There is no CPU limit. If one API server
+exceeds 10 GiB, the Linux kernel kills it.
+
+Sizing evidence: ClickStack `otel.otel_metrics_gauge`, container
+`kube-apiserver`, metrics `container_memory_working_set_bytes` (working set) and
+`container_memory_rss` (RSS). The read covers 28 November to 28 December 2026,
+22:00Z. It uses the last sample of each 15-second bucket and no long-window
+rollup.
+
+| Node | Working-set peak | RSS peak | History |
+| --- | --- | --- | --- |
+| `talos-neo` | 7.05 GiB (19 Dec 03:26Z) | 6.97 GiB (20 Dec 01:29Z) | 30 days |
+| `talos-trinity` | 6.79 GiB (18 Dec 21:56Z) | 6.75 GiB (19 Dec 21:48Z) | 30 days |
+| `talos-oracle` | 4.50 GiB (28 Dec 19:34Z) | 4.48 GiB (28 Dec 19:34Z) | 25 Dec 05:00Z to 28 Dec, about 3.7 days |
+| `talos-niobe` (now a worker, earlier control plane) | 6.69 GiB (19 Dec 11:49Z) | 6.64 GiB (19 Dec 12:08Z) | ends 25 Dec 06:00Z |
+
+The highest peak is 2.95 GiB below the limit.
+
+`talos-oracle` has less than 7 days of history. **Before step 3, read its
+working-set and RSS peaks again.** **Stop** if a peak is 9 GiB or more.
+
 ### Ledger
 
-`yuba_status` read at 2026-12-27T10:54Z:
+Live state, read on 28 December 2026 at 21:39Z:
 
-| Field | `core` | `identity` |
-| --- | --- | --- |
-| Last applied SHA | `b03b7b0a82d0d2036427194be3644ace765f1792` | `d1f3b4203602c23d813d82957fd1abd4df12e376` |
-| Last mainline SHA | `b03b7b0a82d0d2036427194be3644ace765f1792` | `d1f3b4203602c23d813d82957fd1abd4df12e376` |
-| Targeted debt | true | false |
-| Active lease | none | none |
-| WIP | listed, see below | none |
-| Out-of-band drift | false | false |
+| Item | Value |
+| --- | --- |
+| `talos-neo` ephemeral storage capacity | 266,048,592 KiB (about 254 GiB) |
+| `talos-neo` memory capacity | 82,316,848 KiB |
+| `talos-neo` memory allocatable | 81,690,160 KiB |
+| Last applied `core` commit (`yuba status`) | `b03b7b0a82d0d2036427194be3644ace765f1792` |
+| Targeted debt | true |
+| Active `core` lease | none |
+| Out-of-band drift | none |
 
-The `core` WIP belongs to shdrch, worktree `feat/wsa-build-vm` (kind `human`).
-It touched `module.home.proxmox_virtual_environment_vm.build_stack`. It dates
-from 2026-12-26T10:24:58Z. Its expiry time, 2026-12-27T10:24:58Z, is past, but
-the read still lists it. No stack had an active lease or out-of-band drift.
+**The 384 GB disk is not live.** Storage capacity is still about 254 GiB.
 
-**The floor and the 384 GB disk are not live.** This is an inference from the
-ledger. The last applied SHA of `core`, `b03b7b0a`, is older than both changes.
-The latest recorded `core` run started at 2026-12-26T10:24:56Z, also before
-both merges. It changed only the `build-stack` VM.
+**The 14Gi floor is not live.** Capacity minus allocatable is 612 MiB.
+
+`yuba status` also lists unfinished work from worktree `feat/wsa-build-vm`. It
+touches `module.home.proxmox_virtual_environment_vm.build_stack`. Its lease
+expired on 27 December at 10:24Z.
 
 Before each apply, run `yuba status`. Do not overwrite the WIP lease of another
-worktree (`AGENTS.md`, rule 1).
+worktree (`AGENTS.md`, rule 1). `yuba apply` refuses while another holder has a
+WIP lease, also an expired one. The holder of that lease must merge or drop it.
+Do not pass `--take` or `--allow`.
 
-## What both checkouts need
+Yuba identifies a lease holder by host and branch name. Run all steps on one
+host and one local branch, and change its content between steps.
+
+## What every checkout needs
 
 `core` is `run: local` in `yuba.yml`. `scripts/ci-yuba-apply.bb` passes
 `--skip-local`, so the `yuba-apply` job on `main` never applies `core`.
 
-Each checkout must have all of these:
+The checkout for each step must have all of these:
 
 - `talos_neo.disk_gb: 384`.
 - The live Talos layout.
 - The `build-stack` declaration from so/aether!381.
 - A declaration for every resource that is live from an unmerged branch.
 
-`main` does not have the live Talos layout. Add it to each checkout. Compared
-with the floor checkout, the disk checkout omits only the floor line.
+`main` does not have the live Talos layout: `talos-trinity`, `talos-neo` and
+`talos-oracle` as control-plane nodes, `talos-niobe` as a worker, and 80 GiB
+(81920 MiB) for `talos-neo`. Add it to each checkout.
 
 | Node | `main` | Live (`k8s-ro`, 27 December) |
 | --- | --- | --- |
@@ -92,8 +139,9 @@ with the floor checkout, the disk checkout omits only the floor line.
 `tofu/home/talos_cluster.tf` passes `memory` to the VM. A checkout with
 `memory: 98304` tries to return `talos-neo` to 96 GiB.
 
-Open so/aether!383 (`feat/ws0-talos-oracle-etcd`, head
-`ec824c94f49389f8a4dae00b0f840cac0f10adb6`) stages this layout:
+so/aether!383 (`feat/ws0-talos-oracle-etcd`) is open and conflicts with `main`
+(read 28 December, head `ec824c94f49389f8a4dae00b0f840cac0f10adb6`). It stages
+this layout:
 
 - `talos_neo.memory: 81920`.
 - `talos_oracle`: VM 1047, 40 GiB, control plane.
@@ -107,10 +155,12 @@ Open so/aether!383 (`feat/ws0-talos-oracle-etcd`, head
 ## 1. Disk apply
 
 1. Start from `main` and add the live Talos layout.
-2. Remove only the `talos_neo` floor line: the key
-   `kubelet_eviction_memory_available` and its three comment lines. Do not
-   commit this removal to `main`.
-3. Follow the steps in the so/aether!289 description. Its commands name
+2. Remove the `talos_neo` floor line from `config/vm.yml`: the key
+   `kubelet_eviction_memory_available` and its three comment lines.
+3. Remove the API server limit from `tofu/home/talos_cluster.tf`: the line
+   `limits = { memory = "10Gi" }`.
+4. Do not commit these removals to `main`.
+5. Follow the apply steps in the so/aether!289 description. Its commands name
    `talos-niobe` as a control-plane node. `talos-niobe` is now a worker, and
    `talos-oracle` is a control-plane node. Adjust those commands before you run
    them.
@@ -122,6 +172,7 @@ Continue only if the only `talos-neo` VM change is disk size from 256 to 384.
 - A replacement of the VM.
 - A change to any other `talos-neo` attribute.
 - A `talos-neo` kubelet configuration change.
+- An API server memory limit on any node.
 
 The so/aether!289 stop rule covers only `talos-neo` VM changes. It does not
 cover the kubelet configuration.
@@ -129,17 +180,67 @@ cover the kubelet configuration.
 `yuba apply core` applies every pending change in the plan. Review the whole
 plan.
 
-The filesystem grows only after the controlled restart in so/aether!289.
-Checks (a) and (b) below are not necessary before this apply.
+Checks (a) and (b) in step 4 are not necessary before this apply.
 
-A plan from unchanged `main` breaks these stop rules. It has the floor, and its
-`talos_neo.memory` is 98304 against 80 GiB live.
+A plan from unchanged `main` breaks these stop rules. It has the floor and the
+limit, and its `talos_neo.memory` is 98304 against 80 GiB live.
 
-## 2. Floor apply
+## 2. Controlled restart
 
-Do this only after the disk apply and the controlled restart. Use a second
-checkout that has the floor line. It also has everything in
-[What both checkouts need](#what-both-checkouts-need).
+Do the controlled restart in so/aether!289. The filesystem grows only after this
+restart. Continue when the node is Ready and shows the larger filesystem.
+
+## 3. API server limit apply
+
+The checkout is the step 1 checkout plus the limit line. It still has no floor
+line. It has everything in [What every checkout needs](#what-every-checkout-needs).
+The limit goes before the floor, because the floor has two capacity checks that
+can make it wait.
+
+`talos_machine_configuration_apply.this` depends on
+`proxmox_virtual_environment_vm.talos`. A one-node target therefore also selects
+the Talos VMs. A wrong checkout shows VM changes. With the correct checkout, the
+plan has no VM change.
+
+Run these commands in `nix develop`, for one node. The double quotes are
+necessary, because Yuba reads `--target` as a comma-separated list.
+
+```sh
+yuba status
+yuba plan --target '"module.home.talos_machine_configuration_apply.this[""talos_oracle""]"' core
+yuba apply --target '"module.home.talos_machine_configuration_apply.this[""talos_oracle""]"' core
+```
+
+Expected plan: only the API server memory limit in the Talos machine
+configuration of the selected control-plane node.
+
+**Stop** if the plan shows any of these:
+
+- A reboot.
+- Any VM or disk change.
+- A role change.
+- A kubelet configuration change.
+- A change to a node that you did not select.
+- A `build-stack` delete.
+- Any other difference in the machine configuration.
+
+After the apply, wait until the API server of that node is Ready. Its pod must
+show the limit `10Gi`:
+
+```sh
+kubectl -n kube-system get pod kube-apiserver-talos-oracle
+kubectl -n kube-system get pod kube-apiserver-talos-oracle \
+  -o jsonpath='{.spec.containers[0].resources.limits.memory}'
+```
+
+Then do the same for `talos_trinity`, and then for `talos_neo`. Do not start the
+next node before the previous API server is Ready.
+
+## 4. Floor apply
+
+Do this only after steps 1 to 3. The checkout has the floor line and the API
+server limit. It also has everything in
+[What every checkout needs](#what-every-checkout-needs).
 
 ### Checks before the apply
 
@@ -154,10 +255,12 @@ Both checks must pass. If one fails, wait. Do not apply the floor.
 ### Plan stop rule
 
 The `core` plan must show only the kubelet configuration change for
-`talos-neo`.
+`talos-neo`. The limit is already live on all control-plane nodes, so it must
+not appear.
 
 **Stop** if the plan shows any of these:
 
+- An API server change.
 - A VM memory change.
 - Any `talos-neo` disk change, including 256 to 384 or 384 to 256.
 - A change to another Talos node.
@@ -186,12 +289,14 @@ GPU node.
 
 ### Undo
 
-Remove the floor line. Apply `core` again from a checkout with
-`talos_neo.disk_gb: 384`, the live Talos layout and the `build-stack`
-declaration.
+Remove the floor line. Keep the API server limit. Apply `core` again from a
+checkout with `talos_neo.disk_gb: 384`, the live Talos layout, the API server
+limit, the `build-stack` declaration and every resource that is live from an
+unmerged branch.
 
-**Stop** if that plan shows a disk change, a VM memory change, a change to
-another Talos node or a `build-stack` delete. Do not set `disk_gb` back to 256.
+**Stop** if that plan shows a disk change, a VM memory change, an API server
+change, a change to another Talos node or a `build-stack` delete. Do not set
+`disk_gb` back to 256.
 
 ## The failed automatic apply after so/aether!523
 
@@ -290,5 +395,7 @@ alert "talos-neo has less than 16 GiB MemAvailable" can fire more often.
 ## Limits
 
 - The floor does not fix a stall that starts with much memory free.
+- The API server limit does not stop the stall. Talos can still select other
+  pods without a limit.
 - Nobody tested the floor on `talos-neo`.
 - This note does not apply the disk. It does not replace so/aether!289.
