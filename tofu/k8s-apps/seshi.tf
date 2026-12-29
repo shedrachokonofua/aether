@@ -161,6 +161,8 @@ resource "helm_release" "seshi" {
         session_keys = { k1 = { env = "SESHI_SESSION_KEY" } }
         org_key      = { enabled = false }
       }
+      # The server holds a whole upload in memory. These caps keep uploads below the 2Gi limit.
+      limits = { max_upload_bytes = "64MiB", max_ingest_bytes = "64MiB" }
     }
     resources = {
       requests = { cpu = "100m", memory = "256Mi" }
