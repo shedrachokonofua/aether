@@ -597,8 +597,8 @@ locals {
   # b1c7c8ad (main pipeline 34832, build:daimyo-server): !192 compiled swarm members, !197
   # supervision evidence, !200 Agent Compiled observedGeneration, !196 machine item wait + migration 0166,
   # then 26adc8eb..b1c7c8ad (recovery scan, abandoned reads, event subscriptions; no new migrations).
-  # ad88ab3f (main pipeline 35089, server job 134784). Release the engine connection before authorization (!211). Migration 0167.
-  daimyo_server_tag = "sha256:d17a0996902360a4e9cc9aa2eb94a74b1fe367e8305c1542f169c9020abaf080"
+  # 0f204637 (main pipeline 35260, server job 135821). Batch task reads and scope expiry to selected grants (!215). Migration 0167.
+  daimyo_server_tag = "sha256:6e755556e3806ce5a076a1542c8daebde302cebb788c1d9be69cb50bfbbbde90"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
