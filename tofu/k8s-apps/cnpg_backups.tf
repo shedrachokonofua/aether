@@ -90,6 +90,12 @@ locals {
       retention = "7d"
       schedule  = "0 12 2 * * *"
     }
+    mingus = {
+      namespace = local.mingus_namespace
+      cluster   = local.mingus_cnpg
+      retention = "7d"
+      schedule  = "0 17 2 * * *"
+    }
     turmeric = {
       namespace   = local.turmeric_namespace
       cluster     = local.turmeric_cnpg
@@ -243,6 +249,7 @@ resource "kubectl_manifest" "cnpg_scheduled_backup" {
     kubectl_manifest.coder_cnpg_cluster,
     kubectl_manifest.immich_cnpg_cluster,
     kubectl_manifest.helios_cnpg_cluster,
+    kubectl_manifest.mingus_cnpg_cluster,
     kubectl_manifest.turmeric_cnpg_cluster,
     kubectl_manifest.litellm_cnpg_cluster,
     kubectl_manifest.matrix_cnpg_cluster,

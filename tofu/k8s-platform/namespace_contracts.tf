@@ -157,6 +157,22 @@ locals {
       }
     }
 
+    "mingus" = {
+      tier                    = "app"
+      owner                   = "aether"
+      backup                  = "standard"
+      exposure                = "none"
+      create_s3_backup_secret = false
+      description             = "Mingus in-cluster music matching API, Postgres catalog, and ingestion queues (so/mingus)"
+      source_file             = "tofu/k8s-apps/mingus.tf"
+      egress                  = "allowlist"
+      registry_access         = "gitlab"
+      extra_labels = {
+        "aether.shdr.ch/arch"              = "amd64"
+        "goldilocks.fairwinds.com/enabled" = "true"
+      }
+    }
+
     "turmeric" = {
       tier                    = "app"
       owner                   = "aether"

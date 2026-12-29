@@ -327,6 +327,29 @@ locals {
       ],
       [
         {
+          name = "mingus"
+          credentials = [{
+            accessKey = random_password.mingus_s3_access_key.result
+            secretKey = random_password.mingus_s3_secret_key.result
+          }]
+          actions = [
+            "Read:${local.mingus_clips_bucket}",
+            "Write:${local.mingus_clips_bucket}",
+            "List:${local.mingus_clips_bucket}",
+            "Read:${local.mingus_clips_bucket}/*",
+            "Write:${local.mingus_clips_bucket}/*",
+            "List:${local.mingus_clips_bucket}/*",
+            "Read:${local.mingus_vecs_bucket}",
+            "Write:${local.mingus_vecs_bucket}",
+            "List:${local.mingus_vecs_bucket}",
+            "Read:${local.mingus_vecs_bucket}/*",
+            "Write:${local.mingus_vecs_bucket}/*",
+            "List:${local.mingus_vecs_bucket}/*",
+          ]
+        }
+      ],
+      [
+        {
           name = "helios"
           credentials = [{
             accessKey = random_password.helios_s3_access_key.result
