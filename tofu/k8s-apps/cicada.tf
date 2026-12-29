@@ -27,6 +27,8 @@ locals {
   # 5c2851fb (main pipeline 34411): !233/!234 grant grafana-ro_alerting_rules_read to lead/investigator/verifier/releaser.
   # 20c436fb (main pipeline 34531): !237 only expire turn hold under contention, FIFO merge queue by joined_at, shorter builder room_retry + ready-first preflight.
   # 1c73bdd0 (main pipeline 34546): accept the cluster issuer for service authentication.
+  # c6c6e1f8 (main pipeline 34827): !240/!241 let repair plans move live checks of a merged group (also includes ea5d56f1).
+  # 136d16cd rolls !242 (smaller assignments and review context).
   cicada_release        = "136d16cd06e00e1a3317939eb896119fa2b474dd"
   cicada_daimyo_release = "136d16cd06e00e1a3317939eb896119fa2b474dd"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
