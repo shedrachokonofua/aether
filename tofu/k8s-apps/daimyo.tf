@@ -50,8 +50,9 @@ locals {
   # cac5635d (main pipeline 34247): !189 EMFILE quarantine, 2m/5m bounded 409 waits, 10m cmd deadline, git low-speed defaults.
   # dd4a96cd (main pipeline 34370): !190 molecule cold-launch gate + !191 scoped-git-writes on Molecule.
   # 0cba7843 (main pipeline 34551): !193 fix unqualified session_id in live_remote_job! (park/begin_release) + settle NotFound remote jobs.
-  daimyo_chart_release = "0cba78433f58acfc0f75e622bcc53f64074fa57f"
-  daimyo_crd_release   = "0cba78433f58acfc0f75e622bcc53f64074fa57f"
+  # b1c7c8ad (main pipeline 34832): !192, !197, !200 (Agent observedGeneration), !196 and later fixes.
+  daimyo_chart_release = "b1c7c8adddea23ae71f3450bc6b7e40f29143977"
+  daimyo_crd_release   = "b1c7c8adddea23ae71f3450bc6b7e40f29143977"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -593,7 +594,10 @@ locals {
   # cac5635d (main pipeline 34247): !189.
   # dd4a96cd (main pipeline 34370): !190 + !191.
   # 0cba7843 (main pipeline 34551): !193.
-  daimyo_server_tag = "sha256:d61b1f738e8b9d12ecbdb5db8804494fa6b9593ce763da630a4384e66468c433"
+  # b1c7c8ad (main pipeline 34832, build:daimyo-server): !192 compiled swarm members, !197
+  # supervision evidence, !200 Agent Compiled observedGeneration, !196 machine item wait + migration 0166,
+  # then 26adc8eb..b1c7c8ad (recovery scan, abandoned reads, event subscriptions; no new migrations).
+  daimyo_server_tag = "sha256:36595c16471646f60380d45dc4518dca170a857aa95e6090d545907c7d2aa56a"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
