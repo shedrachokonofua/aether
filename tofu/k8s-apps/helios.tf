@@ -167,6 +167,11 @@ resource "kubectl_manifest" "helios_cnpg_cluster" {
       name      = local.helios_cnpg
       namespace = local.helios_namespace
       labels    = merge(local.helios_labels, { "aether.sh/arm-ok" = "true" })
+      annotations = {
+        # An ObjectStore change does not restart pods. This fixed value restarts
+        # the single instance once so the backup helper gets its memory limit.
+        "kubectl.kubernetes.io/restartedAt" = "2026-12-29T06:56:00Z"
+      }
     }
     spec = merge({
       instances            = 1

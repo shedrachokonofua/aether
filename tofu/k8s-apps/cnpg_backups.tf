@@ -94,6 +94,11 @@ locals {
       cluster   = local.helios_cnpg
       retention = "7d"
       schedule  = "0 12 2 * * *"
+      # 7-day peak to 2026-12-29: working set 135.8Mi, RSS 105.1Mi.
+      instance_sidecar_resources = {
+        requests = { cpu = "100m", memory = "256Mi" }
+        limits   = { memory = "512Mi" }
+      }
     }
     mingus = {
       namespace = local.mingus_namespace
