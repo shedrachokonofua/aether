@@ -519,67 +519,6 @@ groups:
           summary: "CNPG deadlocks detected in {{ $labels.namespace }}/{{ $labels.cluster }}/{{ $labels.datname }}"
           description: "{{ $values.B.Value | printf \"%.0f\" }} deadlock(s) occurred in the last 15m on {{ $labels.pod }}. Review Postgres logs for lock-ordering cycles."
 
-      - uid: cnpg-rollback-ratio-high
-        title: CNPG Rollback Ratio >1%
-        condition: C
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 3600
-              to: 0
-            datasourceUid: clickhouse
-            model:
-              datasource:
-                type: grafana-clickhouse-datasource
-                uid: clickhouse
-              editorType: sql
-              format: 1
-              intervalMs: 1000
-              maxDataPoints: 43200
-              queryType: sql
-              rawSql: |
-                SELECT Attributes['namespace'] AS namespace, Attributes['cluster'] AS cluster, Attributes['pod'] AS pod,
-                       toFloat64(round(100.0 * sumIf(delta, MetricName = 'cnpg_pg_stat_database_xact_rollback') / nullIf(sum(delta), 0), 2)) AS value
-                FROM (
-                  SELECT MetricName, Attributes, StartTimeUnix,
-                         arraySum(arrayMap((d, x) -> if(d < 0, x, d), arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))), arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
-                  FROM otel.otel_metrics_sum
-                  WHERE ServiceName = 'cnpg'
-                    AND MetricName IN ('cnpg_pg_stat_database_xact_commit', 'cnpg_pg_stat_database_xact_rollback')
-                    AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
-                    AND TimeUnix > now() - INTERVAL 1 HOUR
-                  GROUP BY MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix
-                )
-                GROUP BY namespace, cluster, pod
-                HAVING sum(delta) >= 5000 AND value > 1
-              refId: A
-          - refId: B
-            datasourceUid: __expr__
-            model:
-              type: reduce
-              expression: A
-              reducer: last
-              refId: B
-          - refId: C
-            datasourceUid: __expr__
-            model:
-              type: threshold
-              expression: B
-              conditions:
-                - evaluator:
-                    type: gt
-                    params: [1]
-              refId: C
-        noDataState: OK
-        execErrState: Error
-        for: 15m
-        labels:
-          severity: warning
-          domain: database
-        annotations:
-          summary: "CNPG rollback ratio >1% on {{ $labels.namespace }}/{{ $labels.pod }}"
-          description: "{{ $values.B.Value | printf \"%.2f\" }}% of transactions rolled back over the last hour on {{ $labels.namespace }}/{{ $labels.cluster }} ({{ $labels.pod }}, floor >=5,000 tx/h)."
-
       - uid: cnpg-xid-age-warning
         title: CNPG XID/MXID Age >500M
         condition: C
@@ -730,6 +669,7 @@ groups:
                     AND MetricName IN ('cnpg_pg_stat_checkpointer_checkpoints_timed', 'cnpg_pg_stat_checkpointer_checkpoints_req')
                     AND Attributes['namespace'] != '' AND Attributes['pod'] != ''
                     AND TimeUnix > now() - INTERVAL 1 HOUR
+                    AND bitAnd(Flags, 1) = 0
                   GROUP BY MetricName, ResourceAttributes['service.instance.id'], Attributes, StartTimeUnix
                 )
                 GROUP BY namespace, cluster, pod
@@ -823,68 +763,6 @@ groups:
         annotations:
           summary: "CNPG postgres working set >85% of limit on {{ $labels.namespace }}/{{ $labels.pod }}"
           description: "Container postgres (excluding plugin-barman-cloud) working set is {{ $values.B.Value | printf \"%.1f\" }}% of its memory limit on {{ $labels.namespace }}/{{ $labels.pod }}."
-
-      - uid: cnpg-postgres-memory-cgroup-saturated
-        title: CNPG Postgres Cgroup Memory >95%
-        condition: C
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 300
-              to: 0
-            datasourceUid: clickhouse
-            model:
-              datasource:
-                type: grafana-clickhouse-datasource
-                uid: clickhouse
-              editorType: sql
-              format: 1
-              intervalMs: 1000
-              maxDataPoints: 43200
-              queryType: sql
-              rawSql: |
-                WITH mem AS (
-                  SELECT Attributes['namespace'] AS ns, Attributes['pod'] AS pod,
-                         argMaxIf(Value, TimeUnix, MetricName = 'container_memory_usage_bytes') AS use_b,
-                         argMaxIf(Value, TimeUnix, MetricName = 'container_spec_memory_limit_bytes') AS lim_b
-                  FROM otel.otel_metrics_gauge
-                  WHERE ServiceName = 'kubelet-cadvisor'
-                    AND MetricName IN ('container_memory_usage_bytes', 'container_spec_memory_limit_bytes')
-                    AND Attributes['container'] = 'postgres'
-                    AND TimeUnix > now() - INTERVAL 5 MINUTE
-                  GROUP BY ns, pod
-                )
-                SELECT ns AS namespace, pod,
-                       round(100.0 * use_b / nullIf(lim_b, 0), 1) AS value
-                FROM mem
-                WHERE lim_b > 0 AND (100.0 * use_b / lim_b) > 95
-              refId: A
-          - refId: B
-            datasourceUid: __expr__
-            model:
-              type: reduce
-              expression: A
-              reducer: last
-              refId: B
-          - refId: C
-            datasourceUid: __expr__
-            model:
-              type: threshold
-              expression: B
-              conditions:
-                - evaluator:
-                    type: gt
-                    params: [95]
-              refId: C
-        noDataState: OK
-        execErrState: Error
-        for: 15m
-        labels:
-          severity: warning
-          domain: database
-        annotations:
-          summary: "CNPG postgres cgroup memory >95% of limit on {{ $labels.namespace }}/{{ $labels.pod }}"
-          description: "Container postgres total cgroup memory usage (including page cache) is {{ $values.B.Value | printf \"%.1f\" }}% of its limit on {{ $labels.namespace }}/{{ $labels.pod }}. Sustained saturation drives page-cache thrashing and memory.events.max pressure."
 
       - uid: k8s-pvc-usage-warning
         title: Kubernetes PVC Usage >=85%

@@ -17,3 +17,10 @@ deleteRules:
   # infra-security.yml.
   - orgId: 1
     uid: wazuh-high-severity
+  # False CNPG alerts removed 2026-12: total cgroup memory counts reclaimable
+  # file cache (working-set rule remains), and normal application rollbacks keep
+  # the rollback ratio above 1%. Delete explicitly so Grafana drops both rules.
+  - orgId: 1
+    uid: cnpg-postgres-memory-cgroup-saturated
+  - orgId: 1
+    uid: cnpg-rollback-ratio-high

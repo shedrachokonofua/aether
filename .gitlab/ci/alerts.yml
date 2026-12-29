@@ -72,18 +72,21 @@ grafana-alerts-test:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - tofu/k8s-platform/grafana_assets/alerting/rules/augur.yml
+        - tofu/k8s-platform/grafana_assets/alerting/rules/cnpg.yml
         - tofu/k8s-platform/grafana_assets/alerting/rules/infra-hosts.yml
         - tofu/k8s-platform/grafana_assets/alerting/rules/infra-security.yml
         - tofu/k8s-platform/grafana_assets/alerting/rules/infra-services.yml
         - tofu/k8s-platform/grafana.tf
         - nix/hosts/monitoring-stack/clickhouse.nix
         - scripts/check-grafana-augur-alerts.sh
+        - scripts/check-grafana-cnpg-alerts.sh
         - scripts/check-grafana-gpu-alerts.sh
         - scripts/check-grafana-ids-alerts.sh
         - scripts/grafana-alert-check-lib.sh
         - .gitlab-ci.yml
         - .gitlab/ci/alerts.yml
   script:
+    - sh scripts/check-grafana-cnpg-alerts.sh
     - sh scripts/check-grafana-gpu-alerts.sh
     - sh scripts/check-grafana-ids-alerts.sh
     - sh scripts/check-grafana-augur-alerts.sh
