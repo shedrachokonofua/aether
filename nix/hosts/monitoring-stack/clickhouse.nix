@@ -451,6 +451,23 @@ let
     '';
   };
 
+  # Logs the cap the running server uses, so it can be checked in ClickStack
+  # Logs without a reader grant. Only the server's own answer is printed.
+  memoryReadback = pkgs.writeShellApplication {
+    name = "clickhouse-memory-readback";
+    runtimeInputs = [ pkgs.podman ];
+    text = ''
+      name=max_server_memory_usage
+      if value=$(podman exec clickhouse clickhouse-client --user aether --format TSVRaw \
+        --query "SELECT value FROM system.server_settings WHERE name = '$name'") && [[ $value =~ ^[0-9]+$ ]]; then
+        echo "clickhouse_effective_setting name=$name value=$value"
+      else
+        echo "readback of $name failed: the running ClickHouse server gave no number" >&2
+        exit 1
+      fi
+    '';
+  };
+
   waitForSecret = file: pkgs.writeShellScript "wait-for-${baseNameOf file}" ''
     for _ in $(${pkgs.coreutils}/bin/seq 60); do
       [ -s ${file} ] && exit 0
@@ -539,6 +556,27 @@ in
     serviceConfig = {
       Type = "oneshot";
       ExecStart = "${reconcile}/bin/clickhouse-reconcile";
+    };
+  };
+
+  systemd.services.clickhouse-memory-readback = {
+    description = "Log the running ClickHouse server memory cap";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${memoryReadback}/bin/clickhouse-memory-readback";
+      TimeoutStartSec = "60s";
+    };
+  };
+
+  # The timer, not clickhouse.service, starts the readback: a failed query must
+  # not fail ClickHouse or the host activation. partOf and wantedBy restart the
+  # timer with ClickHouse, so OnActiveSec reads the value soon after each start.
+  systemd.timers.clickhouse-memory-readback = {
+    wantedBy = [ "timers.target" "clickhouse.service" ];
+    partOf = [ "clickhouse.service" ];
+    timerConfig = {
+      OnActiveSec = "1min";
+      OnCalendar = "*:0/10";
     };
   };
 

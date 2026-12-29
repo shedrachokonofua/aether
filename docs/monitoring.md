@@ -60,6 +60,35 @@ DDL and storage configuration live in
 `clickhouse/20-otel-schema.sql` and
 `ansible/playbooks/monitoring_stack/clickhouse-config.d/aether-telemetry-storage.xml`.
 
+### ClickHouse server memory cap
+
+`max_server_memory_usage` is 7516192768 bytes (7 GiB) on the 16 GiB guest. It is
+set in the storage XML above, which `nix/hosts/monitoring-stack/clickhouse.nix`
+mounts into the container. It gives telemetry writes more headroom. It is not a
+fix for heavy reader queries.
+
+`clickhouse-memory-readback.timer` asks the running server for the value one
+minute after ClickHouse starts and then every 10 minutes. In ClickStack Logs,
+filter on `ResourceAttributes['host.name'] = 'monitoring-stack'` and search for
+`clickhouse_effective_setting`:
+
+```
+clickhouse_effective_setting name=max_server_memory_usage value=7516192768
+```
+
+A failed query logs an error and no value line. A missing line is not proof of
+the cap. To read the value at once, run
+`systemctl start clickhouse-memory-readback` on the host.
+
+**Deploy.** Merge to `main`. The `yuba-apply` job deploys the
+`monitoring-stack` stack. Activation restarts ClickHouse, so ingestion pauses.
+Confirm that new rows arrive and that the collector queues drain.
+
+**Rollback.** Set the XML value back to 6442450944 (6 GiB) on `main` and deploy
+it the same way. In an emergency, run `sudo nixos-rebuild switch --rollback` on
+the host. That reverts the whole last activation, and the next `yuba-apply` of
+`main` restores it, so also change the value on `main`.
+
 Tempo, GreptimeDB, Janus, VM Grafana, Prometheus, and Loki have been removed.
 GreptimeDB's archive bucket is retained, not an active telemetry archive;
 `tofu/home/kubernetes/db_backups.tf` retires its credential-generation resources

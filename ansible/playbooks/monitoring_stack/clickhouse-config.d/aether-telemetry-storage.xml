@@ -25,8 +25,10 @@
         <packed_skip_index_max_bytes>0</packed_skip_index_max_bytes>
         <auto_statistics_types>basic, uniq</auto_statistics_types>
     </merge_tree>
-    <!-- Raise after Prometheus and Loki are decommissioned. -->
-    <max_server_memory_usage>6442450944</max_server_memory_usage>
+    <!-- 7 GiB of the 16 GiB guest, as headroom for more telemetry writes. It is
+         not a fix for heavy reader queries. See docs/monitoring.md, "ClickHouse
+         server memory cap", for the readback and the rollback to 6 GiB. -->
+    <max_server_memory_usage>7516192768</max_server_memory_usage>
     <access_control_improvements>
         <users_without_row_policies_can_read_rows>false</users_without_row_policies_can_read_rows>
     </access_control_improvements>
