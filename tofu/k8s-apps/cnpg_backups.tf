@@ -65,6 +65,11 @@ locals {
       cluster   = local.orion_cnpg
       retention = "7d"
       schedule  = "0 32 2 * * *"
+      # 7-day peak to 2026-12-29: working set 177.1Mi, RSS 166.0Mi.
+      instance_sidecar_resources = {
+        requests = { cpu = "100m", memory = "256Mi" }
+        limits   = { memory = "512Mi" }
+      }
     }
     pop = {
       namespace = local.pop_namespace

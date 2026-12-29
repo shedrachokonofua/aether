@@ -345,6 +345,7 @@ resource "kubernetes_secret_v1" "orion_tables_reader" {
 
 resource "kubectl_manifest" "orion_cnpg_cluster" {
   depends_on = [
+    kubectl_manifest.cnpg_barman_object_store["orion"],
     kubectl_manifest.orion_pg_delphi_nats_cert,
     kubernetes_secret_v1.orion_cnpg_app,
     kubernetes_secret_v1.orion_tables_reader,
@@ -360,6 +361,11 @@ resource "kubectl_manifest" "orion_cnpg_cluster" {
       # No aether.sh/arm-ok: the image below is amd64-only, so Kyverno keeps the
       # instance off the ARM pool.
       labels = local.orion_labels
+      annotations = {
+        # An ObjectStore change does not restart pods. This fixed value rolls
+        # both instances once so the backup helper gets its memory limit.
+        "kubectl.kubernetes.io/restartedAt" = "2026-12-29T06:07:00Z"
+      }
     }
     spec = {
       # Two instances with switchover so a single node reboot
