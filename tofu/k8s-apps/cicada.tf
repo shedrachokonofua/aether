@@ -27,10 +27,10 @@ locals {
   # 5c2851fb (main pipeline 34411): !233/!234 grant grafana-ro_alerting_rules_read to lead/investigator/verifier/releaser.
   # 20c436fb (main pipeline 34531): !237 only expire turn hold under contention, FIFO merge queue by joined_at, shorter builder room_retry + ready-first preflight.
   # 1c73bdd0 (main pipeline 34546): accept the cluster issuer for service authentication.
-  cicada_release        = "c9b5ddcab58f790c827f0550acc85ec8c8c56950"
-  cicada_daimyo_release = "c9b5ddcab58f790c827f0550acc85ec8c8c56950"
+  cicada_release        = "ced642d985713fead6fa7b270c2e7aa7b03ed194"
+  cicada_daimyo_release = "ced642d985713fead6fa7b270c2e7aa7b03ed194"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:58117dabc46c15211bd491b9a6abe3aabb8878519f4ede321e48e73c5894327d"
+  cicada_image_digest   = "sha256:7b7a40b7f2dee0db49fce35965ef4529aa646ad3bacff4ca40bb3985a5d36e93"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
