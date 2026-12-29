@@ -34,6 +34,11 @@ resource "helm_release" "kube_state_metrics" {
     # the liveness probe killed it in a loop. Nothing reads kube_secret_*.
     collectorsExclude = ["secrets"]
 
+    # KSM /livez calls the Kubernetes API server, so three missed calls
+    # restarted a healthy KSM and removed the metrics that alerts read. 30
+    # failures at 10 s still restart a KSM that stays stuck for about 5 minutes.
+    livenessProbe = { failureThreshold = 30 }
+
     resources = {
       requests = { cpu = "20m", memory = "256Mi" }
       limits   = { cpu = "1", memory = "512Mi" }
