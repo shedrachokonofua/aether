@@ -21,7 +21,7 @@
 locals {
   # Pinned so/turmeric main commit SHA whose CI published
   # oci://registry.gitlab.home.shdr.ch/so/turmeric/charts/turmeric:0.1.0-g<sha>.
-  turmeric_chart_release = "77a0387907b46a9ca3c61b27a1b6a75f0fa67629"
+  turmeric_chart_release = "822e8de673652ca2f5aa45bfd900ec0c5f44b2e2"
 
   turmeric_namespace = local.namespaces["turmeric"]
   turmeric_host      = "turmeric.home.shdr.ch"
@@ -558,6 +558,20 @@ resource "helm_release" "turmeric" {
                 ]
               }
             })
+          },
+          {
+            issuer        = "https://gitlab.home.shdr.ch"
+            audience      = "turmeric"
+            kind          = "workload"
+            orgs          = ["seven30"]
+            defaultRole   = "admin"
+            defaultScopes = ["projects:read", "projects:write", "query:read", "query:write"]
+            boundClaims = {
+              namespace_path = ["seven30"]
+              ref_protected  = ["true"]
+              ref_type       = ["branch"]
+              ref            = ["main"]
+            }
           },
         ]
       }
