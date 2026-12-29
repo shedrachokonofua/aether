@@ -29,10 +29,10 @@ locals {
   # 1c73bdd0 (main pipeline 34546): accept the cluster issuer for service authentication.
   # c6c6e1f8 (main pipeline 34827): !240/!241 let repair plans move live checks of a merged group (also includes ea5d56f1).
   # 136d16cd rolls !242 (smaller assignments and review context).
-  cicada_release        = "136d16cd06e00e1a3317939eb896119fa2b474dd"
-  cicada_daimyo_release = "136d16cd06e00e1a3317939eb896119fa2b474dd"
+  cicada_release        = "93a0bbe79463d79791331851869d42211470482d"
+  cicada_daimyo_release = "93a0bbe79463d79791331851869d42211470482d"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:8a056af0e5b00cde09475023c391382185ea2c60b277a60833d892bc5dff9725"
+  cicada_image_digest   = "sha256:ff651176a28054f2fb5fe78e4103bef7989ae671ade9296ade5965752c20999e"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
