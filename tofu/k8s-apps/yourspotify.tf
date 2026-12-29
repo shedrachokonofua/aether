@@ -310,3 +310,31 @@ resource "kubernetes_manifest" "yourspotify_api_route" {
     }
   }
 }
+
+# Monk (a Pop app) reads each person's new plays with their own read-only public
+# token. Pop's functions may reach the API and nothing else here.
+resource "kubernetes_manifest" "pop_yourspotify_egress" {
+  depends_on = [helm_release.pop, kubernetes_service_v1.yourspotify_api]
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata   = { name = "pop-yourspotify-egress", namespace = local.pop_namespace }
+    spec = {
+      endpointSelector = {
+        matchLabels = {
+          "k8s:wasmcloud.com/name"      = "hostgroup"
+          "k8s:wasmcloud.com/hostgroup" = "pop"
+        }
+      }
+      egress = [{
+        toEndpoints = [{
+          matchLabels = merge(
+            { "k8s:io.kubernetes.pod.namespace" = local.yourspotify_ns },
+            { for k, v in local.yourspotify_api_labels : "k8s:${k}" => v },
+          )
+        }]
+        toPorts = [{ ports = [{ port = tostring(local.yourspotify_api_port), protocol = "TCP" }] }]
+      }]
+    }
+  }
+}

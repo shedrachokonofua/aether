@@ -21,13 +21,13 @@ locals {
   seshi_s3_endpoint   = "https://s3.seaweed.home.shdr.ch"
   seshi_bucket        = "seshi"
   seshi_chart_version = "0.11.0"
-  # The fork's build (so/seshi, mirrored from github.com/shedrachokonofua/seshi, branch aether):
-  # upstream 0.58.0 plus omp capture (dosu-ai/seshi#196) and the piped-output fix (#216).
+  # The fork's build (GitLab so/seshi, branch aether): upstream 0.58.0 plus omp capture
+  # (dosu-ai/seshi#196), the piped-output fix (#216) and file-index reads off the server thread.
   # amd64 only: aether-k8s-arch-labeler leaves it without arm-ok, so Kyverno keeps it off the
-  # ARM pool. Back to ghcr.io/dosu-ai/seshi once a release carries both.
+  # ARM pool. Back to ghcr.io/dosu-ai/seshi once a release carries all three.
   seshi_image_repository = "registry.gitlab.home.shdr.ch/so/seshi"
-  seshi_image_tag        = "42f2a167"
-  seshi_image_digest     = "sha256:c99f0042ab483612eeb5189d77cc50632e9e53c652630eb49e3b3baa6c95a70a"
+  seshi_image_tag        = "6a5aa65a96238ccec42f016db6975ee153078d28"
+  seshi_image_digest     = "sha256:9db81a69d790cc7abacdf67a1df1394ed4169d3d9d8c9fb42cd8a4791c153d97"
   # Pre-built Debian mcp-proxy image (zero runtime pip install / zero internet egress)
   # bridging `seshi mcp` (stdio-only) onto Streamable HTTP for Meridian.
   seshi_mcp_image = "ghcr.io/sparfenyuk/mcp-proxy:v0.15.2-debian@sha256:d2cc471eebc274390851b8d461d3716e72968d78f55bc4661087cc7201f2c33e"
