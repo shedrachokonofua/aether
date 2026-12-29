@@ -132,9 +132,10 @@ in
     after = [ "network-online.target" "seaweedfs-master.service" ];
     wants = [ "network-online.target" "seaweedfs-master.service" ];
 
-    # All 360 volume slots were allocated while physical space remained,
-    # leaving no writable volumes for Augur. Allow additional partly-filled
-    # collection volumes and retain the 10% free-space guard below.
+    # All 400 volume slots were allocated while 7.52 TB (58.6%) of the backing
+    # disk remained free (aether-db-dumps held 175 partly-filled volumes), leaving
+    # mingus-clips unable to allocate a writable volume (HTTP 500). Raise slot
+    # headroom to 800 and keep the 10% free-space guard below as the real cap.
 
     serviceConfig = {
       Type = "simple";
@@ -152,7 +153,7 @@ in
           -dir=${volumeDir} \
           -disk=hdd \
           -dir.idx=${indexDir} \
-          -max=400 \
+          -max=800 \
           -minFreeSpace=10
       '';
       Restart = "always";
