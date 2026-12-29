@@ -286,6 +286,17 @@ resource "kubernetes_config_map_v1" "renovate_config" {
             pinDigests: false,
           },
           {
+            description: 'Do not update these self images in Helm values.yaml (a self digest merge can start another image build)',
+            matchManagers: ['helm-values'],
+            matchDatasources: ['docker'],
+            matchPackageNames: [
+              'registry.gitlab.home.shdr.ch/so/delphi/delphi',
+              'registry.gitlab.home.shdr.ch/so/meridian/main',
+              'registry.gitlab.home.shdr.ch/so/frame-gallery',
+            ],
+            enabled: false,
+          },
+          {
             description: 'Keep major updates manual across all so/* repos at lower priority than automerged groups',
             matchUpdateTypes: ['major'],
             automerge: false,
