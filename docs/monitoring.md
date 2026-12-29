@@ -80,6 +80,13 @@ A failed query logs an error and no value line. A missing line is not proof of
 the cap. To read the value at once, run
 `systemctl start clickhouse-memory-readback` on the host.
 
+**Startup wait.** A started container does not answer yet. The `yuba-apply`
+job probes `/ping` once, directly after activation, and rolls the host back if
+the probe fails. So `ExecStartPost` of `clickhouse.service` polls the local
+`/ping` until it answers, for at most 38 seconds. A timeout logs an error and
+does not stop or restart ClickHouse, so a slow start of a large database cannot
+loop. The deploy probe still fails if the server does not answer.
+
 **Deploy.** Merge to `main`. The `yuba-apply` job deploys the
 `monitoring-stack` stack. Activation restarts ClickHouse, so ingestion pauses.
 Confirm that new rows arrive and that the collector queues drain.

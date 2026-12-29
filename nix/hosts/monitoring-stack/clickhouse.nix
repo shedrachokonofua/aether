@@ -477,6 +477,19 @@ let
     exit 1
   '';
 
+  # ExecStartPost, so that clickhouse.service counts as started only when the
+  # server answers: the deploy probe asks once, right after activation.
+  # timeout(1) bounds the elapsed time, however long each request takes.
+  waitForPing = pkgs.writeShellScript "wait-for-clickhouse-ping" ''
+    ${pkgs.coreutils}/bin/timeout 38 ${pkgs.runtimeShell} -c '
+      until [ "$(${pkgs.curl}/bin/curl -fs --max-time 2 http://127.0.0.1:${toString ports.clickhouse}/ping)" = "Ok." ]; do
+        ${pkgs.coreutils}/bin/sleep 1
+      done
+    ' && exit 0
+    echo "ClickHouse did not answer /ping on port ${toString ports.clickhouse} within 38 s" >&2
+    exit 1
+  '';
+
   # Refuse to start on the root disk after the switch: an absent data disk
   # would otherwise give an empty data directory, which the entrypoint
   # initialises as a fresh database.
@@ -538,6 +551,9 @@ in
       # Longer than containerConfig.stopTimeout (120s) so podman finishes first.
       TimeoutStopSec = "150s";
       ExecStartPre = [ "${waitForSecret "/run/secrets/clickhouse.env"}" ] ++ lib.optional (!rehearsal) "${dataGuard}";
+      # "-": a timeout must not fail ClickHouse. Restarting a large database
+      # that starts slowly would loop. The deploy probe still gates the deploy.
+      ExecStartPost = [ "-${waitForPing}" ];
     };
     unitConfig = {
       Description = "ClickHouse";
