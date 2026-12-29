@@ -35,8 +35,8 @@ resource "helm_release" "kube_state_metrics" {
     collectorsExclude = ["secrets"]
 
     resources = {
-      requests = { cpu = "20m", memory = "64Mi" }
-      limits   = { cpu = "200m", memory = "256Mi" }
+      requests = { cpu = "20m", memory = "256Mi" }
+      limits   = { cpu = "1", memory = "512Mi" }
     }
 
     extraArgs = [
