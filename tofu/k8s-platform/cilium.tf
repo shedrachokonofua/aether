@@ -142,22 +142,49 @@ resource "helm_release" "cilium" {
     ipam = { mode = "kubernetes" }
 
     # Allow Istio CNI to chain (required for Istio Ambient)
-    cni = { exclusive = false }
-    # 30d: ARM-pool p95 411Mi, fleet max 862Mi, ARM-pool CPU p50 368m.
-    # No memory limit: an OOM-killed CNI is a cluster-wide dataplane outage.
+    cni = {
+      exclusive = false
+      # Feeds only install-cni-binaries. 1Gi is the chart default.
+      resources = {
+        limits = {
+          memory = "1Gi"
+        }
+      }
+    }
+
+    # Every container and init container of the agent and envoy pods needs a
+    # memory limit: Talos selects a pod that lacks a limit.
+    # Feeds config, apply-sysctl-overwrites, mount-bpf-fs, clean-cilium-state.
+    initResources = {
+      limits = {
+        memory = "256Mi"
+      }
+    }
+
+    # 30d: ARM-pool p95 411Mi, ARM-pool CPU p50 368m.
+    # 7d to 2026-12-28, fleet max: working set 1055Mi, RSS 445Mi.
+    # The limit is twice the working set peak, rounded up to 256Mi.
+    # The agent's GOMEMLIMIT follows the memory limit.
     resources = {
       requests = {
         memory = "416Mi"
         cpu    = "370m"
       }
+      limits = {
+        memory = "2304Mi"
+      }
     }
 
     envoy = {
-      # 30d: ARM-pool p95 95Mi, fleet max 173Mi, ARM-pool CPU p50 46m.
+      # 30d: ARM-pool p95 95Mi, ARM-pool CPU p50 46m.
+      # 7d to 2026-12-28, fleet max: working set 204Mi, RSS at most 112Mi.
       resources = {
         requests = {
           memory = "96Mi"
           cpu    = "50m"
+        }
+        limits = {
+          memory = "512Mi"
         }
       }
       # Chart default 300s cut LLM streams that stay silent while the model
