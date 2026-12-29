@@ -10,12 +10,12 @@
 # Bao runtime fetch — nothing static, nothing in etcd).
 
 locals {
-  # The multi-arch index that `latest` pointed at on 2026-11-27 (built
-  # 2026-07-25T19:29Z from vigil 0b397f9). The previous pin was an untagged
-  # manifest; the registry garbage-collected it and the pod sat in
-  # ImagePullBackOff from 2026-11-04. Pin only digests a tag still holds:
-  # if CI moves `latest`, re-pin before the old index is collected.
-  vigil_image = "registry.gitlab.home.shdr.ch/so/vigil@sha256:b3581a83776cc338a4adbd6482a211a7a0a7a36b9a8fb3232c7baf7a53a97346" # main 90847d4a (2026-12-08): cloudflare.waf collector + oci.audit timeout/cursor fix + serde_json 1.0.157
+  # The image that vigil main d9881046 built (pipeline 30315, job 114665): the
+  # complete CloudTrail read and [[aws.cloudtrail_recovery]]. An earlier pin was
+  # an untagged manifest; the registry garbage-collected it and the pod sat in
+  # ImagePullBackOff from 2026-11-04. Pin only digests a tag still holds. The
+  # full d988104648875f1992b151fcb0585486a8f7992a commit tag holds this one.
+  vigil_image = "registry.gitlab.home.shdr.ch/so/vigil@sha256:c4f1747d85bfe4b10ceda80fe7194e2b7aa9de49f9b0a49d9330b6db9c271da3"
   vigil_ns    = module.namespace["cloud-audit"].name
 
   # tailscale.config_audit and tailscale.flow_logs exist only in vigil builds
@@ -58,6 +58,18 @@ locals {
     [aws]
     role_arn = "${local.cloud_audit.aws_role_arn}"
     region = "${local.cloud_audit.aws_region}"
+
+    [[aws.cloudtrail_recovery]]
+    start = "2026-10-06T12:00:00Z"
+    end = "2026-10-07T08:00:00Z"
+
+    [[aws.cloudtrail_recovery]]
+    start = "2026-11-04T06:00:00Z"
+    end = "2026-11-27T11:00:00Z"
+
+    [[aws.cloudtrail_recovery]]
+    start = "2026-12-13T07:00:00Z"
+    end = "2026-12-13T09:30:00Z"
 
     [gcp]
     project_id = "${local.cloud_audit.gcp_project_id}"
