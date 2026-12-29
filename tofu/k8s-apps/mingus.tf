@@ -7,17 +7,19 @@
 # Do not apply without explicit user approval.
 
 locals {
-  mingus_namespace     = local.namespaces["mingus"]
-  mingus_image         = "${local.gitlab_registry_host}/so/mingus/service:latest"
-  mingus_port          = 8080
-  mingus_cnpg          = "mingus-cnpg"
-  mingus_database      = "mingus"
-  mingus_database_user = "mingus"
-  mingus_cnpg_image    = "${local.gitlab_registry_host}/so/aether-postgres:19.0@sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
-  mingus_model_version = "v4-fast"
-  mingus_s3_endpoint   = "https://s3.seaweed.home.shdr.ch"
-  mingus_clips_bucket  = "mingus-clips"
-  mingus_vecs_bucket   = "mingus-vecs"
+  mingus_namespace      = local.namespaces["mingus"]
+  mingus_image          = "${local.gitlab_registry_host}/so/mingus/service:latest"
+  mingus_ingest_image   = "${local.gitlab_registry_host}/so/mingus/ingest:latest"
+  mingus_listener_image = "${local.gitlab_registry_host}/so/mingus/listener:latest"
+  mingus_port           = 8080
+  mingus_cnpg           = "mingus-cnpg"
+  mingus_database       = "mingus"
+  mingus_database_user  = "mingus"
+  mingus_cnpg_image     = "${local.gitlab_registry_host}/so/aether-postgres:19.0@sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
+  mingus_model_version  = "v4-fast"
+  mingus_s3_endpoint    = "https://s3.seaweed.home.shdr.ch"
+  mingus_clips_bucket   = "mingus-clips"
+  mingus_vecs_bucket    = "mingus-vecs"
   mingus_labels = {
     "app.kubernetes.io/name"       = "mingus-service"
     "app.kubernetes.io/part-of"    = "mingus"
@@ -654,6 +656,358 @@ resource "kubernetes_deployment_v1" "mingus_promoter" {
           name = "tmp"
           empty_dir {
             size_limit = "4Gi"
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      spec[0].template[0].spec[0].priority_class_name,
+      spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
+      metadata[0].annotations["kubernetes.io/change-cause"],
+    ]
+  }
+}
+
+
+# --- Proxied Deezer preview fetcher pool (100% SOCKS proxy, direct S3) -------
+# Eight independent workers, each with its own GatewayBrake, writing previews
+# permanently to SeaweedFS (http://10.0.2.11:8333) while respecting the 5,000-clip
+# waiting cap. Both api.deezer.com metadata and preview MP3s stay on the proxy.
+
+resource "kubernetes_deployment_v1" "mingus_fetcher" {
+  depends_on = [
+    kubernetes_secret_v1.mingus_env,
+    kubernetes_secret_v1.mingus_s3,
+    kubernetes_secret_v1.mingus_registry,
+    kubectl_manifest.mingus_cnpg_cluster,
+  ]
+
+  wait_for_rollout = false
+
+  metadata {
+    name      = "mingus-fetcher"
+    namespace = local.mingus_namespace
+    labels = {
+      "app.kubernetes.io/name"       = "mingus-fetcher"
+      "app.kubernetes.io/part-of"    = "mingus"
+      "app.kubernetes.io/managed-by" = "opentofu"
+    }
+    annotations = {
+      "roller.aether.sh/enabled" = "true"
+    }
+  }
+
+  spec {
+    replicas = 8
+
+    strategy {
+      type = "RollingUpdate"
+      rolling_update {
+        max_surge       = "2"
+        max_unavailable = "2"
+      }
+    }
+
+    selector {
+      match_labels = {
+        "app.kubernetes.io/name" = "mingus-fetcher"
+      }
+    }
+
+    template {
+      metadata {
+        labels = {
+          "app.kubernetes.io/name"       = "mingus-fetcher"
+          "app.kubernetes.io/part-of"    = "mingus"
+          "app.kubernetes.io/managed-by" = "opentofu"
+        }
+        annotations = {
+          "aether.shdr.ch/env-sha" = nonsensitive(sha256(jsonencode(merge(
+            kubernetes_secret_v1.mingus_env.data,
+            kubernetes_secret_v1.mingus_s3.data,
+          ))))
+        }
+      }
+
+      spec {
+        automount_service_account_token = false
+        enable_service_links            = false
+
+        affinity {
+          node_affinity {
+            required_during_scheduling_ignored_during_execution {
+              node_selector_term {
+                match_expressions {
+                  key      = "kubernetes.io/arch"
+                  operator = "In"
+                  values   = ["amd64"]
+                }
+              }
+            }
+          }
+          pod_anti_affinity {
+            preferred_during_scheduling_ignored_during_execution {
+              weight = 50
+              pod_affinity_term {
+                topology_key = "kubernetes.io/hostname"
+                label_selector {
+                  match_labels = {
+                    "app.kubernetes.io/name" = "mingus-fetcher"
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        security_context {
+          run_as_non_root = true
+          run_as_user     = 65532
+          run_as_group    = 65532
+          seccomp_profile { type = "RuntimeDefault" }
+        }
+
+        image_pull_secrets {
+          name = kubernetes_secret_v1.mingus_registry.metadata[0].name
+        }
+
+        container {
+          name              = "mingus-fetcher"
+          image             = local.mingus_ingest_image
+          image_pull_policy = "Always"
+          command = [
+            "python", "-m", "mingus.pipeline.cli", "fetch",
+            "--model-version", local.mingus_model_version,
+            "--clip-dir", "/tmp/mingus-clips",
+            "--s3-endpoint", "http://10.0.2.11:8333",
+            "--proxy", "socks5://proxy.home.shdr.ch:1080",
+            "--rps", "4",
+            "--concurrency", "4",
+            "--keepalive", "20",
+            "--slow-threshold", "3.0",
+            "--max-slow", "3",
+            "--max-failures", "2",
+          ]
+
+          env_from {
+            secret_ref {
+              name = kubernetes_secret_v1.mingus_env.metadata[0].name
+            }
+          }
+
+          env_from {
+            secret_ref {
+              name = kubernetes_secret_v1.mingus_s3.metadata[0].name
+            }
+          }
+
+          env {
+            name  = "S3_ENDPOINT"
+            value = "http://10.0.2.11:8333"
+          }
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            run_as_non_root            = true
+            capabilities { drop = ["ALL"] }
+          }
+
+          resources {
+            requests = { cpu = "100m", memory = "128Mi" }
+            limits   = { cpu = "1", memory = "512Mi" }
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "256Mi"
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      spec[0].template[0].spec[0].priority_class_name,
+      spec[0].template[0].metadata[0].annotations["keel.sh/update-time"],
+      metadata[0].annotations["kubernetes.io/change-cause"],
+    ]
+  }
+}
+
+# --- Standalone GPU audio listener (zero Jupyter dependency) -----------------
+# Pulls SHA-256-verified v4-fast release and MAEST/MERT-v2 backbones from
+# SeaweedFS S3 (http://10.0.2.11:8333), scores fetched clips on the BF16
+# Blackwell GPU (talos-neo), and writes shards to SeaweedFS for mingus-promoter.
+
+resource "kubernetes_deployment_v1" "mingus_listener" {
+  depends_on = [
+    kubernetes_secret_v1.mingus_env,
+    kubernetes_secret_v1.mingus_s3,
+    kubernetes_secret_v1.mingus_registry,
+    kubectl_manifest.mingus_cnpg_cluster,
+  ]
+
+  wait_for_rollout = false
+
+  metadata {
+    name      = "mingus-listener"
+    namespace = local.mingus_namespace
+    labels = {
+      "app.kubernetes.io/name"       = "mingus-listener"
+      "app.kubernetes.io/part-of"    = "mingus"
+      "app.kubernetes.io/managed-by" = "opentofu"
+    }
+    annotations = {
+      "roller.aether.sh/enabled" = "true"
+    }
+  }
+
+  spec {
+    replicas = 1
+
+    strategy {
+      type = "Recreate"
+    }
+
+    selector {
+      match_labels = {
+        "app.kubernetes.io/name" = "mingus-listener"
+      }
+    }
+
+    template {
+      metadata {
+        labels = {
+          "app.kubernetes.io/name"       = "mingus-listener"
+          "app.kubernetes.io/part-of"    = "mingus"
+          "app.kubernetes.io/managed-by" = "opentofu"
+        }
+        annotations = {
+          "aether.shdr.ch/env-sha" = nonsensitive(sha256(jsonencode(merge(
+            kubernetes_secret_v1.mingus_env.data,
+            kubernetes_secret_v1.mingus_s3.data,
+          ))))
+        }
+      }
+
+      spec {
+        automount_service_account_token = false
+        enable_service_links            = false
+        runtime_class_name              = "nvidia"
+        node_selector                   = local.gpu_neo_node_selector
+
+        security_context {
+          run_as_non_root = true
+          run_as_user     = 65532
+          run_as_group    = 65532
+          seccomp_profile { type = "RuntimeDefault" }
+        }
+
+        image_pull_secrets {
+          name = kubernetes_secret_v1.mingus_registry.metadata[0].name
+        }
+
+        container {
+          name              = "mingus-listener"
+          image             = local.mingus_listener_image
+          image_pull_policy = "Always"
+          args = [
+            "--model-version", local.mingus_model_version,
+            "--models-s3-manifest", "models/${local.mingus_model_version}/listener-manifest.json",
+            "--models-root", "/tmp/mingus-models",
+            "--experiments-v4", "/app/experiments/v4",
+            "--out-dir", "/tmp/mingus-shards",
+            "--s3-endpoint", "http://10.0.2.11:8333",
+            "--batch-size", "96",
+            "--max-wait-seconds", "30",
+            "--lease-seconds", "600",
+            "--prefetch-batches", "1",
+            "--gpu-resident",
+            "--max-gpu-resident-gb", "3.5",
+            "--min-free-gpu-gb", "3.5",
+          ]
+
+          env_from {
+            secret_ref {
+              name = kubernetes_secret_v1.mingus_env.metadata[0].name
+            }
+          }
+
+          env_from {
+            secret_ref {
+              name = kubernetes_secret_v1.mingus_s3.metadata[0].name
+            }
+          }
+
+          env {
+            name  = "S3_ENDPOINT"
+            value = "http://10.0.2.11:8333"
+          }
+          env {
+            name  = "NVIDIA_VISIBLE_DEVICES"
+            value = "all"
+          }
+          env {
+            name  = "NVIDIA_DRIVER_CAPABILITIES"
+            value = "compute,utility"
+          }
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            run_as_non_root            = true
+            capabilities { drop = ["ALL"] }
+          }
+
+          resources {
+            requests = {
+              cpu              = "500m"
+              memory           = "1Gi"
+              "nvidia.com/gpu" = "1"
+            }
+            limits = {
+              cpu              = "8"
+              memory           = "14Gi"
+              "nvidia.com/gpu" = "1"
+            }
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+
+          # Six persistent av decoder workers allocate ~72 MiB in /dev/shm (> 64Mi default).
+          volume_mount {
+            name       = "dshm"
+            mount_path = "/dev/shm"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "10Gi"
+          }
+        }
+
+        volume {
+          name = "dshm"
+          empty_dir {
+            medium     = "Memory"
+            size_limit = "256Mi"
           }
         }
       }
