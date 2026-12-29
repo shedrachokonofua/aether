@@ -21,7 +21,7 @@
    }
   ]
  },
- "description": "ntfy (notifications-stack VM, container ntfy) on ClickHouse. Original dashboard: every panel used ntfy_* / go_* / process_* metrics from the ntfy :9090 /metrics scrape (job=ntfy) \u2014 ClickHouse has zero ntfy_* rows (7d) and Prometheus has zero ntfy_* series and no job=ntfy (7d, checked 2026-10-13), although ansible/playbooks/notifications_stack/site.yml still configures that scrape on the VM collector; it is not reaching either store. 23 original panels (35 targets) therefore removed as dead. Replacement: ntfy Server stats log lines (published/cached/visitors/users/topics/subscribers, emails) parsed from otel_logs, plus podman container CPU/memory for the ntfy containers. Panels with no live equivalent at all: Messages published (per second), HTTP requests/errors, Attachments, Firebase, UnifiedPush, Matrix messages, Message publish duration, Go routines, File descriptors, Resident/virtual memory. Restore them ported to ntfy_* in otel_metrics_* once the scrape lands.",
+ "description": "ntfy (systemd service ntfy-sh.service on the notifications-stack VM) on ClickHouse. CPU and memory use the ntfy process metrics process_cpu_seconds_total and process_resident_memory_bytes (ServiceName ntfy). CPU is a percentage of one core. The other panels use ntfy log statistics (Server stats lines) and log lines from otel_logs (ServiceName notifications-stack, journal unit ntfy-sh.service). The original ntfy_* /metrics panels were removed and this dashboard does not restore them.",
  "editable": true,
  "fiscalYearStartMonth": 0,
  "graphTooltip": 0,
@@ -94,7 +94,7 @@
      "editorType": "sql",
      "format": 1,
      "queryType": "sql",
-     "rawSql": "SELECT toFloat64OrZero(extract(Body, 'messages_published=([0-9]+)')) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp > now() - INTERVAL 5 MINUTE ORDER BY Timestamp DESC LIMIT 1",
+     "rawSql": "SELECT toFloat64OrZero(extract(Body, 'messages_published=([0-9]+)')) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp > now() - INTERVAL 5 MINUTE ORDER BY Timestamp DESC LIMIT 1",
      "refId": "A"
     }
    ],
@@ -154,7 +154,7 @@
      "editorType": "sql",
      "format": 1,
      "queryType": "sql",
-     "rawSql": "SELECT toFloat64OrZero(extract(Body, 'messages_cached=([0-9]+)')) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp > now() - INTERVAL 5 MINUTE ORDER BY Timestamp DESC LIMIT 1",
+     "rawSql": "SELECT toFloat64OrZero(extract(Body, 'messages_cached=([0-9]+)')) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp > now() - INTERVAL 5 MINUTE ORDER BY Timestamp DESC LIMIT 1",
      "refId": "A"
     }
    ],
@@ -214,7 +214,7 @@
      "editorType": "sql",
      "format": 1,
      "queryType": "sql",
-     "rawSql": "SELECT toFloat64OrZero(extract(Body, 'visitors=([0-9]+)')) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp > now() - INTERVAL 5 MINUTE ORDER BY Timestamp DESC LIMIT 1",
+     "rawSql": "SELECT toFloat64OrZero(extract(Body, 'visitors=([0-9]+)')) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp > now() - INTERVAL 5 MINUTE ORDER BY Timestamp DESC LIMIT 1",
      "refId": "A"
     }
    ],
@@ -274,7 +274,7 @@
      "editorType": "sql",
      "format": 1,
      "queryType": "sql",
-     "rawSql": "SELECT toFloat64OrZero(extract(Body, 'users=([0-9]+)')) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp > now() - INTERVAL 5 MINUTE ORDER BY Timestamp DESC LIMIT 1",
+     "rawSql": "SELECT toFloat64OrZero(extract(Body, 'users=([0-9]+)')) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp > now() - INTERVAL 5 MINUTE ORDER BY Timestamp DESC LIMIT 1",
      "refId": "A"
     }
    ],
@@ -334,7 +334,7 @@
      "editorType": "sql",
      "format": 1,
      "queryType": "sql",
-     "rawSql": "SELECT toFloat64OrZero(extract(Body, 'topics_active=([0-9]+)')) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp > now() - INTERVAL 5 MINUTE ORDER BY Timestamp DESC LIMIT 1",
+     "rawSql": "SELECT toFloat64OrZero(extract(Body, 'topics_active=([0-9]+)')) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp > now() - INTERVAL 5 MINUTE ORDER BY Timestamp DESC LIMIT 1",
      "refId": "A"
     }
    ],
@@ -394,7 +394,7 @@
      "editorType": "sql",
      "format": 1,
      "queryType": "sql",
-     "rawSql": "SELECT toFloat64OrZero(extract(Body, 'subscribers=([0-9]+)')) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp > now() - INTERVAL 5 MINUTE ORDER BY Timestamp DESC LIMIT 1",
+     "rawSql": "SELECT toFloat64OrZero(extract(Body, 'subscribers=([0-9]+)')) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp > now() - INTERVAL 5 MINUTE ORDER BY Timestamp DESC LIMIT 1",
      "refId": "A"
     }
    ],
@@ -495,7 +495,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'published' AS series, avg(toFloat64OrZero(extract(Body, 'messages_published=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'published' AS series, avg(toFloat64OrZero(extract(Body, 'messages_published=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "A"
     }
    ],
@@ -583,7 +583,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'cached' AS series, avg(toFloat64OrZero(extract(Body, 'messages_cached=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'cached' AS series, avg(toFloat64OrZero(extract(Body, 'messages_cached=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "A"
     }
    ],
@@ -671,7 +671,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'visitors' AS series, avg(toFloat64OrZero(extract(Body, 'visitors=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'visitors' AS series, avg(toFloat64OrZero(extract(Body, 'visitors=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "A"
     },
     {
@@ -682,7 +682,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'subscribers' AS series, avg(toFloat64OrZero(extract(Body, 'subscribers=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'subscribers' AS series, avg(toFloat64OrZero(extract(Body, 'subscribers=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "B"
     },
     {
@@ -693,7 +693,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'topics' AS series, avg(toFloat64OrZero(extract(Body, 'topics_active=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'topics' AS series, avg(toFloat64OrZero(extract(Body, 'topics_active=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "C"
     },
     {
@@ -704,7 +704,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'users' AS series, avg(toFloat64OrZero(extract(Body, 'users=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'users' AS series, avg(toFloat64OrZero(extract(Body, 'users=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "D"
     }
    ],
@@ -792,7 +792,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'sent_success' AS series, avg(toFloat64OrZero(extract(Body, 'emails_sent_success=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'sent_success' AS series, avg(toFloat64OrZero(extract(Body, 'emails_sent_success=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "A"
     },
     {
@@ -803,7 +803,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'sent_failure' AS series, avg(toFloat64OrZero(extract(Body, 'emails_sent_failure=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'sent_failure' AS series, avg(toFloat64OrZero(extract(Body, 'emails_sent_failure=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "B"
     },
     {
@@ -814,7 +814,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'received_success' AS series, avg(toFloat64OrZero(extract(Body, 'emails_received_success=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'received_success' AS series, avg(toFloat64OrZero(extract(Body, 'emails_received_success=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "C"
     },
     {
@@ -825,7 +825,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'received_failure' AS series, avg(toFloat64OrZero(extract(Body, 'emails_received_failure=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'received_failure' AS series, avg(toFloat64OrZero(extract(Body, 'emails_received_failure=([0-9]+)'))) AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Body LIKE '%Server stats%' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "D"
     }
    ],
@@ -914,7 +914,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'ntfy logs' AS series, count() AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, 'ntfy logs' AS series, count() AS value FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime GROUP BY time, series ORDER BY time",
      "refId": "A"
     }
    ],
@@ -931,7 +931,7 @@
    },
    "id": 8,
    "panels": [],
-   "title": "Internals (podman containers on notifications-stack)",
+   "title": "Internals (ntfy service on notifications-stack)",
    "type": "row"
   },
   {
@@ -1016,11 +1016,11 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, Attributes['container_name'] AS series, avg(Value) AS value FROM otel.otel_metrics_gauge WHERE MetricName='container.cpu.percent' AND ServiceName='notifications-stack' AND Attributes['container_name'] IN ('ntfy','ntfy-infra') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT time, 'ntfy' AS series, 100*sum(delta)/sum(dt) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s,60) SECOND) AS time, greatest(Value - lagInFrame(Value,1,Value) OVER w, 0) AS delta, dateDiff('millisecond', lagInFrame(TimeUnix,1,TimeUnix) OVER w, TimeUnix)/1000 AS dt FROM otel.otel_metrics_sum WHERE MetricName='process_cpu_seconds_total' AND ServiceName='ntfy' AND TimeUnix BETWEEN $__fromTime AND $__toTime WINDOW w AS (ORDER BY TimeUnix ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)) GROUP BY time ORDER BY time",
      "refId": "A"
     }
    ],
-   "title": "ntfy container CPU % (podman)",
+   "title": "ntfy CPU (% of one core)",
    "interval": "1m",
    "type": "timeseries"
   },
@@ -1074,7 +1074,7 @@
        }
       ]
      },
-     "unit": "percent"
+     "unit": "bytes"
     },
     "overrides": []
    },
@@ -1106,11 +1106,11 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, Attributes['container_name'] AS series, avg(Value) AS value FROM otel.otel_metrics_gauge WHERE MetricName='container.memory.percent' AND ServiceName='notifications-stack' AND Attributes['container_name'] IN ('ntfy','ntfy-infra') AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s,60) SECOND) AS time, 'ntfy' AS series, avg(Value) AS value FROM otel.otel_metrics_gauge WHERE MetricName='process_resident_memory_bytes' AND ServiceName='ntfy' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time ORDER BY time",
      "refId": "A"
     }
    ],
-   "title": "ntfy container memory % (podman)",
+   "title": "ntfy resident memory",
    "interval": "1m",
    "type": "timeseries"
   },
@@ -1145,7 +1145,7 @@
      "editorType": "sql",
      "format": 1,
      "queryType": "sql",
-     "rawSql": "SELECT Timestamp AS time, Body AS body FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND LogAttributes['container.name']='ntfy' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 500",
+     "rawSql": "SELECT Timestamp AS time, JSONExtractString(Body,'MESSAGE') AS body FROM otel.otel_logs WHERE ServiceName='notifications-stack' AND JSONExtractString(Body,'_SYSTEMD_UNIT')='ntfy-sh.service' AND Timestamp >= $__fromTime AND Timestamp <= $__toTime ORDER BY Timestamp DESC LIMIT 500",
      "refId": "A"
     }
    ],
