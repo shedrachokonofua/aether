@@ -366,6 +366,11 @@ resource "kubectl_manifest" "turmeric_cnpg_cluster" {
       name      = local.turmeric_cnpg
       namespace = local.turmeric_namespace
       labels    = merge(local.turmeric_labels, { "aether.sh/arm-ok" = "true" })
+      annotations = {
+        # An ObjectStore change does not restart pods. This fixed value rolls
+        # both instances once so the backup helper gets its memory limit.
+        "kubectl.kubernetes.io/restartedAt" = "2026-12-29T03:48:00Z"
+      }
     }
     spec = merge({
       instances            = 2

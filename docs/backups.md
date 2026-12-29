@@ -379,6 +379,44 @@ Current native CNPG flow:
   replacement for the scheduled CNPG/offsite backups. Rollback to 1.x
   requires restoring the database; the 2.0 password rehash is irreversible.
 
+Backup helper (`plugin-barman-cloud`) memory limits and restarts:
+
+- Set `instance_sidecar_resources` on the target entry in `cnpg_backup_targets`
+  (`tofu/k8s-apps/cnpg_backups.tf` or `tofu/k8s-platform/cnpg_backups.tf`).
+  `kubectl_manifest.cnpg_barman_object_store` merges it as
+  `spec.instanceSidecarConfiguration.resources`. Targets without the field omit
+  `instanceSidecarConfiguration`. `daimyo-pg` is not in this map. Its store is
+  `kubectl_manifest.daimyo_backup_store` in `cnpg_backups.tf`.
+- Size each limit from at least 7 days of that helper's own container memory
+  that include daily backups, checking both `container.memory.working_set` and
+  `container.memory.rss` with 20 s samples. Set `limits.memory` to at least
+  `1.5` times the working-set peak, rounded up to a multiple of `256Mi`, and at
+  least `512Mi`. Set requests explicitly (for example `100m` CPU and `256Mi`
+  memory) and add no CPU limit.
+  - **Do not size from a long-window `max` table query.** It downsamples data
+    and under-reports peaks (for example, it showed only 38 MB for `mnemo` when
+    20 s samples recorded a 538.2 MiB peak). Even 20 s samples can miss spikes
+    shorter than 20 s.
+- **Restart rule (CloudNativePG v1.30.1):** an `ObjectStore` change does not
+  restart pods because `SetupWithManager` in
+  `internal/controller/cluster_controller.go` has no `ObjectStore` watch. Add a
+  fixed literal ISO-8601 UTC `metadata.annotations["kubectl.kubernetes.io/restartedAt"]`
+  timestamp with a reason comment on the `Cluster` (never `timestamp()` or a
+  value computed at plan time) so `checkClusterHasDifferentRestartAnnotation`
+  (`internal/controller/cluster_upgrade.go`) starts a rollout and
+  `internal/controller/cluster_create.go` copies the annotation to new pods. Add
+  `kubectl_manifest.cnpg_barman_object_store["<key>"]` to the `Cluster`
+  `depends_on` list so the limit exists before pods restart. A single-instance
+  cluster has read and write downtime during the pod recreate. A cluster with
+  `primaryUpdateStrategy: supervised` recreates standbys and reports
+  `PhaseWaitingForUser` for the primary.
+- **One cluster per merge.** Put the limit and the annotation of one cluster in
+  the same merge. A limit alone is not a safe preparation step: the operator
+  compares the running pod with a specification that includes the helper
+  resources, so a later reconcile can restart the cluster at any time. Start the
+  next cluster only when this one is Ready, has all its limits and reports
+  `ContinuousArchiving` True.
+
 Retention and pruning (since 2026-11-15):
 
 - Bucket `aether-db-dumps` has S3 versioning enabled, so a delete only adds a

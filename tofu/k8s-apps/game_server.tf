@@ -457,6 +457,13 @@ resource "kubernetes_deployment_v1" "game_server" {
             mount_path = "/opt/gs-bootfix"
             read_only  = true
           }
+
+          # Talos can select a pod while any container has no memory limit.
+          # The step only copies one script; 1Gi leaves startup far from the limit.
+          resources {
+            requests = { memory = "16Mi" }
+            limits   = { memory = "1Gi" }
+          }
         }
 
         security_context {

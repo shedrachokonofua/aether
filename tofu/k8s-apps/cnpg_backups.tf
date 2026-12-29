@@ -102,6 +102,11 @@ locals {
       retention   = "7d"
       schedule    = "0 18 2 * * *"
       server_name = "turmeric-cnpg-20261202"
+      # 7-day peak to 2026-12-29: working set 121.2Mi, RSS 89.6Mi.
+      instance_sidecar_resources = {
+        requests = { cpu = "100m", memory = "256Mi" }
+        limits   = { memory = "512Mi" }
+      }
     }
     acta = {
       namespace = local.acta_ns
@@ -233,10 +238,17 @@ resource "kubectl_manifest" "cnpg_barman_object_store" {
         "aether.sh/backup-kind"        = "cnpg"
       }
     }
-    spec = {
-      configuration   = local.cnpg_backup_specs[each.key].barmanObjectStore
-      retentionPolicy = each.value.retention
-    }
+    spec = merge(
+      {
+        configuration   = local.cnpg_backup_specs[each.key].barmanObjectStore
+        retentionPolicy = each.value.retention
+      },
+      try(each.value.instance_sidecar_resources, null) == null ? {} : {
+        instanceSidecarConfiguration = {
+          resources = each.value.instance_sidecar_resources
+        }
+      },
+    )
   })
 }
 
