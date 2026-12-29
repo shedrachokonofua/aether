@@ -437,10 +437,19 @@ resource "kubectl_manifest" "cicada_org_personal" {
         principals = {
           # Metatron submits briefs and reads its own results. `produce` only:
           # no operator control and no default delegation.
+          #
+          # In-cluster callers use projected ServiceAccount tokens (audience
+          # `cicada-services`), so that is the primary identity. The Keycloak
+          # identity stays for the Metatron that still sends it. Foundry and
+          # Beacon have no service-intake binding.
           "service:metatron" = {
-            issuer  = local.cicada_operator_issuer
-            subject = local.metatron_sa_sub
-            allow   = ["produce"]
+            issuer  = "https://oidc.k8s.home.shdr.ch"
+            subject = "system:serviceaccount:metatron:metatron"
+            additionalIdentities = [{
+              issuer  = local.cicada_operator_issuer
+              subject = local.metatron_sa_sub
+            }]
+            allow = ["produce"]
           }
         }
       }
