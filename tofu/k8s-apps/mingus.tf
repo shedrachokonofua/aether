@@ -643,7 +643,7 @@ resource "kubernetes_deployment_v1" "mingus_promoter" {
 
           resources {
             requests = { cpu = "250m", memory = "512Mi" }
-            limits   = { cpu = "2", memory = "3Gi" }
+            limits   = { cpu = "2", memory = "6Gi" }
           }
 
           volume_mount {
