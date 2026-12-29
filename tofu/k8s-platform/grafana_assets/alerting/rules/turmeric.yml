@@ -73,3 +73,211 @@ groups:
         annotations:
           summary: "Turmeric is failing to collect browser events or replays"
           description: 'There were {{ $values.B.Value | printf "%.0f" }} failures in five minutes in the highest-count gateway host or ingest service. Check the Turmeric ingest pod for quota, ClickHouse, storage and publication errors. Analytics may undercount traffic.'
+
+  # The credential rule reads two hours of raw logs, so this group runs
+  # every five minutes and not every minute.
+  - orgId: 1
+    name: Turmeric Reader Access
+    folder: Alerts
+    interval: 5m
+    rules:
+
+      # aether.alert_metrics_gauge already keeps this metric. The value is
+      # minutes since the CronJob last ran with success. A CronJob that is
+      # suspended, stuck, deleted or has never succeeded gives a very large
+      # value. No kube-state-metrics rows at all gives no row, so lost
+      # metrics do not fire this rule. Do not print the value: it is very
+      # large when the CronJob is absent.
+      - uid: turmeric-reader-sync-stale
+        title: Turmeric reader sync has no recent success
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |-
+                SELECT toFloat64((toUnixTimestamp(now()) - maxIf(Value, Attributes['namespace'] = 'turmeric' AND Attributes['cronjob'] = 'turmeric-reader-sync')) / 60) AS value FROM aether.alert_metrics_gauge WHERE ServiceName = 'kube-state-metrics' AND MetricName = 'kube_cronjob_status_last_successful_time' AND TimeUnix > now() - INTERVAL 5 MINUTE HAVING count() > 0
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                name: Expression
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              reducer: last
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 30
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                name: Expression
+                type: __expr__
+                uid: __expr__
+              expression: B
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+              unloadEvaluator:
+                params:
+                  - 30
+                type: lt
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          domain: monitoring
+          channel: page
+          severity: critical
+        annotations:
+          summary: 'Turmeric reader sync has no recent success'
+          description: 'The turmeric-reader-sync CronJob runs every two minutes. Nothing has succeeded for more than 30 minutes. New projects may have no read login, so their queries fail. Check first whether the CronJob is suspended or missing, then check its Jobs and its pod logs.'
+
+      # The value is minutes between the first and the last rejection in
+      # two hours. A new project that waits a few minutes for its login
+      # gives a small value and does not fire this rule. After a repair the
+      # alert can stay on for up to two hours, until old errors leave the
+      # window.
+      - uid: turmeric-reader-credential-rejected
+        title: Turmeric API keeps rejecting project read logins
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 7200
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |-
+                SELECT toFloat64(dateDiff('minute', min(Timestamp), max(Timestamp))) AS value FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 2 HOUR AND ResourceAttributes['k8s.namespace.name'] = 'turmeric' AND ResourceAttributes['k8s.container.name'] = 'api' AND multiSearchAny(Body, ['project-reader credential rejected', 'reader capability rejected', 'project-reader credentials are not configured']) HAVING count() > 0
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                name: Expression
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              reducer: last
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 14
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                name: Expression
+                type: __expr__
+                uid: __expr__
+              expression: B
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+              unloadEvaluator:
+                params:
+                  - 14
+                type: lt
+        noDataState: OK
+        execErrState: Error
+        for: 0m
+        labels:
+          domain: monitoring
+          severity: warning
+        annotations:
+          summary: 'Turmeric API keeps rejecting project read logins'
+          description: 'The Turmeric API keeps rejecting project read logins. First and last rejection in two hours are {{ $values.B.Value | printf "%.0f" }} minutes apart. Queries for the affected projects fail. Check the API logs first, then the last reader sync Job, then check whether the API loaded the current Secret.'
