@@ -1,14 +1,14 @@
 ---
 # Router deployment always consumes an immutable GitLab Generic Package release.
 # `latest` is intentionally forbidden by the role assertion.
-vyos_exporter_version: "v0.1.2"
+vyos_exporter_version: "v0.1.3"
 vyos_exporter_package_base_url: >-
   https://gitlab.home.shdr.ch/api/v4/projects/so%2Fvyos-exporter/packages/generic/vyos-exporter/{{ vyos_exporter_version }}
 vyos_exporter_download_url: "{{ vyos_exporter_package_base_url }}/vyos-exporter-linux-amd64"
 vyos_exporter_kea_helper_download_url: "{{ vyos_exporter_package_base_url }}/kea-helper-linux-amd64"
-# v0.1.2 SHA256SUMS, published by vyos-exporter pipeline 3508.
-vyos_exporter_sha256: "3879d8f742a8d7971839a54e07f7d43406a631c89883694e0bed145dd7819f50"
-vyos_exporter_kea_helper_sha256: "a9133fdf95868f3fe117682a00d8a42da00c2425e689df5393de1105b00904d5"
+# v0.1.3 SHA256SUMS, published by vyos-exporter pipeline 32945.
+vyos_exporter_sha256: "04da4b53621cda647040cf1dbe7918943da54bbf4d85230bcf91fa6ebce7e132"
+vyos_exporter_kea_helper_sha256: "2a1f47b22a88fbf5ef8471a9462e1abb8659f33e3d346ba1983763e00076217f"
 
 vyos_exporter_root: /config/vyos-exporter
 vyos_exporter_binary_path: /usr/local/bin/vyos-exporter
