@@ -61,7 +61,7 @@ Both stacks currently stay in [`yuba.preview.yml`](../yuba.preview.yml) with `ap
 
 | Host | Probe target & firewall rule | CI principal `gitlab-ci/so/aether/main` | Extra step before enablement |
 | --- | --- | --- | --- |
-| `ids-stack` | `http://10.0.2.7:9917/metrics` over VLAN 2 L2. `nix/hosts/ids-stack/suricata.nix` allows TCP `9917` from `10.0.2.15` (`management-stack` `eth1`). | Present in `aether.base.additionalPrincipals` (`nix/hosts/ids-stack/default.nix:56`). | Measure Suricata restart time to `suricata_up 1` (see below). |
+| `ids-stack` | `http://10.0.2.7:9917/metrics` over VLAN 2 L2. `nix/hosts/ids-stack/suricata.nix` allows TCP `9917` from `10.0.2.15` (`management-stack` `eth1`). | Present in `aether.base.additionalPrincipals` (`nix/hosts/ids-stack/default.nix:56`). | None. Activation waits until Suricata is ready (see below). |
 | `home-gateway-stack` | `https://otel.home.shdr.ch/loki/api/v1/labels` (`--resolve` to `10.0.2.2:443`) over VLAN 2 L2. `nix/hosts/home-gateway-stack/default.nix:502` opens TCP `443`. | **Missing** from `nix/hosts/home-gateway-stack/default.nix`. | Add the principal in a separate change, get owner approval, and run one last manual `task configure:home-gateway-stack`. |
 
 **Probe time limit (45 seconds) and Suricata startup gate:**
@@ -70,7 +70,56 @@ Both stacks currently stay in [`yuba.preview.yml`](../yuba.preview.yml) with `ap
 - Both preview probes bound their own wait and last 3-second request to 40 seconds or less (`deadline=$((SECONDS + 36))`, `--connect-timeout 2 --max-time 3`).
 - A failed probe rolls the host back automatically (`internal/engine/nixos_apply.go:176-178`). If Suricata takes longer than the probe wait to answer its command socket, Yuba rolls back a healthy system.
 - Metrics show that this can happen: after the telemetry gap at `2026-12-27 19:43 UTC`, `suricata_up` was still `0` about 65 seconds after engine start. After the gap at `2026-12-25 01:21 UTC`, it reached `1` at 38 seconds.
-- **Before enabling `ids-stack`:** measure the time from a Suricata restart to `suricata_up 1`. If it does not fit inside the probe wait, do not enable `ids-stack`. First change the `suricata` systemd unit to wait for its command socket in a separate MR.
+- `ids-stack` needs no separate start-time measurement. `suricata.service` finishes its start job only after Suricata is ready, so the probe runs against a ready engine.
+- The first owner-approved Yuba apply after enablement activates this unit change. It needs no separate `task configure:ids-stack`. The merge alone does not change the live host.
+
+**Suricata start gate (`nix/hosts/ids-stack/suricata.nix`):**
+
+- `ExecStartPost` polls the command socket with `ruleset-stats` for up to 120 seconds. A socket file or an open connection is not enough. Only a reply counts.
+- `suricata.service` runs the rule test through its engine start and this readiness step. There is no separate `suricata -T`, so the rules load once.
+- The start job fails when the engine exits, no reply arrives in time, the reply is unusable, `rules_failed` is above 0, `rules_loaded` is 0, or the engine logged a `threshold-config` error. The journal line starts with `suricata readiness:`.
+- A rule or threshold failure also removes the filter stamp, so the next `suricata-rules-sync` run fetches the rules again.
+- `TimeoutStartSec` is 150 seconds. systemd applies it to each start step, so the script reports its own 120-second limit first.
+- A filter change (`disableConf`, `dropConf`, `modifyConf`, `localRules`) restarts both `suricata-rules-sync` and `suricata` in the switch. The script restarts nothing itself.
+- The daily `suricata-update` still neither tests the rules nor restarts Suricata. The next Suricata start checks them.
+- `Restart=on-failure` stays. After a failed start, systemd keeps retrying until the rules or the configuration are fixed or rolled back.
+
+**Recorded readiness runs:**
+
+Each run executed the generated readiness script in a development sandbox. Store paths, socket and stamp pointed to local copies, and a stub replaced `journalctl`. The engine was Suricata 8.0.7 with the generated settings and small rule sets. The host package is 8.0.8, which the sandbox could not download.
+
+| Case | Target | Exit code | Duration (seconds) |
+| --- | --- | --- | --- |
+| Late answer | Real engine, suspended for the first 20 seconds | 0 | 25 |
+| No answer | A listener that accepts no request | 1 | 121 |
+| Stale socket file | A socket file without a listener | 1 | 120 |
+| Good rules | Real engine with the generated `threshold.conf` | 0 | 6 |
+| Bad rule line | Real engine replies `rules_failed: 1` | 1 | 4 |
+| Missing rule file | Real engine replies `rules_loaded: 0` | 1 | 4 |
+| Bad threshold line | Real engine starts and logs `E: threshold-config:` | 1 | 5 |
+| Engine exit | Invalid configuration file | 1 | 3 |
+
+Without this gate, the real engine started and answered with the bad rule line, the missing rule file and the bad threshold line. `suricata -T` rejected all three.
+
+**Activation budgets:**
+
+Yuba stops `switch-to-configuration` after 180 seconds, both for the new system (`internal/engine/nixos_watchdog.sh:217`) and for a rollback (line 113). This limit is tighter than the 240-second SSH call limit. The steps come from the generated units. All times are estimates, not measurements on the host.
+
+| Step in `switch-to-configuration test` | Unit change (seconds) | Rule-filter change (seconds) |
+| --- | --- | --- |
+| Stop the old engine | 3 | 3 |
+| Rule download: `suricata-update.service` (wanted by `multi-user.target`) | 19 | 19 |
+| Rule download: `suricata-rules-sync`, only if the first one left the stamp stale | not run | 19 |
+| Engine start, rule test and result check: `suricata.service` | 95 | 95 |
+| **Activation total (limit 180)** | **117** | **136** |
+| Yuba verify | 5 | 5 |
+| External probe (full limit) | 45 | 45 |
+| Confirm | 10 | 10 |
+| **Rollback window total (limit 300)** | **177** | **196** |
+
+A unit change also takes the second download if `suricata-rules-sync` was inactive and the stamp is stale. Its totals then equal the rule-filter column.
+
+On the first apply, a rollback returns to the old units. Those run their own `suricata -T` before the engine start: 3 + 95 = 98 seconds, or 117 with a download. Both are estimates below the 180-second rollback limit.
 
 **Recorded probe runs:**
 
@@ -126,7 +175,7 @@ In each command, `$IDS_PROBE` and `$GATEWAY_PROBE` are the third argv item of th
    **Approval gate after enablement:** `nix/hosts/**` is not listed in `owner-approval` (`.gitlab/ci/deploy.yml:104-120`). Once a host is enabled in `yuba.yml`, later changes to its firewall rules or SSH trust (`aether.base.additionalPrincipals`) under `nix/hosts/<host>/**` deploy on merge via `yuba-apply`, with no laptop step and no `owner-approval` gate.
 
 4. **Run the first real apply.**
-   Because `yuba apply` refuses stacks with `apply_enabled: false` (`ErrPreviewOnly`), **merging the enabling MR triggers the first real apply automatically** via the `yuba-apply` CI job on `management-stack`. Make sure the preconditions above (trusted `host_key`, SSH trust, and Suricata start-time check) are complete before you merge.
+   Because `yuba apply` refuses stacks with `apply_enabled: false` (`ErrPreviewOnly`), **merging the enabling MR triggers the first real apply automatically** via the `yuba-apply` CI job on `management-stack`. Make sure the preconditions above (trusted `host_key`, SSH trust) are complete before you merge.
 
    In CI, `scripts/ci-yuba-env.sh` starts an `ssh-agent` loaded with a short-lived `step-ca` SSH user cert (`STEP_SSH_TOKEN`), and `scripts/ci-yuba-apply.bb:37` runs under the `gitlab-runner` shell executor (which has both `nix` and `openssh` in `extraPackages`):
 

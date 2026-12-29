@@ -114,6 +114,7 @@ let
 
   disableConf = pkgs.writeText "suricata-disable.conf" (lib.concatStringsSep "\n" cfg.disabledRules);
   dropConf = pkgs.writeText "suricata-drop.conf" (lib.concatStringsSep "\n" cfg.dropRules);
+  filterFiles = [ disableConf dropConf modifyConf localRules ];
   filterStamp = "${cfg.settings."default-rule-path"}/.aether-filters-rev";
   filterRev = "${disableConf}:${dropConf}:${modifyConf}:${localRules}";
 
@@ -179,6 +180,57 @@ let
       (sid: "event_filter gen_id 1, sig_id ${toString sid}, type limit, track by_src, count 1, seconds 300")
       [ 2221010 2221034 2016149 2016150 2210054 2013504 ]}
   '';
+  # The start gate of suricata.service. The engine loads the rules once, in the
+  # engine start: a separate `suricata -T` plus that start does not fit in the
+  # 180 s that Yuba allows `switch-to-configuration` (docs/yuba.md). A normal
+  # start skips bad rules and bad threshold lines and keeps running, so this
+  # script rejects what `-T` would have rejected. Do not use
+  # --init-errors-fatal instead: it also applies to live rule reloads and can
+  # end the running engine. Runs as root for `journalctl --sync` and to remove
+  # the filter stamp.
+  suricataReady = pkgs.writeShellScript "suricata-ready" ''
+    set -euo pipefail
+    fail() {
+      echo "suricata readiness: $*" >&2
+      exit 1
+    }
+
+    # The socket accepts connections before the engine answers, and a socket
+    # file can outlive its engine. Only a reply counts.
+    deadline=$((SECONDS + 120))
+    while :; do
+      reply=$(${pkgs.coreutils}/bin/timeout 5 ${suricataPkg}/bin/suricatasc \
+        -c ruleset-stats ${cfg.settings.unix-command.filename}) || true
+      [ -n "$reply" ] && break
+      [ -n "''${MAINPID:-}" ] && [ -d "/proc/$MAINPID" ] \
+        || fail "the engine exited before its command socket answered"
+      ((SECONDS < deadline)) || fail "no answer on the command socket within 120 s"
+      ${pkgs.coreutils}/bin/sleep 1
+    done
+
+    ${pkgs.jq}/bin/jq -e '.return == "OK" and (.message | type == "array" and length > 0
+      and all(.[]; (.rules_loaded | type == "number") and (.rules_failed | type == "number")))' \
+      <<<"$reply" >/dev/null || fail "unusable reply to ruleset-stats: $reply"
+
+    problem=
+    ${pkgs.jq}/bin/jq -e 'all(.message[]; .rules_loaded > 0 and .rules_failed == 0)' \
+      <<<"$reply" >/dev/null || problem="rules did not load: $reply"
+
+    # A bad threshold line only shows in the engine log of this start.
+    ${pkgs.systemd}/bin/journalctl --sync
+    log=$(${pkgs.systemd}/bin/journalctl --quiet --output=cat "_SYSTEMD_INVOCATION_ID=$INVOCATION_ID")
+    [[ $log == *"This is Suricata version"* ]] || fail "the journal has no engine log for this start"
+    if errors=$(${pkgs.gnugrep}/bin/grep 'E: threshold-config: ' <<<"$log"); then
+      problem="$problem threshold file rejected: $errors"
+    fi
+
+    if [ -n "$problem" ]; then
+      # The next suricata-rules-sync run must fetch and filter the rules again.
+      ${pkgs.coreutils}/bin/rm -f ${filterStamp}
+      fail "$problem"
+    fi
+  '';
+
 in
 {
   # The settings below were checked against 8.0.7 (stream, flow, HTTP parser;
@@ -415,12 +467,7 @@ in
     wantedBy = [ "multi-user.target" ];
     after = [ "network-online.target" "suricata-update.service" ];
     before = [ "suricata.service" ];
-    restartTriggers = [
-      disableConf
-      dropConf
-      modifyConf
-      localRules
-    ];
+    restartTriggers = filterFiles;
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
@@ -430,21 +477,26 @@ in
           exit 0
         fi
         ${pkgs.systemd}/bin/systemctl start suricata-update.service
-        if ! ${suricataPkg}/bin/suricata -c ${cfg.configFile} -T; then
-          ${pkgs.coreutils}/bin/rm -f ${filterStamp}
-          exit 1
-        fi
-        if ${pkgs.systemd}/bin/systemctl is-active --quiet suricata.service; then
-          ${pkgs.systemd}/bin/systemctl restart --no-block suricata.service
-        fi
       '';
     };
   };
 
-  # Capture starts once the mirror interface is up and promiscuous.
+  # Capture starts once the mirror interface is up and promiscuous. The start
+  # job ends only when suricataReady accepts the engine, so a switch that leaves
+  # no working IDS fails and Yuba rolls it back.
   systemd.services.suricata = {
     after = [ "zeek-interface-setup.service" ];
-    wants = [ "zeek-interface-setup.service" ];
+    # suricata-rules-sync must be in the same transaction for its `before` to
+    # order the two restarts of a filter change.
+    wants = [ "zeek-interface-setup.service" "suricata-rules-sync.service" ];
+    restartTriggers = filterFiles;
+    serviceConfig = {
+      ExecStartPre = lib.mkForce [ ]; # upstream's `suricata -T`; see suricataReady
+      ExecStartPost = "+${suricataReady}";
+      # Applies to each start step: it must outlast the 120 s readiness limit so
+      # the script reports the failure itself.
+      TimeoutStartSec = 150;
+    };
   };
 
   # EVE JSON to the monitoring stack. Same record shape the router's collector
