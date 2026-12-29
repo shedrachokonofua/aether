@@ -2159,3 +2159,250 @@ groups:
           summary: Last CNPG backup failed for {{ $labels.namespace }}/{{ $labels.cluster }}
           description: CNPG reports a failed backup newer than the last available backup
 
+      - uid: k8s-quota-monitor-sync-timeout
+        title: Kubernetes Quota Monitor Sync Timed Out
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT toFloat64(count()) AS value
+                FROM otel.otel_logs
+                WHERE startsWith(ServiceName, 'kube-controller-manager-')
+                  AND Timestamp > now() - INTERVAL 10 MINUTE
+                  AND position(Body, 'Timed out waiting for quota monitor sync') > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: Kubernetes quota controller timed out while it synchronized its monitors
+          description: >-
+            Check Kubescape storage first. Its link to the quota freeze is likely but not proven.
+            kube-controller-manager logged 'Timed out waiting for quota monitor sync' in the last 10
+            minutes. Quota usage can stop updating. This warning ends when the message leaves the
+            window. The stale quota charge warning (k8s-sandbox-quota-charge-stale) reports a freeze
+            that continues.
+
+      - uid: k8s-sandbox-quota-charge-stale
+        title: Sandbox Quota Charges Deleted Pods
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                WITH (
+                  SELECT max(TimeUnix) FROM (
+                    SELECT TimeUnix
+                    FROM otel.otel_metrics_gauge
+                    WHERE ServiceName = 'kube-state-metrics'
+                      AND MetricName IN ('kube_resourcequota', 'kube_pod_status_phase')
+                      AND TimeUnix > now() - INTERVAL 5 MINUTE
+                    GROUP BY TimeUnix
+                    HAVING countIf(MetricName = 'kube_resourcequota' AND Attributes['resourcequota'] = 'namespace-quota' AND Attributes['resource'] = 'pods' AND Attributes['type'] = 'used') > 0
+                      AND countIf(MetricName = 'kube_pod_status_phase') > 0
+                  )
+                ) AS scrape
+                SELECT used.namespace AS namespace, toFloat64(used.pods - ifNull(live.pods, 0)) AS value
+                FROM (
+                  SELECT Attributes['namespace'] AS namespace, max(Value) AS pods
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'kube-state-metrics'
+                    AND MetricName = 'kube_resourcequota'
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                    AND TimeUnix = scrape
+                    AND Attributes['resourcequota'] = 'namespace-quota' AND Attributes['resource'] = 'pods' AND Attributes['type'] = 'used'
+                  GROUP BY namespace
+                ) AS used
+                INNER JOIN aether.namespace_contract AS nc ON nc.namespace = used.namespace AND nc.tier = 'sandbox'
+                LEFT JOIN (
+                  SELECT Attributes['namespace'] AS namespace, uniqExact(Attributes['uid']) AS pods
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'kube-state-metrics'
+                    AND MetricName = 'kube_pod_status_phase'
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                    AND TimeUnix = scrape
+                    AND Value = 1
+                    AND Attributes['phase'] IN ('Pending', 'Running', 'Unknown')
+                  GROUP BY namespace
+                ) AS live ON live.namespace = used.namespace
+                WHERE used.pods - ifNull(live.pods, 0) > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Quota of sandbox namespace {{ $labels.namespace }} charges pods that do not exist
+          description: >-
+            Check Kubescape storage first. Its link to the quota freeze is likely but not proven. The
+            value is the number of pods that the quota charges above the live pods of the same scrape.
+            Pods that wait for a node count as live. Each excess pod keeps its full memory charge,
+            including sandbox overhead, so new sandboxes can be refused.
+
+      - uid: k8s-sandbox-quota-inputs-missing
+        title: Sandbox Quota Warning Inputs Missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 86400
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT namespace, 'namespace-labels' AS input, toFloat64(1) AS value
+                FROM (
+                    SELECT Attributes['namespace'] AS namespace
+                    FROM aether.alert_metrics_gauge
+                    WHERE ServiceName = 'kube-state-metrics'
+                      AND MetricName = 'kube_namespace_labels'
+                      AND TimeUnix > now() - INTERVAL 24 HOUR
+                    GROUP BY namespace
+                    HAVING argMax(Attributes['label_aether_shdr_ch_tier'], TimeUnix) = 'sandbox'
+                  )
+                WHERE namespace NOT IN (
+                  SELECT Attributes['namespace']
+                  FROM aether.alert_metrics_gauge
+                  WHERE ServiceName = 'kube-state-metrics'
+                    AND MetricName = 'kube_namespace_labels'
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                )
+                UNION ALL
+                SELECT namespace, 'quota-used' AS input, toFloat64(1) AS value
+                FROM (
+                    SELECT Attributes['namespace'] AS namespace
+                    FROM aether.alert_metrics_gauge
+                    WHERE ServiceName = 'kube-state-metrics'
+                      AND MetricName = 'kube_namespace_labels'
+                      AND TimeUnix > now() - INTERVAL 24 HOUR
+                    GROUP BY namespace
+                    HAVING argMax(Attributes['label_aether_shdr_ch_tier'], TimeUnix) = 'sandbox'
+                  )
+                WHERE namespace NOT IN (
+                  SELECT Attributes['namespace']
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'kube-state-metrics'
+                    AND MetricName = 'kube_resourcequota'
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                    AND Attributes['resourcequota'] = 'namespace-quota' AND Attributes['resource'] = 'pods' AND Attributes['type'] = 'used'
+                )
+                UNION ALL
+                SELECT 'kube-system' AS namespace, 'pod-phase' AS input, toFloat64(1) AS value
+                FROM (
+                  SELECT
+                    countIf(MetricName = 'kube_resourcequota' AND Attributes['resourcequota'] = 'namespace-quota' AND Attributes['resource'] = 'pods' AND Attributes['type'] = 'used') AS quota_rows,
+                    countIf(MetricName = 'kube_pod_status_phase') AS phase_rows
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'kube-state-metrics'
+                    AND MetricName IN ('kube_resourcequota', 'kube_pod_status_phase')
+                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                  GROUP BY TimeUnix
+                )
+                HAVING sum(phase_rows) = 0
+                  OR (sum(quota_rows) > 0 AND countIf(quota_rows > 0 AND phase_rows > 0) = 0)
+                UNION ALL
+                SELECT 'kube-system' AS namespace, 'controller-logs' AS input, toFloat64(1) AS value
+                FROM otel.otel_logs
+                WHERE startsWith(ServiceName, 'kube-controller-manager-')
+                  AND Timestamp > now() - INTERVAL 30 MINUTE
+                HAVING count() = 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Sandbox quota warnings miss input {{ $labels.input }} for {{ $labels.namespace }}
+          description: >-
+            Check Kubescape storage first. Its link to the quota freeze is likely but not proven. A
+            missing input is not proof of a freeze or of health. Inputs are namespace-labels, quota-
+            used, pod-phase and controller-logs. The namespace kube-system stands for a cluster-wide
+            input. A deleted sandbox namespace can warn until its labels are 24 hours old.
