@@ -338,6 +338,27 @@ resource "kubectl_manifest" "pg19_baseline" {
   })
 }
 
+# One-off base backup: without it, a LiteLLM restore depends on the
+# 2026-12-27 03:06:06 UTC base backup and its long WAL chain. A failed object
+# stays as evidence, so another attempt needs a new dated name.
+resource "kubectl_manifest" "litellm_manual_backup" {
+  depends_on = [
+    kubectl_manifest.litellm_cnpg_cluster,
+    kubectl_manifest.cnpg_barman_object_store,
+  ]
+  yaml_body = yamlencode({
+    apiVersion = "postgresql.cnpg.io/v1"
+    kind       = "Backup"
+    metadata   = { name = "litellm-cnpg-manual-20261229", namespace = local.litellm_ns }
+    spec = {
+      cluster             = { name = local.litellm_cnpg_cluster }
+      method              = "plugin"
+      target              = "primary"
+      pluginConfiguration = { name = local.cnpg_barman_plugin_name }
+    }
+  })
+}
+
 # Preserve Daimyo's existing bucket and PG17 server name when moving from
 # the in-tree archiver. The chart manages its existing daily ScheduledBackup.
 locals {
