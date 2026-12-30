@@ -173,11 +173,26 @@ resource "kubectl_manifest" "mingus_cnpg_cluster" {
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
+      priorityClassName    = "aether-platform"
       imageName            = local.mingus_cnpg_image
       imagePullSecrets     = [{ name = kubernetes_secret_v1.mingus_registry.metadata[0].name }]
+      affinity = {
+        nodeSelector = { "kubernetes.io/arch" = "amd64" }
+        nodeAffinity = {
+          requiredDuringSchedulingIgnoredDuringExecution = {
+            nodeSelectorTerms = [{
+              matchExpressions = [{
+                key      = "kubernetes.io/hostname"
+                operator = "NotIn"
+                values   = ["talos-neo"]
+              }]
+            }]
+          }
+        }
+      }
       resources = {
-        requests = { cpu = "250m", memory = "1536Mi" }
-        limits   = { cpu = "4", memory = "3Gi" }
+        requests = { cpu = "250m", memory = "2560Mi" }
+        limits   = { cpu = "4", memory = "5Gi" }
       }
       storage = {
         size         = "20Gi"
@@ -186,9 +201,9 @@ resource "kubectl_manifest" "mingus_cnpg_cluster" {
       postgresql = {
         shared_preload_libraries = ["pg_stat_statements"]
         parameters = {
-          shared_buffers             = "1GB"
+          shared_buffers             = "2GB"
           work_mem                   = "16MB"
-          effective_cache_size       = "2GB"
+          effective_cache_size       = "4GB"
           random_page_cost           = "1.1"
           track_io_timing            = "on"
           log_temp_files             = "0"
