@@ -168,6 +168,11 @@ resource "kubectl_manifest" "mingus_cnpg_cluster" {
       name      = local.mingus_cnpg
       namespace = local.mingus_namespace
       labels    = local.mingus_labels
+      annotations = {
+        # An ObjectStore change does not restart pods. Restart the single
+        # instance once so the backup helper gets its memory limit.
+        "kubectl.kubernetes.io/restartedAt" = "2026-12-29T17:22:34Z"
+      }
     }
     spec = {
       instances            = 1

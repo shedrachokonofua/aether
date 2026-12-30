@@ -110,6 +110,11 @@ locals {
       cluster   = local.mingus_cnpg
       retention = "7d"
       schedule  = "0 17 2 * * *"
+      # First 14 hours on 2026-12-29: working set peaked at 143.1Mi and RSS at 127.6Mi.
+      instance_sidecar_resources = {
+        requests = { cpu = "100m", memory = "256Mi" }
+        limits   = { memory = "512Mi" }
+      }
     }
     turmeric = {
       namespace   = local.turmeric_namespace
