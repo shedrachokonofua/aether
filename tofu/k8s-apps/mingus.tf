@@ -173,7 +173,7 @@ resource "kubectl_manifest" "mingus_cnpg_cluster" {
       instances            = 1
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
-      priorityClassName    = "aether-platform"
+      priorityClassName    = "aether-app"
       imageName            = local.mingus_cnpg_image
       imagePullSecrets     = [{ name = kubernetes_secret_v1.mingus_registry.metadata[0].name }]
       affinity = {
