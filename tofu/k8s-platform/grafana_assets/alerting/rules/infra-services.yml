@@ -892,13 +892,23 @@ groups:
               maxDataPoints: 43200
               queryType: sql
               rawSql: |
-                SELECT instance, probe_hostname, probe_namespace, probe_exposure, if(e.instance != '', (e.expiry - toUnixTimestamp(now())) / 3600, s.value - 1) AS value
-                FROM (
-                  SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['probe_hostname'] AS probe_hostname, Attributes['probe_namespace'] AS probe_namespace, Attributes['probe_exposure'] AS probe_exposure, argMax(Value, TimeUnix) AS expiry FROM aether.alert_metrics_gauge WHERE MetricName = 'probe_ssl_earliest_cert_expiry' AND TimeUnix > now() - INTERVAL 5 MINUTE AND ServiceName = 'blackbox-tls' GROUP BY instance, probe_hostname, probe_namespace, probe_exposure
-                ) AS e
-                FULL OUTER JOIN (
-                  SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['probe_hostname'] AS probe_hostname, Attributes['probe_namespace'] AS probe_namespace, Attributes['probe_exposure'] AS probe_exposure, argMax(Value, TimeUnix) AS value FROM aether.alert_metrics_gauge WHERE MetricName = 'probe_success' AND TimeUnix > now() - INTERVAL 5 MINUTE AND ServiceName = 'blackbox-tls' GROUP BY instance, probe_hostname, probe_namespace, probe_exposure
-                ) AS s ON e.instance = s.instance
+                SELECT
+                  ResourceAttributes['service.instance.id'] AS instance,
+                  Attributes['probe_hostname'] AS probe_hostname,
+                  Attributes['probe_namespace'] AS probe_namespace,
+                  Attributes['probe_exposure'] AS probe_exposure,
+                  if(
+                    countIf(MetricName = 'probe_ssl_earliest_cert_expiry') = 0
+                      OR argMaxIf(Value, TimeUnix, MetricName = 'probe_ssl_earliest_cert_expiry') <= 0
+                      OR (countIf(MetricName = 'probe_success') > 0 AND argMaxIf(Value, TimeUnix, MetricName = 'probe_success') = 0),
+                    -1,
+                    (argMaxIf(Value, TimeUnix, MetricName = 'probe_ssl_earliest_cert_expiry') - toUnixTimestamp(now())) / 3600
+                  ) AS value
+                FROM aether.alert_metrics_gauge
+                WHERE ServiceName = 'blackbox-tls'
+                  AND TimeUnix > now() - INTERVAL 5 MINUTE
+                  AND MetricName IN ('probe_ssl_earliest_cert_expiry', 'probe_success')
+                GROUP BY instance, probe_hostname, probe_namespace, probe_exposure
               refId: A
           - refId: B
             datasourceUid: __expr__
