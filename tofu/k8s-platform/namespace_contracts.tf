@@ -1753,6 +1753,7 @@ locals {
     "pop.home.shdr.ch"      = "/healthz"
     "acta.home.shdr.ch"     = "/healthz"
     "x-bridge.home.shdr.ch" = "/healthz"
+    "seshi.home.shdr.ch"    = "/healthz"
   }
 
   # These endpoints are not meaningful to check with the current GET-based
