@@ -890,7 +890,9 @@ resource "kubernetes_deployment_v1" "mingus_listener" {
   }
 
   spec {
-    replicas = 1
+    # Paused during Neo's memory incident (#498). Allow for the observed
+    # 11.6 GiB peak before restoring the GPU listener.
+    replicas = 0
 
     strategy {
       type = "Recreate"

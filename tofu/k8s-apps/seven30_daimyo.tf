@@ -96,6 +96,40 @@ resource "kubectl_manifest" "daimyo_seven30_foundry_service_policy" {
   })
 }
 
+# Allows foundry-web's Cicada handoff service account (`foundry-cicada` in
+# realms/aether, admitted to org-seven30 as Service::"svc:foundry-cicada") to
+# start and read Cicada workflows (e.g. `cicada-triage`) and follow its own
+# runs via Cicada's POST /api/v1/intents and GET /api/v1/runs|intents APIs.
+# Baseline Service permits already cover agent::read, task::read, task::cancel,
+# session::create, and artifact::read.
+resource "kubectl_manifest" "daimyo_seven30_foundry_cicada_policy" {
+
+  yaml_body = yamlencode({
+    apiVersion = "daimyo.shdr.ch/v1alpha1"
+    kind       = "Policy"
+    metadata = {
+      name      = "seven30-foundry-cicada"
+      namespace = "org-seven30"
+      labels    = local.daimyo_cr_labels
+    }
+    spec = {
+      text = <<-CEDAR
+        permit (
+          principal == Service::"svc:foundry-cicada",
+          action in [Action::"workflow::start", Action::"workflow::read"],
+          resource is Workflow
+        ) when { resource in Project::"cicada" };
+
+        permit (
+          principal == Service::"svc:foundry-cicada",
+          action in [Action::"workflow::read", Action::"workflow::cancel"],
+          resource is WorkflowRun
+        ) when { resource.owner == principal.sub };
+      CEDAR
+    }
+  })
+}
+
 # Default-deny egress CNP for CRD-only namespace `org-seven30` (0 workloads;
 # mirrors `org_metatron_default_deny_egress` in metatron_daimyo.tf and severs
 # the unsegmented graph edge to OpenBao:8200 — verified SAFE 12/12 invariants).

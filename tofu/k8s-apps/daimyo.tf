@@ -2966,13 +2966,13 @@ resource "kubectl_manifest" "daimyo_org" {
       each.key == "personal" ? {} : { budget = { monthlyUsd = 500 } },
       contains(local.daimyo_litellm_team_orgs, each.key) ? { litellm = { team = each.key } } : {},
       contains(["personal", "seven30"], each.key) ? {
-        # Lowered cicada-agents 1000 -> 10 after 3h50m+ clean soak (2026-12-25).
-        # Share all ten turns. Finishing operations and triage decide go first until overdue promotion.
+        # Each org has its own pool. Keep personal at ten turns while Neo is under
+        # memory pressure. Lowering capacity lets existing turns finish.
         # Cap cicada-triage at 3 so admitted decide turns never stall behind cicada-agents or starve builds.
         leaseGroups = {
           cicada-triage = { capacity = 3, projects = ["cicada"] }
           cicada-agents = {
-            capacity            = each.key == "personal" ? 15 : 10
+            capacity            = 10
             projects            = ["cicada"]
             lifetime            = "turn"
             preferredOperations = ["verify-integration", "rebase", "decide"]
