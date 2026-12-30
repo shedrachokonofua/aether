@@ -229,13 +229,21 @@ in
     memoryMax = lib.mkOption {
       type = lib.types.str;
       default = "512M";
-      description = "Systemd MemoryMax cgroup ceiling for otel-profiler.service.";
+      description = ''
+        Memory ceiling for the profiler. It applies separately to
+        otel-profiler.service (MemoryMax) and to the Podman container
+        (--memory).
+      '';
     };
 
     cpuQuota = lib.mkOption {
       type = lib.types.str;
       default = "25%";
-      description = "Systemd CPUQuota cgroup cap for otel-profiler.service.";
+      description = ''
+        CPU cap as a whole percentage of one CPU, such as "25%". It applies
+        separately to otel-profiler.service (CPUQuota) and to the Podman
+        container (--cpu-quota).
+      '';
     };
 
     environmentName = lib.mkOption {
@@ -323,6 +331,11 @@ in
               "--read-only"
               "--security-opt=no-new-privileges:true"
               "--cap-drop=ALL"
+              # Podman can place the container outside the service cgroup, so
+              # the container needs its own limits. --cpu-quota is in
+              # microseconds per 100000 us period: 1% is 1000.
+              "--memory=${cfg.memoryMax}"
+              "--cpu-quota=${toString (lib.toInt (lib.removeSuffix "%" cfg.cpuQuota) * 1000)}"
             ]
             ++ (map (cap: "--cap-add=${cap}") requiredCapabilities)
             ++ [
