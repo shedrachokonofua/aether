@@ -32,10 +32,12 @@ locals {
   # 7ed984ef (main pipeline 35604): wraps model 5xx/429 retries across all 7 roles + failure.rs,
   # design-check infra error classification, Taste #1-#5 (domain artifacts, 3-direction gate, restraint,
   # taste_admissions feedback loop, house-taste.md removed, bundleVersion 28).
-  cicada_release        = "7ed984ef85eb420337f47e8c22f6561dbcd91b94"
-  cicada_daimyo_release = "7ed984ef85eb420337f47e8c22f6561dbcd91b94"
+  # 0103dc47 (main pipeline 35728): design checks open Pop previews directly and report a page
+  # that never loaded as a check error.
+  cicada_release        = "0103dc47cdbe16284b9f3dfb24daa20b051f400d"
+  cicada_daimyo_release = "0103dc47cdbe16284b9f3dfb24daa20b051f400d"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:4f07d2f64d62952c54317623bb7d6ea8486b50ce7c0e24298bcf0ed05f768f6d"
+  cicada_image_digest   = "sha256:e8f978a6818ee4037081aad83a4f0e053196de7c733f38d7aa30981478e0708f"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -666,6 +668,142 @@ resource "helm_release" "cicada" {
       ]
     }
   })]
+}
+
+# =============================================================================
+# One-shot proof: a real design check after both browser repairs are live
+# =============================================================================
+
+# Runs once, then stays as evidence. The image digest and the candidate are
+# literals and later changes are ignored, so a later release never repeats it.
+# The server deletes its Deskplane session after the check. The proof that the
+# session used the new browser is therefore its start time (this Job's log)
+# after both releases became ready (this Job's creation time).
+resource "kubernetes_job_v1" "cicada_design_probe" {
+  depends_on = [helm_release.deskplane, helm_release.cicada]
+
+  metadata {
+    name      = "cicada-design-probe-429"
+    namespace = local.cicada_ns
+    # Not the `cicada` name: the chart's Service and ingress policy select it.
+    labels = {
+      "app.kubernetes.io/name"       = "cicada-design-probe"
+      "app.kubernetes.io/managed-by" = "opentofu"
+    }
+    annotations = {
+      "aether.shdr.ch/headless-chromium-tag"       = local.deskplane_headless_chromium_tag
+      "aether.shdr.ch/deskplane-release-revision"  = tostring(helm_release.deskplane.metadata.revision)
+      "aether.shdr.ch/deskplane-release-unix-time" = tostring(helm_release.deskplane.metadata.last_deployed)
+    }
+  }
+
+  wait_for_completion = false
+
+  spec {
+    backoff_limit = 0
+
+    template {
+      metadata {
+        labels = {
+          "app.kubernetes.io/name" = "cicada-design-probe"
+        }
+      }
+
+      spec {
+        restart_policy                  = "Never"
+        automount_service_account_token = false
+        enable_service_links            = false
+
+        image_pull_secrets {
+          name = kubernetes_secret_v1.cicada_registry.metadata[0].name
+        }
+
+        security_context {
+          run_as_non_root = true
+          run_as_user     = 65532
+          run_as_group    = 65532
+          seccomp_profile {
+            type = "RuntimeDefault"
+          }
+        }
+
+        container {
+          name  = "design-check"
+          image = "registry.gitlab.home.shdr.ch/so/cicada@sha256:e8f978a6818ee4037081aad83a4f0e053196de7c733f38d7aa30981478e0708f"
+          args = [
+            "design-check",
+            "--candidate",
+            jsonencode({
+              previewUrl = "https://4iq5nrxy--metatron-ui.pop.home.shdr.ch/"
+              headSha    = "4319b46dae2cc2ed66d5c2775eeef5073e0c82f9"
+              routes     = ["/?state=accepted"]
+            }),
+          ]
+
+          dynamic "env" {
+            for_each = toset([
+              "CICADA_DAIMYO_CLIENT_ID",
+              "CICADA_DAIMYO_CLIENT_SECRET",
+              "CICADA_DAIMYO_TOKEN_URL",
+              "CICADA_DAIMYO_URL",
+              "CICADA_DESIGN_DESKPLANE_URL",
+              "CICADA_POP_DOMAIN",
+            ])
+            content {
+              name = env.value
+              value_from {
+                secret_key_ref {
+                  name = kubernetes_secret_v1.cicada_secrets.metadata[0].name
+                  key  = env.value
+                }
+              }
+            }
+          }
+
+          security_context {
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            run_as_non_root            = true
+            capabilities {
+              drop = ["ALL"]
+            }
+          }
+
+          resources {
+            requests = { cpu = "50m", memory = "128Mi" }
+            limits   = { cpu = "1", memory = "512Mi" }
+          }
+
+          volume_mount {
+            name       = "design-tmp"
+            mount_path = "/tmp"
+          }
+          volume_mount {
+            name       = "step-ca"
+            mount_path = "/var/run/cicada/nats/ca"
+            read_only  = true
+          }
+        }
+
+        volume {
+          name = "design-tmp"
+          empty_dir {
+            size_limit = "256Mi"
+          }
+        }
+        volume {
+          name = "step-ca"
+          config_map {
+            name = kubernetes_config_map_v1.cicada_step_ca_root.metadata[0].name
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [metadata[0].annotations, spec]
+  }
 }
 
 moved {
