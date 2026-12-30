@@ -700,8 +700,10 @@ resource "helm_release" "mnemo" {
       parentNamespace = "default"
     }
 
+    # The 7-day peak working set was 221Mi (2026-12-23 to 12-30, ~20s samples).
+    # Stay above the arch labeler's 512Mi cap so the Pod is never sent to a Pi.
     resources = {
-      requests = { cpu = "100m", memory = "1Gi" }
+      requests = { cpu = "100m", memory = "640Mi" }
       limits   = { cpu = "1000m", memory = "1Gi" }
     }
 

@@ -43,6 +43,14 @@ resource "helm_release" "istiod" {
       env = {
         ENABLE_CA_SERVER = "false"
       }
+      # The chart default requests 2Gi. The 7-day peak working set was 247Mi
+      # across 4 pods (2026-12-23 to 12-30, ~20s samples).
+      resources = {
+        requests = { memory = "512Mi" }
+      }
+      # The Pis carry no taint and Kyverno's pool pinning skips istio-system;
+      # only the 2Gi request kept this Pod off them.
+      affinity = local.off_arm_pool
     }
     global = {
       hub       = "docker.io/istio"
