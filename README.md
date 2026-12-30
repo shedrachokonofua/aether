@@ -510,12 +510,12 @@ every other host survives an outage with bounded degradation:
 
 | Component Lost | What Degrades or Stops | What Survives & Measured Failover |
 | --- | --- | --- |
-| **`oracle`** *(SPOF)* | VyOS router (WAN/VLAN routing), home gateway (Caddy + Tailscale), Keycloak, `step-ca`, OpenBao, bastion, Suricata/Zeek IDS, `ns1` DNS | `etcd` (3/3 on `trinity`/`neo`/`niobe`), Ceph (3/3), `ns2` DNS on `trinity`, SOPS via AWS KMS fallback, existing 24 h machine certs until expiry |
+| **`oracle`** *(SPOF)* | VyOS router (WAN/VLAN routing), Keycloak, `step-ca`, OpenBao, bastion, Suricata/Zeek IDS, `ns1` DNS | `etcd` (3/3 on `trinity`/`neo`/`niobe`), Ceph (3/3), `ns2` DNS on `trinity`, SOPS via AWS KMS fallback, existing 24 h machine certs until expiry |
 | **`aws/link`** *(SPOF)* | Public `*.shdr.ch` DMZ ingress and public cloud OIDC JWKS checks (AWS STS / OCI UPST token renewal via `auth.shdr.ch`) | Local LAN/VLAN routing, split-horizon `auth.shdr.ch` (local SSO/OpenBao/SSH), home VRRP DNS (`ns1`/`ns2`), roaming Tailscale, `aether-k8s`, storage, local telemetry |
 | **`smith`** | 56 TB ZFS HDD shares, SeaweedFS S3 (Nix caches, DB dump mirror), local PBS/Backrest, `talos-smith` (GTX 1660 Super) | Ceph (`min_size=2` on `trinity` + `neo`), `etcd` (3/3), 96 GB GPU inference (`talos-neo`), offsite AWS S3/Glacier backups |
 | **`neo`** | 96 GB RTX Pro 6000 inference, `nix-builder`, `estate-scanner`, 1/3 `etcd` & Ceph | `aether-k8s` control plane (2/3 quorum), Ceph (`min_size=2`), networking, identity, telemetry |
 | **`niobe`** | `monitoring-stack` (ClickHouse + OTel Collector), Home Assistant, notifications, 1/3 `etcd` | External GCP Uptime Kuma dead-man alert fires; `aether-k8s` (2/3 quorum), Ceph (3/3), routing, DNS, identity |
-| **`trinity`** | Self-hosted GitLab, `ns2` VRRP master DNS, 1/3 `etcd` & Ceph | DNS fails over to `ns1` (`oracle`) in 3–6 s (and VyOS distance-20 failover to `oci/rama` if both home nodes drop); `aether-k8s` (2/3), Ceph (`min_size=2`), offsite S3 git bundles + GitHub mirror |
+| **`trinity`** | Self-hosted GitLab, home gateway (Caddy + Tailscale, stops if `trinity` fails while hosting it), `ns2` VRRP master DNS, 1/3 `etcd` & Ceph | DNS fails over to `ns1` (`oracle`) in 3–6 s (and VyOS distance-20 failover to `oci/rama` if both home nodes drop); high availability (HA) can restart `home-gateway-stack` on `neo`, `smith`, or `niobe`; `aether-k8s` (2/3), Ceph (`min_size=2`), offsite S3 git bundles + GitHub mirror |
 
 ---
 

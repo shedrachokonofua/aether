@@ -15,7 +15,7 @@ services may have additional passthrough devices, datasets, or mount points.
 | Config key | Guest | Node | Type | vCPU | Memory | Root disk | Provisioning owner |
 | --- | --- | --- | --- | ---: | ---: | ---: | --- |
 | `router` | `vyos-router` | Oracle | VM | 8 | 2 GiB | 128 GB | Ansible router playbooks |
-| `home_gateway_stack` | `home-gateway-stack` | Oracle | VM | 4 | 4 GiB | 128 GB | `tofu/home/gateway_stack.tf` |
+| `home_gateway_stack` | `home-gateway-stack` | Trinity (HA) | VM | 4 | 4 GiB | 48 GB | `tofu/home/home_gateway_stack_nix.tf` |
 | `monitoring_stack` | `monitoring-stack` | Niobe | VM | 8 | 16 GiB | 256 GB | `tofu/home/monitoring_stack.tf` |
 | `nfs` | `network-file-server` | Smith | LXC (NixOS) | 2 | 1 GiB | 10 GB | `nix/hosts/smith/network-file-server`, `ansible/playbooks/network_file_server/provision_nixos_lxc.yml` |
 | `gitlab` | `gitlab` | Trinity | VM | 8 | 8 GiB | 512 GB | `tofu/home/gitlab.tf` |
