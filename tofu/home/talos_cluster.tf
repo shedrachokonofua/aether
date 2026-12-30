@@ -615,7 +615,22 @@ resource "talos_machine_configuration_apply" "this" {
           {
             path = "/etc/cri/conf.d/20-customization.part"
             op   = "create"
-            content = join("", [<<-EOT
+            content = join("", [
+              # containerd 2.3.6 stats collection, slower than its defaults (10 s
+              # and 1 s). Two settings share one name but not one type.
+              # images: whole seconds. Every pass stats each file in the writable
+              # layer of every running container (3.48 cores on the five x86
+              # nodes, 2026-12-30). Per-container writable-layer usage, and
+              # eviction on its limit, lag by up to about this period.
+              # runtime: a duration string. It feeds only the instantaneous CPU
+              # rate, not the cumulative counters.
+              <<-EOT
+              [plugins."io.containerd.cri.v1.images"]
+                stats_collect_period = 120
+              [plugins."io.containerd.cri.v1.runtime"]
+                stats_collect_period = "10s"
+            EOT
+              , <<-EOT
               [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.kata-reclaim]
                 runtime_type = "io.containerd.kata.v2"
                 privileged_without_host_devices = true
