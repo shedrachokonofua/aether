@@ -38,6 +38,50 @@ delphi-alert-sql:
   script:
     - sh scripts/ci-nix-run.sh clickhouse yq-go git coreutils gawk -- sh scripts/check-delphi-alert-sql.sh
 
+# Runs the eight AWS, GCP, and OCI cloud-audit rawSql queries unchanged on
+# ClickHouse 26.8 against the real Vigil arrival migration file. Locked nixpkgs
+# has no 26.8 package, so the job downloads the official release and checks it
+# against the same published SHA-256 used by vigil-arrival-goose.
+cloud-audit-alert-sql:
+  stage: test
+  tags: [build-stack-medium]
+  image: $NIX_CI_IMAGE
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - tofu/k8s-platform/grafana_assets/alerting/rules/cloud-audit.yml
+        - scripts/check-cloud-audit-alert-sql.sh
+        - clickhouse/migrations/*_vigil_audit_arrivals.sql
+        - flake.lock
+        - scripts/ci-nix-run.sh
+        - .gitlab-ci.yml
+        - .gitlab/ci/alerts.yml
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+    CLICKHOUSE_VERSION: "26.8.55.16"
+    CLICKHOUSE_SHA256: "979614937431b7431dcecf31be44f58c7fe55dddd550c240aecf328ce7345394"
+  script:
+    - |
+      set -eu
+      sh scripts/ci-nix-run.sh bash yq-go git jq curl gnutar gzip coreutils gawk gnused gnugrep -- bash -c '
+        set -euo pipefail
+        name="clickhouse-common-static-$CLICKHOUSE_VERSION"
+        curl -sSfL --retry 3 -o /tmp/clickhouse.tgz \
+          "https://github.com/ClickHouse/ClickHouse/releases/download/v$CLICKHOUSE_VERSION-lts/$name-amd64.tgz"
+        echo "$CLICKHOUSE_SHA256  /tmp/clickhouse.tgz" | sha256sum -c -
+        tar -xzf /tmp/clickhouse.tgz -C /tmp "$name/usr/bin/clickhouse"
+        export PATH="/tmp/$name/usr/bin:$PATH"
+        # The release expects the FHS loader, which this image does not have.
+        # Patching the binary instead would break its own checksum.
+        if [[ ! -e /lib64/ld-linux-x86-64.so.2 ]]; then
+          rev=$(jq -r ".nodes[.nodes.root.inputs.nixpkgs].locked.rev" flake.lock)
+          libc=$(nix build --no-link --print-out-paths "github:NixOS/nixpkgs/$rev#glibc^out")
+          mkdir -p /lib64
+          ln -s "$libc/lib/ld-linux-x86-64.so.2" /lib64/ld-linux-x86-64.so.2
+        fi
+        sh scripts/check-cloud-audit-alert-sql.sh
+      '
+
 # Verifies alert rules against real Grafana 13.4.0 and the active production
 # ClickHouse release pinned in nix/hosts/monitoring-stack/clickhouse.nix (parity
 # enforced by scripts/check-yuba-ci.bb). The 26.6.1.1193 rollback baseline is

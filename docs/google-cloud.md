@@ -128,6 +128,13 @@ Admin-activity audit logs are collected by **vigil** (`gcp.audit`, every
 `cloud-audit` in the `aether` pool, tofu/google/cloud-audit.tf) →
 impersonation of the read-only `cloud-audit` SA (`roles/logging.viewer`) →
 Logging `entries:list` into ClickHouse `otel.otel_logs`. Alert rule
-`cloud-audit-gcp-wif-or-iam-mutation` (warning-first). Note: the estate DNS
+`cloud-audit-gcp-wif-or-iam-mutation` (warning-first) reads
+`aether.vigil_audit_arrivals` (Goose migration 053) and counts each
+`(Provider, Collector, EventId)` event from the last 24 hours when its first
+arrival is in the last 20 minutes. Events older than 24 hours do not alert and
+need a manual search in `otel.otel_logs`. The separate Vigil collector
+limitation (intent 199) stays. Do not deploy this rule before the arrival view
+is live, because a rule that reads a missing table goes to Error. Note: the
+estate DNS
 path intermittently NXDOMAINs `logging-alv.googleapis.com` — see
 `docs/exploration/bug-gcp-logging-dns-nxdomain.md`.

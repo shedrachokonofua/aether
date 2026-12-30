@@ -257,7 +257,24 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT count() AS value\nFROM otel.otel_logs\nWHERE ServiceName = 'vigil'\n  AND ResourceAttributes['provider'] = 'aws'\n  AND Timestamp > now() - INTERVAL 10 MINUTE\n  AND positionCaseInsensitive(Body, 'ConsoleLogin') > 0\n  AND (JSONExtractString(Body, 'raw', 'userIdentity', 'type') = 'Root'\n       OR JSONExtractString(Body, 'raw', 'additionalEventData', 'MFAUsed') = 'No')"
+        # Reads aether.vigil_audit_arrivals (migration 053): count distinct
+        # (Provider, Collector, EventId) events from the last 24h whose first
+        # arrival is within 20m. Older events do not alert and need a manual
+        # search in otel.otel_logs. The separate Vigil collector limitation
+        # (intent 199) stays. Do not deploy before the arrival view is live.
+        rawSql: |
+          SELECT count() AS value
+          FROM (
+            SELECT Provider, Collector, EventId
+            FROM aether.vigil_audit_arrivals
+            WHERE Provider = 'aws'
+              AND Timestamp > now() - INTERVAL 24 HOUR
+              AND positionCaseInsensitive(Body, 'ConsoleLogin') > 0
+              AND (JSONExtractString(Body, 'raw', 'userIdentity', 'type') = 'Root'
+                   OR JSONExtractString(Body, 'raw', 'additionalEventData', 'MFAUsed') = 'No')
+            GROUP BY Provider, Collector, EventId
+            HAVING min(ArrivedAt) > now() - INTERVAL 20 MINUTE
+          )
         queryType: sql
         editorType: sql
         refId: A
@@ -304,7 +321,23 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT count() AS value\nFROM otel.otel_logs\nWHERE ServiceName = 'vigil'\n  AND ResourceAttributes['provider'] = 'aws'\n  AND Timestamp > now() - INTERVAL 10 MINUTE\n  AND JSONExtractString(Body, 'event_source') = 'iam.amazonaws.com'\n  AND match(JSONExtractString(Body, 'event_name'), '^(Create|Put|Attach|Detach|Update|Delete)[A-Za-z]+$')"
+        # Reads aether.vigil_audit_arrivals (migration 053): count distinct
+        # (Provider, Collector, EventId) events from the last 24h whose first
+        # arrival is within 20m. Older events do not alert and need a manual
+        # search in otel.otel_logs. The separate Vigil collector limitation
+        # (intent 199) stays. Do not deploy before the arrival view is live.
+        rawSql: |
+          SELECT count() AS value
+          FROM (
+            SELECT Provider, Collector, EventId
+            FROM aether.vigil_audit_arrivals
+            WHERE Provider = 'aws'
+              AND Timestamp > now() - INTERVAL 24 HOUR
+              AND JSONExtractString(Body, 'event_source') = 'iam.amazonaws.com'
+              AND match(JSONExtractString(Body, 'event_name'), '^(Create|Put|Attach|Detach|Update|Delete)[A-Za-z]+$')
+            GROUP BY Provider, Collector, EventId
+            HAVING min(ArrivedAt) > now() - INTERVAL 20 MINUTE
+          )
         queryType: sql
         editorType: sql
         refId: A
@@ -351,7 +384,24 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT count() AS value\nFROM otel.otel_logs\nWHERE ServiceName = 'vigil'\n  AND ResourceAttributes['provider'] = 'aws'\n  AND Timestamp > now() - INTERVAL 10 MINUTE\n  AND position(Body, '3ab7209d-870a-42b4-a201-8fca65538c6a') > 0\n  AND (JSONExtractString(Body, 'event_name') IN ('ScheduleKeyDeletion', 'DisableKey', 'PutKeyPolicy', 'UpdateKeyDescription', 'RevokeGrant', 'CreateGrant')\n       OR (JSONExtractString(Body, 'event_name') = 'Decrypt' AND JSONExtractString(Body, 'outcome') = 'failure'))"
+        # Reads aether.vigil_audit_arrivals (migration 053): count distinct
+        # (Provider, Collector, EventId) events from the last 24h whose first
+        # arrival is within 20m. Older events do not alert and need a manual
+        # search in otel.otel_logs. The separate Vigil collector limitation
+        # (intent 199) stays. Do not deploy before the arrival view is live.
+        rawSql: |
+          SELECT count() AS value
+          FROM (
+            SELECT Provider, Collector, EventId
+            FROM aether.vigil_audit_arrivals
+            WHERE Provider = 'aws'
+              AND Timestamp > now() - INTERVAL 24 HOUR
+              AND position(Body, '3ab7209d-870a-42b4-a201-8fca65538c6a') > 0
+              AND (JSONExtractString(Body, 'event_name') IN ('ScheduleKeyDeletion', 'DisableKey', 'PutKeyPolicy', 'UpdateKeyDescription', 'RevokeGrant', 'CreateGrant')
+                   OR (JSONExtractString(Body, 'event_name') = 'Decrypt' AND JSONExtractString(Body, 'outcome') = 'failure'))
+            GROUP BY Provider, Collector, EventId
+            HAVING min(ArrivedAt) > now() - INTERVAL 20 MINUTE
+          )
         queryType: sql
         editorType: sql
         refId: A
@@ -398,7 +448,23 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT count() AS value\nFROM otel.otel_logs\nWHERE ServiceName = 'vigil'\n  AND ResourceAttributes['provider'] = 'aws'\n  AND Timestamp > now() - INTERVAL 10 MINUTE\n  AND position(Body, 'aether-home-offsite-backup') > 0\n  AND JSONExtractString(Body, 'event_name') IN ('PutBucketVersioning', 'PutBucketPolicy', 'DeleteBucketPolicy', 'PutLifecycleConfiguration', 'PutPublicAccessBlock', 'DeleteBucket', 'PutBucketAcl', 'PutObjectLockConfiguration')"
+        # Reads aether.vigil_audit_arrivals (migration 053): count distinct
+        # (Provider, Collector, EventId) events from the last 24h whose first
+        # arrival is within 20m. Older events do not alert and need a manual
+        # search in otel.otel_logs. The separate Vigil collector limitation
+        # (intent 199) stays. Do not deploy before the arrival view is live.
+        rawSql: |
+          SELECT count() AS value
+          FROM (
+            SELECT Provider, Collector, EventId
+            FROM aether.vigil_audit_arrivals
+            WHERE Provider = 'aws'
+              AND Timestamp > now() - INTERVAL 24 HOUR
+              AND position(Body, 'aether-home-offsite-backup') > 0
+              AND JSONExtractString(Body, 'event_name') IN ('PutBucketVersioning', 'PutBucketPolicy', 'DeleteBucketPolicy', 'PutLifecycleConfiguration', 'PutPublicAccessBlock', 'DeleteBucket', 'PutBucketAcl', 'PutObjectLockConfiguration')
+            GROUP BY Provider, Collector, EventId
+            HAVING min(ArrivedAt) > now() - INTERVAL 20 MINUTE
+          )
         queryType: sql
         editorType: sql
         refId: A
@@ -445,7 +511,23 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT count() AS value\nFROM otel.otel_logs\nWHERE ServiceName = 'vigil'\n  AND ResourceAttributes['provider'] = 'aws'\n  AND Timestamp > now() - INTERVAL 10 MINUTE\n  AND JSONExtractString(Body, 'event_source') = 'rolesanywhere.amazonaws.com'\n  AND JSONExtractString(Body, 'event_name') IN ('CreateTrustAnchor', 'DeleteTrustAnchor', 'UpdateTrustAnchor', 'CreateProfile', 'DeleteProfile', 'UpdateProfile', 'CreateCrl', 'DeleteCrl')"
+        # Reads aether.vigil_audit_arrivals (migration 053): count distinct
+        # (Provider, Collector, EventId) events from the last 24h whose first
+        # arrival is within 20m. Older events do not alert and need a manual
+        # search in otel.otel_logs. The separate Vigil collector limitation
+        # (intent 199) stays. Do not deploy before the arrival view is live.
+        rawSql: |
+          SELECT count() AS value
+          FROM (
+            SELECT Provider, Collector, EventId
+            FROM aether.vigil_audit_arrivals
+            WHERE Provider = 'aws'
+              AND Timestamp > now() - INTERVAL 24 HOUR
+              AND JSONExtractString(Body, 'event_source') = 'rolesanywhere.amazonaws.com'
+              AND JSONExtractString(Body, 'event_name') IN ('CreateTrustAnchor', 'DeleteTrustAnchor', 'UpdateTrustAnchor', 'CreateProfile', 'DeleteProfile', 'UpdateProfile', 'CreateCrl', 'DeleteCrl')
+            GROUP BY Provider, Collector, EventId
+            HAVING min(ArrivedAt) > now() - INTERVAL 20 MINUTE
+          )
         queryType: sql
         editorType: sql
         refId: A
@@ -630,7 +712,22 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT count() AS value\nFROM otel.otel_logs\nWHERE ServiceName = 'vigil'\n  AND ResourceAttributes['provider'] = 'gcp'\n  AND Timestamp > now() - INTERVAL 10 MINUTE\n  AND match(JSONExtractString(Body, 'event_name'), '^(google\\\\.iam\\\\.(admin|workloadidentity)\\\\.v1\\\\.(CreateServiceAccountKey|CreateServiceAccount|DeleteServiceAccount|SetIamPolicy|UpdateWorkloadIdentityPool|CreateWorkloadIdentityPool|CreateWorkloadIdentityPoolProvider|UpdateWorkloadIdentityPoolProvider|DeleteWorkloadIdentityPool|DeleteWorkloadIdentityPoolProvider)|(SetIamPolicy|CreateApiKey|UpdateApiKey|DeleteApiKey|CreateRole|UpdateRole|DeleteRole))$')"
+        # Reads aether.vigil_audit_arrivals (migration 053): count distinct
+        # (Provider, Collector, EventId) events from the last 24h whose first
+        # arrival is within 20m. Older events do not alert and need a manual
+        # search in otel.otel_logs. The separate Vigil collector limitation
+        # (intent 199) stays. Do not deploy before the arrival view is live.
+        rawSql: |
+          SELECT count() AS value
+          FROM (
+            SELECT Provider, Collector, EventId
+            FROM aether.vigil_audit_arrivals
+            WHERE Provider = 'gcp'
+              AND Timestamp > now() - INTERVAL 24 HOUR
+              AND match(JSONExtractString(Body, 'event_name'), '^(google\\.iam\\.(admin|workloadidentity)\\.v1\\.(CreateServiceAccountKey|CreateServiceAccount|DeleteServiceAccount|SetIamPolicy|UpdateWorkloadIdentityPool|CreateWorkloadIdentityPool|CreateWorkloadIdentityPoolProvider|UpdateWorkloadIdentityPoolProvider|DeleteWorkloadIdentityPool|DeleteWorkloadIdentityPoolProvider)|(SetIamPolicy|CreateApiKey|UpdateApiKey|DeleteApiKey|CreateRole|UpdateRole|DeleteRole))$')
+            GROUP BY Provider, Collector, EventId
+            HAVING min(ArrivedAt) > now() - INTERVAL 20 MINUTE
+          )
         queryType: sql
         editorType: sql
         refId: A
@@ -677,7 +774,22 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT count() AS value\nFROM otel.otel_logs\nWHERE ServiceName = 'vigil'\n  AND ResourceAttributes['provider'] = 'oci'\n  AND Timestamp > now() - INTERVAL 10 MINUTE\n  AND JSONExtractString(Body, 'event_name') IN ('CreateIdentityPropagationTrust', 'UpdateIdentityPropagationTrust', 'DeleteIdentityPropagationTrust', 'CreateApp', 'UpdateApp', 'DeleteApp', 'CreatePolicy', 'UpdatePolicy', 'DeletePolicy', 'CreateGroup', 'UpdateGroup', 'DeleteGroup', 'AddUserToGroup', 'RemoveUserFromGroup')"
+        # Reads aether.vigil_audit_arrivals (migration 053): count distinct
+        # (Provider, Collector, EventId) events from the last 24h whose first
+        # arrival is within 20m. Older events do not alert and need a manual
+        # search in otel.otel_logs. The separate Vigil collector limitation
+        # (intent 199) stays. Do not deploy before the arrival view is live.
+        rawSql: |
+          SELECT count() AS value
+          FROM (
+            SELECT Provider, Collector, EventId
+            FROM aether.vigil_audit_arrivals
+            WHERE Provider = 'oci'
+              AND Timestamp > now() - INTERVAL 24 HOUR
+              AND JSONExtractString(Body, 'event_name') IN ('CreateIdentityPropagationTrust', 'UpdateIdentityPropagationTrust', 'DeleteIdentityPropagationTrust', 'CreateApp', 'UpdateApp', 'DeleteApp', 'CreatePolicy', 'UpdatePolicy', 'DeletePolicy', 'CreateGroup', 'UpdateGroup', 'DeleteGroup', 'AddUserToGroup', 'RemoveUserFromGroup')
+            GROUP BY Provider, Collector, EventId
+            HAVING min(ArrivedAt) > now() - INTERVAL 20 MINUTE
+          )
         queryType: sql
         editorType: sql
         refId: A
@@ -724,7 +836,22 @@ groups:
         format: 1
         intervalMs: 1000
         maxDataPoints: 43200
-        rawSql: "SELECT count() AS value\nFROM otel.otel_logs\nWHERE ServiceName = 'vigil'\n  AND ResourceAttributes['provider'] = 'oci'\n  AND Timestamp > now() - INTERVAL 10 MINUTE\n  AND JSONExtractString(Body, 'event_name') IN ('LaunchInstance', 'TerminateInstance', 'StopInstance', 'RebootInstance', 'UpdateInstance', 'ChangeInstanceCompartment', 'UpdateSecurityList', 'CreateNetworkSecurityGroup', 'UpdateNetworkSecurityGroup', 'DeleteNetworkSecurityGroup', 'UpdateRouteTable', 'UpdateDhcpOptions')"
+        # Reads aether.vigil_audit_arrivals (migration 053): count distinct
+        # (Provider, Collector, EventId) events from the last 24h whose first
+        # arrival is within 20m. Older events do not alert and need a manual
+        # search in otel.otel_logs. The separate Vigil collector limitation
+        # (intent 199) stays. Do not deploy before the arrival view is live.
+        rawSql: |
+          SELECT count() AS value
+          FROM (
+            SELECT Provider, Collector, EventId
+            FROM aether.vigil_audit_arrivals
+            WHERE Provider = 'oci'
+              AND Timestamp > now() - INTERVAL 24 HOUR
+              AND JSONExtractString(Body, 'event_name') IN ('LaunchInstance', 'TerminateInstance', 'StopInstance', 'RebootInstance', 'UpdateInstance', 'ChangeInstanceCompartment', 'UpdateSecurityList', 'CreateNetworkSecurityGroup', 'UpdateNetworkSecurityGroup', 'DeleteNetworkSecurityGroup', 'UpdateRouteTable', 'UpdateDhcpOptions')
+            GROUP BY Provider, Collector, EventId
+            HAVING min(ArrivedAt) > now() - INTERVAL 20 MINUTE
+          )
         queryType: sql
         editorType: sql
         refId: A

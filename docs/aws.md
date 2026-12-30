@@ -86,5 +86,12 @@ ClickHouse `otel.otel_logs`, and daily snapshot gauges
 Auth is keyless: pod SA token → Keycloak federated-jwt (`aud=cloud-audit`) →
 `AssumeRoleWithWebIdentity` on `aether-cloud-audit` (read-only inline policy,
 tofu/aws/cloud-audit.tf). Alert rules are in
-`tofu/home/kubernetes/grafana/alerting/rules/cloud-audit.yml` (warning-first,
-soak-then-promote); the emitted-data contract is vigil `docs/schema.md`.
+`tofu/k8s-platform/grafana_assets/alerting/rules/cloud-audit.yml` (warning-first,
+soak-then-promote); the emitted-data contract is vigil `docs/schema.md`. The
+five AWS audit log rules read `aether.vigil_audit_arrivals` (Goose migration
+053) and count each `(Provider, Collector, EventId)` event from the last 24
+hours when its first arrival is in the last 20 minutes. Events older than 24
+hours do not alert and need a manual search in `otel.otel_logs`. The separate
+Vigil collector limitation (intent 199) stays. Do not deploy these rules
+before the arrival view is live, because a rule that reads a missing table
+goes to Error.

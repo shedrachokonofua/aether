@@ -539,8 +539,15 @@ A cloud audit record can reach ClickHouse 20 minutes after its event time.
 record. The materialized view `aether.vigil_audit_arrivals_mv` copies each
 qualifying AWS, GCP and OCI record to `aether.vigil_audit_arrivals`. The table
 adds `ArrivedAt`, the time of the insert. It has one row for each delivery and
-keeps each row for 7 days after arrival. It has no backfill. No alert rule
-reads it yet. `grafana_readonly` already reads `aether.*`.
+keeps each row for 7 days after arrival. It has no backfill. The eight AWS, GCP
+and OCI security rules in
+`tofu/k8s-platform/grafana_assets/alerting/rules/cloud-audit.yml` read this
+table and count each `(Provider, Collector, EventId)` event from the last 24
+hours when its first arrival is in the last 20 minutes. Events older than 24
+hours do not alert and need a manual search in `otel.otel_logs`. The separate
+Vigil collector limitation (intent 199) stays. Do not merge or deploy those
+rules before the arrival view is live, because a rule that reads a missing
+table goes to Error. `grafana_readonly` already reads `aether.*`.
 
 #### Production release
 
