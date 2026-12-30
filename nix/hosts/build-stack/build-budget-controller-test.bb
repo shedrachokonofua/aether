@@ -3,6 +3,7 @@
 
 (ns build-budget-controller-test
   (:require [babashka.fs :as fs]
+            [cheshire.core :as json]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing run-tests]]))
 
@@ -285,7 +286,7 @@
                        "Labels" {"aether.build-stack.lane" lane
                                  "com.gitlab.gitlab-runner.type" type
                                  "com.gitlab.gitlab-runner.job.id" job}})]
-      (is (= {:light 2 :medium 1 :heavy 1 :unattributed 0}
+      (is (= {:light 2 :medium 1 :heavy 1 :unattributed 0 :expired-inactive 0}
              (c/count-job-lanes
               [;; One job: finished helper, running build, two services.
                (container "exited" "predefined" "101" "heavy")
@@ -298,10 +299,10 @@
                (container "exited" "predefined" "103" "light")
                (container "created" "build" "104" "medium")
                {"State" "running" "Names" ["/dagger-engine-mr"] "Labels" {}}]
-              {})))))
+              {} 10000)))))
 
   (testing "count-job-lanes falls back to runner ID and token prefix"
-    (is (= {:light 1 :medium 1 :heavy 1 :unattributed 1}
+    (is (= {:light 1 :medium 1 :heavy 1 :unattributed 1 :expired-inactive 0}
            (c/count-job-lanes
             [{"Id" "a" "Names" ["/runner-abc12345-project-1-concurrent-0-build"]
               "Labels" {"com.gitlab.gitlab-runner.type" "build"}}
@@ -311,7 +312,7 @@
               "Labels" {"com.gitlab.gitlab-runner.type" "build" "com.gitlab.gitlab-runner.runner.id" "113"}}
              {"Id" "d" "Names" ["/mystery"] "Labels" {"com.gitlab.gitlab-runner.type" "build"}}]
             {:runner-ids {:medium 113}
-             :token-prefixes {:light "abc12345" :heavy "ROSdsrZF"}}))))
+             :token-prefixes {:light "abc12345" :heavy "ROSdsrZF"}} 10000))))
 
   (testing "chunked HTTP decoding"
     (let [resp (c/parse-http-response "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")]
@@ -403,12 +404,58 @@
   (is (not (:ok? (c/read-protected-load! "/nonexistent"))))
   (is (= "protected_cgroup_unconfigured" (:reason (c/read-protected-load! nil)))))
 
+(deftest runner-deadlines
+  (let [now 100000
+        container (fn [job lane state age timeout]
+                    {"State" state "Created" (- now age)
+                     "Labels" {c/lane-label-key lane c/job-id-label-key job
+                               c/job-timeout-label-key timeout}})
+        count-lanes #(c/count-job-lanes % {} now)
+        old (container "1" "heavy" "exited" 3601 "1h0m0s")]
+    (testing "one expired job for any number of abandoned helpers"
+      (is (= {:light 0 :medium 0 :heavy 0 :unattributed 0 :expired-inactive 1}
+             (count-lanes [old (assoc old "State" "created") (assoc old "State" "dead")]))))
+    (testing "running, paused, restarting, unknown and fresh siblings retain the job in either order"
+      (doseq [other (concat (for [state ["running" "paused" "restarting" nil "other"]]
+                              (assoc old "State" state))
+                            [(assoc old "Created" now "State" "created")
+                             (dissoc old "Created")])
+              pair [[old other] [other old]]]
+        (is (= {:heavy 1 :expired-inactive 0}
+               (select-keys (count-lanes pair) [:heavy :expired-inactive])))))
+    (testing "each inactive job has its own full timeout, inclusive of the boundary"
+      (doseq [[limit seconds] [["45s" 45] ["5m0s" 300] ["1h0m0s" 3600] ["72h3m1s" 259381]]]
+        (let [at (+ seconds 100)
+              item (assoc old "Created" 100 "Labels"
+                          {c/job-id-label-key "42" c/job-timeout-label-key limit c/lane-label-key "light"})]
+          (is (= 1 (:light (c/count-job-lanes [item] {} at))))
+          (is (= 1 (:expired-inactive (c/count-job-lanes [item] {} (inc at))))))))
+    (testing "missing or untrusted timing cannot manufacture spare capacity"
+      (doseq [invalid (concat
+                       (for [x [nil "1" -1 0 100001]] (assoc old "Created" x))
+                       (for [x [nil "0s" "" "m" "-1s" "1hour" 60 "99999999999999999999999h0m0s"]]
+                         (assoc-in old ["Labels" c/job-timeout-label-key] x))
+                       (for [x [nil "" "x"]] (assoc-in old ["Labels" c/job-id-label-key] x)))]
+        (is (= 1 (:heavy (count-lanes [invalid]))))))
+    (testing "canceled residue cannot saturate the heavy lane on a calm tick"
+      (let [running (assoc (count-lanes [old]) :ok? true)
+            result (c/decide-budget {:heavy 1 :medium 2 :calm-since-ms 0}
+                                    {:local green-local :metrics green-metrics :running running
+                                     :now-ms 90000} {})]
+        (is (= 1 (get-in result [:limits :heavy])))
+        (is (= :hold (:mode result)))))))
+
 (deftest uds-docker-query-and-dry-run-safety
   ;; Keep socket path under macOS's 104-byte sun_path limit.
   (let [sock-path (str "/tmp/bb-d-" (.pid (java.lang.ProcessHandle/current)) ".sock")
         addr (java.net.UnixDomainSocketAddress/of sock-path)
         server (java.nio.channels.ServerSocketChannel/open java.net.StandardProtocolFamily/UNIX)
-        body "[{\"State\":\"running\",\"Names\":[\"/j1\"],\"Labels\":{\"aether.build-stack.lane\":\"heavy\",\"com.gitlab.gitlab-runner.type\":\"build\",\"com.gitlab.gitlab-runner.job.id\":\"7\"}},{\"State\":\"running\",\"Names\":[\"/dagger-engine-mr\"],\"Labels\":{}}]"
+        body (json/generate-string
+              [{"State" "running" "Names" ["/j1"]
+                "Labels" {c/lane-label-key "heavy" c/runner-type-label-key "build" c/job-id-label-key "7"}}
+               {"State" "created" "Created" 1 "Names" ["/old"]
+                "Labels" {c/lane-label-key "light" c/job-id-label-key "8" c/job-timeout-label-key "1h0m0s"}}
+               {"State" "running" "Names" ["/dagger-engine-mr"] "Labels" {}}])
         resp (str "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n" body)]
     (fs/delete-if-exists sock-path)
     (.bind server addr)
@@ -424,6 +471,7 @@
           (is (= 1 (:heavy res)))
           (is (= 0 (:light res)))
           (is (= 0 (:medium res)))
+          (is (= 1 (:expired-inactive res)))
           (is (= 0 (:unattributed res))))
         (finally
           (.close server)

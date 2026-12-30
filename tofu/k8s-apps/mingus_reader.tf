@@ -2,7 +2,7 @@
 # label keeps the Python rollback Deployment selector disjoint. Both use
 # the established app name and port for the Pop network policies.
 locals {
-  mingus_reader_image    = "${local.gitlab_registry_host}/so/mingus/reader@sha256:61a3ab43f1bdab476a08b3308f45ac2acea93c52efb276fde29e9e5522b57689"
+  mingus_reader_image    = "${local.gitlab_registry_host}/so/mingus/reader@sha256:ae68c54835db8866087de4590ac679f5d626871f076cd77b1b2d07a72b59f4fd"
   mingus_reader_exporter = "${local.gitlab_registry_host}/so/mingus/service@sha256:e6af21c9bd3e81db76aa3c81e81661190e81c39cf5c42b4f108421055d2fd511"
   mingus_reader_labels = merge(local.mingus_labels, {
     "app.kubernetes.io/part-of"   = "mingus-api"

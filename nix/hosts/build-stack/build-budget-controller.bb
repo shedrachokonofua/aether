@@ -18,7 +18,7 @@
            [java.nio.file Files OpenOption Paths StandardCopyOption StandardOpenOption]
            [java.nio.file.attribute PosixFilePermissions]
            [java.security MessageDigest]
-           [java.time Instant]
+           [java.time Duration Instant]
            [java.util Base64]))
 
 (def default-policy
@@ -54,6 +54,7 @@
 (def runner-type-label-key "com.gitlab.gitlab-runner.type")
 (def runner-id-label-key "com.gitlab.gitlab-runner.runner.id")
 (def job-id-label-key "com.gitlab.gitlab-runner.job.id")
+(def job-timeout-label-key "com.gitlab.gitlab-runner.job.timeout")
 (def lane-order [:light :medium :heavy])
 
 (defn now-iso []
@@ -318,34 +319,49 @@
         (some #(lane-for-prefix (str/lower-case (str/replace (str %) #"^/" "")) "runner-")
               names))))
 
+(defn- expired-inactive?
+  "Runner reports the job timeout as whole seconds in Go duration form (1h0m0s).
+  Every container was created at or after its job started. Allow it the full
+  timeout from its own creation, even if it is just a helper between stages.
+  Count live work and ambiguous observations conservatively."
+  [container labels now-sec]
+  (let [job-id (get labels job-id-label-key)
+        created (get container "Created")
+        timeout (get labels job-timeout-label-key)]
+    (and (#{"created" "exited" "dead"} (get container "State"))
+         (string? job-id) (re-matches #"[1-9][0-9]*" job-id)
+         (integer? created) (pos? created) (< created now-sec)
+         (string? timeout)
+         (re-matches #"(?:[0-9]+h)?(?:[0-9]+m)?[0-9]+s" timeout)
+         (try
+           (let [seconds (.getSeconds (Duration/parse (str "PT" timeout)))]
+             (and (pos? seconds) (> (- now-sec created) seconds)))
+           (catch Exception _ false)))))
+
 (defn count-job-lanes
-  "Count distinct GitLab jobs per lane (:light :medium :heavy).
-  A job spends much of its life in predefined containers, or between two
-  containers, so every runner container counts, in any state. A runner container
-  without a job ID counts as its own job. dagger-engine-* is not a job."
-  [containers {:keys [runner-ids token-prefixes]}]
+  "Count distinct GitLab jobs, including preparation and gaps between stages.
+  A job expires only if every container is inactive past its labeled timeout.
+  Containers without a job ID count individually. Ignore the Dagger engines."
+  [containers {:keys [runner-ids token-prefixes]} now-sec]
   (let [id->lane (into {} (keep (fn [[lane id]] (when (some? id) [(str id) lane]))) runner-ids)
         prefix->lane (into {} (keep (fn [[lane pfx]]
                                       (when-not (str/blank? pfx) [(str/lower-case pfx) lane])))
                            token-prefixes)
-        job->lane (reduce
-                   (fn [acc c]
-                     (let [labels (or (get c "Labels") {})
-                           names (or (get c "Names") [])
-                           job-id (get labels job-id-label-key)
-                           runner? (or job-id
-                                       (get labels runner-type-label-key)
-                                       (get labels lane-label-key))
-                           dagger? (some #(str/includes? (str %) "dagger-engine") names)]
-                       (if (or dagger? (not runner?))
-                         acc
-                         (update acc
-                                 (if job-id [:job job-id] [:container (or (get c "Id") names)])
-                                 #(or % (container-lane labels names id->lane prefix->lane))))))
-                   {}
-                   containers)]
-    (merge {:light 0 :medium 0 :heavy 0 :unattributed 0}
-           (frequencies (map #(or % :unattributed) (vals job->lane))))))
+        runners (for [c containers
+                      :let [labels (get c "Labels")
+                            names (get c "Names")
+                            job-id (get labels job-id-label-key)]
+                      :when (or job-id (get labels runner-type-label-key) (get labels lane-label-key))
+                      :when (not-any? #(str/includes? (str %) "dagger-engine") names)]
+                  {:key (if job-id [:job job-id] [:container (or (get c "Id") names)])
+                   :lane (container-lane labels names id->lane prefix->lane)
+                   :expired? (expired-inactive? c labels now-sec)})
+        job-lane (fn [parts]
+                   (if (every? :expired? parts)
+                     :expired-inactive
+                     (or (some :lane parts) :unattributed)))]
+    (merge {:light 0 :medium 0 :heavy 0 :unattributed 0 :expired-inactive 0}
+           (frequencies (map job-lane (vals (group-by :key runners)))))))
 
 ;; --- Pure decision function (asymmetric hysteresis + cooldown) --------------
 
@@ -745,7 +761,8 @@
       (if (= status 200)
         (let [containers (json/parse-string body)
               counts (count-job-lanes containers {:runner-ids runner-ids
-                                                  :token-prefixes token-prefixes})]
+                                                  :token-prefixes token-prefixes}
+                                      (.getEpochSecond (Instant/now)))]
           (assoc counts :ok? true))
         {:ok? false :reason (str "docker_http_status:" status)}))
     (catch Exception e
