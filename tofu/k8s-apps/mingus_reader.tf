@@ -2,7 +2,7 @@
 # label keeps the Python rollback Deployment selector disjoint. Both use
 # the established app name and port for the Pop network policies.
 locals {
-  mingus_reader_image    = "${local.gitlab_registry_host}/so/mingus/reader@sha256:99607e17dee6232ca0a85addc96c4761abb90a8c5158f8da3115b20c053f76e9"
+  mingus_reader_image    = "${local.gitlab_registry_host}/so/mingus/reader@sha256:61a3ab43f1bdab476a08b3308f45ac2acea93c52efb276fde29e9e5522b57689"
   mingus_reader_exporter = "${local.gitlab_registry_host}/so/mingus/service@sha256:e6af21c9bd3e81db76aa3c81e81661190e81c39cf5c42b4f108421055d2fd511"
   mingus_reader_labels = merge(local.mingus_labels, {
     "app.kubernetes.io/part-of"   = "mingus-api"
@@ -172,7 +172,7 @@ resource "kubernetes_deployment_v1" "mingus_reader" {
           command = ["/bin/sh", "-ec"]
           args = [<<-SH
             until test -s /tmp/snapshots/active.json; do sleep 1; done
-            exec /usr/local/bin/mingus-reader serve --root /tmp/snapshots --ack-root /run/catalog --listen 0.0.0.0:${local.mingus_port} --threads 8 --scan-memory-mib 192 --poll 5s
+            exec /usr/local/bin/mingus-reader serve --root /tmp/snapshots --ack-root /run/catalog --listen 0.0.0.0:${local.mingus_port} --threads 12 --scan-memory-mib 192 --poll 5s
           SH
           ]
           env {

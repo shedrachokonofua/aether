@@ -8,11 +8,11 @@
 
 locals {
   mingus_namespace           = local.namespaces["mingus"]
-  mingus_image               = "${local.gitlab_registry_host}/so/mingus/service:latest"
+  mingus_image               = "${local.gitlab_registry_host}/so/mingus/service@sha256:feabbf49cc4357fde1a568f4b81db7089d657e94765cd67c372b946a58a23a02"
   mingus_ingest_image        = "${local.gitlab_registry_host}/so/mingus/ingest:latest"
   mingus_fetcher_rust_image  = "${local.gitlab_registry_host}/so/mingus/fetcher-rust:latest"
   mingus_promoter_rust_image = "${local.gitlab_registry_host}/so/mingus/promoter-rust:latest"
-  mingus_listener_image      = "${local.gitlab_registry_host}/so/mingus/listener:latest"
+  mingus_listener_image      = "${local.gitlab_registry_host}/so/mingus/listener-cuda:latest"
   mingus_port                = 8080
   mingus_cnpg                = "mingus-cnpg"
   mingus_database            = "mingus"
@@ -274,12 +274,15 @@ resource "kubernetes_deployment_v1" "mingus_service" {
     namespace = local.mingus_namespace
     labels    = local.mingus_labels
     annotations = {
-      "roller.aether.sh/enabled" = "true"
+      "roller.aether.sh/enabled" = "false"
     }
   }
 
   spec {
-    replicas = 1
+    # Start v1 before rolling back the Service. Its PVC can hold an older
+    # library. Verify the S3 download and compare the served library to the
+    # active publication before restoring the selector to local.mingus_labels.
+    replicas = 0
 
     # Zero-downtime rollouts: mmap files are read-only while serving, so the surge
     # pod co-locates on the same node (sharing the RWO volume), passes /healthz,
@@ -489,7 +492,7 @@ resource "kubernetes_service_v1" "mingus_service" {
   }
 
   spec {
-    selector = local.mingus_catalog_labels
+    selector = local.mingus_reader_labels
 
     port {
       name        = "http"
@@ -902,8 +905,8 @@ resource "kubernetes_deployment_v1" "mingus_listener" {
   }
 
   spec {
-    # Paused during Neo's memory incident (#498). Allow for the observed
-    # 11.6 GiB peak before restoring the GPU listener.
+    # Scales to 0 while fetched queue is idle; native Rust+CUDA runner peaks at ~595 MiB cgroup memory
+    # (vs 4.0 GiB PyTorch) and streams v4-fast.pack directly S3 -> GPU with zero /tmp model cache.
     replicas = 0
 
     strategy {
@@ -954,22 +957,13 @@ resource "kubernetes_deployment_v1" "mingus_listener" {
           image_pull_policy = "Always"
           args = [
             "--model-version", local.mingus_model_version,
-            "--models-s3-manifest", "models/${local.mingus_model_version}/listener-manifest.json",
-            "--models-root", "/tmp/mingus-models",
-            "--experiments-v4", "/app/experiments/v4",
+            "--bundle-s3-prefix", "models/${local.mingus_model_version}/native",
             "--out-dir", "/tmp/mingus-shards",
             "--s3-endpoint", "http://10.0.2.11:8333",
             "--batch-size", "32",
             "--max-wait-seconds", "30",
             "--lease-seconds", "600",
-            "--prefetch-batches", "0",
-            "--decoder-workers", "1",
-            "--decoder-backend", "symphonia",
-            "--decoder-recycle-tracks", "100",
-            "--direct-cuda-load",
-            "--gpu-resident",
-            "--max-gpu-resident-gb", "3.5",
-            "--min-free-gpu-gb", "3.5",
+            "--min-free-gpu-gb", "2.0",
           ]
 
           env_from {
@@ -1007,12 +1001,12 @@ resource "kubernetes_deployment_v1" "mingus_listener" {
           resources {
             requests = {
               cpu              = "500m"
-              memory           = "1Gi"
+              memory           = "256Mi"
               "nvidia.com/gpu" = "1"
             }
             limits = {
               cpu              = "4"
-              memory           = "4Gi"
+              memory           = "1Gi"
               "nvidia.com/gpu" = "1"
             }
           }
@@ -1021,26 +1015,12 @@ resource "kubernetes_deployment_v1" "mingus_listener" {
             name       = "tmp"
             mount_path = "/tmp"
           }
-
-          # Six persistent av decoder workers allocate ~72 MiB in /dev/shm (> 64Mi default).
-          volume_mount {
-            name       = "dshm"
-            mount_path = "/dev/shm"
-          }
         }
 
         volume {
           name = "tmp"
           empty_dir {
-            size_limit = "10Gi"
-          }
-        }
-
-        volume {
-          name = "dshm"
-          empty_dir {
-            medium     = "Memory"
-            size_limit = "64Mi"
+            size_limit = "1Gi"
           }
         }
       }
