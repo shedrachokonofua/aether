@@ -34,10 +34,14 @@ locals {
   # taste_admissions feedback loop, house-taste.md removed, bundleVersion 28).
   # 0103dc47 (main pipeline 35728): design checks open Pop previews directly and report a page
   # that never loaded as a check error.
-  cicada_release        = "0103dc47cdbe16284b9f3dfb24daa20b051f400d"
-  cicada_daimyo_release = "0103dc47cdbe16284b9f3dfb24daa20b051f400d"
+  # ec914aa6 (main pipeline 36305, build-image 141222, chart:publish 141224): carries 780ece16
+  # (recheck and withdraw obsolete owner questions, unblocked by Daimyo 70a23bc9), #600 cicada-fix
+  # (55424994), close settled stuck investigations (3fa962e8), missing deploy proof keeps work
+  # (17ebcd00), MR own pipeline (3d3d4932), CI coverage (1c09050a), #602 plan gates (ec914aa6).
+  cicada_release        = "ec914aa69f6fe6580d20ffb7d05e90e4d562a21e"
+  cicada_daimyo_release = "ec914aa69f6fe6580d20ffb7d05e90e4d562a21e"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:e8f978a6818ee4037081aad83a4f0e053196de7c733f38d7aa30981478e0708f"
+  cicada_image_digest   = "sha256:3f6567949ad0db5afd1dff4db0905c6c0c822e9e87b2690ee6021ce64bc16361"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
