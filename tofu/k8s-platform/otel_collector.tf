@@ -266,10 +266,10 @@ locals {
     }
   }
 
-  # 1Gi: trivy-operator per-CVE metrics (~88k samples/scrape, heavy labels)
-  # tripped the 80% memory_limiter at 512Mi and refused every scrape pool.
+  # memory_limiter starts to refuse at 55% of the memory limit (80% minus 25%).
+  # With a 1536Mi limit, that refusal line is about 845 MiB (before: about 563 MiB at 1Gi).
   # 1000m CPU: 500m throttled 5.6% of CFS periods across 19 scrape pools.
-  otel_resources = { requests = { cpu = "100m", memory = "512Mi" }, limits = { cpu = "1000m", memory = "1Gi" } }
+  otel_resources = { requests = { cpu = "100m", memory = "1Gi" }, limits = { cpu = "1000m", memory = "1536Mi" } }
   # ARM-pool p95 152Mi, CPU p50 416m. The busiest x86 collector reached
   # 404Mi even before queueing the large scrape. Allow burst headroom.
   # Over 30d, old limit throttled 47-70% of CFS periods (CPU p95 341-429m); raised to 1500m for scrape/export bursts.
