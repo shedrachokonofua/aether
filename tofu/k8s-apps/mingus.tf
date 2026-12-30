@@ -389,6 +389,28 @@ resource "kubernetes_deployment_v1" "mingus_service" {
             container_port = local.mingus_port
           }
 
+          # At start, the service reads the active library ID from Postgres and
+          # downloads that bundle from object storage into /tmp/mingus-mmap.
+          # The mingus-mmap claim is only a fallback: the service opens it when
+          # it already holds the active library, when no library is active, or
+          # when the download fails. An empty or replacement claim needs no copy
+          # pod if Postgres has an active library and object storage holds its
+          # bundle (mingus-promoter publishes both).
+          #
+          # startup_probe gives cold bundle download a 900s budget (90 x 10s),
+          # based on a 72s cold start at 313893 songs as the catalog grows. It
+          # holds readiness and liveness until /healthz responds; a process exit
+          # still restarts immediately.
+          startup_probe {
+            http_get {
+              path = "/healthz"
+              port = "http"
+            }
+            period_seconds    = 10
+            timeout_seconds   = 5
+            failure_threshold = 90
+          }
+
           readiness_probe {
             http_get {
               path = "/healthz"
