@@ -650,7 +650,7 @@
      "custom": {
       "axisCenteredZero": false,
       "axisColorMode": "text",
-      "axisLabel": "",
+      "axisLabel": "cores",
       "axisPlacement": "auto",
       "barAlignment": 0,
       "drawStyle": "line",
@@ -687,7 +687,7 @@
        }
       ]
      },
-     "unit": "percentunit"
+     "unit": "short"
     },
     "overrides": []
    },
@@ -719,7 +719,7 @@
      "editorType": "sql",
      "format": 0,
      "queryType": "sql",
-     "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, 'cpu' AS series, avg(Value) AS value FROM otel.otel_metrics_gauge WHERE MetricName='container.cpu.utilization' AND ResourceAttributes['k8s.namespace.name']='matrix' AND ResourceAttributes['k8s.container.name']='synapse' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, series ORDER BY time",
+     "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, 'cpu' AS series, avg(Value) AS value FROM otel.otel_metrics_gauge WHERE MetricName='container.cpu.usage' AND ResourceAttributes['k8s.namespace.name']='matrix' AND ResourceAttributes['k8s.container.name']='synapse' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, series ORDER BY time",
      "refId": "A"
     }
    ],
