@@ -721,8 +721,21 @@ resource "helm_release" "cicada_daimyo" {
         }
       }
       sandboxes = {
+        # Remove both env blocks once cicada_daimyo_release contains so/cicada!273,
+        # which sets the same values as chart defaults. Helm merges them with the
+        # chart's own env.
+        build = {
+          env = {
+            CARGO_BUILD_JOBS  = "2"
+            RUST_TEST_THREADS = "2"
+          }
+        }
         builder = {
           image = "${local.cicada_registry_host}/so/cicada/design@sha256:37b74c99e3082073b8fedc77cd3de6613be59efc0e4ee03941a2bbfe23cedda9"
+          env = {
+            CARGO_BUILD_JOBS  = "2"
+            RUST_TEST_THREADS = "2"
+          }
         }
         design = {
           image = "${local.cicada_registry_host}/so/cicada/design@sha256:37b74c99e3082073b8fedc77cd3de6613be59efc0e4ee03941a2bbfe23cedda9"
