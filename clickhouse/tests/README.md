@@ -34,11 +34,20 @@ No production release or live probe has been run as part of this rehearsal.
   Observation uses read-only queries. A successful migration requires
   separate `goose_apply`, `goose_status` and `goose_sample` receipts. After a
   failed verification, a matching version still requires both readbacks.
-  Require a sample newer than the corresponding projection migration.
+  Versions 049 to 051 require a row in the destination table newer than the
+  corresponding projection migration. A quiet stream fails those three checks.
+  Version 053 compares `otel.otel_logs` against `aether.vigil_audit_arrivals`
+  using the fixed 5-minute window and 5-second clock-skew margin. It fails only
+  when a qualifying post-migration source row exists with no arrival row past
+  the cut minus the margin, so a quiet Vigil stream passes and a migration apply
+  does not wait for the next Vigil poll.
   Goose timestamps have one-second resolution. Skip the migration second
   and exclude future timestamps. Only a missing row receives up to 30
-  seconds of backoff. Other failures stop immediately. If events have yet
-  to arrive, keep the DDL receipt and let Cicada recheck after fresh data arrives.
+  seconds of backoff (delays `0,1,2,4,8,15`). `clickhouse-goose.sh` prints the
+  captured ClickHouse error text of each failed sample attempt to stderr before
+  it retries or exits 1, and writes nothing to stdout on failure. Other failures
+  stop immediately. If events have yet to arrive for 049 to 051, keep the DDL
+  receipt and let Cicada recheck after fresh data arrives.
   An empty sample, a version gap, changed historical SQL or lost history
   requires investigation. Never re-stamp a missing ledger to pass the gate.
 - Preserve `/var/lib/telemetry/yuba-goose.sha256` with the data disk. It seals
@@ -263,7 +272,12 @@ GitHub binary need a `-version` shim stripping the leading `v`.
 - Two copies of late AWS, GCP and OCI records, with exact event time and body.
 - Rejected and malformed records, which must still reach `otel.otel_logs`.
 - The 7 day TTL on `ArrivedAt`, and a sample check that refuses another TTL.
-- A sample that an arrival from before the migration cannot satisfy.
+- Quiet Vigil stream passing when 049 to 051 rows are fresh and no qualifying
+  post-migration `otel.otel_logs` row exists, including pre-migration-only arrivals.
+- Qualifying post-migration `otel.otel_logs` row passing when it crosses the view
+  and failing with `no post-migration Vigil audit arrival sample`, delays `1,2,4,8,15`,
+  printed ClickHouse stderr and empty stdout when its arrival row is absent.
+- Truncated `zeek.ssh` failing with `no post-migration Zeek SSH sample`.
 - `aether.cloudtrail_ingest` routing with `FINAL`: one kept audit row
   (including `vigil_summary` text inside a user agent string), one run summary
   only in `otel.otel_logs`, empty/non-string/missing `event_id` rows only in

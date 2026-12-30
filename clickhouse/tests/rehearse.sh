@@ -62,6 +62,18 @@ INSERT INTO zeek.ingest (Timestamp, LogAttributes) VALUES
 SQL
 }
 
+# Sample failures print ClickHouse text on stderr and write nothing to stdout.
+reject_sample() {
+  if helper sample <<< "$cli $digest $last $last" > "$dataRoot/rejected.out" 2> "$dataRoot/rejected.err"; then
+    echo "unexpected sample success" >&2
+    exit 1
+  fi
+  if [[ -s "$dataRoot/rejected.out" ]]; then
+    echo "sample failure wrote to stdout: $(< "$dataRoot/rejected.out")" >&2
+    exit 1
+  fi
+}
+
 verify_tailnet_attribution() {
   local mode=$1
   local base_ts='2026-12-24 12:00:00.000'
@@ -191,9 +203,11 @@ check_nixos_fd=yes helper status <<< "$cli $digest $last $last"
 [[ -f "$dataRoot/activation.lock" ]]
 echo "NixOS activation lock retained through database helper."
 : > "$dataRoot/sample-delays"
-stub_delays=yes reject helper sample <<< "$cli $digest $last $last"
+stub_delays=yes reject_sample
 [[ $(paste -sd, "$dataRoot/sample-delays") == 1,2,4,8,15 ]]
-echo "Historical rows alone failed the sample proof."
+[[ $(< "$dataRoot/rejected.err") == *'no post-migration Suricata alert sample'* ]]
+[[ $(< "$dataRoot/rejected.err") == *'DB::Exception:'* ]]
+echo "Historical rows alone failed with Suricata alert message, delays 1,2,4,8,15 and stderr."
 catalog > "$dataRoot/after"
 [[ $(wc -l < "$dataRoot/after") -eq 239 ]]
 changed=$(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/before" "$dataRoot/after" | paste -sd, -)
@@ -231,13 +245,41 @@ SELECT throwIf(count() != 2 OR countIf(uid = 'rotated' AND hassh_server = 'fallb
   countIf(uid = 'current' AND hassh_server = 'preferred') != 1, 'rotated SSH files')
 FROM zeek.ssh WHERE uid != 'before';
 SQL
-  insert_vigil_record aws aws.cloudtrail '{"event_id":"sample"}'
 ) &
 ingest_pid=$!
 helper sample <<< "$cli $digest $last $last"
 wait "$ingest_pid"
-echo 'Delayed fresh events verified without another migration attempt.'
-echo 'Sample passed. Combined alert tx_id + HTTP + nested xff, HTTP masking, Zeek SSH, tailnet view, Vigil arrival and negative controls passed.'
+echo 'Delayed fresh IDS events verified with no Vigil source row or arrival (quiet Vigil stream passed).'
+
+# Qualifying Vigil row crossing the view also succeeds.
+insert_vigil_record aws aws.cloudtrail '{"event_id":"sample"}'
+helper sample <<< "$cli $digest $last $last"
+echo 'Sample passed with a qualifying Vigil source row that crossed the view.'
+
+# Qualifying source row past the cut with a missing arrival must fail, retry
+# with delays 1,2,4,8,15, print the ClickHouse error to stderr, and keep stdout empty.
+client -q 'TRUNCATE TABLE aether.vigil_audit_arrivals'
+: > "$dataRoot/sample-delays"
+stub_delays=yes reject_sample
+[[ $(paste -sd, "$dataRoot/sample-delays") == 1,2,4,8,15 ]]
+[[ $(< "$dataRoot/rejected.err") == *'no post-migration Vigil audit arrival sample'* ]]
+[[ $(< "$dataRoot/rejected.err") == *'DB::Exception:'* ]]
+echo 'Missing Vigil arrival failed with message, delays 1,2,4,8,15, ClickHouse stderr and empty stdout.'
+
+# Versions 049 to 051 still fail when their destination table has no row past the cut.
+client -q 'TRUNCATE TABLE zeek.ssh'
+: > "$dataRoot/sample-delays"
+stub_delays=yes reject_sample
+[[ $(paste -sd, "$dataRoot/sample-delays") == 1,2,4,8,15 ]]
+[[ $(< "$dataRoot/rejected.err") == *'no post-migration Zeek SSH sample'* ]]
+[[ $(< "$dataRoot/rejected.err") == *'DB::Exception:'* ]]
+echo 'Truncated zeek.ssh failed with Zeek SSH sample message, delays 1,2,4,8,15 and stderr.'
+
+# Restore fresh destination and arrival rows for later controls in Phase 1.
+insert_fresh_samples
+insert_vigil_record aws aws.cloudtrail '{"event_id":"sample-restored"}'
+helper sample <<< "$cli $digest $last $last"
+echo 'Combined alert tx_id + HTTP + nested xff, HTTP masking, Zeek SSH, tailnet view, Vigil arrival and negative controls passed.'
 flow_cases
 
 # Two deliveries of one late event per provider. Each delivery keeps the exact
@@ -387,10 +429,11 @@ bundle="$tmp/candidate"
 echo "SELECT throwIf(1, 'synthetic schema drift');" > "$bundle/checks/sample.sql"
 read -r protocol cli digest current <<< "$(helper observe)"
 : > "$dataRoot/sample-delays"
-stub_delays=yes reject helper sample <<< "$cli $digest $last $last"
+stub_delays=yes reject_sample
 [[ ! -s "$dataRoot/sample-delays" ]]
+[[ $(< "$dataRoot/rejected.err") == *'synthetic schema drift'* ]]
 cp "$repo_bundle/checks/sample.sql" "$bundle/checks/sample.sql"
-echo 'Schema verification failure stopped immediately.'
+echo 'Schema verification failure stopped immediately and printed ClickHouse stderr.'
 
 for bad_sql in \
   "SELECT 1;" \
@@ -594,16 +637,25 @@ client --multiquery < "migrations/${last_padded}_ztunnel_flow_view.sql"
 catalog | cmp - "$dataRoot/after"
 echo 'Repeat: no replay, no catalog change.'
 
-# Every other sample is fresh, but the only arrival predates the migration.
+# Every other sample is fresh, and the only arrival predates the migration with
+# no qualifying post-migration source row in otel.otel_logs. A quiet Vigil stream passes.
 sleep 2
 insert_fresh_samples
 client -q "INSERT INTO aether.vigil_audit_arrivals (ArrivedAt, Provider, Collector, EventId)
            VALUES (now64(3) - INTERVAL 1 HOUR, 'aws', 'aws.cloudtrail', 'before-migration')"
-reject client --readonly 1 --multiquery < checks/sample.sql
-[[ $(< "$dataRoot/rejected") == *'no post-migration Vigil audit arrival sample'* ]]
+helper sample <<< "$cli $digest $last $last"
+echo 'Quiet Vigil stream with only a pre-migration arrival passed.'
+# A qualifying post-migration source row that crosses the view passes; dropping
+# its arrival row must fail with the missing-sample message, delays and stderr.
 insert_vigil_record oci oci.audit '{"event_id":"after-migration"}'
 helper sample <<< "$cli $digest $last $last"
-echo 'An arrival from before the migration did not satisfy the sample. A new one did.'
+client -q 'TRUNCATE TABLE aether.vigil_audit_arrivals'
+: > "$dataRoot/sample-delays"
+stub_delays=yes reject_sample
+[[ $(paste -sd, "$dataRoot/sample-delays") == 1,2,4,8,15 ]]
+[[ $(< "$dataRoot/rejected.err") == *'no post-migration Vigil audit arrival sample'* ]]
+[[ $(< "$dataRoot/rejected.err") == *'DB::Exception:'* ]]
+echo 'Post-migration Vigil source row with no arrival failed with message, delays 1,2,4,8,15 and stderr.'
 
 verify_tailnet_attribution ipv4
 verify_tailnet_attribution ipv6

@@ -588,9 +588,17 @@ Stop and report to the owner if one of these occurs:
 - `sample` fails for a reason other than a missing post-migration sample.
 - New rows stop arriving in `otel.otel_logs`.
 
-`sample` needs new events for each changed view. For 053 it needs one AWS, GCP
-or OCI audit record that arrived after the migration and in the last hour. If
-none has arrived, wait for the next vigil poll and run `sample` again.
+`sample` needs new destination rows for versions 049 to 051 (`suricata.alert`,
+`suricata.http`, `zeek.ssh`). A quiet stream fails those three checks. For
+version 053, `sample` compares `otel.otel_logs` against
+`aether.vigil_audit_arrivals` over a fixed 5-minute window with a 5-second
+clock-skew margin. It fails only when a qualifying post-migration source row in
+`otel.otel_logs` exists at or after the cut and `aether.vigil_audit_arrivals`
+has no row past the cut minus the margin. A quiet Vigil stream passes, so a
+migration apply does not wait for the next Vigil poll.
+`yuba-clickhouse-goose` prints the ClickHouse error text of each failed
+sample attempt to standard error before it retries (`0,1,2,4,8,15` seconds) or
+exits 1.
 
 Impact: the new view runs inside every insert into `otel.otel_logs`. It only
 filters and copies. A fault in the view or its table can fail those inserts for

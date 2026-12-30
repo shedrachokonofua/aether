@@ -138,7 +138,8 @@ run_goose() {
 
 # The last view can be newer than every event when status finishes. Give
 # ingest a bounded window, retrying only the specific missing-row check.
-# Query errors, schema drift and mask failures stop immediately.
+# Print every failed attempt's ClickHouse error text to stderr before deciding
+# whether to retry. Query errors, schema drift and mask failures stop immediately.
 sample() {
   local delay result
   for delay in 0 1 2 4 8 15; do
@@ -147,6 +148,7 @@ sample() {
         --multiquery < checks/sample.sql 2>&1 > /dev/null); then
       return 0
     fi
+    printf '%s\n' "$result" >&2
     [[ $result == *"DB::Exception: no post-migration "*" sample:"* ]] || return 1
   done
   return 1
