@@ -41,10 +41,14 @@ locals {
   # 13f5311d (main pipeline 36396, build-image 141667, chart:publish 141669): !289 stops repeating
   # refused Daimyo upgrade/execution calls every 2 min (backs off until view changes or 15 min)
   # and logs the refusal reason once per reason.
-  cicada_release        = "13f5311dccebe65201ea875e76f3dd03873a01e9"
-  cicada_daimyo_release = "13f5311dccebe65201ea875e76f3dd03873a01e9"
+  # 3cfb8afc (main pipeline 36451, build-image 142025, build-design-image 142026, chart:publish 142027):
+  # carries !285 (#555 close stale & duplicate owner questions; migrations 0024, 0025), !283 (design
+  # resume, 64 KiB stdout truncation fix, perf(design) in design image), and !248 (#617 scope
+  # awaitingOwnerApproval strictly to target intent; migration 0027).
+  cicada_release        = "3cfb8afc6bbf98c62d903aec434681b61f8a678e"
+  cicada_daimyo_release = "3cfb8afc6bbf98c62d903aec434681b61f8a678e"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:16da005627dca827a24bd315c1baa85ce8346471c25d8f4a7f9ac4b736862cf3"
+  cicada_image_digest   = "sha256:271613a83bb64e5bc2e8f2ae2dc29fd70058bf782d55b8a8899150d42d86a19b"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -876,14 +880,14 @@ resource "helm_release" "cicada_daimyo" {
           }
         }
         builder = {
-          image = "${local.cicada_registry_host}/so/cicada/design@sha256:37b74c99e3082073b8fedc77cd3de6613be59efc0e4ee03941a2bbfe23cedda9"
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:7c187fc153e1eff7203f4e6d0da81f7d13ee525ab9e6f0ef0a676c8195fdeefc"
           env = {
             CARGO_BUILD_JOBS  = "2"
             RUST_TEST_THREADS = "2"
           }
         }
         design = {
-          image = "${local.cicada_registry_host}/so/cicada/design@sha256:37b74c99e3082073b8fedc77cd3de6613be59efc0e4ee03941a2bbfe23cedda9"
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:7c187fc153e1eff7203f4e6d0da81f7d13ee525ab9e6f0ef0a676c8195fdeefc"
         }
       }
       cedarPolicies = {
