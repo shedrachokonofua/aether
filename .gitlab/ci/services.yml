@@ -109,3 +109,24 @@ siren-caddy-test:
     expire_in: 7 days
     paths:
       - report/siren-caddy-test-report.txt
+
+# Runs the unmodified reissue playbook through all 13 contract cases using
+# real ansible-playbook and real systemd-analyze against local stubs and a
+# disposable loopback HTTPS endpoint. Never contacts real hosts or step-ca.
+reissue-profiler-check:
+  stage: test
+  tags: [build-stack-medium]
+  image: $NIX_CI_IMAGE
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - ansible/playbooks/reissue_nixos_vm_machine_cert.yml
+        - scripts/check-reissue-profiler.sh
+        - scripts/ci-nix-run.sh
+        - flake.lock
+        - .gitlab-ci.yml
+        - .gitlab/ci/services.yml
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - sh scripts/ci-nix-run.sh ansible systemd openssl curl jq coreutils gnugrep gnused gawk findutils -- sh scripts/check-reissue-profiler.sh

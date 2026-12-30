@@ -91,11 +91,16 @@
           changed_when: true
           no_log: true
 
-        # vault-agent only exists on VMs with aether.openbao-agent; it reads the
-        # client certificate at startup, so it must restart after the swap.
+        # vault-agent only exists on VMs with aether.openbao-agent, and
+        # otel-profiler only where aether.otel-profiler is enabled. vault-agent
+        # reads the client certificate at startup, and the profiler mounts each
+        # certificate file into its container, so both must restart after the swap.
+        # `systemctl show` reports an absent unit as LoadState=not-found and exits
+        # nonzero only when the query itself fails, which must fail the play.
         - name: Install the fresh machine identity
           ansible.builtin.command:
             argv: "{{ ssh_argv + [install_script] }}"
+            expand_argument_vars: false
           vars:
             install_script: >-
               set -e;
@@ -105,7 +110,10 @@
               install -o root -g root -m 0644 /tmp/step-ca-root.crt /etc/ssl/certs/step-ca-root.crt;
               rm -f /tmp/machine.crt /tmp/machine.key /tmp/step-ca-root.crt;
               systemctl restart step-ca-cert-renew.service aether-x509-certificate-exporter.service opentelemetry-collector.service;
-              if systemctl cat vault-agent.service >/dev/null 2>&1; then systemctl restart vault-agent.service; fi
+              for unit in vault-agent.service otel-profiler.service; do
+              load_state=$(systemctl show --property=LoadState --value "$unit");
+              if [ "$load_state" != not-found ]; then systemctl restart "$unit"; fi;
+              done
           changed_when: true
           no_log: true
 
@@ -116,12 +124,52 @@
           changed_when: false
           failed_when: cert_services.stdout_lines | reject('equalto', 'active') | list | length > 0
 
+        # Do not trust cached ConditionResult from `systemctl show`; systemd can
+        # report ConditionResult=no for an inactive unit whose start conditions
+        # pass. Evaluate the unit's current conditions directly when inactive,
+        # and require exit status 1 plus explicit failed-condition output so an
+        # evaluation error cannot pass as a skipped start.
+        - name: Verify the optional profiler is active or intentionally skipped
+          ansible.builtin.command:
+            argv: "{{ ssh_argv + [profiler_check] }}"
+            expand_argument_vars: false
+          vars:
+            profiler_check: >-
+              set -eu;
+              props=$(systemctl show --property=LoadState --property=ActiveState otel-profiler.service);
+              load_state=$(printf '%s\n' "$props" | sed -n 's/^LoadState=//p');
+              active_state=$(printf '%s\n' "$props" | sed -n 's/^ActiveState=//p');
+              if [ "$load_state" = not-found ]; then exit 0; fi;
+              if [ "$load_state" != loaded ]; then
+              printf 'otel-profiler.service: unexpected LoadState=%s\n' "$load_state" >&2;
+              exit 1;
+              fi;
+              if [ "$active_state" = active ]; then exit 0; fi;
+              if [ "$active_state" != inactive ]; then
+              printf 'otel-profiler.service: unexpected ActiveState=%s\n' "$active_state" >&2;
+              exit 1;
+              fi;
+              cond_rc=0;
+              cond_out=$(LC_ALL=C systemd-analyze condition --unit=otel-profiler.service 2>&1) || cond_rc=$?;
+              if [ "$cond_rc" -eq 1 ] &&
+              printf '%s\n' "$cond_out" | grep -Eq '^otel-profiler\.service: Condition.+ failed\.$' &&
+              printf '%s\n' "$cond_out" | grep -Fxq 'Conditions failed.' &&
+              ! printf '%s\n' "$cond_out" | grep -Fxq 'Conditions succeeded.'; then
+              exit 0;
+              fi;
+              printf 'otel-profiler.service: inactive without failed start conditions (rc=%s)\n%s\n' "$cond_rc" "$cond_out" >&2;
+              exit 1
+          changed_when: false
+
         - name: Wait for vault-agent to authenticate with the new certificate
           ansible.builtin.command:
             argv: "{{ ssh_argv + [auth_check] }}"
+            expand_argument_vars: false
           vars:
             auth_check: >-
-              if ! systemctl cat vault-agent.service >/dev/null 2>&1; then exit 0; fi;
+              set -e;
+              load_state=$(systemctl show --property=LoadState --value vault-agent.service);
+              if [ "$load_state" = not-found ]; then exit 0; fi;
               test /run/vault-agent/token -nt /etc/ssl/certs/machine.crt
           register: vault_agent_auth
           until: vault_agent_auth.rc == 0
