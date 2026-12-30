@@ -198,8 +198,8 @@ resource "kubectl_manifest" "mingus_cnpg_cluster" {
         }
       }
       resources = {
-        requests = { cpu = "250m", memory = "2560Mi" }
-        limits   = { cpu = "4", memory = "5Gi" }
+        requests = { cpu = "250m", memory = "1792Mi" }
+        limits   = { cpu = "4", memory = "3Gi" }
       }
       storage = {
         size         = "20Gi"
@@ -208,9 +208,9 @@ resource "kubectl_manifest" "mingus_cnpg_cluster" {
       postgresql = {
         shared_preload_libraries = ["pg_stat_statements"]
         parameters = {
-          shared_buffers             = "2GB"
+          shared_buffers             = "1536MB"
           work_mem                   = "16MB"
-          effective_cache_size       = "4GB"
+          effective_cache_size       = "2560MB"
           random_page_cost           = "1.1"
           track_io_timing            = "on"
           log_temp_files             = "0"
