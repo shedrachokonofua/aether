@@ -1587,6 +1587,8 @@ resource "kubernetes_deployment_v1" "mcp_karakeep" {
       }
 
       spec {
+        # The pause process becomes PID 1 and collects orphaned child processes.
+        share_process_namespace         = true
         enable_service_links            = false
         automount_service_account_token = false
 
@@ -1801,6 +1803,8 @@ resource "kubernetes_deployment_v1" "mcp_yourspotify" {
       }
 
       spec {
+        # The pause process becomes PID 1 and collects orphaned child processes.
+        share_process_namespace         = true
         enable_service_links            = false
         automount_service_account_token = false
 
@@ -3218,6 +3222,8 @@ resource "kubernetes_deployment_v1" "mcp_yuba_ro" {
       }
 
       spec {
+        # The pause process becomes PID 1 and collects orphaned child processes.
+        share_process_namespace         = true
         automount_service_account_token = false
         enable_service_links            = false
 
