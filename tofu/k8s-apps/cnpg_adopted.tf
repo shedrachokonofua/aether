@@ -104,6 +104,7 @@ resource "kubectl_manifest" "litellm_cnpg_cluster" {
     kubernetes_secret_v1.litellm_cnpg_app,
     kubernetes_secret_v1.moira_db_credentials,
     kubernetes_service_v1.db_backup_sidecar_postgres["litellm"],
+    kubectl_manifest.cnpg_barman_object_store["litellm"],
   ]
 
   yaml_body = yamlencode({
@@ -112,6 +113,11 @@ resource "kubectl_manifest" "litellm_cnpg_cluster" {
     metadata = {
       name      = local.litellm_cnpg_cluster
       namespace = local.litellm_ns
+      annotations = {
+        # An ObjectStore change does not restart pods. This fixed value restarts
+        # the instance once, so the backup helper gets its memory limit.
+        "kubectl.kubernetes.io/restartedAt" = "2026-12-29T08:26:00Z"
+      }
     }
     spec = {
       instances            = 1

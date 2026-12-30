@@ -29,6 +29,11 @@ locals {
       cluster   = local.litellm_cnpg_cluster
       retention = "7d"
       schedule  = "0 30 2 * * *"
+      # 7-day peak to 2026-12-29: working set 267.5Mi, RSS 236.4Mi.
+      instance_sidecar_resources = {
+        requests = { cpu = "100m", memory = "256Mi" }
+        limits   = { memory = "512Mi" }
+      }
     }
     matrix = {
       namespace = local.matrix_ns
