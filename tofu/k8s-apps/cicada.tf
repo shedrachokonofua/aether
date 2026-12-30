@@ -38,10 +38,13 @@ locals {
   # (recheck and withdraw obsolete owner questions, unblocked by Daimyo 70a23bc9), #600 cicada-fix
   # (55424994), close settled stuck investigations (3fa962e8), missing deploy proof keeps work
   # (17ebcd00), MR own pipeline (3d3d4932), CI coverage (1c09050a), #602 plan gates (ec914aa6).
-  cicada_release        = "ec914aa69f6fe6580d20ffb7d05e90e4d562a21e"
-  cicada_daimyo_release = "ec914aa69f6fe6580d20ffb7d05e90e4d562a21e"
+  # 13f5311d (main pipeline 36396, build-image 141667, chart:publish 141669): !289 stops repeating
+  # refused Daimyo upgrade/execution calls every 2 min (backs off until view changes or 15 min)
+  # and logs the refusal reason once per reason.
+  cicada_release        = "13f5311dccebe65201ea875e76f3dd03873a01e9"
+  cicada_daimyo_release = "13f5311dccebe65201ea875e76f3dd03873a01e9"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:3f6567949ad0db5afd1dff4db0905c6c0c822e9e87b2690ee6021ce64bc16361"
+  cicada_image_digest   = "sha256:16da005627dca827a24bd315c1baa85ce8346471c25d8f4a7f9ac4b736862cf3"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
