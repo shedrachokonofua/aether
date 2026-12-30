@@ -2,7 +2,7 @@
 # of the v1 Deployment's selection. The existing Cilium rules apply to
 # both generations via the unchanged app name and service port.
 locals {
-  mingus_catalog_image    = "${local.gitlab_registry_host}/so/delphi/catalog@sha256:7adf0fe1a2e53fb17b1670d7138b096a2e923dba3046f19edc6381b13a0dcfd5"
+  mingus_catalog_image    = "${local.gitlab_registry_host}/so/delphi/catalog@sha256:e2a80720968647c615d4e7d05cb54d552721062445090f55b61e118f673e52e8"
   mingus_catalog_exporter = "${local.gitlab_registry_host}/so/mingus/service@sha256:e6af21c9bd3e81db76aa3c81e81661190e81c39cf5c42b4f108421055d2fd511"
   mingus_catalog_labels = merge(local.mingus_labels, {
     "app.kubernetes.io/part-of"   = "delphi"
@@ -55,11 +55,13 @@ resource "kubernetes_deployment_v1" "mingus_catalog" {
         enable_service_links             = false
         priority_class_name              = "aether-app"
         termination_grace_period_seconds = 75
+        # CPU only. The 9950X has headroom for concurrent fits and scans.
+        # Neither container requests a GPU or loads an audio model.
         # The reader checks the backing device before serving. This node's
         # disk-backed emptyDir is XFS. The old RBD volume is never mounted.
         node_selector = {
           "kubernetes.io/arch"     = "amd64"
-          "kubernetes.io/hostname" = "talos-smith"
+          "kubernetes.io/hostname" = "talos-neo"
         }
         image_pull_secrets {
           name = kubernetes_secret_v1.mingus_registry.metadata[0].name

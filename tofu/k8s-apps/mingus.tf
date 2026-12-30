@@ -8,9 +8,11 @@
 
 locals {
   mingus_namespace      = local.namespaces["mingus"]
-  mingus_image          = "${local.gitlab_registry_host}/so/mingus/service:latest"
-  mingus_ingest_image   = "${local.gitlab_registry_host}/so/mingus/ingest:latest"
-  mingus_listener_image = "${local.gitlab_registry_host}/so/mingus/listener:latest"
+  mingus_image               = "${local.gitlab_registry_host}/so/mingus/service:latest"
+  mingus_ingest_image        = "${local.gitlab_registry_host}/so/mingus/ingest:latest"
+  mingus_fetcher_rust_image  = "${local.gitlab_registry_host}/so/mingus/fetcher-rust:latest"
+  mingus_promoter_rust_image = "${local.gitlab_registry_host}/so/mingus/promoter-rust:latest"
+  mingus_listener_image      = "${local.gitlab_registry_host}/so/mingus/listener:latest"
   mingus_port           = 8080
   mingus_cnpg           = "mingus-cnpg"
   mingus_database       = "mingus"
@@ -487,7 +489,7 @@ resource "kubernetes_service_v1" "mingus_service" {
   }
 
   spec {
-    selector = local.mingus_labels
+    selector = local.mingus_catalog_labels
 
     port {
       name        = "http"
@@ -634,17 +636,14 @@ resource "kubernetes_deployment_v1" "mingus_promoter" {
 
         container {
           name              = "mingus-promoter"
-          image             = local.mingus_image
+          image             = local.mingus_promoter_rust_image
           image_pull_policy = "Always"
-          command = [
-            "python", "-m", "mingus.pipeline.cli", "promote",
+          args = [
             "--model-version", local.mingus_model_version,
             "--s3-endpoint", "http://10.0.2.11:8333",
-            "--mmap-dir", "/tmp/mingus-mmap-build",
             "--batch-shards", "24",
-            "--publish-every", "25000",
-            "--publish-idle-seconds", "1800",
             "--poll-seconds", "10",
+            "--no-publish",
           ]
 
           env_from {
@@ -663,18 +662,6 @@ resource "kubernetes_deployment_v1" "mingus_promoter" {
             name  = "S3_ENDPOINT"
             value = "http://10.0.2.11:8333"
           }
-          env {
-            name  = "OPENBLAS_NUM_THREADS"
-            value = "2"
-          }
-          env {
-            name  = "OMP_NUM_THREADS"
-            value = "2"
-          }
-          env {
-            name  = "MKL_NUM_THREADS"
-            value = "2"
-          }
 
           security_context {
             allow_privilege_escalation = false
@@ -684,8 +671,8 @@ resource "kubernetes_deployment_v1" "mingus_promoter" {
           }
 
           resources {
-            requests = { cpu = "250m", memory = "512Mi" }
-            limits   = { cpu = "2", memory = "6Gi" }
+            requests = { cpu = "50m", memory = "32Mi" }
+            limits   = { cpu = "1", memory = "384Mi" }
           }
 
           volume_mount {
@@ -697,7 +684,7 @@ resource "kubernetes_deployment_v1" "mingus_promoter" {
         volume {
           name = "tmp"
           empty_dir {
-            size_limit = "4Gi"
+            size_limit = "256Mi"
           }
         }
       }
@@ -743,7 +730,7 @@ resource "kubernetes_deployment_v1" "mingus_fetcher" {
   }
 
   spec {
-    replicas = 8
+    replicas = 1
 
     strategy {
       type = "RollingUpdate"
@@ -818,12 +805,10 @@ resource "kubernetes_deployment_v1" "mingus_fetcher" {
 
         container {
           name              = "mingus-fetcher"
-          image             = local.mingus_ingest_image
+          image             = local.mingus_fetcher_rust_image
           image_pull_policy = "Always"
-          command = [
-            "python", "-m", "mingus.pipeline.cli", "fetch",
+          args = [
             "--model-version", local.mingus_model_version,
-            "--clip-dir", "/tmp/mingus-clips",
             "--s3-endpoint", "http://10.0.2.11:8333",
             "--proxy", "socks5://proxy.home.shdr.ch:1080",
             "--rps", "4",
@@ -859,8 +844,8 @@ resource "kubernetes_deployment_v1" "mingus_fetcher" {
           }
 
           resources {
-            requests = { cpu = "100m", memory = "128Mi" }
-            limits   = { cpu = "1", memory = "512Mi" }
+            requests = { cpu = "50m", memory = "16Mi" }
+            limits   = { cpu = "500m", memory = "64Mi" }
           }
 
           volume_mount {
@@ -872,7 +857,7 @@ resource "kubernetes_deployment_v1" "mingus_fetcher" {
         volume {
           name = "tmp"
           empty_dir {
-            size_limit = "256Mi"
+            size_limit = "32Mi"
           }
         }
       }
@@ -974,10 +959,14 @@ resource "kubernetes_deployment_v1" "mingus_listener" {
             "--experiments-v4", "/app/experiments/v4",
             "--out-dir", "/tmp/mingus-shards",
             "--s3-endpoint", "http://10.0.2.11:8333",
-            "--batch-size", "96",
+            "--batch-size", "32",
             "--max-wait-seconds", "30",
             "--lease-seconds", "600",
-            "--prefetch-batches", "1",
+            "--prefetch-batches", "0",
+            "--decoder-workers", "1",
+            "--decoder-backend", "symphonia",
+            "--decoder-recycle-tracks", "100",
+            "--direct-cuda-load",
             "--gpu-resident",
             "--max-gpu-resident-gb", "3.5",
             "--min-free-gpu-gb", "3.5",
@@ -1022,8 +1011,8 @@ resource "kubernetes_deployment_v1" "mingus_listener" {
               "nvidia.com/gpu" = "1"
             }
             limits = {
-              cpu              = "8"
-              memory           = "14Gi"
+              cpu              = "4"
+              memory           = "4Gi"
               "nvidia.com/gpu" = "1"
             }
           }
@@ -1051,7 +1040,7 @@ resource "kubernetes_deployment_v1" "mingus_listener" {
           name = "dshm"
           empty_dir {
             medium     = "Memory"
-            size_limit = "256Mi"
+            size_limit = "64Mi"
           }
         }
       }
