@@ -7,21 +7,21 @@
 # Do not apply without explicit user approval.
 
 locals {
-  mingus_namespace      = local.namespaces["mingus"]
+  mingus_namespace           = local.namespaces["mingus"]
   mingus_image               = "${local.gitlab_registry_host}/so/mingus/service:latest"
   mingus_ingest_image        = "${local.gitlab_registry_host}/so/mingus/ingest:latest"
   mingus_fetcher_rust_image  = "${local.gitlab_registry_host}/so/mingus/fetcher-rust:latest"
   mingus_promoter_rust_image = "${local.gitlab_registry_host}/so/mingus/promoter-rust:latest"
   mingus_listener_image      = "${local.gitlab_registry_host}/so/mingus/listener:latest"
-  mingus_port           = 8080
-  mingus_cnpg           = "mingus-cnpg"
-  mingus_database       = "mingus"
-  mingus_database_user  = "mingus"
-  mingus_cnpg_image     = "${local.gitlab_registry_host}/so/aether-postgres:19.0@sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
-  mingus_model_version  = "v4-fast"
-  mingus_s3_endpoint    = "https://s3.seaweed.home.shdr.ch"
-  mingus_clips_bucket   = "mingus-clips"
-  mingus_vecs_bucket    = "mingus-vecs"
+  mingus_port                = 8080
+  mingus_cnpg                = "mingus-cnpg"
+  mingus_database            = "mingus"
+  mingus_database_user       = "mingus"
+  mingus_cnpg_image          = "${local.gitlab_registry_host}/so/aether-postgres:19.0@sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
+  mingus_model_version       = "v4-fast"
+  mingus_s3_endpoint         = "https://s3.seaweed.home.shdr.ch"
+  mingus_clips_bucket        = "mingus-clips"
+  mingus_vecs_bucket         = "mingus-vecs"
   mingus_labels = {
     "app.kubernetes.io/name"       = "mingus-service"
     "app.kubernetes.io/part-of"    = "mingus"
