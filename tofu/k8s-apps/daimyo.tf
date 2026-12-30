@@ -51,8 +51,10 @@ locals {
   # dd4a96cd (main pipeline 34370): !190 molecule cold-launch gate + !191 scoped-git-writes on Molecule.
   # 0cba7843 (main pipeline 34551): !193 fix unqualified session_id in live_remote_job! (park/begin_release) + settle NotFound remote jobs.
   # b1c7c8ad (main pipeline 34832): !192, !197, !200 (Agent observedGeneration), !196 and later fixes.
-  daimyo_chart_release = "b1c7c8adddea23ae71f3450bc6b7e40f29143977"
-  daimyo_crd_release   = "b1c7c8adddea23ae71f3450bc6b7e40f29143977"
+  # 70a23bc9 (main pipeline 36034, chart:publish 139460): restricted Git writes on molecule (!219),
+  # model gateway grant (!126, not configured here) and the agents/workflows CRD fields for both.
+  daimyo_chart_release = "70a23bc9a606a7226bc228ab2aa7a196bdddedc7"
+  daimyo_crd_release   = "70a23bc9a606a7226bc228ab2aa7a196bdddedc7"
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -598,7 +600,14 @@ locals {
   # supervision evidence, !200 Agent Compiled observedGeneration, !196 machine item wait + migration 0166,
   # then 26adc8eb..b1c7c8ad (recovery scan, abandoned reads, event subscriptions; no new migrations).
   # 0f204637 (main pipeline 35260, server job 135821). Batch task reads and scope expiry to selected grants (!215). Migration 0167.
-  daimyo_server_tag = "sha256:6e755556e3806ce5a076a1542c8daebde302cebb788c1d9be69cb50bfbbbde90"
+  # 70a23bc9 (main pipeline 36034, server job 139455): restricted Git writes on molecule (!219), model
+  # gateway grant (!126, off), slot-loss reports (!202, additive migration 0168), approval withdrawal,
+  # bounded workspace transfers (!220), command deadline (!214), mid-turn steers. Migration 0169 is not
+  # additive, so a plain revert fails. To go back, restore every Daimyo pin of the previous release
+  # (server sha256:6e755556, chart and CRD b1c7c8ad, runner and agent artifact of 0cba7843, sidecar
+  # sha256:5f844b82) and set migrate.enabled=false: the older migrate hook refuses a database with 0169.
+  # Keep the schema, and set migrate.enabled=true again with the next server that contains 0169.
+  daimyo_server_tag = "sha256:93a4e18e34273fa1e121b5033005da4b0092d11b247729ccde57e75f4fcabfbe"
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -682,7 +691,9 @@ locals {
   # cac5635d (main pipeline 34247): !189 (includes daimyo-exec git low-speed defaults).
   # dd4a96cd (main pipeline 34370): !190 + !191.
   # 0cba7843 (main pipeline 34551): !193.
-  daimyo_sidecar_tag = "sha256:5f844b820aac7f6c16cc6eebb4338b47c068141c19df5d45fcce8b98fb1e1f95"
+  # 70a23bc9 (main pipeline 36034, build:daimyo-sidecar job 139457): model gateway route, journal
+  # upload retry, slot identity check in daimyo-exec.
+  daimyo_sidecar_tag = "sha256:78069c21a57639b683ffdad4d8b4ed484d463c806d7f3c491f93bab9888e4f63"
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
@@ -1524,7 +1535,7 @@ locals {
   # molecule!68-!71 (K=2 skill routing, compaction recovery, progress nudge, lossless sandbox)
   # + !148 (SkillRouter timeout headroom) + verified molecule-agent.sha256 from image.
   # Driven from config/daimyo-molecule-artifact.json (copied verbatim from
-  # so/daimyo molecule-artifact job 132318, main pipeline 34551, 0cba7843).
+  # so/daimyo molecule-artifact job 139461, main pipeline 36034, 70a23bc9).
   daimyo_molecule_artifact        = jsondecode(file("${path.module}/../../config/daimyo-molecule-artifact.json"))
   daimyo_molecule_tag             = local.daimyo_molecule_artifact.image_digest
   daimyo_molecule_agent_component = local.daimyo_molecule_artifact.agent_component
