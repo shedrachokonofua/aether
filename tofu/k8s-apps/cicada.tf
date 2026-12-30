@@ -29,10 +29,13 @@ locals {
   # 1c73bdd0 (main pipeline 34546): accept the cluster issuer for service authentication.
   # c6c6e1f8 (main pipeline 34827): !240/!241 let repair plans move live checks of a merged group (also includes ea5d56f1).
   # 136d16cd rolls !242 (smaller assignments and review context).
-  cicada_release        = "cae33930250311e1d5f714d28fc412685b19a1ee"
-  cicada_daimyo_release = "56bc49df1ad268d99469b4ec78137f894def1678"
+  # 7ed984ef (main pipeline 35604): wraps model 5xx/429 retries across all 7 roles + failure.rs,
+  # design-check infra error classification, Taste #1-#5 (domain artifacts, 3-direction gate, restraint,
+  # taste_admissions feedback loop, house-taste.md removed, bundleVersion 28).
+  cicada_release        = "7ed984ef85eb420337f47e8c22f6561dbcd91b94"
+  cicada_daimyo_release = "7ed984ef85eb420337f47e8c22f6561dbcd91b94"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:86ece8a51b52990ae53b41537c54356fbe7ecff220f6cea73e7d030b16ed6946"
+  cicada_image_digest   = "sha256:4f07d2f64d62952c54317623bb7d6ea8486b50ce7c0e24298bcf0ed05f768f6d"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -719,10 +722,10 @@ resource "helm_release" "cicada_daimyo" {
       }
       sandboxes = {
         builder = {
-          image = "${local.cicada_registry_host}/so/cicada/design@sha256:926da030678ae7997b993f7f866f1b56b6c63ba428b44fbda3a0d20e1398d0a6"
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:37b74c99e3082073b8fedc77cd3de6613be59efc0e4ee03941a2bbfe23cedda9"
         }
         design = {
-          image = "${local.cicada_registry_host}/so/cicada/design@sha256:926da030678ae7997b993f7f866f1b56b6c63ba428b44fbda3a0d20e1398d0a6"
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:37b74c99e3082073b8fedc77cd3de6613be59efc0e4ee03941a2bbfe23cedda9"
         }
       }
       cedarPolicies = {
