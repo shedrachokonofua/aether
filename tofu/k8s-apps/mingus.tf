@@ -905,8 +905,8 @@ resource "kubernetes_deployment_v1" "mingus_listener" {
   }
 
   spec {
-    # Scales to 0 while fetched queue is idle; native Rust+CUDA runner peaks at ~595 MiB cgroup memory
-    # (vs 4.0 GiB PyTorch) and streams v4-fast.pack directly S3 -> GPU with zero /tmp model cache.
+    # Scales to 0 while fetched queue is idle; cuBLAS-free Rust+WMMA runner peaks at 92.8 MiB cgroup
+    # (133.7 MiB VmHWM, 34 MiB image vs 4.0 GiB / 4.4 GiB PyTorch) and streams S3 -> GPU directly.
     replicas = 0
 
     strategy {
@@ -1001,12 +1001,12 @@ resource "kubernetes_deployment_v1" "mingus_listener" {
           resources {
             requests = {
               cpu              = "500m"
-              memory           = "256Mi"
+              memory           = "128Mi"
               "nvidia.com/gpu" = "1"
             }
             limits = {
               cpu              = "4"
-              memory           = "1Gi"
+              memory           = "256Mi"
               "nvidia.com/gpu" = "1"
             }
           }
