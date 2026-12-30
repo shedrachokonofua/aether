@@ -2037,10 +2037,12 @@ resource "helm_release" "daimyo" {
       clusterName = "daimyo-pg"
       instances   = 2
       imageName   = lookup(local.aether_postgres_images, "daimyo", "ghcr.io/cloudnative-pg/postgresql:17.11-standard-trixie@sha256:b310491521ece4ec0f5a44008ac607352e96bff20883833d0acd833d80d26c5b")
-      # 50Gi (was 20): on 2026-11-28 both instances filled their volumes and
-      # stopped (CNPG "Not enough disk space"), taking daimyo and Cicada down.
-      # ceph-rbd expands in place; CNPG resizes the live PVCs.
-      storageSize = "50Gi"
+      # 100Gi (was 50): on 2026-12-30 both volumes passed 85% while the database
+      # grew about 2 to 4 GiB per day. At 20Gi, on 2026-11-28, both instances
+      # filled their volumes and stopped (CNPG "Not enough disk space"), taking
+      # daimyo and Cicada down. ceph-rbd expands in place and CNPG resizes the
+      # live PVCs, but the disks cannot shrink.
+      storageSize = "100Gi"
       # Kyverno cnpg-require-ceph-rbd-storage Enforces this exact class.
       storageClass = "ceph-rbd"
       backup = {
