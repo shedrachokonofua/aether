@@ -383,7 +383,7 @@
             "uid": "clickhouse"
           },
           "format": 1,
-          "rawSql": "SELECT sum(v) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE MetricName = 'qss_port_link_up' AND TimeUnix BETWEEN $__fromTime AND $__toTime AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes['port'], Attributes['kind'], ResourceAttributes['service.instance.id'])",
+          "rawSql": "SELECT sum(latest.1) AS value FROM (SELECT argMax(tuple(Value, Flags), TimeUnix) AS latest FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_port_link_up' AND TimeUnix BETWEEN $__fromTime AND $__toTime AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY Attributes['port'], Attributes['kind'], ResourceAttributes['service.instance.id']) WHERE bitAnd(latest.2, 1) = 0 HAVING count() > 0",
           "refId": "A",
           "queryType": "sql",
           "editorType": "sql"
@@ -1388,7 +1388,7 @@
       "gridPos": {
         "x": 0,
         "y": 37,
-        "w": 12,
+        "w": 9,
         "h": 8
       },
       "fieldConfig": {
@@ -1427,7 +1427,7 @@
             "uid": "clickhouse"
           },
           "format": 0,
-          "rawSql": "SELECT time, series, sum(d) / any(step) * 8 AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, concat('p', Attributes['port'], ' rx') AS series, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(raw_d < 0, Value, raw_d) AS d0, if(row_number() OVER w = 1, 0, d0) AS d FROM otel.otel_metrics_gauge WHERE MetricName = 'qss_port_receive_bytes' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) WHERE time >= $__fromTime GROUP BY time, series ORDER BY time, series",
+          "rawSql": "SELECT time, series, sum(d) / any(step) * 8 AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, concat('p', Attributes['port'], ' rx') AS series, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, (toUnixTimestamp64Milli(TimeUnix) - toUnixTimestamp64Milli(lagInFrame(TimeUnix, 1, TimeUnix) OVER w)) / 1000 AS dt_s, row_number() OVER w AS rn, if(raw_d < 0, Value, raw_d) AS d FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_port_receive_bytes' AND bitAnd(Flags, 1) = 0 AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) WHERE time >= $__fromTime AND rn > 1 AND dt_s <= 120 GROUP BY time, series ORDER BY time, series",
           "refId": "A",
           "queryType": "sql",
           "editorType": "sql"
@@ -1438,7 +1438,7 @@
             "uid": "clickhouse"
           },
           "format": 0,
-          "rawSql": "SELECT time, series, sum(d) / any(step) * 8 AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, concat('p', Attributes['port'], ' tx') AS series, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(raw_d < 0, Value, raw_d) AS d0, if(row_number() OVER w = 1, 0, d0) AS d FROM otel.otel_metrics_gauge WHERE MetricName = 'qss_port_transmit_bytes' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) WHERE time >= $__fromTime GROUP BY time, series ORDER BY time, series",
+          "rawSql": "SELECT time, series, sum(d) / any(step) * 8 AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, concat('p', Attributes['port'], ' tx') AS series, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, (toUnixTimestamp64Milli(TimeUnix) - toUnixTimestamp64Milli(lagInFrame(TimeUnix, 1, TimeUnix) OVER w)) / 1000 AS dt_s, row_number() OVER w AS rn, if(raw_d < 0, Value, raw_d) AS d FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_port_transmit_bytes' AND bitAnd(Flags, 1) = 0 AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) WHERE time >= $__fromTime AND rn > 1 AND dt_s <= 120 GROUP BY time, series ORDER BY time, series",
           "refId": "B",
           "queryType": "sql",
           "editorType": "sql"
@@ -1454,7 +1454,7 @@
         "uid": "clickhouse"
       },
       "gridPos": {
-        "x": 12,
+        "x": 9,
         "y": 37,
         "w": 6,
         "h": 8
@@ -1507,7 +1507,7 @@
             "uid": "clickhouse"
           },
           "format": 1,
-          "rawSql": "SELECT concat('p', s.port) AS series, s.value AS value FROM (SELECT Attributes['port'] AS port, Attributes['kind'] AS kind, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'qss_port_speed_mbps' AND TimeUnix BETWEEN $__fromTime AND $__toTime AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY port, kind) AS s INNER JOIN (SELECT Attributes['port'] AS port, Attributes['kind'] AS kind, argMax(Value, TimeUnix) AS up FROM otel.otel_metrics_gauge WHERE MetricName = 'qss_port_link_up' AND TimeUnix BETWEEN $__fromTime AND $__toTime AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY port, kind) AS u ON s.port = u.port AND s.kind = u.kind WHERE u.up = 1 ORDER BY toInt32(s.port)",
+          "rawSql": "SELECT concat('p', s.port) AS series, s.value AS value FROM (SELECT Attributes['port'] AS port, Attributes['kind'] AS kind, tupleElement(argMax(tuple(Value, Flags), TimeUnix), 1) AS value, tupleElement(argMax(tuple(Value, Flags), TimeUnix), 2) AS flags FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_port_speed_mbps' AND TimeUnix BETWEEN $__fromTime AND $__toTime AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY port, kind HAVING bitAnd(flags, 1) = 0) AS s INNER JOIN (SELECT Attributes['port'] AS port, Attributes['kind'] AS kind, tupleElement(argMax(tuple(Value, Flags), TimeUnix), 1) AS up, tupleElement(argMax(tuple(Value, Flags), TimeUnix), 2) AS flags FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_port_link_up' AND TimeUnix BETWEEN $__fromTime AND $__toTime AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY port, kind HAVING bitAnd(flags, 1) = 0) AS u ON s.port = u.port AND s.kind = u.kind WHERE u.up = 1 ORDER BY toInt32(s.port)",
           "refId": "A",
           "queryType": "sql",
           "editorType": "sql"
@@ -1524,7 +1524,7 @@
         "uid": "clickhouse"
       },
       "gridPos": {
-        "x": 18,
+        "x": 15,
         "y": 37,
         "w": 6,
         "h": 8
@@ -1565,7 +1565,7 @@
             "uid": "clickhouse"
           },
           "format": 0,
-          "rawSql": "SELECT time, series, sum(d) / any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, concat('p', Attributes['port'], ' fcs') AS series, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(raw_d < 0, Value, raw_d) AS d0, if(row_number() OVER w = 1, 0, d0) AS d FROM otel.otel_metrics_gauge WHERE MetricName = 'qss_port_fcs_errors' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) WHERE time >= $__fromTime GROUP BY time, series ORDER BY time, series",
+          "rawSql": "SELECT time, series, sum(d) / any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, concat('p', Attributes['port'], ' fcs') AS series, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, (toUnixTimestamp64Milli(TimeUnix) - toUnixTimestamp64Milli(lagInFrame(TimeUnix, 1, TimeUnix) OVER w)) / 1000 AS dt_s, row_number() OVER w AS rn, if(raw_d < 0, Value, raw_d) AS d FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_port_fcs_errors' AND bitAnd(Flags, 1) = 0 AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) WHERE time >= $__fromTime AND rn > 1 AND dt_s <= 120 GROUP BY time, series ORDER BY time, series",
           "refId": "A",
           "queryType": "sql",
           "editorType": "sql"
@@ -1576,8 +1576,78 @@
             "uid": "clickhouse"
           },
           "format": 0,
-          "rawSql": "SELECT time, series, sum(d) / any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, concat('p', Attributes['port'], ' rx-err') AS series, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, if(raw_d < 0, Value, raw_d) AS d0, if(row_number() OVER w = 1, 0, d0) AS d FROM otel.otel_metrics_gauge WHERE MetricName = 'qss_port_receive_errors' AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) WHERE time >= $__fromTime GROUP BY time, series ORDER BY time, series",
+          "rawSql": "SELECT time, series, sum(d) / any(step) AS value FROM (SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, greatest($__interval_s, 60) AS step, concat('p', Attributes['port'], ' rx-err') AS series, Value - lagInFrame(Value, 1, Value) OVER w AS raw_d, (toUnixTimestamp64Milli(TimeUnix) - toUnixTimestamp64Milli(lagInFrame(TimeUnix, 1, TimeUnix) OVER w)) / 1000 AS dt_s, row_number() OVER w AS rn, if(raw_d < 0, Value, raw_d) AS d FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_port_receive_errors' AND bitAnd(Flags, 1) = 0 AND TimeUnix BETWEEN $__fromTime - INTERVAL 10 MINUTE AND $__toTime WINDOW w AS (PARTITION BY ServiceName, ResourceAttributes, Attributes ORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) WHERE time >= $__fromTime AND rn > 1 AND dt_s <= 120 GROUP BY time, series ORDER BY time, series",
           "refId": "B",
+          "queryType": "sql",
+          "editorType": "sql"
+        }
+      ]
+    },
+    {
+      "id": 36,
+      "type": "stat",
+      "title": "Switch Port Data Age",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 21,
+        "y": 37,
+        "w": 3,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 45.0001
+              }
+            ]
+          },
+          "mappings": [],
+          "unit": "s",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "orientation": "auto",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "format": 1,
+          "rawSql": "SELECT latest.1 AS value FROM (SELECT argMax(tuple(Value, Flags), TimeUnix) AS latest FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_exporter_collector_data_age_seconds' AND Attributes['collector'] = 'port_status' AND TimeUnix BETWEEN $__fromTime AND $__toTime AND TimeUnix > now() - INTERVAL 2 MINUTE HAVING count() > 0) WHERE bitAnd(latest.2, 1) = 0",
+          "refId": "A",
           "queryType": "sql",
           "editorType": "sql"
         }
@@ -1654,7 +1724,7 @@
             "uid": "clickhouse"
           },
           "format": 0,
-          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, concat('p', Attributes['port']) AS series, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'qss_sfp_temperature_celsius' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, series ORDER BY time, series",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, concat('p', Attributes['port']) AS series, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_sfp_temperature_celsius' AND bitAnd(Flags, 1) = 0 AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, series ORDER BY time, series",
           "refId": "A",
           "queryType": "sql",
           "editorType": "sql"
@@ -1732,7 +1802,7 @@
             "uid": "clickhouse"
           },
           "format": 0,
-          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, Attributes['sensor'] AS sensor, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'qss_temperature_celsius' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, sensor ORDER BY time, sensor",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, Attributes['sensor'] AS sensor, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_temperature_celsius' AND bitAnd(Flags, 1) = 0 AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, sensor ORDER BY time, sensor",
           "refId": "A",
           "queryType": "sql",
           "editorType": "sql"
@@ -1790,7 +1860,7 @@
             "uid": "clickhouse"
           },
           "format": 0,
-          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, concat('fan ', Attributes['fan']) AS series, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'qss_fan_rpm' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, series ORDER BY time, series",
+          "rawSql": "SELECT toStartOfInterval(TimeUnix, INTERVAL greatest($__interval_s, 60) SECOND) AS time, concat('fan ', Attributes['fan']) AS series, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_fan_rpm' AND bitAnd(Flags, 1) = 0 AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY time, series ORDER BY time, series",
           "refId": "A",
           "queryType": "sql",
           "editorType": "sql"

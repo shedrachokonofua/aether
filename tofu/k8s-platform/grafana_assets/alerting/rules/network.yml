@@ -535,7 +535,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT port, max(v) AS value FROM (SELECT Attributes['port'] AS port, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_sfp_temperature_celsius' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY port, Attributes, ResourceAttributes['service.instance.id']) GROUP BY port
+                SELECT port, max(latest.1) AS value FROM (SELECT Attributes['port'] AS port, argMax(tuple(Value, Flags), TimeUnix) AS latest FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_sfp_temperature_celsius' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY port, Attributes, ResourceAttributes['service.instance.id']) WHERE bitAnd(latest.2, 1) = 0 GROUP BY port
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -562,6 +562,101 @@ groups:
         annotations:
           summary: 'SFP module on switch port {{ $labels.port }} at {{ $values.B.Value | printf "%.0f" }}°C'
           description: 'Normal is ~55°C. Check rack airflow and the switch fans before the module throttles or dies.'
+
+      # Latest-then-reject per collector: a flagged latest row means the reading
+      # is missing, not fresh. Missing series and exporter downtime are covered by
+      # network-exporter-scrape-down and network-exporters-absent.
+      - uid: network-switch-data-stale
+        title: Switch Data Stale
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT collector, latest.1 AS value FROM (SELECT Attributes['collector'] AS collector, argMax(tuple(Value, Flags), TimeUnix) AS latest FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_exporter_collector_data_age_seconds' AND Attributes['collector'] IN ('port_status', 'sensor', 'ddm') AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY collector) WHERE bitAnd(latest.2, 1) = 0 ORDER BY collector
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [120]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Switch {{ $labels.collector }} readings are stale ({{ $values.B.Value | printf "%.0f" }}s old) — switch state unknown'
+          description: 'The latest qss-exporter {{ $labels.collector }} data age exceeds 120s. Switch readings are unknown, not confirmed links down. First check: inspect qss-exporter logs on monitoring-stack and verify switch web UI reachability.'
+
+      # Latest-then-reject per collector across all collectors. This gauge rises
+      # after a restart even before any data_age_seconds series exists.
+      - uid: network-switch-collector-failing
+        title: Switch Collector Failing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              rawSql: |
+                SELECT collector, latest.1 AS value FROM (SELECT Attributes['collector'] AS collector, argMax(tuple(Value, Flags), TimeUnix) AS latest FROM otel.otel_metrics_gauge WHERE ServiceName = 'qss-exporter' AND MetricName = 'qss_exporter_collector_consecutive_failures' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY collector) WHERE bitAnd(latest.2, 1) = 0 ORDER BY collector
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [2]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Switch {{ $labels.collector }} collector failed {{ $values.B.Value | printf "%.0f" }} times in a row — switch state unknown'
+          description: 'The qss-exporter {{ $labels.collector }} collector failed more than 2 consecutive scrapes. Switch readings are unknown, not confirmed links down. First check: inspect qss-exporter logs on monitoring-stack and check switch connectivity and credentials.'
 
       - uid: network-ap-offline
         title: UniFi AP Offline
