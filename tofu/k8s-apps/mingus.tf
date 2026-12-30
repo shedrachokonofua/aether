@@ -215,6 +215,8 @@ resource "kubectl_manifest" "mingus_cnpg_cluster" {
           track_io_timing            = "on"
           log_temp_files             = "0"
           compute_query_id           = "on"
+          max_wal_size               = "8GB"
+          wal_compression            = "zstd"
           "pg_stat_statements.track" = "top"
         }
       }
