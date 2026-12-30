@@ -659,7 +659,7 @@ groups:
               intervalMs: 1000
               maxDataPoints: 43200
               rawSql: |
-                SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['device'] AS device, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'smartctl_device_smart_status' AND ServiceName = 'proxmox-hosts-smart' AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance, device
+                SELECT ResourceAttributes['service.instance.id'] AS instance, Attributes['device'] AS device, argMax(Value, TimeUnix) AS value FROM otel.otel_metrics_gauge WHERE MetricName = 'smartctl_device_smart_status' AND ServiceName = 'proxmox-hosts-smart' AND bitAnd(Flags, 1) = 0 AND TimeUnix BETWEEN $__fromTime AND $__toTime GROUP BY instance, device
               refId: A
           - refId: B
             datasourceUid: __expr__
