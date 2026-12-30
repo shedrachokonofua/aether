@@ -74,7 +74,6 @@
     talos_control_plane_nodes:
       - "{{ vm.talos_trinity.ip }}"
       - "{{ vm.talos_neo.ip }}"
-      - "{{ vm.talos_niobe.ip }}"
 
     # --- Git bundle of the aether repo (private GitLab -> S3) ---
     git_bundle_state_dir: "/var/lib/aether-git-bundle"

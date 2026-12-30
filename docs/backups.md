@@ -469,7 +469,7 @@ at 02:17 daily; telemetry itself lives in ClickHouse, not Grafana's database.
 Tofu-generated Talos client config and runs:
 
 ```bash
-talosctl --nodes 10.0.3.16 --endpoints 10.0.3.16,10.0.3.17,10.0.3.18 etcd snapshot
+talosctl --nodes 10.0.3.16 --endpoints 10.0.3.16,10.0.3.17 etcd snapshot
 ```
 
 Snapshots are written to `/mnt/hdd/data/backups/talos-etcd` with 30-day local retention. A manual
