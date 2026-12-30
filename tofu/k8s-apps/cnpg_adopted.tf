@@ -124,6 +124,32 @@ resource "kubectl_manifest" "litellm_cnpg_cluster" {
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
       imageName            = "ghcr.io/cloudnative-pg/postgresql:18.4"
+      # Keep this single database instance off talos-neo (model loads there
+      # caused memory stalls that killed it) and off the ARM pool. Both
+      # expressions must stay in one nodeSelectorTerms entry: separate terms
+      # are alternatives (OR), and Kyverno's unlabeled-off-arm-pool policy
+      # (tofu/k8s-platform/kyverno.tf) skips adding its ARM term once a pod
+      # declares required node affinity.
+      affinity = {
+        nodeAffinity = {
+          requiredDuringSchedulingIgnoredDuringExecution = {
+            nodeSelectorTerms = [{
+              matchExpressions = [
+                {
+                  key      = "aether.sh/node-pool"
+                  operator = "NotIn"
+                  values   = ["arm"]
+                },
+                {
+                  key      = "kubernetes.io/hostname"
+                  operator = "NotIn"
+                  values   = ["talos-neo"]
+                },
+              ]
+            }]
+          }
+        }
+      }
       # Keep this 200 GiB primary off the 4 GB ARM Pis: with no spec.resources,
       # LimitRanger injects 256Mi per container (512Mi total), which clears
       # aether-k8s-arch-labeler's MAX_MEMORY_REQUEST=512Mi and pulls the pod
