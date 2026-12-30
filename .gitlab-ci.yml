@@ -19,3 +19,20 @@ stages:
   - test
   - publish
   - apply
+
+zeek-ipv6-migration-test:
+  extends: vigil-arrival-goose
+  before_script:
+    - python_path=$(nix build --no-link --print-out-paths github:NixOS/nixpkgs/$(nix eval --raw --impure --expr 'let l = builtins.fromJSON (builtins.readFile ./flake.lock); in l.nodes.${l.nodes.root.inputs.nixpkgs}.locked.rev')#python3)
+    - export PATH="$python_path/bin:$PATH"
+  variables:
+    ZEEK_IPV6_TEST_CLICKHOUSE_DISPOSABLE: "1"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - .gitlab-ci.yml
+        - .gitlab/ci/clickhouse.yml
+        - clickhouse/**/*
+        - scripts/zeek-ipv6/**/*
+        - nix/hosts/monitoring-stack/clickhouse*.{sh,nix}
+        - flake.lock

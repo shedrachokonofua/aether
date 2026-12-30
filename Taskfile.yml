@@ -1144,9 +1144,13 @@ tasks:
       - |
         echo "ERROR: configure:monitoring-stack-schema is disabled." >&2
         echo "clickhouse-reconcile.service now reconciles access (grants/users) only and does not apply schema migrations." >&2
-        echo "Forward schema migrations live in clickhouse/migrations/ for Goose (apply_enabled: false pending rollout)." >&2
+        echo "Forward schema migrations live in clickhouse/migrations/ for Goose." >&2
         echo "For access reconciliation only, run: task configure:monitoring-stack-access" >&2
         exit 1
+  configure:monitoring-stack-zeek-ipv6:
+    desc: Run the owner-approved Zeek migration
+    cmds:
+      - bash scripts/zeek-ipv6/run.sh {{.CLI_ARGS}}
   configure:monitoring-stack-access:
     desc: Reconcile ClickHouse access grants and users on the NixOS monitoring stack (does not apply schema migrations)
     vars:

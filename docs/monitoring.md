@@ -1093,3 +1093,50 @@ WHERE TimeUnix > now() - INTERVAL 1 HOUR
   AND ResourceAttributes['turmeric.project_id'] = '93683bdb-d3bf-4115-b2c8-e186b3f2ed27'
 GROUP BY ALL
 ```
+
+### Zeek IPv6 storage: owner operation
+
+1. Approve the reader and host releases first. Merge publishes the host command. It does not switch Zeek writers or tables.
+2. Confirm `yuba-apply` activated the merged monitoring-stack closure. Confirm Metatron runs the digest in `tofu/k8s-apps/metatron_release.tf`. Use that same checkout and the normal admin Kubernetes context.
+3. On an existing volume, never replay 01–47. On an empty installation, use the existing fresh initialization and five legacy records. In both cases apply Goose 047 through the latest migration, including 048–055. Confirm status and samples. For a new installation use commissioning events before admitting normal traffic.
+4. After host-closure-live passes, run `nix develop --command bash scripts/zeek-ipv6/run.sh preflight`. It changes no data. Continue only if the `disk` line and the `preflight` line both have status `ok`. If it refuses, stop. The live data has not changed.
+5. Run `nix develop --command task configure:monitoring-stack-zeek-ipv6`.
+6. Wait at least 2 hours after `cutover_at`, then run the command from step 5 again. The second run changes no data. If it is too early, it reports `empty` and you can run it again later.
+
+Step 5 must occur before 8 January 2027, because the oldest hourly history starts to expire on that date. The owner starts each command. An agent can read the results of steps 4, 5 and 6 in ClickStack: Logs source `6ace265d84561a167d15432f`, `ServiceName = monitoring-stack`, Body containing `ZEEK_IPV6_REPORT`. Body is a journal JSON record. Decode it, take `MESSAGE` and parse the JSON after the prefix.
+
+The preflight checks the installed artifact, running reader, activation locks, history, samples, catalog and space. A deploy does not need a reboot. `Stale generation` means that the active system is not the promoted system profile, or that the command is not from the active system. Let the release finish, then run the command again. Do not bypass locks. Keep both sensors active. Do not run Goose or activate another generation concurrently.
+
+7. Check `SELECT migration_id, checksum, applied_at FROM zeek.schema_migrations WHERE migration_id IN ('001_ipv6_addresses:cutover','001_ipv6_addresses')`. Only the completion row starts the eight data checks. Until then the owner run is pending. Merge alone proves only command availability.
+8. Inspect `journalctl -t zeek-ipv6` and the task output. Repeat the same command to verify the completion timestamp stays fixed. Check both sensors, HTTP masking, hourly continuity and the media-device alert evaluation. Check Goose status and sample again.
+
+On failure keep the same generation and all original, staging, snapshot and copy tables. Resolve the reported cause and run the identical command again. Do not remove progress records.
+
+The command pauses row expiry (TTL) on the Zeek event and hourly tables until it has verified the copies. Then it restores the original TTL. An unfinished run leaves expiry paused and disk use grows, so resume it soon. A lost row that has not expired stops the run with `row mismatch` or `hourly copy differs`. A resume after the table swap needs no fresh sample: sealed progress in `zeek.schema_migrations` qualifies it. A preflight then reports `migration is unfinished` and changes nothing. Run the command again without `preflight` to resume it. The count lines and `first_run_id` carry the ID of the run that verified the copies. That run can stop before it prints its completion line. Each later run then prints the completion line under that ID, and also under its own ID. Completion drops the migration census, the two hourly snapshots and the scratch tables. The ledger and the retained `_ipv4` tables stay.
+
+ Before the first `001_ipv6_addresses` ledger record, the helper rejects pending `toIPv6OrDefault` view rewrites on the 12 migrated views and accepts the IPv4 form. Goose refuses `up` while the migration is unfinished. After completion the helper rejects pending IPv4 view rewrites except ARP, DHCP and JA4D. An applied 051 remains valid.
+
+Git and NixOS rollback cannot reverse database changes. Before progress, cancel the command and use the approved host rollback procedure. After progress, keep the compatible readers and ingestion route. Preserve the volume and the Goose seal before any repair. Restore reader service with the last IPv6-compatible release. Use a separately approved forward repair if the original command cannot resume. Never exchange a retained table back over live traffic. It lacks newer events. Never restore IPv4-only writers. Access reconciliation changes grants only.
+
+#### Space and recovery
+
+Run `clickhouse/zeek-ipv6/disk.sql` read-only before migration. Replace `__BACKFILLS__` in that file with `0`. The command puts the recorded backfill count in that place. The retained originals already consume disk. Reserve two additional copies of compressed bytes for the destination and working space. Allow 48 extra bytes per row for wider addresses and 1 GiB for staging. Add 20% and round up. Compare with free bytes on `/var/lib/telemetry` over ten minutes. The command checks the default disk again. A refusal reports `required_bytes` and `free_bytes`. After the command records all 14 backfills, a resume writes no new copy. The disk check then requires only the 1 GiB staging allowance. A resume with fewer records requires the full estimate.
+
+`clickhouse/zeek-ipv6/recovery.sql` is a read-only census. Before exchange substitute `zeek.conn` and `zeek.conn_long` for the two `_ipv4` names. It bounds the scan to 90 days, 50 GiB, two threads, 2 GiB and 300 seconds. It matches only unique Community ID candidates. Unknown lost pairs become `::` at both ends. Ordinary IPv4 zero stays mapped. Strip `^::ffff:` from address text for IPv4 comparisons. New DNS totals exclude mDNS. Historical totals retain the stored contributions.
+
+#### Reports
+
+Each `ZEEK_IPV6_REPORT` line contains JSON with `run_id`, `migration`, `artifact_sha`, `kind` and `status`. Only `ok` supplies positive evidence. An empty sample needs new traffic. The host log receives each line complete, up to 4000 bytes. A longer line stops the command with an error.
+
+- `preflight`: `completed`, which is `false` before the migration completes. `disk`: `required_bytes`, `free_bytes`, printed by preflight. `refusal`: `reason`, `required_bytes`, `free_bytes`, printed when the host has too little space.
+- `rows` and `originals`: `counts` by table (`copied`, `late`, `total`). `originals` includes `retained_tables` and `snapshot` counts in copied, late-original and staging order.
+- `history`, `hourly_counts` and `dns_hourly`: `table`, `oldest_hour`, `window_end`, `hours_present`, `copied_sum`, `late_sum`, `total`, `whole_history`. Connection sums name `connections`, `bytes_sent` and `bytes_received`. DNS sums name `queries`. Each copied row carries the whole stored distinct count (`unique_destinations` or `unique_clients`), including late blocks. It is not a pre-cutover distinct count. Late original rows carry zero distinct count.
+- `recovery` and `old_addresses`: `candidates`, `recovered`, `unmatched`. No event payloads.
+- `schema` and `types`: `tables`, `address_type`. `schema` includes `http_masking` and `ipv4_writers`.
+- `readers`: `rule_uid`, `sql_sha256`, `rows_returned`, `query_error` and `reader_revision`. The command runs the exact SQL of Grafana rule `media-device-cross-zone` on live ClickHouse. Zero rows is valid. A query error sets `status` to `error`.
+- `external`: `local_as_external`, `global_returned`, `live_local_returned`, `digest`, `type_errors` and `interval_minutes`. The conditions are those of Metatron's external destination filter. `live_local_returned` covers the last 15 minutes of `zeek.conn`.
+- `tailnet`: `native_rows`, `zero_rows` and `attributed_rows_in_interval` over 15 minutes.
+- `pairs` and `kept`: `hour_start`, `hour_end`, `native_rows`, `zero_rows`, `ipv6_text`. They count rows that the new writers stored (`migration_source = 2`). `ingest`: `counts` by table and `inserts_accepted` since cutover. All three use the newest full clock hour that starts after `cutover_at`. If there is no such hour, `status` is `empty` and both hour fields are null.
+- `completion`: `cutover_at`. `repeat`: `first_run_id`, `second_run_id`. A repeat run changes no data.
+
+The first run prints `recovery`, `old_addresses`, `history`, `hourly_counts`, `dns_hourly`, `rows`, `originals` and `completion`. A repeat run prints `readers`, `external`, `tailnet`, `pairs`, `kept`, `ingest`, `types`, `schema`, `repeat` and `completion`. It prints `completion` twice when the verified run ID differs from its own ID: once under each ID.

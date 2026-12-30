@@ -431,6 +431,24 @@ let
     '' + builtins.readFile ./clickhouse-goose.sh;
   };
 
+  zeekMigration = pkgs.writeShellApplication {
+    name = "zeek-ipv6";
+    runtimeInputs = with pkgs; [ goose podman python3 coreutils util-linux gnused jq diffutils ];
+    text = ''
+      production=yes
+      hostRoot=
+      bundle=${gooseBundle}
+      sourceDir=${../../../clickhouse/zeek-ipv6}
+      runner=${./clickhouse-zeek-ipv6.sh}
+      gooseHelper=${./clickhouse-goose.sh}
+      dataRoot=${dataRoot}
+      credential=/run/secrets/clickhouse.env
+      port=9000
+      pin=${(builtins.head (builtins.match ".*metatron_image_digest += \"(sha256:[a-f0-9]+)\".*" (builtins.readFile ../../../tofu/k8s-apps/metatron_release.tf)))}
+      export credential port
+    '' + builtins.readFile ./clickhouse-zeek-ipv6.sh;
+  };
+
   reconcile = pkgs.writeShellApplication {
     name = "clickhouse-reconcile";
     runtimeInputs = [ pkgs.podman pkgs.curl pkgs.gnused pkgs.coreutils ];
@@ -596,5 +614,5 @@ in
     };
   };
 
-  environment.systemPackages = [ reconcile migrationRunner ];
+  environment.systemPackages = [ reconcile migrationRunner zeekMigration ];
 }

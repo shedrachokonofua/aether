@@ -6,7 +6,7 @@ umask 077
 : "${bundle:?}" "${dataRoot:?}" "${credential:?}" "${port:?}"
 export LC_ALL=C
 # Consume the request before Podman can attach to SSH stdin.
-if [[ $1 != observe ]]; then
+if [[ $1 != observe && $1 != zeek-verify ]]; then
   read -r expected_cli expected_hash expected_version target
 fi
 exec < /dev/null
@@ -76,9 +76,31 @@ observe_history() {
 # arbitrary up/down, data rewrite or destructive DDL.
 preflight() {
   goose -env none -dir migrations validate > /dev/null
-  local f
+  local f version state=none
+  local exists
+  exists=$(query 'EXISTS TABLE zeek.schema_migrations')
+  if [[ $exists == 1 ]]; then
+    state=$(query "SELECT multiIf(countIf(migration_id='001_ipv6_addresses')>0, 'complete',
+      countIf(startsWith(migration_id,'001_ipv6_addresses:'))>0, 'unfinished', 'none') FROM zeek.schema_migrations")
+  fi
+  if [[ $state == unfinished ]]; then
+    echo 'Resume 001_ipv6_addresses before Goose up' >&2
+    exit 1
+  fi
   for f in "${migrations[@]}"; do
-    format_sql < "$f" | awk '
+    version=${f##*/}
+    version=$((10#${version%%_*}))
+    format_sql < "$f" | awk -v pending="$((version > current))" -v state="$state" '
+      pending && /^ALTER TABLE zeek\.[a-z0-9_]+ \(MODIFY QUERY / &&
+          $3 !~ /^zeek\.(arp_mv|dhcp_mv|ja4d_mv)$/ {
+        # IPv4 columns until the owner migration, IPv6 columns after it.
+        if (state == "complete" && tolower($0) ~ /ipv4/) refused = "IPv4"
+        if (state == "none" && $0 ~ /toIPv6OrDefault/) refused = "IPv6"
+        if (refused) {
+          print "001_ipv6_addresses: " refused " projection refused for " $3 > "/dev/stderr"
+          exit 1
+        }
+      }
       /^$/ || /^;$/ || /^SELECT throwIf\(/ || /^CREATE FUNCTION IF NOT EXISTS / { next }
       /^CREATE TABLE IF NOT EXISTS aether\.vigil_audit_arrivals \(/ { next }
       /^CREATE MATERIALIZED VIEW IF NOT EXISTS aether\.vigil_audit_arrivals_mv TO aether\.vigil_audit_arrivals AS SELECT / { next }
@@ -134,6 +156,37 @@ observe_history
 if [[ $1 == observe ]]; then
   printf 'v1 %s %s %s\n' "$cli" "$manifest" "$current"
   exit 0
+fi
+if [[ $1 == zeek-verify ]]; then
+  (( current == last && last >= 53 ))
+  result=$(run_goose status 2>&1)
+  [[ $result != *Pending* && $result == *"$last_file"* ]]
+  # A verified, unfinished owner migration resumes without a fresh sample.
+  # Its table exchange can leave zeek.ssh empty, and route 1 sends every new
+  # SSH event to the staging table, so fresh traffic alone cannot satisfy the
+  # sample. The checksum check seals the stored progress to this exact
+  # artifact. A complete migration and every other caller keep the sample.
+  mid_migration=0
+  if [[ $(query 'EXISTS TABLE zeek.schema_migrations') == 1 ]]; then
+    rows=$(query "SELECT countIf(migration_id='001_ipv6_addresses'),
+      countIf(startsWith(migration_id,'001_ipv6_addresses:')),
+      countIf(checksum!='$ARTIFACT') FROM zeek.schema_migrations WHERE startsWith(migration_id,'001_ipv6_addresses')")
+    read -r complete marks foreign <<< "$rows"
+    if (( complete == 0 && marks > 0 && foreign == 0 )); then mid_migration=1; fi
+  fi
+  if (( mid_migration == 0 )); then
+    if ! sample; then
+      echo '001_ipv6_addresses: sample check failed. Run again after new events arrive.' >&2
+      exit 1
+    fi
+  fi
+  if (( mid_migration == 1 )) && [[ $2 == preflight ]]; then
+    # Preflight promises to write nothing. It must not pass a gate that the
+    # run behind it cannot use to qualify this mid-migration state.
+    echo '001_ipv6_addresses: migration is unfinished. Run again without preflight to resume it.' >&2
+    exit 1
+  fi
+  return 0
 fi
 [[ $cli == "$expected_cli" && $manifest == "$expected_hash" && $current == "$expected_version" && $last == "$target" ]]
 
