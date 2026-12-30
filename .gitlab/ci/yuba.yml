@@ -39,10 +39,11 @@ yuba-validate:
         - config/vm.yml
         - scripts/technitium-apply.sh
         - tofu/home/talos_cluster.tf
-        - tofu/k8s-apps/metatron_release.tf
+        - tofu/**/*_release.tf
         - scripts/yuba-cred
         - scripts/ci-nix-run.sh
         - scripts/ci-yuba-env.sh
+        - scripts/ci-yuba-release-pins.bb
         - scripts/ci-yuba-apply.bb
         - scripts/check-yuba-ci.bb
         - scripts/deploy-obligations.bb
@@ -64,6 +65,7 @@ yuba-validate:
         bash -n nix/hosts/monitoring-stack/clickhouse-goose.sh
         bash -n clickhouse/tests/rehearse.sh
         goose -dir clickhouse/migrations validate
+        bb scripts/ci-yuba-release-pins.bb
         bb scripts/check-yuba-ci.bb
         bash scripts/check-runner-cache.sh
         for d in tofu tofu/identity tofu/k8s-platform tofu/k8s-apps tofu/home/kestra-flows; do

@@ -6,6 +6,7 @@ molecule-pin:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
       changes:
         - tofu/k8s-apps/daimyo.tf
+        - tofu/k8s-apps/daimyo_release.tf
         - config/daimyo-molecule-artifact.json
         - scripts/ci-molecule-pin.sh
         - scripts/ci-nix-run.sh

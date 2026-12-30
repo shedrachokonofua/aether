@@ -53,8 +53,7 @@ locals {
   # b1c7c8ad (main pipeline 34832): !192, !197, !200 (Agent observedGeneration), !196 and later fixes.
   # 70a23bc9 (main pipeline 36034, chart:publish 139460): restricted Git writes on molecule (!219),
   # model gateway grant (!126, not configured here) and the agents/workflows CRD fields for both.
-  daimyo_chart_release = "70a23bc9a606a7226bc228ab2aa7a196bdddedc7"
-  daimyo_crd_release   = "70a23bc9a606a7226bc228ab2aa7a196bdddedc7"
+  # daimyo_chart_release and daimyo_crd_release live in daimyo_release.tf.
   # NOTE: the chart's helpers treat a `sha256:`-prefixed tag as a digest
   # (`repo@sha256:…`), so pass the digest as the tag (M1E2EAether's fix).
   # Server, sidecar and harnesses 3f04716 (tag release-1021a, main pipeline
@@ -603,11 +602,8 @@ locals {
   # 70a23bc9 (main pipeline 36034, server job 139455): restricted Git writes on molecule (!219), model
   # gateway grant (!126, off), slot-loss reports (!202, additive migration 0168), approval withdrawal,
   # bounded workspace transfers (!220), command deadline (!214), mid-turn steers. Migration 0169 is not
-  # additive, so a plain revert fails. To go back, restore every Daimyo pin of the previous release
-  # (server sha256:6e755556, chart and CRD b1c7c8ad, runner and agent artifact of 0cba7843, sidecar
-  # sha256:5f844b82) and set migrate.enabled=false: the older migrate hook refuses a database with 0169.
-  # Keep the schema, and set migrate.enabled=true again with the next server that contains 0169.
-  daimyo_server_tag = "sha256:93a4e18e34273fa1e121b5033005da4b0092d11b247729ccde57e75f4fcabfbe"
+  # additive, so a plain revert fails.
+  # daimyo_server_tag lives in daimyo_release.tf.
   # Sidecar c151904 (main pipeline 9177): x-session-id on model calls
   # (ac0aaf3, previously released alone as sidecar-1030a), background-job
   # origin identities, and the `agents` server's `background` argument.
@@ -693,11 +689,11 @@ locals {
   # 0cba7843 (main pipeline 34551): !193.
   # 70a23bc9 (main pipeline 36034, build:daimyo-sidecar job 139457): model gateway route, journal
   # upload retry, slot identity check in daimyo-exec.
-  daimyo_sidecar_tag = "sha256:78069c21a57639b683ffdad4d8b4ed484d463c806d7f3c491f93bab9888e4f63"
+  # daimyo_sidecar_tag lives in daimyo_release.tf.
   # 68139604 (main pipeline 19954 build:daimyo-nix): always-on static musl Nix
   # 2.34.10 runtime mounted into every Kata task and session pod under
   # /opt/daimyo/nix (with writable /nix emptyDir outside /workspace).
-  daimyo_nix_tag = "sha256:9f6c18635936cc6fb39e506162441f13adc3628145c19c950166f1f868a0c6d9"
+  # daimyo_nix_tag lives in daimyo_release.tf.
   # omp and claude-code d561c04 (main pipeline 9647, harness builds green;
   # MR !21 CI green): a reply whose last model call failed with nothing
   # after it (omp gives up on a revoked key's 401) fails the turn with that
@@ -786,8 +782,7 @@ locals {
   # bun 1.5.0, npm 11.21.3, cross-spawn >=7.1.2 <8.0.0 guard (CVE-2026-137199), plus SDK updates since
   # 3614c746 (P1c journal ordering/checkpoints rolled in cc491983, agy runner/pipe release support).
   # Pre-merge scan exempted by owner; build provenance recorded instead.
-  # Restores intent 139 pin (merge 2139214e6cf4); owner approval required after the 24 December window and session test.
-  daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@sha256:881d3e5dc7cc03ec5c43f3e5a1eedad98506eace68355e4661c23d91a5c92ebe"
+  daimyo_harness_claude_code_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-claude-code@${local.daimyo_harness_claude_code_digest}"
   # omp b78f555 (MR !22, main pipeline 11821 build:harness-omp): a structured
   # answer that misses its output schema gets one repair turn before the
   # engine fails it with `schema` (Cicada G25: 13 lens tasks in 14 h ended in
@@ -860,7 +855,7 @@ locals {
   # 3614c746 (main pipeline 22518, build:harness-omp job 82779, retried after a flaky
   # prewarm test race): SDK harness changes from Cicada v2 foundations (MR !44).
   # bdfa92ea removes the kubectl checksum from /tmp.
-  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@sha256:8d6bdb605ea3ac7392aa1f5ea2b41afdb7305987b36872728249e27e841d5c5a"
+  daimyo_harness_omp_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp@${local.daimyo_harness_omp_digest}"
   # strands 18b774bf (main pipeline 19269 build:harness-strands; verify stage ran
   # 13/13 tests on Bun + @strands-agents/harness@0.6.0 + @strands-agents/sdk@1.27.0):
   # parallel MCP discovery with listMaxPages=256, bounded direct MCP tool budget
@@ -891,10 +886,8 @@ locals {
   # workflow-runner ed4aaf4cba29518c67c162ced4449ecc7daad46a (main pipeline 29495, build:workflow-runner; job ID unreadable):
   # bun 1.5.0, perl-base >= 5.40.1-6+deb13u1 guard (CVE-2026-13221, CVE-2026-42496, CVE-2026-8376), plus SDK updates since 3614c746.
   # Pre-merge scans exempted by owner; build provenance recorded instead.
-  # Restores intent 139 pins (merge 2139214e6cf4); owner approval required after the 24 December
-  # maintenance window and a strands 0.7 -> 0.8 session resume test.
-  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@sha256:090792e2fedde03c9288384976bbe1d542cf3033f29ee99bf0abbcd9a88a2a61"
-  daimyo_harness_workflow_runner_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-workflow-runner@sha256:e52b02411ff4b9c22abce8793a1b66f754fac2babf3e5579ac9135b298130501"
+  daimyo_harness_strands_image         = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-strands@${local.daimyo_harness_strands_digest}"
+  daimyo_harness_workflow_runner_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-workflow-runner@${local.daimyo_harness_workflow_runner_digest}"
   # omp-dev 2849969 (main pipeline 14169 build:harness-omp-dev): the dev
   # toolchains layered on the omp harness above, so `dev` gets omp 18.22.2,
   # `eval` and the harness changes main has made since 177e319 (the omp notes
@@ -908,7 +901,7 @@ locals {
   # 3614c746 (main pipeline 22518, build:harness-omp-dev job 82489): rebuilt on the new
   # omp harness (SDK harness changes from Cicada v2 foundations, MR !44).
   # bdfa92ea disables the npm smoke check compile cache.
-  daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@sha256:bf40a695f91fc40d21bc5fcd6557d29751945b7f0dfdec27dbd1300b5c676601"
+  daimyo_harness_omp_dev_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-omp-dev@${local.daimyo_harness_omp_dev_digest}"
   # agy 93ee10ee (main pipeline 28779 build:harness-agy job 108894): unmodified
   # Google Antigravity CLI driving stream-json headless, with schemaInPrompt=false
   # + schemaRepair=true so output schemas are passed only via --json-schema. A
@@ -918,17 +911,16 @@ locals {
   # ed4aaf4cba29518c67c162ced4449ecc7daad46a (main pipeline 29495, build:harness-agy; job ID unreadable):
   # npm 11.21.3 and cross-spawn >=7.1.2 <8.0.0 guard (CVE-2026-137199); no sdk/typescript changes since 43e81c72.
   # Pre-merge scan exempted by owner; build provenance recorded instead.
-  # Restores intent 139 pin (merge 2139214e6cf4); owner approval required after the 24 December window and session test.
-  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@sha256:5dd7c542e3ebb3bcefbe25d67be50bc4bdf946920e26b60ca53810fce31c228e"
+  daimyo_harness_agy_image = "registry.gitlab.home.shdr.ch/so/daimyo/daimyo-harness-agy@${local.daimyo_harness_agy_digest}"
   # d7e6ec1 echo (pipeline 6422): org personal's echo, attested there.
-  daimyo_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@sha256:fcc3058613f355cefa107d20b1df31f1198fe266d121ebc342190cb47b4a4ca3"
+  daimyo_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@${local.daimyo_echo_digest}"
   # 7eaeb9c echo (pipeline 6741, current Python SDK: prompt cancel, no null
   # data part): org qa's echo, attested in qa by the campaign client.
-  daimyo_qa_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@sha256:95af48a0d5280015793bc4c89ed2d105c38a9598453db11cb897540dc36cd22c"
+  daimyo_qa_echo_image = "registry.gitlab.home.shdr.ch/so/daimyo/echo-agent@${local.daimyo_qa_echo_digest}"
   # dev-sandbox be26e7f0 (so/dev-sandbox pipeline 19268): NixOS 25.11 personal
   # dev sandbox image (uid 10001, single-user local Nix with preloaded store DB
   # and cluster ncps + Attic binary caches).
-  daimyo_dev_sandbox_image = "registry.gitlab.home.shdr.ch/so/dev-sandbox/sandbox@sha256:6aaed8b665004a0e6ab6f47c4cbd8f9633e0700d762cc981c9d4ccccfb8e56b8"
+  daimyo_dev_sandbox_image = "registry.gitlab.home.shdr.ch/so/dev-sandbox/sandbox@${local.daimyo_dev_sandbox_digest}"
   daimyo_ns                = local.namespaces["daimyo-system"]
   daimyo_host              = "daimyo.home.shdr.ch"
   daimyo_registry_host     = "registry.gitlab.home.shdr.ch"
@@ -4158,7 +4150,7 @@ resource "kubectl_manifest" "daimyo_notes_agent" {
       project     = "personal"
       description = "Keeps a running notes file across a session and recalls earlier turns."
       contract    = "v1"
-      image       = "registry.gitlab.home.shdr.ch/so/daimyo/notes-agent@sha256:2e092d62bb4ddfded12942ddf5adf090cd7ac0a73695d85485350ea885cdfd9b"
+      image       = "registry.gitlab.home.shdr.ch/so/daimyo/notes-agent@${local.daimyo_notes_agent_digest}"
       resources   = { cpu = "250m", memory = "256Mi", workspace = "512Mi" }
       operations = [{
         name        = "note"

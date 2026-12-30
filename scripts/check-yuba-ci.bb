@@ -17,8 +17,11 @@
   (fs/with-temp-dir [dir {}]
     (let [bin (fs/create-dirs (fs/path dir "bin"))
           scripts (fs/create-dirs (fs/path dir "scripts"))]
-      (doseq [file ["ci-yuba-env.sh" "ci-yuba-apply.bb"]]
+      (doseq [file ["ci-yuba-env.sh" "ci-yuba-apply.bb" "ci-yuba-release-pins.bb"]]
         (fs/copy (fs/path "scripts" file) scripts))
+      (fs/create-dirs (fs/path dir "tofu/k8s-apps"))
+      (spit (str (fs/path dir "tofu/k8s-apps/daimyo_release.tf"))
+            "locals {\n  daimyo_chart_release = \"0123456789abcdef0123456789abcdef01234567\"\n}\n")
       (stub! bin "bao" "exit \"$LOGIN_RC\"")
       (stub! bin "git" "exit 0")
       (stub! bin "yuba" "if [[ $1 == status ]]; then printf 'k8s-apps  tofu  aaaa1111  aaaa1111  -  converged\\n'; exit \"$STATUS_RC\"; fi; exit \"$APPLY_RC\"")
@@ -368,6 +371,7 @@
     (is (str/includes? (:if push-mr-rule) "$CI_PIPELINE_SOURCE == \"merge_request_event\""))
     (is (str/includes? (:if push-mr-rule) "$CI_PIPELINE_SOURCE == \"push\""))
     (doseq [file ["tofu/k8s-apps/daimyo.tf"
+                  "tofu/k8s-apps/daimyo_release.tf"
                   "config/daimyo-molecule-artifact.json"
                   "scripts/ci-molecule-pin.sh"
                   "scripts/ci-nix-run.sh"
@@ -389,6 +393,7 @@
     (let [bin (fs/create-dirs (fs/path dir "bin"))
           scripts (fs/create-dirs (fs/path dir "scripts"))
           daimyo (fs/path dir "tofu/k8s-apps/daimyo.tf")
+          daimyo-release (fs/path dir "tofu/k8s-apps/daimyo_release.tf")
           artifact (fs/path dir "config/daimyo-molecule-artifact.json")
           readme (fs/path dir "README.md")
           marker (fs/path dir "applied")
@@ -396,11 +401,13 @@
           run-git (fn [& args]
                     (let [res (apply proc/shell {:dir (str dir) :out :string :err :string} "git" args)]
                       (str/trim (:out res))))]
-      (doseq [file ["ci-yuba-env.sh" "ci-yuba-apply.bb"]]
+      (doseq [file ["ci-yuba-env.sh" "ci-yuba-apply.bb" "ci-yuba-release-pins.bb"]]
         (fs/copy (fs/path "scripts" file) scripts))
       (fs/create-dirs (fs/parent daimyo))
       (fs/create-dirs (fs/parent artifact))
       (spit (str daimyo) "pin = \"v1\"\n")
+      (spit (str daimyo-release)
+            "locals {\n  daimyo_chart_release = \"0123456789abcdef0123456789abcdef01234567\"\n}\n")
       (spit (str artifact) "{}\n")
       (spit (str readme) "hello\n")
       (spit (str (fs/path scripts "ci-molecule-pin.sh"))
@@ -418,7 +425,8 @@
       (run-git "commit" "-m" "baseline")
       (let [sha-base (subs (run-git "rev-parse" "HEAD") 0 8)]
         ;; Push A updates daimyo.tf (failing molecule-pin); push B only touches README.md;
-        ;; push C updates only config/daimyo-molecule-artifact.json; push D only touches README.md.
+        ;; push C updates only config/daimyo-molecule-artifact.json; push D only touches README.md;
+        ;; push E updates only tofu/k8s-apps/daimyo_release.tf; push F only touches README.md.
         (spit (str daimyo) "pin = \"v2-broken\"\n")
         (run-git "add" "tofu/k8s-apps/daimyo.tf")
         (run-git "commit" "-m" "push A")
@@ -432,67 +440,197 @@
           (spit (str readme) "updated again\n")
           (run-git "add" "README.md")
           (run-git "commit" "-m" "push D")
-          (let [sha-head (subs (run-git "rev-parse" "HEAD") 0 8)]
-            (stub! bin "bao" "exit 0")
-            (stub! bin "crane" "exit 0")
-            (stub! bin "jq" "exit 0")
-            (stub! bin "yuba"
-                   (str "if [[ $1 == status ]]; then printf '%s\\n' \"$STATUS_LINE\"; exit 0; fi\n"
-                        "touch " marker "\nexit 0"))
-            (let [base-env {"HOME" (str dir) "PATH" (str bin ":" (System/getenv "PATH"))
-                            "YUBA_OTLP_ENDPOINT" "" "YUBA_LEDGER_BUCKET" "test"
-                            "YUBA_LEDGER_KMS_KEY" "test" "YUBA_RUNNER_MANAGEMENT_STACK_HOST" "test"
-                            "AWS_ACCESS_KEY_ID" "test" "BAO_TOKEN" "test"}
-                  run! (fn [extra]
-                         (fs/delete-if-exists marker)
-                         (fs/delete-if-exists nix-marker)
-                         (let [{:keys [exit out err]} @(proc/process ["bb" "scripts/ci-yuba-apply.bb"]
-                                                                     {:dir (str dir) :env (merge base-env extra)
-                                                                      :out :string :err :string})]
-                           {:exit exit :err err
-                            :event (json/parse-string (last (str/split-lines out)) true)
-                            :applied? (fs/exists? marker)
-                            :used-nix-run? (fs/exists? nix-marker)}))]
-              (testing "ledger lag with failing pin blocks yuba apply"
-                (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-base "  " sha-base "  -  converged")
-                               "PIN_RC" "1"})]
-                  (is (= 1 (:exit r)) (:err r))
-                  (is (= {:phase "molecule-pin" :outcome "failed"}
-                         (select-keys (:attributes (:event r)) [:phase :outcome])))
-                  (is (not (:applied? r)))))
-              (testing "ledger lag on manifest-only change blocks yuba apply"
-                (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-after-b "  " sha-after-b "  -  converged")
-                               "PIN_RC" "1"})]
-                  (is (= 1 (:exit r)) (:err r))
-                  (is (= {:phase "molecule-pin" :outcome "failed"}
-                         (select-keys (:attributes (:event r)) [:phase :outcome])))
-                  (is (not (:applied? r)))))
-              (testing "ledger lag falls back to ci-nix-run.sh when crane is absent"
-                (let [no-crane-bin (fs/create-dirs (fs/path dir "no-crane-bin"))]
-                  (stub! no-crane-bin "bao" "exit 0")
-                  (stub! no-crane-bin "yuba"
-                         (str "if [[ $1 == status ]]; then printf '%s\\n' \"$STATUS_LINE\"; exit 0; fi\n"
-                              "touch " marker "\nexit 0"))
-                  (let [stripped-path (str/join ":" (cons (str no-crane-bin)
-                                                          (remove #(fs/exists? (fs/path % "crane"))
-                                                                  (str/split (System/getenv "PATH") #":"))))
-                        r (run! {"PATH" stripped-path
-                                 "STATUS_LINE" (str "k8s-apps  tofu  " sha-base "  " sha-base "  -  converged")
-                                 "PIN_RC" "0"})]
+          (let [sha-after-d (subs (run-git "rev-parse" "HEAD") 0 8)]
+            (spit (str daimyo-release)
+                  "locals {\n  daimyo_chart_release = \"fedcba9876543210fedcba9876543210fedcba98\"\n}\n")
+            (run-git "add" "tofu/k8s-apps/daimyo_release.tf")
+            (run-git "commit" "-m" "push E")
+            (spit (str readme) "updated third\n")
+            (run-git "add" "README.md")
+            (run-git "commit" "-m" "push F")
+            (let [sha-head (subs (run-git "rev-parse" "HEAD") 0 8)]
+              (stub! bin "bao" "exit 0")
+              (stub! bin "crane" "exit 0")
+              (stub! bin "jq" "exit 0")
+              (stub! bin "yuba"
+                     (str "if [[ $1 == status ]]; then printf '%s\\n' \"$STATUS_LINE\"; exit 0; fi\n"
+                          "touch " marker "\nexit 0"))
+              (let [base-env {"HOME" (str dir) "PATH" (str bin ":" (System/getenv "PATH"))
+                              "YUBA_OTLP_ENDPOINT" "" "YUBA_LEDGER_BUCKET" "test"
+                              "YUBA_LEDGER_KMS_KEY" "test" "YUBA_RUNNER_MANAGEMENT_STACK_HOST" "test"
+                              "AWS_ACCESS_KEY_ID" "test" "BAO_TOKEN" "test"}
+                    run! (fn [extra]
+                           (fs/delete-if-exists marker)
+                           (fs/delete-if-exists nix-marker)
+                           (let [{:keys [exit out err]} @(proc/process ["bb" "scripts/ci-yuba-apply.bb"]
+                                                                       {:dir (str dir) :env (merge base-env extra)
+                                                                        :out :string :err :string})]
+                             {:exit exit :err err
+                              :event (json/parse-string (last (str/split-lines out)) true)
+                              :applied? (fs/exists? marker)
+                              :used-nix-run? (fs/exists? nix-marker)}))]
+                (testing "ledger lag with failing pin blocks yuba apply"
+                  (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-base "  " sha-base "  -  converged")
+                                 "PIN_RC" "1"})]
+                    (is (= 1 (:exit r)) (:err r))
+                    (is (= {:phase "molecule-pin" :outcome "failed"}
+                           (select-keys (:attributes (:event r)) [:phase :outcome])))
+                    (is (not (:applied? r)))))
+                (testing "ledger lag on manifest-only change blocks yuba apply"
+                  (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-after-b "  " sha-after-b "  -  converged")
+                                 "PIN_RC" "1"})]
+                    (is (= 1 (:exit r)) (:err r))
+                    (is (= {:phase "molecule-pin" :outcome "failed"}
+                           (select-keys (:attributes (:event r)) [:phase :outcome])))
+                    (is (not (:applied? r)))))
+                (testing "ledger lag on daimyo_release.tf-only change blocks yuba apply"
+                  (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-after-d "  " sha-after-d "  -  converged")
+                                 "PIN_RC" "1"})]
+                    (is (= 1 (:exit r)) (:err r))
+                    (is (= {:phase "molecule-pin" :outcome "failed"}
+                           (select-keys (:attributes (:event r)) [:phase :outcome])))
+                    (is (not (:applied? r)))))
+                (testing "ledger lag falls back to ci-nix-run.sh when crane is absent"
+                  (let [no-crane-bin (fs/create-dirs (fs/path dir "no-crane-bin"))]
+                    (stub! no-crane-bin "bao" "exit 0")
+                    (stub! no-crane-bin "yuba"
+                           (str "if [[ $1 == status ]]; then printf '%s\\n' \"$STATUS_LINE\"; exit 0; fi\n"
+                                "touch " marker "\nexit 0"))
+                    (let [stripped-path (str/join ":" (cons (str no-crane-bin)
+                                                            (remove #(fs/exists? (fs/path % "crane"))
+                                                                    (str/split (System/getenv "PATH") #":"))))
+                          r (run! {"PATH" stripped-path
+                                   "STATUS_LINE" (str "k8s-apps  tofu  " sha-base "  " sha-base "  -  converged")
+                                   "PIN_RC" "0"})]
+                      (is (= 0 (:exit r)) (:err r))
+                      (is (:used-nix-run? r))
+                      (is (:applied? r)))))
+                (testing "missing or unknown k8s-apps ledger SHA fails closed"
+                  (let [r (run! {"STATUS_LINE" "k8s-apps  tofu  -  -  -  converged"
+                                 "PIN_RC" "1"})]
+                    (is (= 1 (:exit r)) (:err r))
+                    (is (= "molecule-pin" (get-in r [:event :attributes :phase])))
+                    (is (not (:applied? r)))))
+                (testing "converged k8s-apps with no daimyo.tf, release pin, or manifest diff skips pin check"
+                  (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-head "  " sha-head "  -  converged")
+                                 "PIN_RC" "1"})]
                     (is (= 0 (:exit r)) (:err r))
-                    (is (:used-nix-run? r))
-                    (is (:applied? r)))))
-              (testing "missing or unknown k8s-apps ledger SHA fails closed"
-                (let [r (run! {"STATUS_LINE" "k8s-apps  tofu  -  -  -  converged"
-                               "PIN_RC" "1"})]
-                  (is (= 1 (:exit r)) (:err r))
-                  (is (= "molecule-pin" (get-in r [:event :attributes :phase])))
-                  (is (not (:applied? r)))))
-              (testing "converged k8s-apps with no daimyo.tf or manifest diff skips pin check"
-                (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-head "  " sha-head "  -  converged")
-                               "PIN_RC" "1"})]
-                  (is (= 0 (:exit r)) (:err r))
-                  (is (:applied? r)))))))))))
+                    (is (:applied? r))))
+                (testing "invalid release file blocks yuba apply even when converged"
+                  (spit (str daimyo-release) "resource \"kubernetes_role_binding\" \"x\" {}\n")
+                  (let [r (run! {"STATUS_LINE" (str "k8s-apps  tofu  " sha-head "  " sha-head "  -  converged")
+                                 "PIN_RC" "0"})]
+                    (is (= 1 (:exit r)) (:err r))
+                    (is (= {:phase "release-pins" :outcome "failed"}
+                           (select-keys (:attributes (:event r)) [:phase :outcome])))
+                    (is (str/includes? (:err r) "daimyo_release.tf:1:"))
+                    (is (not (:applied? r)))))))))))))
+
+(deftest release-pin-guard
+  (let [guard (str (fs/absolutize "scripts/ci-yuba-release-pins.bb"))]
+    (testing "current repository release files pass"
+      (doseq [f ["tofu/k8s-apps/daimyo_release.tf"
+                 "tofu/k8s-apps/metatron_release.tf"
+                 "tofu/k8s-apps/orion_release.tf"]]
+        (is (fs/exists? f) f))
+      (let [{:keys [exit out err]} @(proc/process ["bb" guard] {:out :string :err :string})]
+        (is (= 0 exit) (str out err))))
+    (testing "yuba-validate watches all release files and guard script"
+      (doseq [file ["tofu/k8s-apps/daimyo_release.tf"
+                    "tofu/k8s-apps/metatron_release.tf"
+                    "tofu/k8s-apps/orion_release.tf"
+                    "tofu/other/example_release.tf"
+                    "scripts/ci-yuba-release-pins.bb"]]
+        (is (matches? (ci-changes :yuba-validate) file) file)))
+    (testing "owner-approval keeps gating daimyo.tf and guard while excluding daimyo_release.tf"
+      (is (matches? (ci-changes :owner-approval) "tofu/k8s-apps/daimyo.tf"))
+      (is (matches? (ci-changes :owner-approval) "scripts/ci-yuba-release-pins.bb"))
+      (is (not (matches? (ci-changes :owner-approval) "tofu/k8s-apps/daimyo_release.tf"))))
+    (testing "valid release file syntax is accepted"
+      (fs/with-temp-dir [dir {}]
+        (let [file (fs/path dir "tofu/k8s-apps/sample_release.tf")]
+          (fs/create-dirs (fs/parent file))
+          (spit (str file)
+                (str "# top comment\n"
+                     "\n"
+                     "locals {\n"
+                     "  # pipeline 34247\n"
+                     "  daimyo_chart_release = \"cac5635df7e7fc7ba04371ea790014e061129d78\"\n"
+                     "\tdaimyo_server_tag   = \"sha256:" (apply str (repeat 64 "a")) "\" # trailing comment\n"
+                     "}\n"))
+          (let [{:keys [exit out err]} @(proc/process ["bb" guard] {:dir (str dir) :out :string :err :string})]
+            (is (= 0 exit) (str out err))))))
+    (testing "invalid release files fail closed with file, line, and reason"
+      (let [hex64 (apply str (repeat 64 "0"))]
+        (doseq [[label content expected-line expected-substr]
+                [["resource block"
+                  "resource \"kubernetes_role_binding\" \"x\" {}\n"
+                  ":1:" "locals"]
+                 ["variable block"
+                  "variable \"x\" {}\n"
+                  ":1:" "locals"]
+                 ["module block"
+                  "module \"x\" {}\n"
+                  ":1:" "locals"]
+                 ["second repository string"
+                  (str "locals {\n  daimyo_echo_digest = \"registry.example/other@sha256:" hex64 "\"\n}\n")
+                  ":2:" "repository"]
+                 ["interpolation"
+                  "locals {\n  daimyo_chart_release = \"${local.other}\"\n}\n"
+                  ":2:" "interpolation"]
+                 ["function call"
+                  "locals {\n  daimyo_chart_release = lower(\"ABCDEF\")\n}\n"
+                  ":2:" "invalid assignment"]
+                 ["non-hex tag value"
+                  "locals {\n  daimyo_server_tag = \"latest\"\n}\n"
+                  ":2:" "[0-9a-f]{40}"]
+                 ["block comment"
+                  "/* comment */\nlocals {\n}\n"
+                  ":1:" "block comment"]
+                 ["carriage return comment smuggle"
+                  "locals {\n  # ok\rresource \"kubernetes_role_binding\" \"x\" {}\n}\n"
+                  ":2:" "CR"]
+                 ["unclosed locals block"
+                  "locals {\n  daimyo_chart_release = \"0123456789abcdef0123456789abcdef01234567\"\n"
+                  ":1:" "unclosed"]
+                 ["nested locals block"
+                  "locals {\nlocals {\n}\n}\n"
+                  ":2:" "nested"]
+                 ["stray closing brace"
+                  "}\n"
+                  ":1:" "unexpected closing brace"]
+                 ["duplicate local name"
+                  "locals {\n  a = \"0123456789abcdef0123456789abcdef01234567\"\n  a = \"fedcba9876543210fedcba9876543210fedcba98\"\n}\n"
+                  ":3:" "duplicate"]
+                 ["uppercase name"
+                  "locals {\n  Bad = \"0123456789abcdef0123456789abcdef01234567\"\n}\n"
+                  ":2:" "release-file grammar"]
+                 ["vertical tab control char"
+                  "locals {\n  # ok\u000b\n}\n"
+                  ":2:" "control character"]]]
+          (testing label
+            (fs/with-temp-dir [dir {}]
+              (let [file (fs/path dir "tofu/k8s-apps/bad_release.tf")]
+                (fs/create-dirs (fs/parent file))
+                (spit (str file) content)
+                (let [{:keys [exit err]} @(proc/process ["bb" guard] {:dir (str dir) :out :string :err :string})]
+                  (is (not= 0 exit) label)
+                  (is (str/includes? err "bad_release.tf") (str label ": " err))
+                  (is (str/includes? err expected-line) (str label ": " err))
+                  (is (str/includes? err expected-substr) (str label ": " err)))))))))
+    (testing "missing or invalid UTF-8 bytes and empty tofu dir fail closed"
+      (fs/with-temp-dir [dir {}]
+        (let [{:keys [exit err]} @(proc/process ["bb" guard] {:dir (str dir) :out :string :err :string})]
+          (is (not= 0 exit))
+          (is (str/includes? err "tofu"))))
+      (fs/with-temp-dir [dir {}]
+        (let [file (fs/path dir "tofu/k8s-apps/raw_release.tf")]
+          (fs/create-dirs (fs/parent file))
+          (java.nio.file.Files/write file (byte-array [(byte -1) (byte -2)]) (make-array java.nio.file.OpenOption 0))
+          (let [{:keys [exit err]} @(proc/process ["bb" guard] {:dir (str dir) :out :string :err :string})]
+            (is (not= 0 exit))
+            (is (str/includes? err "raw_release.tf"))
+            (is (str/includes? err ":0:"))))))))
 
 (let [{:keys [fail error]} (run-tests 'check-yuba-ci)]
   (System/exit (if (zero? (+ fail error)) 0 1)))

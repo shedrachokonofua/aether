@@ -289,3 +289,25 @@ The Nix shell, GitLab runner and SSH runner use the same Yuba revision pinned in
 * OTLP/HTTP JSON goes to `https://otel.home.shdr.ch` with service name `yuba`. Logs and spans share IDs. The `yuba.version` attribute identifies the CLI build. Sum `yuba.events` deltas for counts and use quantiles of `yuba.duration` gauge samples for latency in seconds. IDs, actors and commits stay out of metric labels. Raw diagnostics, plan values, credential material and command lines are excluded.
 * Completed events append to monthly JSONL files under `~/.aether-toolbox/yuba/` locally and `~/.local/state/yuba/` for the CI runner. The file name uses the month when the shell or CI job started. The files contain operational metadata including user and host names. Keep them private. They have no automatic expiry and are editable by the owner.
 * Set `YUBA_OTLP_ENDPOINT` or `YUBA_AUDIT_FILE` to an empty string to disable that sink for the CLI. The three exports run concurrently at invocation completion with a three-second timeout and no replay. A crash can leave partial history. The S3 ledger remains authoritative for mutations. Recheck GitLab jobs and runner logs for missing telemetry.
+
+## Guarded release-pin files
+
+Routine chart, CRD, and image digest pins live in `tofu/**/*_release.tf` (for example `tofu/k8s-apps/daimyo_release.tf`, `tofu/k8s-apps/metatron_release.tf`, and `tofu/k8s-apps/orion_release.tf`). This lets version bumps merge without owner approval while RBAC, secrets, network policies, and image repository paths remain in the owner-approval-gated `.tf` files.
+
+`scripts/ci-yuba-release-pins.bb` checks every `tofu/**/*_release.tf` file against this grammar:
+
+* Lines split on LF (`\n`) only. Carriage returns and other control characters fail, except tab (`\t`).
+* Each line is blank, a whole-line `#` comment, exact `locals {`, exact `}`, or `<name> = "<value>"` inside an open `locals` block with an optional trailing `#` comment.
+* `<name>` matches `[a-z][a-z0-9_]*`. Duplicate names in the same file fail.
+* `<value>` matches a 40-hex commit SHA (`[0-9a-f]{40}`) or an immutable digest (`sha256:[0-9a-f]{64}`).
+* Every `locals` block must close. Nested `locals` blocks, extra HCL blocks, interpolations, function calls, block comments, and image repository strings fail.
+* Missing, unreadable, symlinked, or non-UTF-8 files fail closed with file, line, and reason on stderr.
+
+Image repository names stay in the gated `.tf` file, which composes `repo@${local.<name>_digest}`. A pin bump cannot point a workload at another repository.
+
+Enforcement:
+
+* The `yuba-validate` job in `.gitlab/ci/yuba.yml` runs `bb scripts/ci-yuba-release-pins.bb` when any `tofu/**/*_release.tf` or `scripts/ci-yuba-release-pins.bb` changes.
+* `scripts/ci-yuba-apply.bb` runs the same guard before any apply. A failure stops the apply in phase `release-pins`.
+* `scripts/ci-yuba-release-pins.bb` matches the `scripts/ci-yuba-*` rule in `.gitlab/ci/deploy.yml`, so edits to the guard require owner approval.
+* Changes to `tofu/k8s-apps/daimyo_release.tf` trigger `molecule-pin` in `.gitlab/ci/services.yml` and the ledger-lag diff in `scripts/ci-yuba-apply.bb`.
