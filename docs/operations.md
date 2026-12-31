@@ -75,6 +75,17 @@ OpenTofu's Kubernetes providers already target the Talos API VIP
 a single control-plane node; pass `--server=https://10.0.3.20:6443` when that
 node is down (see [Networking](networking.md)).
 
+## Control-plane reboot rule
+
+Reboot one control-plane node at a time. Before the next reboot, wait until all
+of these are Ready:
+
+- Every node in the cluster.
+- All pods of the four mesh certificate services in `cert-manager`:
+  `cert-manager-istio-csr`, `cert-manager`, `cert-manager-webhook`, and
+  `step-issuer`.
+- All databases.
+
 ## Planned niobe reboot
 
 This procedure reboots the Proxmox host `niobe`, which runs the control-plane

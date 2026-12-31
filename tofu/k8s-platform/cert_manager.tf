@@ -34,6 +34,63 @@ locals {
   ][0]
 
   istio_csr_service = "cert-manager-istio-csr.cert-manager.svc:443"
+
+  # Mesh certificate services run 2 copies on distinct amd64 non-control-plane
+  # workers (talos-niobe, talos-smith) so a single node reboot leaves a ready
+  # copy. Default rolling updates add 1 pod before removing 1, so without
+  # matchLabelKeys the surge pod cannot schedule on those 2 nodes and the apply
+  # times out. Required rules enforce the placement; preferred is not enough.
+  # Trade-off: if both amd64 workers are down, no copy can run.
+  cert_service_node_affinity = {
+    requiredDuringSchedulingIgnoredDuringExecution = {
+      nodeSelectorTerms = [{
+        matchExpressions = [
+          {
+            key      = "kubernetes.io/arch"
+            operator = "In"
+            values   = ["amd64"]
+          },
+          {
+            key      = "node-role.kubernetes.io/control-plane"
+            operator = "DoesNotExist"
+          },
+        ]
+      }]
+    }
+  }
+
+  cert_service_affinities = {
+    for service, labels in {
+      cert_manager = {
+        "app.kubernetes.io/component" = "controller"
+        "app.kubernetes.io/instance"  = "cert-manager"
+        "app.kubernetes.io/name"      = "cert-manager"
+      }
+      cert_manager_webhook = {
+        "app.kubernetes.io/component" = "webhook"
+        "app.kubernetes.io/instance"  = "cert-manager"
+        "app.kubernetes.io/name"      = "webhook"
+      }
+      step_issuer = {
+        "app.kubernetes.io/instance" = "step-issuer"
+        "app.kubernetes.io/name"     = "step-issuer"
+      }
+      istio_csr = {
+        app = "cert-manager-istio-csr"
+      }
+      } : service => {
+      nodeAffinity = local.cert_service_node_affinity
+      podAntiAffinity = {
+        requiredDuringSchedulingIgnoredDuringExecution = [{
+          topologyKey = "kubernetes.io/hostname"
+          labelSelector = {
+            matchLabels = labels
+          }
+          matchLabelKeys = ["pod-template-hash"]
+        }]
+      }
+    }
+  }
 }
 
 # =============================================================================
@@ -60,12 +117,16 @@ resource "helm_release" "cert_manager" {
   # could not reach its database. Limits are at least three times the 3-day peak.
   # No CPU limit: see step-issuer below.
   values = [yamlencode({
-    crds = { enabled = true }
+    crds         = { enabled = true }
+    replicaCount = 2
+    affinity     = local.cert_service_affinities.cert_manager
     resources = {
       requests = { cpu = "20m", memory = "96Mi" }
       limits   = { memory = "512Mi" }
     }
     webhook = {
+      replicaCount = 2
+      affinity     = local.cert_service_affinities.cert_manager_webhook
       resources = {
         requests = { cpu = "20m", memory = "64Mi" }
         limits   = { memory = "256Mi" }
@@ -103,6 +164,8 @@ resource "helm_release" "step_issuer" {
   timeout          = 300
 
   values = [yamlencode({
+    replicaCount = 2
+    affinity     = local.cert_service_affinities.step_issuer
     serviceAccount = {
       create = true
       name   = "step-issuer"
@@ -214,6 +277,8 @@ resource "helm_release" "istio_csr" {
         rootCAFile = "/var/run/secrets/istio-csr/ca.pem"
       }
     }
+    replicaCount = 2
+    affinity     = local.cert_service_affinities.istio_csr
     # Signs the certificate of every pod in the mesh. The limit keeps Talos's
     # OOM controller from killing it first (see cert-manager above).
     resources = {
