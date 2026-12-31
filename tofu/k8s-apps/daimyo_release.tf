@@ -5,20 +5,21 @@
 # and `sha256:<64-hex>` digests only.
 locals {
   # Pinned so/daimyo main commit SHA for chart `0.1.0-g<sha>` and CRDs.
-  # 70a23bc9 (main pipeline 36034, chart:publish 139460): restricted Git writes on molecule (!219),
-  # model gateway grant (!126, not configured here) and the agents/workflows CRD fields for both.
-  daimyo_chart_release = "70a23bc9a606a7226bc228ab2aa7a196bdddedc7"
-  daimyo_crd_release   = "70a23bc9a606a7226bc228ab2aa7a196bdddedc7"
+  # 411ef6a3 (main pipeline 36427, chart:publish 141879): no chart, CRD, or migration changes
+  # since 70a23bc9 (24/24 jobs green).
+  daimyo_chart_release = "411ef6a31dc9bb5c1bd9b682170ec2f52cd9fa04"
+  daimyo_crd_release   = "411ef6a31dc9bb5c1bd9b682170ec2f52cd9fa04"
 
   # Server digest (chart helpers treat a `sha256:`-prefixed tag as `repo@sha256:...`).
-  # 70a23bc9 (main pipeline 36034, server job 139455): restricted Git writes (!219), slot-loss (!202),
-  # approval withdrawal, bounded transfers (!220), command deadline (!214). Non-additive migration 0169.
-  daimyo_server_tag = "sha256:93a4e18e34273fa1e121b5033005da4b0092d11b247729ccde57e75f4fcabfbe"
+  # 411ef6a3 (main pipeline 36427, server job 141874): bounded server shutdown (ecb5ce16) plus
+  # !237 (rust-cache pin !232, incremental /workspace/.daimyo-hashes !230, ReadJob cursor retry
+  # !236, workspace sync traceparent !235). Zero new migrations since 70a23bc9.
+  daimyo_server_tag = "sha256:0fac247fe011a1264e8a982e81de05f5bad7b034770ce9f29744b6ea9820e1de"
 
   # Sidecar digest.
-  # 70a23bc9 (main pipeline 36034, build:daimyo-sidecar job 139457): model gateway route, journal
-  # upload retry, slot identity check in daimyo-exec.
-  daimyo_sidecar_tag = "sha256:78069c21a57639b683ffdad4d8b4ed484d463c806d7f3c491f93bab9888e4f63"
+  # 411ef6a3 (main pipeline 36427, build:daimyo-sidecar job 141876): !237 daimyo-exec incremental
+  # workspace hashes (!230) and molecule workspace sync traceparent (!235).
+  daimyo_sidecar_tag = "sha256:d68c2af6443292c5ab66a4fe90c7f0ba2d3041c10954e6f2c705d318f2fe4284"
 
   # Static musl Nix 2.34.10 runtime image (68139604, main pipeline 19954 build:daimyo-nix).
   daimyo_nix_tag = "sha256:9f6c18635936cc6fb39e506162441f13adc3628145c19c950166f1f868a0c6d9"
