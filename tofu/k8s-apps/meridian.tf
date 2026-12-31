@@ -495,7 +495,7 @@ locals {
       "daimyo/decision"    = ["so-skills", "sourcegull", "clickstack", "turmeric", "trivy", "osprey", "yuba-ro"]
       # Pop preview tools are named one by one, as the cicada-daimyo chart's
       # groups: designer gets `feedback` and `publish`, lead gets `feedback`.
-      "daimyo/designer"     = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "osprey", "pop:deploy_get", "pop:feedback_get", "pop:feedback_list", "pop:projects_list", "pop:project_access_get", "pop:deploy_begin", "pop:deploy_files", "pop:deploy_finalize", "pop:deploy_read_file", "pop:feedback_set_status"]
+      "daimyo/designer"     = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "osprey", "pop:deploy_get", "pop:feedback_get", "pop:feedback_list", "pop:projects_list", "pop:project_create", "pop:project_access_get", "pop:deploy_begin", "pop:deploy_files", "pop:deploy_finalize", "pop:deploy_read_file", "pop:feedback_set_status"]
       "daimyo/lead"         = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "osprey", "yuba-ro", "pop:deploy_get", "pop:feedback_get", "pop:feedback_list"]
       "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
       "daimyo/verifier"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
