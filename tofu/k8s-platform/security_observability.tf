@@ -277,6 +277,35 @@ resource "helm_release" "trivy_operator" {
           limits   = { cpu = "1", memory = "2Gi" }
         }
       }
+      # Narrow ignore policy for osemu-ehis-farms wp-db-<hash> ReplicaSets only.
+      # The final dot becomes a wildcard in Trivy Operator's FindIgnorePolicyKey.
+      # If the Rego fails to load, the wp-db scan can fail and expire within 24h.
+      "ignorePolicy.osemu-ehis-farms.wp-db-." = <<-EOT
+        package trivy
+
+        import rego.v1
+
+        default ignore = false
+
+        # gosu: the flaw is in code that gosu does not use (evidence 225035).
+        # Review date: 2027-03-31.
+        ignore if {
+          input.VulnerabilityID == "CVE-2025-68121"
+          input.PkgName == "stdlib"
+          input.InstalledVersion == "v1.24.6"
+        }
+
+        # certifi: no route to exploitation was observed (evidence 225036).
+        # The remaining risk is small but not proven to be zero.
+        # MySQL Shell possibly loads certifi [INFERENCE].
+        # A new use of MySQL Shell or new outbound traffic from wp-db reopens this decision.
+        # Review date: 2027-03-31.
+        ignore if {
+          input.VulnerabilityID == "CVE-2026-144304"
+          input.PkgName == "certifi"
+          input.InstalledVersion == "2026.2.25"
+        }
+      EOT
     }
   })]
 }
