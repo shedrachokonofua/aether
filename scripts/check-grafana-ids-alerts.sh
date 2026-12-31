@@ -6,6 +6,9 @@
 # It loads controlled rows into minimal stub tables and asserts from Grafana's
 # HTTP API:
 #   - only the sensor host gets the page channel
+#   - expected hosts silent for 81 minutes or with no samples still alert, and
+#     clear once fresh samples arrive
+#   - nix-builder with no samples stays quiet only with confirmed stopped evidence
 #   - mirror sensor rows do not hide a silent main sensor
 #   - 10 minutes without data is Normal, 20 minutes is not
 #   - disk-smart-unhealthy ignores Flags bit 0 markers and still alerts on real failures
@@ -24,7 +27,9 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RULES_DIR="$REPO_ROOT/tofu/k8s-platform/grafana_assets/alerting/rules"
 
 SENSOR_HOST="intrusion-detection-stack"
-OTHER_HOST="ci-other-host"
+OTHER_HOST="adguard"
+NO_SAMPLE_HOST="adguard-secondary"
+BUILDER_HOST="nix-builder"
 
 DISK_HEALTHY_GAP_INSTANCE="ci-disk-healthy-gap:9633"
 DISK_FAILED_INSTANCE="ci-disk-failed:9633"
@@ -186,12 +191,52 @@ host_row() {
   printf "('ci','system.filesystem.usage',map('host_name','%s','mountpoint','/','state','free','type','ext4'),now64(9) - INTERVAL %s MINUTE,1)" "$1" "$2"
 }
 
-# Both hosts stopped reporting 20 minutes ago.
+# Hosts with samples 81 minutes old stay Pending/Alerting under the explicit
+# roster (the old 1-hour query dropped them). NO_SAMPLE_HOST and BUILDER_HOST
+# have no samples at all.
 load_silent_host_rows() {
   ch_query "
     INSERT INTO aether.alert_metrics_sum (ServiceName, MetricName, Attributes, TimeUnix, Value)
-    VALUES $(host_row "$SENSOR_HOST" 20), $(host_row "$OTHER_HOST" 20)
+    VALUES $(host_row "$SENSOR_HOST" 81), $(host_row "$OTHER_HOST" 81)
   "
+}
+
+# Fresh samples clear previously silent hosts on the next evaluation tick.
+load_fresh_host_rows() {
+  ch_query "
+    INSERT INTO aether.alert_metrics_sum (ServiceName, MetricName, Attributes, TimeUnix, Value)
+    VALUES
+      ('ci','system.filesystem.usage',map('host_name','${SENSOR_HOST}','mountpoint','/','state','free','type','ext4'),now64(9) - INTERVAL 5 SECOND,1),
+      ('ci','system.filesystem.usage',map('host_name','${OTHER_HOST}','mountpoint','/','state','free','type','ext4'),now64(9) - INTERVAL 5 SECOND,1),
+      ('ci','system.filesystem.usage',map('host_name','${NO_SAMPLE_HOST}','mountpoint','/','state','free','type','ext4'),now64(9) - INTERVAL 5 SECOND,1)
+  "
+  log "Fresh root filesystem rows loaded for ${SENSOR_HOST}, ${OTHER_HOST}, and ${NO_SAMPLE_HOST}."
+}
+
+# Load 3 distinct pve_up=0 collectors for qemu/1033 after Grafana starts so the
+# 2-minute window cannot expire during SQLite startup.
+load_builder_stopped_rows() {
+  ch_query "
+    INSERT INTO aether.alert_metrics_gauge
+      (ServiceName, MetricName, ResourceAttributes, Attributes, TimeUnix, Value)
+    VALUES
+      ('proxmox-cluster','pve_up',map('service.instance.id','ci-pve-1'),map('id','qemu/1033'),now64(9) - INTERVAL 5 SECOND,0),
+      ('proxmox-cluster','pve_up',map('service.instance.id','ci-pve-2'),map('id','qemu/1033'),now64(9) - INTERVAL 5 SECOND,0),
+      ('proxmox-cluster','pve_up',map('service.instance.id','ci-pve-3'),map('id','qemu/1033'),now64(9) - INTERVAL 5 SECOND,0)
+  "
+  LAST_INSERT_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  log "Confirmed-stopped pve_up rows loaded at ${LAST_INSERT_ISO} for qemu/1033."
+}
+
+# Remove only our proxmox-cluster pve_up rows so shared aether.alert_metrics_gauge
+# stays safe for later checks regardless of script order.
+clear_builder_stopped_rows() {
+  ch_query "
+    ALTER TABLE aether.alert_metrics_gauge
+    DELETE WHERE ServiceName = 'proxmox-cluster' AND MetricName = 'pve_up'
+    SETTINGS mutations_sync = 2
+  "
+  log "Cleared confirmed-stopped pve_up rows for qemu/1033."
 }
 
 # load_sensor_rows MAIN_AGE SURICATA_AGE (minutes, or "none" for no rows).
@@ -265,17 +310,46 @@ assert_wait_seconds() {
   log "PASS rule='$1' waits ${2}s"
 }
 
-# The sensor host pages. Another host must have no channel at all: an unexpanded
-# or wrongly escaped template shows up here as a different value.
+# The sensor host pages. Every other listed host must have no channel at all:
+# an unexpanded or wrongly escaped template shows up here as a different value.
 assert_host_channels() {
-  assert_instance_state "host-silent" "$HOST_RULE" "$TRUE_STATES" host_name "$SENSOR_HOST"
-  assert_instance_state "host-silent" "$HOST_RULE" "$TRUE_STATES" host_name "$OTHER_HOST"
-  sensor_channel="$(get_instance_field "$HOST_RULE" labels.channel host_name "$SENSOR_HOST")"
-  other_channel="$(get_instance_field "$HOST_RULE" labels.channel host_name "$OTHER_HOST")"
-  [ "$sensor_channel" = page ] \
-    || fail "Host '$SENSOR_HOST' has channel '$sensor_channel', expected 'page'."
-  [ -z "$other_channel" ] \
-    || fail "Host '$OTHER_HOST' has channel '$other_channel', expected none."
+  assert_instance_state "host-81m-old" "$HOST_RULE" "$TRUE_STATES" host_name "$SENSOR_HOST"
+  assert_instance_state "host-81m-old" "$HOST_RULE" "$TRUE_STATES" host_name "$OTHER_HOST"
+  assert_instance_state "host-no-samples" "$HOST_RULE" "$TRUE_STATES" host_name "$NO_SAMPLE_HOST"
+  bad_channels="$(awk -F'\t' -v want_rule="$HOST_RULE" -v sensor="$SENSOR_HOST" '
+    { kv[$1] = $2 }
+    $1 ~ /\.rules\[[0-9]+\]\.name$/ && $2 == want_rule {
+      rprefix = $1
+      sub(/\.name$/, "", rprefix)
+    }
+    END {
+      if (rprefix == "") {
+        print "MISSING_RULE"
+        exit 0
+      }
+      sensor_seen = 0
+      other_seen = 0
+      for (k in kv) {
+        if (index(k, rprefix ".alerts[") != 1) continue
+        if (substr(k, length(rprefix) + 1) !~ /^\.alerts\[[0-9]+\]\.state$/) continue
+        ap = k
+        sub(/\.state$/, "", ap)
+        host = kv[ap ".labels.host_name"]
+        ch = kv[ap ".labels.channel"]
+        if (host == sensor) {
+          sensor_seen++
+          if (ch != "page") printf "SENSOR:%s=%s ", host, ch
+        } else {
+          other_seen++
+          if (ch != "") printf "OTHER:%s=%s ", host, ch
+        }
+      }
+      if (sensor_seen != 1) printf "SENSOR_COUNT=%d ", sensor_seen
+      if (other_seen < 1) printf "OTHER_COUNT=%d ", other_seen
+    }
+  ' "$WORKDIR/last_rules.tsv")"
+  [ -z "$bad_channels" ] \
+    || fail "Unexpected channel labels on '${HOST_RULE}': ${bad_channels}"
   log "PASS only host='$SENSOR_HOST' has channel='page'"
 }
 
@@ -339,6 +413,7 @@ main() {
   load_sensor_rows none none
   start_grafana
   load_disk_rows
+  load_builder_stopped_rows
 
   wait_for_evaluations
   wait_for_disk_evaluations
@@ -348,12 +423,19 @@ main() {
   assert_wait_seconds "$SURICATA_RULE" 300
   assert_disk_rule_settings
   assert_host_channels
+  assert_instance_state "nix-builder-confirmed-stopped" "$HOST_RULE" "NoInstance" host_name "$BUILDER_HOST"
   assert_instance_state "no-main-sensor-rows" "$ZEEK_RULE" "$TRUE_STATES"
   assert_instance_state "no-main-sensor-rows" "$CONTROL_RULE" Normal
   assert_disk_smart_cases
 
+  load_fresh_host_rows
+  clear_builder_stopped_rows
   load_sensor_rows 10 10
   wait_for_evaluations
+  assert_instance_state "host-81m-recovered" "$HOST_RULE" "Normal|NoInstance" host_name "$SENSOR_HOST"
+  assert_instance_state "host-81m-recovered" "$HOST_RULE" "Normal|NoInstance" host_name "$OTHER_HOST"
+  assert_instance_state "host-no-samples-recovered" "$HOST_RULE" "Normal|NoInstance" host_name "$NO_SAMPLE_HOST"
+  assert_instance_state "nix-builder-no-stopped-evidence" "$HOST_RULE" "$TRUE_STATES" host_name "$BUILDER_HOST"
   assert_instance_state "data-10-minutes-old" "$ZEEK_RULE" Normal
   assert_instance_state "data-10-minutes-old" "$SURICATA_RULE" Normal
 

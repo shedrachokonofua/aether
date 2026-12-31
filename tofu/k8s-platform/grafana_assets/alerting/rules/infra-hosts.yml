@@ -529,6 +529,8 @@ groups:
           summary: "Build VM root disk usage is {{ $values.B.Value | printf \"%.1f\" }}% (threshold: 80% / 400 GB)"
           description: 'build-stack (500 GB local-lvm disk on neo) crossed 80% used. Inspect Dagger MR/protected cache (75/25 GB), sccache MR/protected (45/15 GB), Nix store (min-free 80G / max-free 140G), cargo-cache timers, and docker image prune timers.'
 
+      # Keep the explicit expected-guest list in sync with the fleet when guests
+      # join or retire.
       # CUTOVER: build-stack (VM 1048) is always-on and intentionally NOT excluded
       # below; remove the nix-builder / qemu/1033 clause once VM 1033 retires.
       - uid: vm-hostmetrics-missing
@@ -537,7 +539,7 @@ groups:
         data:
           - refId: A
             relativeTimeRange:
-              from: 3600
+              from: 900
               to: 0
             datasourceUid: clickhouse
             model:
@@ -555,17 +557,17 @@ groups:
                     AND TimeUnix BETWEEN ($__toTime - INTERVAL 2 MINUTE) AND $__toTime
                   LIMIT 1
                 ) AS builder_confirmed_stopped
-                SELECT host_name, toFloat64(sample_count) AS value
-                FROM (
-                  SELECT Attributes['host_name'] AS host_name, count() AS sample_count, max(TimeUnix) AS last_seen
+                -- Explicit expected-guest list so long-silent hosts stay alerting; update with the fleet.
+                SELECT host_name, toUInt8(host_name NOT IN (
+                  SELECT Attributes['host_name']
                   FROM aether.alert_metrics_sum
                   WHERE MetricName = 'system.filesystem.usage' AND Attributes['state'] = 'free'
-                    AND Attributes['host_name'] != '' AND Attributes['mountpoint'] = '/'
+                    AND Attributes['host_name'] IN ('adguard','adguard-secondary','backup-stack','bastion','build-stack','gitlab','home-gateway-stack','intrusion-detection-stack','iot-management-stack','keycloak','management-stack','metatron-vantage','monitoring-stack','network-file-server','nix-builder','notifications-stack','openbao','seaweedfs','step-ca')
+                    AND Attributes['mountpoint'] = '/'
                     AND Attributes['type'] NOT IN ('tmpfs', 'overlay', 'squashfs')
-                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
-                  GROUP BY host_name
-                  HAVING last_seen < ($__toTime - INTERVAL 15 MINUTE)
-                )
+                    AND TimeUnix BETWEEN ($__toTime - INTERVAL 15 MINUTE) AND $__toTime
+                )) AS value
+                FROM (SELECT arrayJoin(['adguard','adguard-secondary','backup-stack','bastion','build-stack','gitlab','home-gateway-stack','intrusion-detection-stack','iot-management-stack','keycloak','management-stack','metatron-vantage','monitoring-stack','network-file-server','nix-builder','notifications-stack','openbao','seaweedfs','step-ca']) AS host_name)
                 WHERE host_name != 'nix-builder' OR builder_confirmed_stopped = 0
               refId: A
           - refId: B
@@ -595,7 +597,7 @@ groups:
           channel: '{{ if eq $$labels.host_name "intrusion-detection-stack" }}page{{ end }}'
         annotations:
           summary: "VM hostmetrics missing for {{ $labels.host_name }}"
-          description: "Root filesystem telemetry was present in the last hour but has been absent for 15 minutes"
+          description: "An expected host has sent no root filesystem sample in the last 15 minutes."
 
       - uid: disk-space-low
         title: Disk Space Low
