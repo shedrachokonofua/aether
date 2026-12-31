@@ -74,8 +74,6 @@ locals {
   # matches only when its issuer is the one the server verifies against.
   cicada_operator_issuer = "https://auth.shdr.ch/realms/aether"
 
-  cicada_pop_token = try(data.vault_kv_secret_v2.cicada_gitlab.data["pop_token"], "")
-
   cicada_labels = {
     "app.kubernetes.io/name"       = "cicada"
     "app.kubernetes.io/part-of"    = "cicada"
@@ -89,9 +87,8 @@ locals {
 #     (api scope; Maintainer of groups `so` and `seven30`).
 #   - `client_secret`: Keycloak confidential client secret for `cicada`
 #     (`tofu -chdir=tofu/identity output -raw keycloak_cicada_client_secret`).
-# Optional v2 key (add via `bao kv patch kv/cicada/gitlab pop_token=...` to
-# enable `[pop]` publication & recovery polling):
-#   - `pop_token`: Pop API bearer token scoped to Cicada's projects.
+# Pop publishing uses per-org `cicada-pop-publisher` OIDC credentials from
+# `identity.tfstate` (wired below) rather than a static `pop_token`.
 # Retired v1 key `webhook_token` is no longer read or mounted (v1 GitLab
 # project webhooks are removed at cutover; forge events arrive via NATS
 # `GITLAB` stream).
@@ -608,6 +605,13 @@ resource "kubernetes_secret_v1" "cicada_secrets" {
     CICADA_OPERATOR_DISCOVERY_CLIENTS          = "meridian-exchange"
     CICADA_OPERATOR_DISCOVERY_SERVICE_ACCOUNTS = "service-account-meridian-exchange"
     CICADA_POP_DOMAIN                          = "pop.home.shdr.ch"
+    CICADA_POP_API_URL                         = "http://pop-api.${local.pop_namespace}.svc.cluster.local:8080"
+    CICADA_POP_AETHER_TOKEN_URL                = "https://auth.shdr.ch/realms/aether/protocol/openid-connect/token"
+    CICADA_POP_AETHER_CLIENT_ID                = "cicada-pop-publisher"
+    CICADA_POP_AETHER_CLIENT_SECRET            = local.cicada_pop_publisher_aether_client_secret
+    CICADA_POP_SEVEN30_TOKEN_URL               = "https://auth.shdr.ch/realms/seven30/protocol/openid-connect/token"
+    CICADA_POP_SEVEN30_CLIENT_ID               = "cicada-pop-publisher"
+    CICADA_POP_SEVEN30_CLIENT_SECRET           = local.cicada_pop_publisher_seven30_client_secret
     CICADA_DESIGN_DESKPLANE_URL                = "http://deskplane.deskplane.svc.cluster.local"
     CICADA_GRAFANA_WEBHOOK_SECRET              = local.cicada_grafana_webhook_secret
     CICADA_AUGUR_MODE                          = "live"

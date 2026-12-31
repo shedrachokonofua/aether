@@ -2148,6 +2148,10 @@ resource "keycloak_openid_user_realm_role_protocol_mapper" "cicada_pop_roles" {
 
 # `cicada` has full_scope_allowed = false, so pop:admin must be mapped onto
 # both the client scope and the service account to appear in `roles`.
+# Keep pop:admin here for design-check's cross-org preview reader access (Pop
+# gates creator-only previews and cross-org reads on aether pop:admin). Cicada
+# preview publishing uses the separate least-privilege `cicada-pop-publisher`
+# clients below (pop:deploy + pop:create only, never pop:admin).
 resource "keycloak_generic_role_mapper" "cicada_pop_admin_scope" {
   realm_id  = keycloak_realm.aether.id
   client_id = keycloak_openid_client.cicada.id
@@ -3122,6 +3126,92 @@ resource "keycloak_openid_user_realm_role_protocol_mapper" "pop_mcp_roles" {
   add_to_id_token     = true
   add_to_access_token = true
   add_to_userinfo     = true
+}
+
+# Least-privilege per-org Pop publisher identities for Cicada's control plane.
+# Kept separate from `cicada` (aether realm), which retains `pop:admin` only
+# for design-check cross-org preview reading alongside aud=daimyo/deskplane.
+# Uses `included_custom_audience = "pop"` (not `keycloak_openid_client.pop`)
+# because the bearer-only `pop` client exists only in the aether realm.
+# Role scope and service account grants stay strictly `pop:deploy` +
+# `pop:create` (never `pop:admin`, never cross-org).
+resource "keycloak_openid_client" "cicada_pop_publisher" {
+  for_each                     = local.pop_keycloak_realms
+  realm_id                     = each.value
+  client_id                    = "cicada-pop-publisher"
+  name                         = "Cicada Pop Publisher (${each.key})"
+  enabled                      = true
+  access_type                  = "CONFIDENTIAL"
+  service_accounts_enabled     = true
+  standard_flow_enabled        = false
+  direct_access_grants_enabled = false
+  implicit_flow_enabled        = false
+  full_scope_allowed           = false
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "cicada_pop_publisher_audience" {
+  for_each                 = local.pop_keycloak_realms
+  realm_id                 = each.value
+  client_id                = keycloak_openid_client.cicada_pop_publisher[each.key].id
+  name                     = "pop-audience"
+  included_custom_audience = "pop"
+  add_to_id_token          = false
+  add_to_access_token      = true
+}
+
+resource "keycloak_openid_user_realm_role_protocol_mapper" "cicada_pop_publisher_roles" {
+  for_each            = local.pop_keycloak_realms
+  realm_id            = each.value
+  client_id           = keycloak_openid_client.cicada_pop_publisher[each.key].id
+  name                = "pop-roles"
+  claim_name          = "roles"
+  multivalued         = true
+  add_to_id_token     = false
+  add_to_access_token = true
+  add_to_userinfo     = false
+}
+
+locals {
+  cicada_pop_publisher_role_pairs = merge([
+    for realm_key, realm_id in local.pop_keycloak_realms : {
+      for role_name, role in {
+        "pop:deploy" = keycloak_role.pop_deploy[realm_key]
+        "pop:create" = keycloak_role.pop_create[realm_key]
+        } : "${realm_key}:${role_name}" => {
+        realm_key = realm_key
+        realm_id  = realm_id
+        role_id   = role.id
+        role_name = role.name
+      }
+    }
+  ]...)
+}
+
+resource "keycloak_generic_role_mapper" "cicada_pop_publisher_role_scope" {
+  for_each  = local.cicada_pop_publisher_role_pairs
+  realm_id  = each.value.realm_id
+  client_id = keycloak_openid_client.cicada_pop_publisher[each.value.realm_key].id
+  role_id   = each.value.role_id
+}
+
+resource "keycloak_openid_client_service_account_realm_role" "cicada_pop_publisher_role" {
+  for_each                = local.cicada_pop_publisher_role_pairs
+  realm_id                = each.value.realm_id
+  service_account_user_id = keycloak_openid_client.cicada_pop_publisher[each.value.realm_key].service_account_user_id
+  role                    = each.value.role_name
+}
+
+# Stored under `cicada/pop-publisher/<org>` (not `seven30/*`) so Seven30 CI,
+# ESO, and developer policies cannot read Cicada's publisher credentials.
+resource "vault_kv_secret_v2" "cicada_pop_publisher" {
+  for_each = local.pop_keycloak_realms
+  mount    = vault_mount.kv.path
+  name     = "cicada/pop-publisher/${each.key}"
+  data_json = jsonencode({
+    client_id     = keycloak_openid_client.cicada_pop_publisher[each.key].client_id
+    client_secret = keycloak_openid_client.cicada_pop_publisher[each.key].client_secret
+    token_url     = "https://auth.shdr.ch/realms/${each.key}/protocol/openid-connect/token"
+  })
 }
 
 resource "keycloak_openid_client" "turmeric" {

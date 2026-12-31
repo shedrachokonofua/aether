@@ -954,6 +954,17 @@ resource "kubernetes_manifest" "pop_api_ingress" {
           fromEntities = ["ingress"]
           toPorts      = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
         },
+        # Cicada control plane publishes design previews directly to pop-api:8080
+        # (port 8081 stays restricted to pop-origin and Delphi /internal/media/.*).
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "k8s:io.kubernetes.pod.namespace" = local.cicada_ns
+              "k8s:app.kubernetes.io/name"      = "cicada"
+            }
+          }]
+          toPorts = [{ ports = [{ port = "8080", protocol = "TCP" }] }]
+        },
         {
           fromEndpoints = [{
             matchLabels = {
