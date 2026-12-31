@@ -13,10 +13,13 @@ locals {
   daimyo_crd_release   = "b0b7efe817ee2ca958202c6f22e3e890e62db937"
 
   # Server digest (chart helpers treat a `sha256:`-prefixed tag as `repo@sha256:...`).
-  # b0b7efe8 (main pipeline 36930, build:daimyo-server 144846): sandbox-prepare-v1
-  # (prepareSandbox action, requireSandbox pod UID guard, slot holding lease), plus merged
-  # main changes (!225 workflow plumbing, !244, !246, !249). Additive migrations 0170-0174.
-  daimyo_server_tag = "sha256:1df76094cb9058a721c163399ef0b62b5cefc2bf938f19ee4f4a59a16e59631f"
+  # 62f9cf18 (so/daimyo!256, main pipeline 37121, build:daimyo-server 145820):
+  # pin launch inputs once and sign downloads before every backend attempt under the
+  # start lease (also includes 89b435a6: runner cut reasons and open tool calls).
+  # Zero changed files vs tested MR head 8b6e1b7e (pipeline 37034 passed).
+  # No migrations since b0b7efe8 (0170-0174 already applied).
+  # Way back: revert this file to sha256:1df76094cb9058a721c163399ef0b62b5cefc2bf938f19ee4f4a59a16e59631f (b0b7efe8).
+  daimyo_server_tag = "sha256:c4af841a15d481b675550c106ab09e1c2f54ad2307c5ea8249540bdeb5d9794e"
 
   # Sidecar digest.
   # b0b7efe8 (main pipeline 36930, build:daimyo-sidecar 144848): rebuilt at b0b7efe8.
