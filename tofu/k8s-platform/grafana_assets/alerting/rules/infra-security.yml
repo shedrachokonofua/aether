@@ -880,7 +880,7 @@ groups:
                     ServiceName = 'trivy-operator' AND MetricName = 'trivy_vulnerability_id'
                     AND Attributes['severity'] = 'Critical'
                     AND Attributes['fixed_version'] != ''
-                    AND TimeUnix > now() - INTERVAL 5 MINUTE
+                    AND TimeUnix > now() - INTERVAL 15 MINUTE
                   GROUP BY Attributes, ResourceAttributes['service.instance.id'], ServiceName
                   HAVING argMax(Value, TimeUnix) > 0
                 ) AS v
@@ -920,8 +920,8 @@ groups:
         noDataState: OK
         execErrState: Error
         for: 30m
-        # Tolerate report rotation gaps without resolving persistent CVE findings.
-        missingSeriesEvalsToResolve: 10
+        # Hold active series through missing scans for about 90 minutes (1m group interval).
+        missing_series_evals_to_resolve: 90
         labels:
           severity: warning
           domain: security

@@ -9,6 +9,8 @@
 #   - mirror sensor rows do not hide a silent main sensor
 #   - 10 minutes without data is Normal, 20 minutes is not
 #   - disk-smart-unhealthy ignores Flags bit 0 markers and still alerts on real failures
+#   - trivy-critical-vulns-exposed reports missingSeriesEvalsToResolve=90 from
+#     the provisioning API (confirms Grafana accepts missing_series_evals_to_resolve)
 # The disk SMART cases use otel.otel_metrics_gauge as their stub table; update
 # that stub if disk-smart-unhealthy moves to a filtered view.
 # Every other rule in the two files loads too, but its tables are absent here, so
@@ -277,6 +279,49 @@ assert_host_channels() {
   log "PASS only host='$SENSOR_HOST' has channel='page'"
 }
 
+# Checks that Grafana accepted missing_series_evals_to_resolve from infra-security.yml.
+# The provisioning API returns the field as missingSeriesEvalsToResolve and omits it
+# when no hold is set, so an absent or non-90 value must fail.
+assert_trivy_missing_series_hold() {
+  rule_json="$(http_get "${GRAFANA_URL}/api/v1/provisioning/alert-rules/trivy-critical-vulns-exposed")" \
+    || fail "Could not read trivy-critical-vulns-exposed from the Grafana provisioning API."
+  rule_flat="$(printf '%s' "$rule_json" | json_flatten)" \
+    || fail "Could not flatten provisioning API response for trivy-critical-vulns-exposed."
+  result="$(printf '%s\n' "$rule_flat" | awk -F'\t' '
+    BEGIN { count = 0 }
+    $1 == "missingSeriesEvalsToResolve" {
+      count++
+      val = $2
+    }
+    END {
+      if (count == 0) {
+        print "ABSENT"
+      } else if (count > 1) {
+        print "DUPLICATE:" count
+      } else {
+        print "VALUE:" val
+      }
+    }
+  ')"
+  case "$result" in
+    ABSENT)
+      fail "Rule 'trivy-critical-vulns-exposed' has no top-level missingSeriesEvalsToResolve field in the provisioning API response."
+      ;;
+    DUPLICATE:*)
+      fail "Rule 'trivy-critical-vulns-exposed' returned ${result#DUPLICATE:} top-level missingSeriesEvalsToResolve fields, expected 1."
+      ;;
+    VALUE:*)
+      observed="${result#VALUE:}"
+      ;;
+    *)
+      fail "Unexpected parse result for missingSeriesEvalsToResolve: ${result}"
+      ;;
+  esac
+  [ "$observed" = "90" ] \
+    || fail "Rule 'trivy-critical-vulns-exposed' has missingSeriesEvalsToResolve='${observed}', expected '90'."
+  log "PASS rule='trivy-critical-vulns-exposed' missingSeriesEvalsToResolve=${observed}"
+}
+
 main() {
   prepare_grafana_check
 
@@ -297,6 +342,7 @@ main() {
 
   wait_for_evaluations
   wait_for_disk_evaluations
+  assert_trivy_missing_series_hold
   assert_wait_seconds "$HOST_RULE" 300
   assert_wait_seconds "$ZEEK_RULE" 300
   assert_wait_seconds "$SURICATA_RULE" 300
