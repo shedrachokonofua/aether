@@ -5,7 +5,7 @@
 # uploaded files, and AI model cache under /data.
 
 locals {
-  snapotter_image = "ghcr.io/snapotter-hq/snapotter:latest"
+  snapotter_image = "ghcr.io/snapotter-hq/snapotter@sha256:98d34cf54e4063a475cd24f8b45d9948ea35e3cd96760124f698e3bd04f21819"
   snapotter_host  = "snapotter.home.shdr.ch"
   snapotter_port  = 1349
   snapotter_ns    = local.namespaces["snapotter"]
@@ -137,8 +137,9 @@ resource "kubernetes_deployment_v1" "snapotter" {
         node_selector        = local.snapotter_gpu_node_selector
 
         init_container {
-          name  = "bootstrap-local-admin"
-          image = local.snapotter_image
+          name              = "bootstrap-local-admin"
+          image             = local.snapotter_image
+          image_pull_policy = "IfNotPresent"
 
           command = ["/bin/sh", "-ec", <<-EOT
             set -eu
@@ -217,8 +218,9 @@ resource "kubernetes_deployment_v1" "snapotter" {
         }
 
         init_container {
-          name  = "bootstrap-ai-gpu-packages"
-          image = local.snapotter_image
+          name              = "bootstrap-ai-gpu-packages"
+          image             = local.snapotter_image
+          image_pull_policy = "IfNotPresent"
 
           command = ["/bin/sh", "-ec", <<-EOT
             set -eu
@@ -327,8 +329,9 @@ resource "kubernetes_deployment_v1" "snapotter" {
         }
 
         container {
-          name  = "snapotter"
-          image = local.snapotter_image
+          name              = "snapotter"
+          image             = local.snapotter_image
+          image_pull_policy = "IfNotPresent"
 
           env_from {
             secret_ref {
@@ -657,6 +660,9 @@ PY
       # Preserve that historical version-label key without masking future
       # changes to the authoritative hostname selector.
       spec[0].template[0].spec[0].node_selector["extensions.talos.dev/nvidia-container-toolkit-lts"],
+      # The completed Job keeps its historical image because its template is
+      # immutable. A new Job uses the pinned image.
+      spec[0].template[0].spec[0].container[0].image,
     ]
   }
 }
