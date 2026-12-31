@@ -54,10 +54,15 @@ locals {
   # 8f6c462f (main pipeline 36482, build-image 142212, chart:publish 142214): !288 keeps the policy
   # registry when a GitLab listing or status write fails after a good Kubernetes read, so Grafana
   # alerts stay accepted. No new migrations or chart template/value changes.
-  cicada_release        = "8f6c462f6e20ae319b9d6f2659a1a008ee049b7b"
-  cicada_daimyo_release = "8f6c462f6e20ae319b9d6f2659a1a008ee049b7b"
+  # e0eac5e9 (main pipeline 36864, build-image 144591, build-design-image 144592, chart:publish 144593):
+  # carries !296 (designer containment: blocked_external, 1h/2h/2h deadlines, per-op maxTurns/childMaxTurns;
+  # bundleVersion 30 -> 31), !299 (coalesce intent.replan & handle transitional states), e0e39ee5,
+  # Renovate digest updates, and !300 (declarative [design.preview] contract, /v4/effects/publish-preview,
+  # migration 0028_design_candidates.sql; unblocked by so/aether!929 CICADA_POP_* OIDC env vars).
+  cicada_release        = "e0eac5e9580c203a190ba74d15c0023448eac895"
+  cicada_daimyo_release = "e0eac5e9580c203a190ba74d15c0023448eac895"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:8a5cb6c7583313d90b7f130e51a64606f003cec4868b454427dafce6fc555783"
+  cicada_image_digest   = "sha256:4ef6336dc43ae0a873a767820a943f4b6d7e6a74d703a24a5df305d7ed8267aa"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -884,10 +889,10 @@ resource "helm_release" "cicada_daimyo" {
       }
       sandboxes = {
         builder = {
-          image = "${local.cicada_registry_host}/so/cicada/design@sha256:7c187fc153e1eff7203f4e6d0da81f7d13ee525ab9e6f0ef0a676c8195fdeefc"
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:7a98eed0c4235a4ec4a15914e35e55a9cc5e6a9fcde0396a8cc97abb1d41cfbd"
         }
         design = {
-          image = "${local.cicada_registry_host}/so/cicada/design@sha256:7c187fc153e1eff7203f4e6d0da81f7d13ee525ab9e6f0ef0a676c8195fdeefc"
+          image = "${local.cicada_registry_host}/so/cicada/design@sha256:7a98eed0c4235a4ec4a15914e35e55a9cc5e6a9fcde0396a8cc97abb1d41cfbd"
         }
       }
       cedarPolicies = {
