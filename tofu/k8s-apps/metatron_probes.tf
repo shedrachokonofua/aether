@@ -90,6 +90,10 @@ resource "helm_release" "kubescape" {
       # request (>60s), stalling kube-controller-manager's metadataInformer and freezing
       # ResourceQuota cluster-wide. Chart 1.43.0 also defaults VEX maxObjectSize to 10 MB.
       disableVirtualCRDs = true
+      # storage v0.0.451 needed one disk write for each 4 KiB, so large results passed the 34s
+      # create limit. Rollback: remove this override to return to the chart 1.43.0 default
+      # (v0.0.451). Remove it at chart 1.44.0 or later, which uses v0.0.470 by default.
+      image = { tag = "v0.0.470@sha256:5b2be7741e3bbf0f418f9caf01d1db11440ba51e37b60a75bee06267514678f5" }
     }
   })]
 }
