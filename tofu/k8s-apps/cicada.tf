@@ -63,10 +63,15 @@ locals {
   # carries !303 (merge of !298): Cicada starts Triage again for a saved alert after a failed start,
   # without a Grafana resend and never twice for one alert. Migration 0029_episode_starts.sql is
   # additive and runs on serve start. No new env vars or chart template/value changes.
-  cicada_release        = "6446cd5531a8de6211150d1994bb14ec18da73cb"
-  cicada_daimyo_release = "6446cd5531a8de6211150d1994bb14ec18da73cb"
+  # 08b408d0 (main pipeline 37053, build-image 145506, build-design-image 145507, chart:publish 145508):
+  # carries !301 (lease recovery: a write turn starts only after the branch lease grant, and a Builder or
+  # Designer without the lease gets a new one without a Lead replan) and keeps !303 (alert Triage
+  # recovery, migration 0029_episode_starts.sql). No new env vars or chart values. sandboxes.*.image and
+  # bundleVersion 31 stay unchanged because no file under design/ changed.
+  cicada_release        = "08b408d08aaa53c7aa7912a20182b88fd4023eb8"
+  cicada_daimyo_release = "08b408d08aaa53c7aa7912a20182b88fd4023eb8"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:1d88239bafb41aa3e79183108a349c5202792366335a3d04f02df2c163a02512"
+  cicada_image_digest   = "sha256:6202b7921cb2e3e042fbf694f77c8eca519aa514e4d47a656a0093789943810b"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
