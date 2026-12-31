@@ -399,19 +399,20 @@ resource "talos_machine_configuration_apply" "this" {
             }
             # Live heap is 1.2-3 GB, but Go's default GC target (2x live)
             # let the busy API servers sit at 7-10 GB RSS for the 30 days to
-            # 2026-10-15. At 5 GiB both trinity (5.06 GiB) and neo (4.93 GiB)
-            # hit the Go GC limiter wall and trinity burned 7-10.8 cores in
-            # GC thrash. Paired with goaway-chance=0.001, 7 GiB gives enough
-            # headroom to stay out of GC thrash without returning to 10 GB RSS.
-            env = {
-              GOMEMLIMIT = "7GiB"
-            }
+            # 2026-10-15. A 5 GiB target was too low: both trinity (5.06 GiB)
+            # and neo (4.93 GiB) hit the Go GC limiter wall and trinity burned
+            # 7-10.8 cores in GC thrash. 7 GiB, paired with goaway-chance=0.001,
+            # stayed out of thrash.
+            # Do not set env.GOMEMLIMIT here. Talos derives GOMEMLIMIT from the
+            # memory limit (95%, about 7.6 GiB) and appends it, so a repo entry
+            # would duplicate it. A pod with a full memory limit is not a target
+            # of the default Talos kill rule.
             resources = {
               requests = {
                 cpu    = "200m"
                 memory = "3Gi"
               }
-              limits = { memory = "10Gi" }
+              limits = { memory = "8Gi" }
             }
           }
           etcd = {
