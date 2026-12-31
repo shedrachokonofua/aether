@@ -1,17 +1,15 @@
-# Enforce one container registry cleanup policy on every project that has
-# container images. GitLab has no instance-wide default, so this runs daily via
+# Keep project container registry cleanup policies disabled and prune only
+# build-cache repositories (`cache` and `*/cache`). GitLab has no instance-wide
+# default cleanup policy, so this runs daily via
 # gitlab-registry-cleanup-policy.timer to cover projects that start pushing.
 # Projects without images are skipped: GitLab's ContainerExpirationPolicyWorker
 # disables their policies daily (disable_policies_without_container_repositories).
-# Deleted tags are reclaimed by the registry metadata database's online GC.
 #
-# Retention sizing (re-audited 2026-12-18 on 511 GB disk after hitting 100%):
-# - name_regex_keep protects :latest, :main, OCI Helm charts (0.1.0-<sha>,
-#   0.2.34 — ~5 MB total), and versioned release/base tags (v0.2.34, 18.3,
-#   0.11.0-amd64, 2.0.3-agent-* — ~6.1 GB total) without matching commit SHAs.
-# - keep_n: 10 + older_than: 14d prevents multi-GB dev/ML/sandbox repos
-#   (android-emulator-kasm, augur-ml, daimyo-*) from exhausting the 511 GB disk
-#   while preserving two full weeks of rollback headroom on pinned digests.
+# The `ci` (`<project>/ci`) and `unbaked-*` deletion passes are held because
+# this script cannot read a complete list of pinned and running images from
+# inside the GitLab container. Each run reports this gap after the remaining
+# passes and exits 1 so the timer service fails loudly.
+# Deleted cache tags are reclaimed by the registry metadata database's online GC.
 POLICY = {
   enabled: false, # Paused: the policies delete images that so/aether still pins.
   cadence: '1d',
@@ -74,64 +72,5 @@ end
 
 puts "registry cache pruning: deleted_tags=#{cache_deleted} failed=#{cache_failed}"
 
-# CI environment repositories (`<project>/ci`) accumulate hundreds of SHA and
-# `in-*` input-hash tags within days. Prune them aggressively to the newest
-# CI_KEEP_N tags once older than CI_OLDER_THAN while keeping :latest/:main/semver.
-CI_KEEP_N = 5
-CI_OLDER_THAN = '7d'
-ci_deleted = 0
-ci_failed = 0
-ContainerRepository.includes(:project).where("container_repositories.name = 'ci' OR container_repositories.name LIKE '%/ci'").find_each do |repo|
-  CACHE_MAX_PASSES.times do
-    result = Projects::ContainerRepository::CleanupTagsService.new(
-      container_repository: repo,
-      current_user: nil,
-      params: {
-        'name_regex_delete' => '.*',
-        'name_regex_keep' => POLICY[:name_regex_keep],
-        'keep_n' => CI_KEEP_N,
-        'older_than' => CI_OLDER_THAN,
-        'container_expiration_policy' => true
-      }
-    ).execute
-
-    if result[:status] != :success
-      ci_failed += 1
-      warn "FAIL #{repo.path}: #{result[:message]}"
-      break
-    end
-
-    deleted = Array(result[:deleted]).size
-    ci_deleted += deleted
-    break if deleted.zero?
-  end
-end
-
-puts "registry ci pruning: deleted_tags=#{ci_deleted} failed=#{ci_failed}"
-
-# Intermediate `unbaked-*` build tags (e.g. deskplane android-emulator-kasm)
-# are multi-GB staging artifacts and never pinned in production; prune after 1d.
-unbaked_deleted = 0
-unbaked_failed = 0
-ContainerRepository.includes(:project).find_each do |repo|
-  result = Projects::ContainerRepository::CleanupTagsService.new(
-    container_repository: repo,
-    current_user: nil,
-    params: {
-      'name_regex_delete' => '^unbaked-.*$',
-      'keep_n' => 0,
-      'older_than' => '1d',
-      'container_expiration_policy' => true
-    }
-  ).execute
-
-  if result[:status] != :success
-    unbaked_failed += 1
-    warn "FAIL unbaked #{repo.path}: #{result[:message]}"
-  else
-    unbaked_deleted += Array(result[:deleted]).size
-  end
-end
-
-puts "registry unbaked pruning: deleted_tags=#{unbaked_deleted} failed=#{unbaked_failed}"
-exit(failed.zero? && cache_failed.zero? && ci_failed.zero? && unbaked_failed.zero? ? 0 : 1)
+puts 'registry cleanup protection: incomplete; held passes=ci,unbaked; missing=pinned and running image inventory'
+exit 1
