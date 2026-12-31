@@ -764,6 +764,97 @@ groups:
           summary: "CNPG postgres working set >85% of limit on {{ $labels.namespace }}/{{ $labels.pod }}"
           description: "Container postgres (excluding plugin-barman-cloud) working set is {{ $values.B.Value | printf \"%.1f\" }}% of its memory limit on {{ $labels.namespace }}/{{ $labels.pod }}."
 
+      - uid: cnpg-talos-killed-database
+        title: Talos Killed a Database
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              rawSql: |
+                WITH kills AS (
+                  SELECT extract(Body, 'kubepods/(?:burstable/|besteffort/)?pod([0-9a-f-]+)') AS pod_uid,
+                         argMax(ServiceName, Timestamp) AS node,
+                         count() AS kill_count
+                  FROM otel.otel_logs
+                  WHERE startsWith(ServiceName, 'talos-')
+                    AND ResourceAttributes['log.stream'] = 'talos-kmsg'
+                    AND Timestamp > now() - INTERVAL 10 MINUTE
+                    AND startsWith(Body, '[talos] ')
+                    AND position(Body, 'runtime.OOMController') > 0
+                    AND position(Body, 'Sending SIGKILL to cgroup') > 0
+                  GROUP BY pod_uid
+                  HAVING pod_uid != ''
+                ),
+                pods AS (
+                  SELECT Attributes['uid'] AS pod_uid,
+                         argMax(Attributes['namespace'], TimeUnix) AS namespace,
+                         argMax(Attributes['pod'], TimeUnix) AS pod
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'kube-state-metrics'
+                    AND MetricName = 'kube_pod_info'
+                    AND Attributes['uid'] != ''
+                    AND TimeUnix > now() - INTERVAL 30 MINUTE
+                  GROUP BY pod_uid
+                ),
+                cnpg AS (
+                  SELECT Attributes['namespace'] AS namespace,
+                         Attributes['pod'] AS pod
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'cnpg'
+                    AND MetricName = 'cnpg_collector_up'
+                    AND Attributes['namespace'] != ''
+                    AND Attributes['pod'] != ''
+                    AND TimeUnix > now() - INTERVAL 30 MINUTE
+                  GROUP BY namespace, pod
+                )
+                SELECT p.namespace AS namespace,
+                       p.pod AS pod,
+                       k.node AS node,
+                       toFloat64(sum(k.kill_count)) AS value
+                FROM kills k
+                INNER JOIN pods p ON k.pod_uid = p.pod_uid
+                INNER JOIN cnpg c ON p.namespace = c.namespace AND p.pod = c.pod
+                GROUP BY namespace, pod, node
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          domain: database
+        annotations:
+          summary: "{{ $labels.pod }} killed by Talos in {{ $labels.namespace }} on {{ $labels.node }}"
+          description: "Talos runtime.OOMController logged {{ $values.B.Value | printf \"%.0f\" }} SIGKILL line(s) for database pod {{ $labels.namespace }}/{{ $labels.pod }} on {{ $labels.node }} in the last 10 minutes. Inspect node memory pressure and talosctl -n {{ $labels.node }} get oomactions."
+
       - uid: k8s-pvc-usage-warning
         title: Kubernetes PVC Usage >=85%
         condition: C
