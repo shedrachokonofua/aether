@@ -9,6 +9,11 @@ locals {
   remux_ns     = local.namespaces["remux"]
   remux_labels = { app = "remux" }
 
+  # Stopped on 2026-12-23: the owner is retiring this app. Its data stays until
+  # they say otherwise. To bring the app back, set this to true and restore its
+  # hostname in ../k8s-platform/namespace_contracts.tf.
+  remux_enabled = false
+
   # Remux reaches two of its addons (aiometadata, aiostreams) through the home
   # gateway's Caddy; these are all the shdr.ch, cluster and private addresses
   # in its data on 2026-12-05. Those names resolve through the cluster
@@ -111,9 +116,7 @@ resource "kubernetes_deployment_v1" "remux" {
   }
 
   spec {
-    # Stopped on 2026-12-23: the owner is retiring this app. Its data stays until
-    # they say otherwise. Set this back to 1 to bring the app back.
-    replicas = 0
+    replicas = local.remux_enabled ? 1 : 0
 
     strategy {
       type = "Recreate"
@@ -368,11 +371,14 @@ resource "kubernetes_manifest" "remux_route" {
       namespace = local.remux_ns
     }
     spec = {
-      parentRefs = [{
+      # A stopped app's route is detached, not deleted: the deploy pipeline
+      # refuses deletes. Both lists must be empty together, because Kyverno
+      # rejects a hostname that the namespace contract no longer declares.
+      parentRefs = local.remux_enabled ? [{
         name      = "main-gateway"
         namespace = "default"
-      }]
-      hostnames = [local.remux_host]
+      }] : []
+      hostnames = local.remux_enabled ? [local.remux_host] : []
       rules = [{
         matches = [{
           path = {

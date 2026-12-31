@@ -14,6 +14,11 @@ locals {
   nextexplorer_labels   = { app = "nextexplorer" }
   nextexplorer_oidc_url = local.oidc_issuer_url
   nextexplorer_public   = "https://${local.nextexplorer_host}"
+
+  # Stopped on 2026-12-23: the owner is retiring this app. Its data stays until
+  # they say otherwise. To bring the app back, set this to true and restore its
+  # hostname in ../k8s-platform/namespace_contracts.tf.
+  nextexplorer_enabled = false
 }
 
 # =============================================================================
@@ -109,9 +114,7 @@ resource "kubernetes_deployment_v1" "nextexplorer" {
   }
 
   spec {
-    # Stopped on 2026-12-23: the owner is retiring this app. Its data stays until
-    # they say otherwise. Set this back to 1 to bring the app back.
-    replicas = 0
+    replicas = local.nextexplorer_enabled ? 1 : 0
 
     strategy {
       type = "Recreate"
@@ -348,11 +351,14 @@ resource "kubernetes_manifest" "nextexplorer_route" {
       namespace = local.nextexplorer_ns
     }
     spec = {
-      parentRefs = [{
+      # A stopped app's route is detached, not deleted: the deploy pipeline
+      # refuses deletes. Both lists must be empty together, because Kyverno
+      # rejects a hostname that the namespace contract no longer declares.
+      parentRefs = local.nextexplorer_enabled ? [{
         name      = "main-gateway"
         namespace = "default"
-      }]
-      hostnames = [local.nextexplorer_host]
+      }] : []
+      hostnames = local.nextexplorer_enabled ? [local.nextexplorer_host] : []
       rules = [{
         matches = [{
           path = {

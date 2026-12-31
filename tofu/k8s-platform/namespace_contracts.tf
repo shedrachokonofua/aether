@@ -954,10 +954,11 @@ locals {
       create_s3_backup_secret = false,
       description             = "Shared media automation stack"
       registry_access         = "dockerhub",
+      # nextExplorer is stopped. To bring it back, restore files.home.shdr.ch
+      # here and set nextexplorer_enabled to true in ../k8s-apps/nextexplorer.tf.
       hostnames = [
         "aiostreams.home.shdr.ch",
         "aiometadata.home.shdr.ch",
-        "files.home.shdr.ch",
         "lidarr.home.shdr.ch",
         "prowlarr.home.shdr.ch",
         "radarr.home.shdr.ch",
@@ -980,9 +981,9 @@ locals {
       source_file             = "tofu/home/kubernetes/remux.tf",
       egress                  = "internet",
       registry_access         = "github",
-      hostnames = [
-        "remux.home.shdr.ch",
-      ],
+      # Remux is stopped. To bring it back, restore
+      # hostnames = ["remux.home.shdr.ch"] here and set remux_enabled to true
+      # in ../k8s-apps/remux.tf.
       extra_labels = {
         "goldilocks.fairwinds.com/enabled" = "true"
         # The VPN sidecar needs NET_ADMIN, which baseline forbids.
