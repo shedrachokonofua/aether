@@ -324,6 +324,20 @@ Current DB dump flow:
 - The sync mirrors `aether-db-dumps` to `/mnt/hdd/data/backups/seaweed-db-dumps/aether-db-dumps`.
   That path is the mountpoint of its own ZFS dataset `hdd/db-dumps` (see below), not part of `hdd/data`;
   the sync script and playbook refuse to run if it is not a dedicated mount
+- Each object downloads to a temporary file first. The script fetches the normalized key, prefers
+  the listed size of the exact key over a repeated-prefix alias, and compares the temporary file
+  size with that listed size before renaming over the target. On a size mismatch or any other
+  download error, it removes the temporary file, keeps the old target unchanged, and exits nonzero
+- Each run that reaches its own exit prints one line to stdout (`_SYSTEMD_UNIT` is
+  `seaweed-db-dumps-sync.service`, shipped to ClickHouse via `monitored_systemd_units_extra` in
+  `ansible/inventory/hosts.yml`):
+  - Success: `seaweed-db-dumps-sync result=success objects=<int> downloaded=<int> removed=<int>`
+  - Failure: `seaweed-db-dumps-sync result=fail reason=<size-mismatch|not-mounted|error>`
+  - Collector limit: the agent matches `_SYSTEMD_UNIT` only, so systemd's own failure messages do
+    not arrive, and a killed run prints no line
+- Two alerts cover this job (failed run and stale or missing successful run). The alerts arrive in
+  the **second release**, after the operator runs `task configure:backup` and central logs show a
+  successful run of the fixed job
 - Backrest carries that mirror offsite through its existing `/mnt/hdd/data` plan. Restic descends into
   nested mounts unless `--one-file-system` is passed, and the plans do not pass it (only
   `backup-backups-vm` has extra flags), so the nested dataset stays in the plan
@@ -450,7 +464,10 @@ deleted after the best attempt of each of the 106 albums that looked complete
 but had not reached the library (74.8 GB) was moved to
 `/mnt/hdd/data/ml/mingus/audio-unverified/`. Its 125 unfinished torrents and
 the `mingus` category were removed from qBittorrent; the `mingus` category
-is still present in SABnzbd's own configuration.
+is still present in SABnzbd's own configuration. This paragraph describes the
+earlier deployment. Mingus was declared again from 2026-12-29 in
+`tofu/k8s-apps/mingus.tf`, and the retained items in this paragraph were not
+checked again.
 
 Backrest does **not** mount or snapshot `/mnt/hdd/seaweedfs/current`; that directory is Seaweed's
 live internal storage and is not a stable backup interface.

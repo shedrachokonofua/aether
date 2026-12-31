@@ -1243,24 +1243,41 @@
               url = urllib.parse.urljoin(ENDPOINT.rstrip("/") + "/", canonical_uri.lstrip("/"))
               return url, headers
 
-          def download(key, target):
+          def download(key, target, expected_size):
               tmp = target.with_name(f".{target.name}.tmp")
               tmp.parent.mkdir(parents=True, exist_ok=True)
-              if tmp.exists():
-                  tmp.unlink()
-              url, headers = signed_get_url(key)
-              request = urllib.request.Request(url, headers=headers, method="GET")
-              with urllib.request.urlopen(request, timeout=120) as response:
-                  with tmp.open("wb") as out:
-                      shutil.copyfileobj(response, out, length=1024 * 1024)
-              tmp.replace(target)
+              tmp.unlink(missing_ok=True)
+              try:
+                  url, headers = signed_get_url(key)
+                  request = urllib.request.Request(url, headers=headers, method="GET")
+                  with urllib.request.urlopen(request, timeout=120) as response:
+                      with tmp.open("wb") as out:
+                          shutil.copyfileobj(response, out, length=1024 * 1024)
+                  actual_size = tmp.stat().st_size
+                  if actual_size != expected_size:
+                      raise SizeMismatchError(
+                          f"size mismatch for {key}: expected {expected_size} bytes, got {actual_size} bytes"
+                      )
+                  tmp.replace(target)
+              except BaseException:
+                  tmp.unlink(missing_ok=True)
+                  raise
+
+          class NotMountedError(Exception):
+              pass
+
+          class SizeMismatchError(Exception):
+              pass
+
+          def emit_result(line):
+              print(line, flush=True)
 
           def main():
               # The mirror must live on the dedicated hdd/db-dumps dataset (no
               # snapshots). Writing it to the parent hdd/data dataset would pin
               # expired dumps in its long-lived snapshots.
               if not os.path.ismount("{{ seaweed_db_dump_sync_dir }}"):
-                  sys.exit("{{ seaweed_db_dump_sync_dir }} is not a mountpoint; refusing to sync")
+                  raise NotMountedError("{{ seaweed_db_dump_sync_dir }} is not a mountpoint; refusing to sync")
               DEST.mkdir(parents=True, exist_ok=True)
               expected = {}
 
@@ -1269,27 +1286,42 @@
                   if key.endswith("/"):
                       continue
                   normalized = collapse_repeated_prefix(key)
-                  if normalized in expected:
-                      continue
-                  expected[normalized] = int(obj.get("Size", 0))
+                  size = int(obj.get("Size", 0))
+                  if key == normalized:
+                      expected[normalized] = size
+                  elif normalized not in expected:
+                      expected[normalized] = size
 
               downloads = []
               for key, size in sorted(expected.items()):
                   target = DEST / key
                   if target.exists() and target.stat().st_size == size:
                       continue
-                  downloads.append((key, target))
+                  downloads.append((key, target, size))
 
               downloaded = 0
               if downloads:
+                  first_error = None
+                  size_mismatch = None
                   with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
                       future_to_key = {
-                          executor.submit(download, key, target): key
-                          for key, target in downloads
+                          executor.submit(download, key, target, size): key
+                          for key, target, size in downloads
                       }
                       for future in concurrent.futures.as_completed(future_to_key):
-                          future.result()
-                          downloaded += 1
+                          try:
+                              future.result()
+                              downloaded += 1
+                          except SizeMismatchError as exc:
+                              if size_mismatch is None:
+                                  size_mismatch = exc
+                          except Exception as exc:
+                              if first_error is None:
+                                  first_error = exc
+                  if size_mismatch is not None:
+                      raise size_mismatch
+                  if first_error is not None:
+                      raise first_error
 
               removed = 0
               for path in sorted(DEST.rglob("*"), reverse=True):
@@ -1304,14 +1336,31 @@
                       path.unlink()
                       removed += 1
 
-              print(f"synced {len(expected)} objects to {DEST}; downloaded={downloaded}; removed={removed}")
+              return len(expected), downloaded, removed
 
           if __name__ == "__main__":
               try:
-                  main()
+                  objects, downloaded, removed = main()
+              except NotMountedError as exc:
+                  print(str(exc), file=sys.stderr, flush=True)
+                  emit_result("seaweed-db-dumps-sync result=fail reason=not-mounted")
+                  sys.exit(1)
+              except SizeMismatchError as exc:
+                  print(str(exc), file=sys.stderr, flush=True)
+                  emit_result("seaweed-db-dumps-sync result=fail reason=size-mismatch")
+                  sys.exit(1)
               except subprocess.CalledProcessError as exc:
-                  sys.stderr.write(exc.stderr)
-                  raise
+                  if exc.stderr:
+                      print(exc.stderr, file=sys.stderr, end="" if exc.stderr.endswith("\n") else "\n", flush=True)
+                  emit_result("seaweed-db-dumps-sync result=fail reason=error")
+                  sys.exit(1)
+              except Exception as exc:
+                  print(f"{type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                  emit_result("seaweed-db-dumps-sync result=fail reason=error")
+                  sys.exit(1)
+              emit_result(
+                  f"seaweed-db-dumps-sync result=success objects={objects} downloaded={downloaded} removed={removed}"
+              )
 
     - name: Create SeaweedFS DB dump sync service
       ansible.builtin.copy:
