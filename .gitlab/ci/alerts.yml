@@ -136,3 +136,29 @@ grafana-alerts-test:
     - sh scripts/check-grafana-ids-alerts.sh
     - sh scripts/check-grafana-augur-alerts.sh
     - sh scripts/check-grafana-tls-renewal-alert.sh
+
+# Both profiler loss alerts, on a temporary ClickHouse and the pinned collector.
+profiler-loss-alerts:
+  stage: test
+  tags: [build-stack-medium]
+  image: $NIX_CI_IMAGE
+  timeout: 20m
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - tofu/k8s-platform/grafana_assets/alerting/rules/infra-k8s.yml
+        - tofu/k8s-platform/otel_profiling.tf
+        - clickhouse/20-otel-schema.sql
+        - config/otel-collector-image.txt
+        - flake.nix
+        - flake.lock
+        - scripts/check-profiler-loss-alerts.sh
+        - scripts/fixtures/profiler-loss-alerts/**/*
+        - scripts/ci-nix-run.sh
+        - .gitlab-ci.yml
+        - .gitlab/ci/alerts.yml
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - sh scripts/ci-nix-run.sh bash clickhouse caddy curl jq yq-go coreutils findutils gawk gnused gnugrep -- bash scripts/check-profiler-loss-alerts.sh

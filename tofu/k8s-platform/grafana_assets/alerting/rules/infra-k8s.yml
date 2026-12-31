@@ -1418,7 +1418,7 @@ groups:
         data:
           - refId: A
             relativeTimeRange:
-              from: 600
+              from: 21900
               to: 0
             datasourceUid: clickhouse
             model:
@@ -1431,63 +1431,107 @@ groups:
               queryType: sql
               editorType: sql
               rawSql: |
-                WITH direct_refusals AS (
+                WITH observations AS (
                   SELECT
+                    ServiceName AS service,
+                    ResourceAttributes['service.instance.id'] AS instance,
+                    MetricName AS metric,
+                    Attributes AS attrs,
+                    TimeUnix AS t,
+                    Value AS v,
                     coalesce(nullIf(Attributes['node'], ''), nullIf(ResourceAttributes['k8s.node.name'], ''), 'unknown') AS node,
-                    sum(delta) AS refused
-                  FROM (
-                    SELECT
-                      Attributes,
-                      ResourceAttributes,
-                      StartTimeUnix,
-                      arraySum(arrayMap((d, x) -> if(d < 0, x, d),
-                        arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),
-                        arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
-                    FROM otel.otel_metrics_sum
-                    WHERE (ServiceName = 'otel-profiler' OR Attributes['exported_job'] = 'otel-profiler')
-                      AND MetricName IN (
+                    multiIf(
+                      MetricName IN (
                         'otelcol_processor_refused_profile_samples',
-                        'otelcol_processor_memory_limiter_refused_profile_samples',
-                        'otelcol_processor_refused_metric_points',
-                        'otelcol_processor_refused_log_records',
-                        'otelcol_processor_refused_spans',
-                        'otelcol_receiver_refused_profile_samples',
-                        'otelcol_exporter_send_failed_profile_samples'
-                      )
-                      AND TimeUnix > now() - INTERVAL 300 SECOND
-                    GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, ResourceAttributes, StartTimeUnix
-                  )
-                  GROUP BY node
+                        'otelcol_processor_memory_limiter_refused_profile_samples'
+                      ), Attributes['processor'] IN ('', 'memory_limiter'),
+                      MetricName IN ('otelcol_processor_incoming_items', 'otelcol_processor_outgoing_items'),
+                      Attributes['processor'] = 'memory_limiter',
+                      0
+                    ) AS is_loss_series
+                  FROM otel.otel_metrics_sum
+                  WHERE ServiceName = 'otelcol-ebpf-profiler'
+                    AND MetricName IN (
+                      'otelcol_processor_refused_profile_samples',
+                      'otelcol_processor_memory_limiter_refused_profile_samples',
+                      'otelcol_processor_incoming_items',
+                      'otelcol_processor_outgoing_items',
+                      'otelcol_process_uptime'
+                    )
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix >= now() - INTERVAL 21900 SECOND
+                    AND TimeUnix <= now()
                 ),
-                mem_limiter_gap AS (
+                series AS (
                   SELECT
-                    coalesce(nullIf(Attributes['node'], ''), nullIf(ResourceAttributes['k8s.node.name'], ''), 'unknown') AS node,
-                    greatest(0, sumIf(delta, MetricName = 'otelcol_processor_incoming_items') - sumIf(delta, MetricName = 'otelcol_processor_outgoing_items')) AS dropped
-                  FROM (
-                    SELECT
-                      MetricName,
-                      Attributes,
-                      ResourceAttributes,
-                      StartTimeUnix,
-                      arraySum(arrayMap((d, x) -> if(d < 0, x, d),
-                        arrayDifference(arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value))))),
-                        arrayMap(p -> p.2, arraySort(groupArray((TimeUnix, Value)))))) AS delta
-                    FROM otel.otel_metrics_sum
-                    WHERE (ServiceName = 'otel-profiler' OR Attributes['exported_job'] = 'otel-profiler')
-                      AND MetricName IN ('otelcol_processor_incoming_items', 'otelcol_processor_outgoing_items')
-                      AND Attributes['processor'] = 'memory_limiter'
-                      AND TimeUnix > now() - INTERVAL 300 SECOND
-                    GROUP BY ServiceName, MetricName, ResourceAttributes['service.instance.id'], Attributes, ResourceAttributes, StartTimeUnix
-                  )
-                  GROUP BY node
+                    service,
+                    instance,
+                    metric,
+                    arraySort(arrayDistinct(groupArray((t, v, node)))) AS points
+                  FROM observations
+                  WHERE is_loss_series
+                  GROUP BY service, metric, instance, attrs
+                ),
+                steps AS (
+                  SELECT
+                    service,
+                    instance,
+                    metric,
+                    step.1 AS q,
+                    step.2 AS increase,
+                    step.3 AS node
+                  FROM series
+                  ARRAY JOIN arrayFilter(
+                    s -> s.1 > now() - INTERVAL 300 SECOND AND s.2 > 0,
+                    arrayMap(
+                      (p, previous) -> (p.1, if(p.2 < previous, p.2, p.2 - previous), p.3),
+                      points,
+                      arrayPushFront(arrayPopBack(arrayMap(p -> p.2, points)), toFloat64(0))
+                    )
+                  ) AS step
+                ),
+                processes AS (
+                  SELECT
+                    service,
+                    instance,
+                    groupUniqArray(t) AS times,
+                    groupArrayIf((t, v), metric = 'otelcol_process_uptime') AS uptimes
+                  FROM observations
+                  GROUP BY service, instance
+                ),
+                dated AS (
+                  SELECT
+                    s.service AS service,
+                    s.instance AS instance,
+                    s.metric AS metric,
+                    s.increase AS increase,
+                    s.node AS node,
+                    multiIf(
+                      arrayExists(x -> x < s.q AND x >= s.q - INTERVAL 90 SECOND, p.times), 'known',
+                      arrayExists(x -> x < s.q, p.times), 'unknown',
+                      arrayExists(u -> u.1 = s.q AND u.2 <= 90, p.uptimes), 'known',
+                      'unknown'
+                    ) AS loss_time
+                  FROM steps AS s
+                  INNER JOIN processes AS p ON p.service = s.service AND p.instance = s.instance
+                ),
+                per_process AS (
+                  SELECT
+                    node,
+                    loss_time,
+                    greatest(
+                      sumIf(increase, metric = 'otelcol_processor_refused_profile_samples'),
+                      sumIf(increase, metric = 'otelcol_processor_memory_limiter_refused_profile_samples'),
+                      sumIf(increase, metric = 'otelcol_processor_incoming_items')
+                        - sumIf(increase, metric = 'otelcol_processor_outgoing_items'),
+                      0
+                    ) AS lost
+                  FROM dated
+                  GROUP BY service, instance, node, loss_time
                 )
-                SELECT node, toFloat64(sum(val)) AS value
-                FROM (
-                  SELECT node, refused AS val FROM direct_refusals
-                  UNION ALL
-                  SELECT node, dropped AS val FROM mem_limiter_gap
-                )
-                GROUP BY node
+                SELECT node, loss_time, toFloat64(sum(lost)) AS value
+                FROM per_process
+                GROUP BY node, loss_time
                 HAVING value > 0
               refId: A
           - refId: B
@@ -1509,16 +1553,154 @@ groups:
               refId: C
         noDataState: OK
         execErrState: Error
-        for: 5m
+        for: 0s
         labels:
           severity: warning
           domain: observability
         annotations:
           runbook_url: 'https://grafana.home.shdr.ch/d/otel-correlation-health/otel-correlation-coverage-and-health'
-          evidence_cmd: 'task ctl -- coverage && kubectl -n observability logs -l app.kubernetes.io/name=otel-profiler --field-selector spec.nodeName={{ $labels.node }} --tail=100'
-          summary: 'OTel eBPF profiler refusing samples on {{ $labels.node }} ({{ $values.B.Value | printf "%.0f" }} refused/dropped in 5m)'
-          description: 'The otel-profiler DaemonSet on {{ $labels.node }} is refusing or dropping profile samples at memory_limiter or export. Sustained refusals blind workload CPU profiling on this node. Check profiler RSS, GOMEMLIMIT, and memory_limiter settings in tofu/k8s-platform/otel_profiling.tf.'
-
+          evidence_cmd: 'task ctl -- coverage && kubectl -n observability get pods -o name -l app.kubernetes.io/name=otel-profiler --field-selector spec.nodeName={{ $labels.node }} | xargs -I POD kubectl -n observability logs POD --tail=100'
+          summary: 'Memory limiter refused CPU profile samples on {{ $labels.node }} ({{ $values.B.Value | printf "%.0f" }} samples, loss time {{ $labels.loss_time }})'
+          description: 'The memory_limiter of the eBPF profiler on {{ $labels.node }} refused profile samples. {{ if eq $labels.loss_time "known" }}The loss occurred between two scrapes at most 90 seconds apart.{{ else }}The loss time is unknown. The loss can be older than the alert window.{{ end }} Check profiler RSS, GOMEMLIMIT and the memory_limiter settings in tofu/k8s-platform/otel_profiling.tf. Export losses have their own alert (OTel Profile Export Loss).'
+      - uid: otel-profile-export-loss
+        title: OTel Profile Export Loss
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 21900
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                WITH observations AS (
+                  SELECT
+                    ServiceName AS service,
+                    ResourceAttributes['service.instance.id'] AS instance,
+                    MetricName AS metric,
+                    Attributes AS attrs,
+                    TimeUnix AS t,
+                    Value AS v,
+                    coalesce(
+                      nullIf(if(ServiceName = 'otelcol-ebpf-profiler', Attributes['node'], ''), ''),
+                      nullIf(if(ServiceName = 'otelcol-ebpf-profiler', ResourceAttributes['k8s.node.name'], ''), ''),
+                      nullIf(ResourceAttributes['host.name'], ''),
+                      concat(ServiceName, ' ', ResourceAttributes['service.instance.id'])
+                    ) AS collector,
+                    coalesce(nullIf(Attributes['exporter'], ''), 'unknown') AS exporter,
+                    MetricName != 'otelcol_process_uptime' AS is_loss_series
+                  FROM otel.otel_metrics_sum
+                  WHERE ServiceName IN ('otelcol-ebpf-profiler', 'otelcol-contrib')
+                    AND MetricName IN (
+                      'otelcol_exporter_send_failed_profile_samples',
+                      'otelcol_exporter_enqueue_failed_profile_samples',
+                      'otelcol_process_uptime'
+                    )
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix >= now() - INTERVAL 21900 SECOND
+                    AND TimeUnix <= now()
+                ),
+                series AS (
+                  SELECT
+                    service,
+                    instance,
+                    metric,
+                    arraySort(arrayDistinct(groupArray((t, v, collector, exporter)))) AS points
+                  FROM observations
+                  WHERE is_loss_series
+                  GROUP BY service, metric, instance, attrs
+                ),
+                steps AS (
+                  SELECT
+                    service,
+                    instance,
+                    metric,
+                    step.1 AS q,
+                    step.2 AS increase,
+                    step.3 AS collector,
+                    step.4 AS exporter
+                  FROM series
+                  ARRAY JOIN arrayFilter(
+                    s -> s.1 > now() - INTERVAL 300 SECOND AND s.2 > 0,
+                    arrayMap(
+                      (p, previous) -> (p.1, if(p.2 < previous, p.2, p.2 - previous), p.3, p.4),
+                      points,
+                      arrayPushFront(arrayPopBack(arrayMap(p -> p.2, points)), toFloat64(0))
+                    )
+                  ) AS step
+                ),
+                processes AS (
+                  SELECT
+                    service,
+                    instance,
+                    groupUniqArray(t) AS times,
+                    groupArrayIf((t, v), metric = 'otelcol_process_uptime') AS uptimes
+                  FROM observations
+                  GROUP BY service, instance
+                ),
+                dated AS (
+                  SELECT
+                    s.service AS service,
+                    s.instance AS instance,
+                    s.metric AS metric,
+                    s.increase AS increase,
+                    s.collector AS collector,
+                    s.exporter AS exporter,
+                    multiIf(
+                      arrayExists(x -> x < s.q AND x >= s.q - INTERVAL 90 SECOND, p.times), 'known',
+                      arrayExists(x -> x < s.q, p.times), 'unknown',
+                      arrayExists(u -> u.1 = s.q AND u.2 <= 90, p.uptimes), 'known',
+                      'unknown'
+                    ) AS loss_time
+                  FROM steps AS s
+                  INNER JOIN processes AS p ON p.service = s.service AND p.instance = s.instance
+                )
+                SELECT
+                  collector,
+                  exporter,
+                  if(metric = 'otelcol_exporter_send_failed_profile_samples', 'send_failed', 'enqueue_failed') AS reason,
+                  loss_time,
+                  toFloat64(sum(increase)) AS value
+                FROM dated
+                GROUP BY collector, exporter, reason, loss_time
+                HAVING value > 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          domain: observability
+        annotations:
+          runbook_url: 'https://grafana.home.shdr.ch/d/otel-correlation-health/otel-correlation-coverage-and-health'
+          evidence_cmd: 'task ctl -- coverage && {{ if eq $labels.exporter "otlp_http/profiles" }}kubectl -n observability get pods -o name -l app.kubernetes.io/name=otel-profiler --field-selector spec.nodeName={{ $labels.collector }} | xargs -I POD kubectl -n observability logs POD --tail=100{{ else }}ssh {{ $labels.collector }} "journalctl -u otel-profiles-ingress -n 100 --no-pager"{{ end }}'
+          summary: 'CPU profile samples discarded by {{ $labels.exporter }} on {{ $labels.collector }} ({{ $values.B.Value | printf "%.0f" }} samples, {{ $labels.reason }}, loss time {{ $labels.loss_time }})'
+          description: 'Exporter {{ $labels.exporter }} on {{ $labels.collector }} discarded profile samples. {{ if eq $labels.reason "enqueue_failed" }}Its sending queue rejected them.{{ else }}It could not send them, because the error was permanent or the retries ran out.{{ end }} {{ if eq $labels.loss_time "known" }}The loss occurred between two scrapes at most 90 seconds apart.{{ else }}The loss time is unknown. The loss can be older than the alert window.{{ end }} Check the exporter destination and the collector logs.'
       - uid: otel-derived-exporter-failing
         title: OTel Derived Pipeline Failing
         condition: C

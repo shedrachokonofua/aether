@@ -337,6 +337,40 @@ Host processes also consume CPU. Samples without a namespace may reflect
 host work or missing container metadata. A workload match alone does not
 prove that a sample belongs to a particular request.
 
+Two warnings in `infra-k8s.yml` report lost profile samples. Both fire after
+one loss step, with no pending delay, and look back 5 minutes.
+
+- **OTel Profiler Memory Refusals** (`otel-profiler-memory-refusals`) means the
+  profiler's `memory_limiter` refused samples. It reads the refusal counters and
+  the limiter's incoming minus outgoing items, and takes the larger value. It
+  reads no exporter counter.
+- **OTel Profile Export Loss** (`otel-profile-export-loss`) means an exporter
+  discarded samples, at the Talos profiler or the central profile collector
+  (`otel-profiles-ingress` on `monitoring-stack`). The `reason` label is
+  `enqueue_failed` (the sending queue rejected them) or `send_failed` (a
+  permanent error, or the retries ran out). A retry that succeeds does not
+  count. No other alert reads these two profile counters.
+
+The `loss_time` label says how well the loss is dated. `known` means the loss
+occurred between two scrapes at most 90 seconds apart. `unknown` means a longer
+scrape gap, or a first scrape of an old process. The loss can then be older than
+the alert window. A counter that keeps the same value raises no alert.
+
+The rules read 21,900 seconds back. If a series has no stored row for longer
+than that, its old value cannot be read. Its first new row then counts as a
+loss with `loss_time` `unknown`.
+
+The export alert cannot see losses at the VM and host profilers. Their own
+metrics are off (`nix/modules/otel-profiler.nix`,
+`ansible/roles/host_ebpf_profiler`).
+
+The merge request job `profiler-loss-alerts`
+(`scripts/check-profiler-loss-alerts.sh`) runs both rules on literal rows, on
+forced losses in a standard collector and on recorded production rows. It does
+not exercise the eBPF receiver or the profiler distribution. The standard
+collector of the same version stands in for the limiter and exporter behavior.
+It also does not exercise Grafana's evaluation and notification.
+
 Two warnings in `workload-cpu.yml` report a profiler that loses detail.
 **Talos Profiler Map Full** fires for each node and map when the profiler
 logged `no more space in map` in the last 30 minutes. **Talos Profiler Mapping
