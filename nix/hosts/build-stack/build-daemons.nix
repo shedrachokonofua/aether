@@ -1042,6 +1042,11 @@ in
         User = "build-mr";
         Group = "build-mr";
         Slice = "aether-build.slice";
+        # Match gitlab-runner-protected: recover immediately from crashes such as
+        # GitLab Runner #40763 / !8098 (healthHelper.getHealth nil-map panic on
+        # config.toml hot-reload triggered by build-budget-controller).
+        Restart = "always";
+        RestartSec = 5;
       } // lib.optionalAttrs (cfg.adaptiveBudget.enable && !cfg.adaptiveBudget.dryRun) {
         # Single writer invariant: in live mode, build-budget-controller owns
         # /var/lib/gitlab-runner/.gitlab-runner/config.toml directly from the
