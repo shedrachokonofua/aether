@@ -197,9 +197,9 @@ groups:
           summary: "mnemo Matrix appservice authentication failures"
           description: "More than 5 bearer-auth rejections in 15m. Check for an hs_token mismatch (rotation drift) or unauthorized probing."
 
-      # Transaction ID reused with a different body hash — delivery-contract violation.
+      # Batch ID reused with new event IDs — delivery-contract violation.
       - uid: mnemo-matrix-as-conflict
-        title: Mnemo Matrix Appservice — transaction/body-hash conflict
+        title: Mnemo Matrix Appservice — batch ID reused with new event IDs
         condition: C
         data:
           - refId: A
@@ -215,7 +215,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT sum(v) AS value FROM (SELECT argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_sum WHERE
+                SELECT sum(v) AS value FROM (SELECT max(Value) AS v FROM otel.otel_metrics_sum WHERE
                   -- ServiceName scope: only the mnemo scrape job (otel_collector.tf) emits mnemo_*; lets the primary key skip.
                   ServiceName = 'mnemo' AND MetricName = 'mnemo_matrix_appservice_transactions_total' AND Attributes['result'] = 'conflict' AND TimeUnix > now() - INTERVAL 1 HOUR GROUP BY ResourceAttributes['service.instance.id'], StartTimeUnix, Attributes) HAVING count() > 0
               refId: A
@@ -237,13 +237,13 @@ groups:
                     params: [0]
               refId: C
         noDataState: OK
-        execErrState: OK
+        execErrState: KeepLast
         for: 0m
         labels:
           severity: critical
           domain: messaging
         annotations:
-          summary: "mnemo Matrix appservice transaction ID/body-hash conflict"
-          description: "A transaction ID was reused with different content — a delivery-contract violation. Investigate Synapse retry behavior immediately."
+          summary: "mnemo Matrix appservice batch ID reused with new event IDs"
+          description: "A batch ID came back with new event IDs, not with a different body hash. Investigate Synapse retry behavior immediately."
 
   # ===========================================================================
