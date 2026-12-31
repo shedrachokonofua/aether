@@ -45,6 +45,12 @@ policies:
         repeat_interval: 24h
         continue: true
       - receiver: cicada-security
+        matchers: [domain = security, alertname = "Tetragon Escape Signal"]
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 24h
+        continue: false
+      - receiver: cicada-security
         matchers: [domain = security]
         group_wait: 15m
         group_interval: 12h

@@ -912,19 +912,22 @@ The view replaces the Prometheus recording rule and selects the latest
 `otel.otel_metrics_gauge` (DDL: `20-otel-schema.sql`). kube-state-metrics remains
 the source of the namespace contract labels.
 
-First-match routing tree (`tofu/home/kubernetes/grafana/alerting/notification-policies.yml`):
+First-match routing tree (`tofu/k8s-platform/grafana_assets/alerting/notification-policies.yml`).
+Where two receivers are listed, each one has its own route with the same match:
 
 | Order | Match | Receiver | Cadence | Meaning |
 |---|---|---|---|---|
 | 1 | `alertname=DeadMansSwitch` | `kuma-deadman` | group 1m / repeat 30s | heartbeat to the external Uptime-Kuma push monitor |
-| 2 | `channel=page` | `apprise-critical` | default | non-negotiable pages (backup freshness, PSS-blocked, metrics-pipeline-dead) regardless of tier |
-| 3 | `channel=digest` | `apprise-digest` | group 15m / repeat 24h | explicit review-class |
-| 4 | `domain=security, severity=critical` | `apprise-critical` | default | security pages |
-| 5 | `domain=security` | `apprise-security` | digest cadence | security review feed (ntfy `/security` + Matrix) |
-| 6 | `criticality=low` | `apprise-digest` | digest cadence | guest/sandbox namespaces — no 3am pages for low-value workloads |
-| 7 | `criticality=high` | `apprise-critical` | default | platform namespaces page even at `warning` |
-| 8 | `severity=critical` | `apprise-critical` | default | catch-all critical |
-| 9 | default | `apprise-standard` | default | everything else |
+| 2 | `channel=page` | `apprise-critical`, `cicada-critical` | default | non-negotiable pages (backup freshness, PSS-blocked, metrics-pipeline-dead) regardless of tier |
+| 3 | `channel=digest` | `apprise-digest`, `cicada-digest` | wait 15m / group 12h / repeat 24h | explicit review-class |
+| 4 | `domain=security, severity=critical` | `apprise-critical`, `cicada-critical` | default | security pages |
+| 5 | `domain=security` | `apprise-security` | wait 15m / group 12h / repeat 24h | security review feed (ntfy `/security` + Matrix) |
+| 6 | `domain=security, alertname=Tetragon Escape Signal` | `cicada-security` | wait 30s / group 5m / repeat 24h | container escape warnings reach Cicada while they still fire |
+| 7 | `domain=security` | `cicada-security` | wait 15m / group 12h / repeat 24h | all other security warnings |
+| 8 | `criticality=low` | `apprise-digest`, `cicada-digest` | wait 15m / group 12h / repeat 24h | guest/sandbox namespaces — no 3am pages for low-value workloads |
+| 9 | `criticality=high` | `apprise-critical`, `cicada-critical` | default | platform namespaces page even at `warning` |
+| 10 | `severity=critical` | `apprise-critical`, `cicada-critical` | default | catch-all critical |
+| 11 | default | `apprise-standard`, `cicada-standard` | default | everything else |
 
 ### Security triage
 
