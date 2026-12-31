@@ -21,14 +21,10 @@
 
 locals {
   memory_eval_ns = local.namespaces["daimyo-memory-eval"]
-  # f655f23 (Daimyo main pipeline 17261, build:memory-eval; the same Python
-  # tree passed python-test and scripts-test in 17263). Before it the memory
-  # arms graded the newest task of the org instead of the turn's own answer
-  # (`GET /v1/tasks` has no session filter), so every memory and canary score
-  # of an earlier image is void. The deletion canary also takes the string
-  # out of recall, and a case empties its person's recall when it ends; a
-  # server without recall answers 404 and both are skipped.
-  memory_eval_image      = "registry.gitlab.home.shdr.ch/so/daimyo/memory-eval@sha256:156d9047f6c14b2ae2346d4b70ac641d3f7e93180e435bcdbf1b7f1c248c75ea"
+  # Daimyo commit 97a33f92b41c738c22f710a3241e09e4f5b2074b, job 112563
+  # build:memory-eval. A run in which more than a tenth of an arm's probes
+  # errored sends its scores and then exits 1, so the Job fails.
+  memory_eval_image      = "registry.gitlab.home.shdr.ch/so/daimyo/memory-eval@sha256:4596097533b114155f42d6b293b302cbd5a27d528301ddaf3c8feb33575942ae"
   memory_eval_issuer_url = "http://memory-eval-issuer.daimyo-memory-eval.svc:8080"
   memory_eval_labels     = { app = "daimyo-memory-eval" }
   memory_eval_agent      = "memory-keeper"

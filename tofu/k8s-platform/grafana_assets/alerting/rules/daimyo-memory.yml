@@ -164,7 +164,10 @@ groups:
       # the whole history. On the first valid runs the two were level (60/60
       # and 56/56 on the private suite, 26/30 and 24/28 on LongMemEval-S),
       # and arms nothing had changed for moved by one answer in thirty
-      # between runs.
+      # between runs. Both scores must come from one pod: the newest pod of
+      # each suite. A sample without a pod name is not from a run (unit tests
+      # send such samples). If the newest pod lacks either score, the suite
+      # has no result, and an older pod does not stand in for it.
       - uid: daimyo-memory-eval-accuracy
         title: Daimyo memory eval — memory answers worse than full context
         condition: C
@@ -182,7 +185,7 @@ groups:
               format: 1
               queryType: sql
               rawSql: |
-                SELECT suite, fc - mem AS value FROM (SELECT Attributes['suite'] AS suite, argMaxIf(Value, TimeUnix, Attributes['arm'] = 'full-context') AS fc, argMaxIf(Value, TimeUnix, Attributes['arm'] = 'memory') AS mem, countIf(Attributes['arm'] = 'memory') AS m, countIf(Attributes['arm'] = 'full-context') AS f FROM otel.otel_metrics_gauge WHERE MetricName = 'daimyo_memory_eval_accuracy' AND Attributes['kind'] = 'overall' AND Attributes['suite'] IN ('private', 'longmemeval-s') AND TimeUnix > now() - INTERVAL 26 HOUR GROUP BY suite) WHERE m > 0 AND f > 0
+                SELECT suite, fc - mem AS value FROM (SELECT Attributes['suite'] AS suite, ResourceAttributes['k8s.pod.name'] AS pod, argMaxIf(Value, TimeUnix, Attributes['arm'] = 'full-context') AS fc, argMaxIf(Value, TimeUnix, Attributes['arm'] = 'memory') AS mem, countIf(Attributes['arm'] = 'full-context') AS f, countIf(Attributes['arm'] = 'memory') AS m, max(TimeUnix) AS newest FROM otel.otel_metrics_gauge WHERE MetricName = 'daimyo_memory_eval_accuracy' AND Attributes['kind'] = 'overall' AND Attributes['suite'] IN ('private', 'longmemeval-s') AND ResourceAttributes['k8s.pod.name'] != '' AND TimeUnix > now() - INTERVAL 26 HOUR GROUP BY suite, pod ORDER BY newest DESC, pod DESC LIMIT 1 BY suite) WHERE f > 0 AND m > 0
               refId: A
           - refId: B
             datasourceUid: __expr__
