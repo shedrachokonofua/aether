@@ -45,10 +45,12 @@ locals {
   # carries !285 (#555 close stale & duplicate owner questions; migrations 0024, 0025), !283 (design
   # resume, 64 KiB stdout truncation fix, perf(design) in design image), and !248 (#617 scope
   # awaitingOwnerApproval strictly to target intent; migration 0027).
-  cicada_release        = "3cfb8afc6bbf98c62d903aec434681b61f8a678e"
-  cicada_daimyo_release = "3cfb8afc6bbf98c62d903aec434681b61f8a678e"
+  # 157e2ded (main pipeline 36462, build-image 142083, chart:publish 142085): !284 (#411) rebuilds
+  # large or collapsed MR file diffs that GitLab lists without text, so reviews can be recorded.
+  cicada_release        = "157e2ded47d7947ebe058ad94b2326cce16fb01f"
+  cicada_daimyo_release = "157e2ded47d7947ebe058ad94b2326cce16fb01f"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:271613a83bb64e5bc2e8f2ae2dc29fd70058bf782d55b8a8899150d42d86a19b"
+  cicada_image_digest   = "sha256:cfd92cd0158708ab54a0a929b5d73ab91694e00779f125f5200e77dfd0c073fc"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
