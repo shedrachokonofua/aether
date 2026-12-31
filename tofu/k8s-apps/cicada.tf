@@ -51,10 +51,13 @@ locals {
   # 142121): carries cicada-fix (!282: retry and classify temporary journal transfer failures,
   # record why a replacement Builder starts) and !286 (rebuild omitted GitLab diffs). No new
   # migrations or chart template/value changes. !289 is in since 13f5311d.
-  cicada_release        = "1f5f1d45497c67f2d104af42d146944e0431661e"
-  cicada_daimyo_release = "1f5f1d45497c67f2d104af42d146944e0431661e"
+  # 8f6c462f (main pipeline 36482, build-image 142212, chart:publish 142214): !288 keeps the policy
+  # registry when a GitLab listing or status write fails after a good Kubernetes read, so Grafana
+  # alerts stay accepted. No new migrations or chart template/value changes.
+  cicada_release        = "8f6c462f6e20ae319b9d6f2659a1a008ee049b7b"
+  cicada_daimyo_release = "8f6c462f6e20ae319b9d6f2659a1a008ee049b7b"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:a0cb26a3b7d726dc2b5b772265b4a7d54a8cce668c801cf42fa5ae843cb007d8"
+  cicada_image_digest   = "sha256:8a5cb6c7583313d90b7f130e51a64606f003cec4868b454427dafce6fc555783"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
