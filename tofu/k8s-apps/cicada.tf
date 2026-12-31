@@ -47,10 +47,14 @@ locals {
   # awaitingOwnerApproval strictly to target intent; migration 0027).
   # 157e2ded (main pipeline 36462, build-image 142083, chart:publish 142085): !284 (#411) rebuilds
   # large or collapsed MR file diffs that GitLab lists without text, so reviews can be recorded.
-  cicada_release        = "157e2ded47d7947ebe058ad94b2326cce16fb01f"
-  cicada_daimyo_release = "157e2ded47d7947ebe058ad94b2326cce16fb01f"
+  # 1f5f1d45 (main pipeline 36468, build-image 142119, build-design-image 142120, chart:publish
+  # 142121): carries cicada-fix (!282: retry and classify temporary journal transfer failures,
+  # record why a replacement Builder starts) and !286 (rebuild omitted GitLab diffs). No new
+  # migrations or chart template/value changes. !289 is in since 13f5311d.
+  cicada_release        = "1f5f1d45497c67f2d104af42d146944e0431661e"
+  cicada_daimyo_release = "1f5f1d45497c67f2d104af42d146944e0431661e"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:cfd92cd0158708ab54a0a929b5d73ab91694e00779f125f5200e77dfd0c073fc"
+  cicada_image_digest   = "sha256:a0cb26a3b7d726dc2b5b772265b4a7d54a8cce668c801cf42fa5ae843cb007d8"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -872,21 +876,8 @@ resource "helm_release" "cicada_daimyo" {
         }
       }
       sandboxes = {
-        # Remove both env blocks once cicada_daimyo_release contains so/cicada!273,
-        # which sets the same values as chart defaults. Helm merges them with the
-        # chart's own env.
-        build = {
-          env = {
-            CARGO_BUILD_JOBS  = "2"
-            RUST_TEST_THREADS = "2"
-          }
-        }
         builder = {
           image = "${local.cicada_registry_host}/so/cicada/design@sha256:7c187fc153e1eff7203f4e6d0da81f7d13ee525ab9e6f0ef0a676c8195fdeefc"
-          env = {
-            CARGO_BUILD_JOBS  = "2"
-            RUST_TEST_THREADS = "2"
-          }
         }
         design = {
           image = "${local.cicada_registry_host}/so/cicada/design@sha256:7c187fc153e1eff7203f4e6d0da81f7d13ee525ab9e6f0ef0a676c8195fdeefc"
