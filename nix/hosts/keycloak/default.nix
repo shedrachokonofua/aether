@@ -312,17 +312,17 @@ in
 
   # Keep upgrades deliberate and take a database backup before activation.
   assertions = [{
-    assertion = config.services.keycloak.package.version == "26.8.3";
-    message = "Keycloak is ${config.services.keycloak.package.version}; this host is pinned to 26.8.3";
+    assertion = config.services.keycloak.package.version == "26.8.4";
+    message = "Keycloak is ${config.services.keycloak.package.version}; this host is pinned to 26.8.4";
   }];
 
   services.keycloak = {
     # Drop this override when nixos-26.11 packages the security release.
     package = pkgs.keycloak.overrideAttrs (final: _: {
-      version = "26.8.3";
+      version = "26.8.4";
       src = pkgs.fetchzip {
         url = "https://github.com/keycloak/keycloak/releases/download/${final.version}/keycloak-${final.version}.zip";
-        hash = "sha256-v/3bse/bIo58lh3h78HAy04I9vMhn0fTlKY2LYyp0Fg=";
+        hash = "sha256-kcKacgtFVfr5QlBwLHmRg/bSU1+DHpWYxJXRRheB6Qg=";
       };
     });
     enable = true;

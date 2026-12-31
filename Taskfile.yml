@@ -581,12 +581,12 @@ tasks:
     desc: Create the NixOS Keycloak container or reconcile its address (never deletes)
     cmds: [ansible-playbook ansible/playbooks/keycloak/provision_nixos_lxc.yml]
   configure:keycloak:
-    desc: Build the NixOS Keycloak on nix-builder and activate it
+    desc: Build the NixOS Keycloak on nix-builder and activate it (BUILD_IP overrides the builder)
     vars:
       TARGET_IP:
         sh: yq '.keycloak.ip' config/vm.yml
       BUILD_IP:
-        sh: yq '.nix_builder.ip' config/vm.yml
+        sh: echo "${BUILD_IP:-$(yq '.nix_builder.ip' config/vm.yml)}"
     cmds:
       - task: _nixos-deploy
         vars:
