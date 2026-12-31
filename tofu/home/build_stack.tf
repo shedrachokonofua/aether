@@ -75,8 +75,8 @@ resource "proxmox_virtual_environment_vm" "build_stack" {
   cpu {
     cores = local.vm.build_stack.cores
     type  = "host"
-    # Strictly lower than Proxmox default 1024 used by talos-neo so builds
-    # never starve etcd/control-plane or GPU workloads under contention.
+    # Strictly lower than talos-neo's declared 1024 so builds never starve
+    # etcd/control-plane or GPU workloads under contention.
     units = local.vm.build_stack.cpu_units
   }
 

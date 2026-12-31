@@ -1,7 +1,7 @@
 # Always-on NixOS 26.11 Build VM (VM 1048, 10.0.2.18) on neo.
 # Replaces nix-builder (VM 1033, 10.0.2.12) side-by-side during Workstream A/B/C
 # cutover. No nix-builder-idle-shutdown timer: builds and Dagger caches
-# stay warm around the clock while lower Proxmox cpuunits (512 < talos-neo 1024)
+# stay warm around the clock while lower Proxmox cpuunits (512 < talos-neo declared 1024)
 # and systemd CPUWeight/IOWeight/MemoryMax protect Talos etcd and GPU workloads.
 { config, facts, ... }:
 

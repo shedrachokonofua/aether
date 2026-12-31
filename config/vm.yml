@@ -354,7 +354,7 @@ build_stack:
   node: "neo"
   admin: "aether"
   cores: 24
-  cpu_units: 512 # Lower than Proxmox default 1024 used by talos-neo
+  cpu_units: 512 # Lower than talos-neo's declared 1024
   memory: 24576
   disk_gb: 500
   disk_datastore: "local-lvm"
@@ -442,6 +442,11 @@ talos_neo:
   role: "controlplane"
   node: "neo"
   cores: 32
+  # Explicit CPU weight above build-stack (512) so talos-neo gets CPU first
+  # under contention on neo. Keep reboot_after_update off so this and later
+  # restart-requiring changes wait for a manual restart or fail the apply.
+  cpu_units: 1024
+  reboot_after_update: false
   # 96 GiB leaves headroom around llama-swap's 56 GiB pod limit; at 64 GiB the
   # node reached 88% use and Talos swept control-plane/Cilium cgroups.
   memory: 98304

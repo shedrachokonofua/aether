@@ -164,6 +164,10 @@ resource "proxmox_virtual_environment_vm" "talos" {
   tags        = ["kubernetes", "talos"]
   started     = true
 
+  # Default true matches bpg/proxmox; nodes opt out in config/vm.yml when
+  # restart-requiring changes must wait for a manual restart or fail apply.
+  reboot_after_update = try(each.value.reboot_after_update, true)
+
   # PVE "Shutdown timeout": at host shutdown, wait 90s for the guest then
   # force-stop. Without it, a dead qga channel wedges the whole host shutdown
   # queue indefinitely — 2026-08-16 host-niobe reboot hung on guest-ping
@@ -179,6 +183,7 @@ resource "proxmox_virtual_environment_vm" "talos" {
   cpu {
     cores = each.value.cores
     type  = "host"
+    units = try(each.value.cpu_units, null)
   }
 
   memory {
