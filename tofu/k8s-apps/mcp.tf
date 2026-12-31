@@ -2265,7 +2265,7 @@ resource "kubernetes_deployment_v1" "mcp_comfyui" {
 # =============================================================================
 # Gives authorized Meridian callers (e.g. daimyo/inquest-planner) read-only
 # cluster visibility over pods, logs, events, workloads, Cilium policies, CNPG
-# clusters, and Daimyo CRs. Defense-in-depth across three layers:
+# clusters, Daimyo CRs, and Cicada CRs. Defense-in-depth across three layers:
 #   1. TOML config: `read_only = true` + `[[denied_resources]]` denying v1/Secret
 #   2. Dedicated ClusterRole `k8s-ro-mcp`: get/list/watch ONLY on an explicit
 #      safe resource list — zero secrets, zero pods/exec, zero pods/portforward,
@@ -2435,6 +2435,12 @@ resource "kubernetes_cluster_role_v1" "mcp_k8s_ro" {
   rule {
     api_groups = ["daimyo.shdr.ch"]
     resources  = ["agents", "workflows", "schedules"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["cicada.shdr.ch"]
+    resources  = ["cicadaorgs", "cicadadelegations"]
     verbs      = ["get", "list", "watch"]
   }
 }
