@@ -59,10 +59,14 @@ locals {
   # bundleVersion 30 -> 31), !299 (coalesce intent.replan & handle transitional states), e0e39ee5,
   # Renovate digest updates, and !300 (declarative [design.preview] contract, /v4/effects/publish-preview,
   # migration 0028_design_candidates.sql; unblocked by so/aether!929 CICADA_POP_* OIDC env vars).
-  cicada_release        = "e0eac5e9580c203a190ba74d15c0023448eac895"
-  cicada_daimyo_release = "e0eac5e9580c203a190ba74d15c0023448eac895"
+  # 6446cd55 (main pipeline 37037, build-image 145418, build-design-image 145419, chart:publish 145420):
+  # carries !303 (merge of !298): Cicada starts Triage again for a saved alert after a failed start,
+  # without a Grafana resend and never twice for one alert. Migration 0029_episode_starts.sql is
+  # additive and runs on serve start. No new env vars or chart template/value changes.
+  cicada_release        = "6446cd5531a8de6211150d1994bb14ec18da73cb"
+  cicada_daimyo_release = "6446cd5531a8de6211150d1994bb14ec18da73cb"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:4ef6336dc43ae0a873a767820a943f4b6d7e6a74d703a24a5df305d7ed8267aa"
+  cicada_image_digest   = "sha256:1d88239bafb41aa3e79183108a349c5202792366335a3d04f02df2c163a02512"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
