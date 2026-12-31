@@ -410,7 +410,7 @@ wait_for_rule_tick() {
         fi
       fi
     fi
-    sleep 3
+    sleep 1
   done
   fail "Timed out waiting for next evaluation of rule '$rule_name' (prev=$prev_eval, min=$min_eval_iso)."
 }

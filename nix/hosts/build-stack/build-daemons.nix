@@ -81,6 +81,10 @@ let
     # 24h idle below, and self-limited to max(25% of fs, 16 GiB) + (n+1)*8 GiB
     # free space (131 GiB on the 492 GiB root disk).
     "/var/cache/ci-tmp-mr:/ci/tmp"
+    # Shared MR-only caches for OpenTofu providers and Nix flake tarballs/evals.
+    # Avoids nesting host bind mounts inside GitLab's per-slot anonymous /cache volume.
+    "/var/cache/tofu-plugins-mr:/var/cache/tofu-plugins"
+    "/var/cache/ci-xdg-mr:/var/cache/ci-xdg"
     # GitLab's cache volume, held by the MR daemon only. `gitlab-runner register`
     # adds it for the protected lane; the controller renders config.toml itself.
     "/cache"
@@ -547,7 +551,7 @@ in
     # + 100 GB free-space reserve
     # + 48 GB optional MR pilot
     # = 388 GB budgeted with pilot (112 GB for OS, runner images, cargo, /cache,
-    # /ci/tmp). Host sccache daemons (previously 45 + 15 GB) were removed after
+    # /ci/tmp, tofu-plugins-mr, ci-xdg-mr). Host sccache daemons (previously 45 + 15 GB) were removed after
     # recording 0 requests / 4 KiB used; ci-templates @2 runs its own sccache
     # inside the Dagger engine.
     diskBudget = {
@@ -845,6 +849,8 @@ in
       "d /var/cache/cargo-mr 0700 build-mr build-mr -"
       "d /var/cache/cargo-protected 0700 build-protected build-protected -"
       "d /var/cache/ci-tmp-mr 0700 build-mr build-mr -"
+      "d /var/cache/tofu-plugins-mr 0700 build-mr build-mr -"
+      "d /var/cache/ci-xdg-mr 0700 build-mr build-mr -"
       "d /var/lib/gitlab-runner 0700 build-mr build-mr -"
       "d /var/lib/gitlab-runner-protected 0700 build-protected build-protected -"
     ] ++ lib.optionals cfg.adaptiveBudget.enable [
@@ -1252,6 +1258,51 @@ in
       '';
     };
     systemd.timers.build-stack-ci-tmp-clean-mr = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "daily";
+        RandomizedDelaySec = "30m";
+        Persistent = true;
+      };
+    };
+
+    systemd.services.build-stack-ci-cache-clean-mr = {
+      description = "Prune stale MR OpenTofu provider and Nix eval caches";
+      path = with pkgs; [ coreutils findutils util-linux ];
+      serviceConfig = {
+        Type = "oneshot";
+        User = "build-mr";
+        Group = "build-mr";
+        Slice = "aether-build.slice";
+      };
+      script = ''
+        set -euo pipefail
+
+        # OpenTofu provider cache: share the same .lock file as .gitlab/ci/tofu.yml
+        # (never unlink .lock) and require both atime and mtime > 30d so actively
+        # pinned providers remain cached even if written > 30d ago.
+        tofu_dir="/var/cache/tofu-plugins-mr"
+        if [ -d "$tofu_dir" ] && [ -e "$tofu_dir/.lock" ]; then
+          exec 9<"$tofu_dir/.lock"
+          if flock -n 9; then
+            find "$tofu_dir" -type f ! -name '.lock' -atime +30 -mtime +30 -delete
+            find "$tofu_dir" -mindepth 1 -type d -empty -delete
+          else
+            echo "tofu-plugins lock busy; skipping sweep"
+          fi
+          exec 9<&-
+        fi
+
+        # Nix XDG cache: prune only eval-cache entries older than 14d; leave
+        # tarball-cache and fetcher-cache SQLite files intact so metadata stays consistent.
+        xdg_dir="/var/cache/ci-xdg-mr"
+        if [ -d "$xdg_dir/nix" ]; then
+          find "$xdg_dir/nix" -mindepth 2 -maxdepth 2 -path "$xdg_dir/nix/eval-cache-*/*" -type f -atime +14 -mtime +14 -delete
+          find "$xdg_dir/nix" -maxdepth 1 -name 'eval-cache-*' -type d -empty -delete
+        fi
+      '';
+    };
+    systemd.timers.build-stack-ci-cache-clean-mr = {
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnCalendar = "daily";

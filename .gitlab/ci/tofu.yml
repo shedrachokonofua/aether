@@ -16,10 +16,20 @@ k8s-apps-tofu-validate:
   script:
     - |
       set -eu
-      sh scripts/ci-nix-run.sh bash opentofu -- bash -c '
+      if [ -d /var/cache/tofu-plugins ] && [ -w /var/cache/tofu-plugins ]; then
+        export TF_PLUGIN_CACHE_DIR=/var/cache/tofu-plugins
+      elif [ -d /cache ] && [ -w /cache ]; then
+        export TF_PLUGIN_CACHE_DIR=/cache/tofu-plugins
+        mkdir -p "$TF_PLUGIN_CACHE_DIR"
+      fi
+      sh scripts/ci-nix-run.sh bash opentofu util-linux -- bash -c '
         set -euo pipefail
         tofu -chdir=tofu/k8s-apps fmt -check -recursive
-        tofu -chdir=tofu/k8s-apps init -backend=false -input=false -lockfile=readonly
+        if [ -n "${TF_PLUGIN_CACHE_DIR:-}" ]; then
+          flock "$TF_PLUGIN_CACHE_DIR/.lock" tofu -chdir=tofu/k8s-apps init -backend=false -input=false -lockfile=readonly
+        else
+          tofu -chdir=tofu/k8s-apps init -backend=false -input=false -lockfile=readonly
+        fi
         tofu -chdir=tofu/k8s-apps validate
       '
 
@@ -46,11 +56,24 @@ k8s-platform-tofu-validate:
   script:
     - |
       set -eu
-      sh scripts/ci-nix-run.sh bash opentofu kubernetes-helm crane yq-go git jq curl gnutar gzip gawk gnused coreutils findutils diffutils python3 openssl -- bash -c '
+      if [ -d /var/cache/tofu-plugins ] && [ -w /var/cache/tofu-plugins ]; then
+        export TF_PLUGIN_CACHE_DIR=/var/cache/tofu-plugins
+      elif [ -d /cache ] && [ -w /cache ]; then
+        export TF_PLUGIN_CACHE_DIR=/cache/tofu-plugins
+        mkdir -p "$TF_PLUGIN_CACHE_DIR"
+      fi
+      sh scripts/ci-nix-run.sh bash opentofu util-linux kubernetes-helm crane yq-go git jq curl gnutar gzip gawk gnused coreutils findutils diffutils python3 openssl -- bash -c '
         set -euo pipefail
         tofu -chdir=tofu/k8s-platform fmt -check -recursive -diff
         echo "PASS: tofu fmt -check -recursive -diff (tofu/k8s-platform)"
-        if ! tofu -chdir=tofu/k8s-platform init -backend=false -input=false -lockfile=readonly; then
+        tofu_init() {
+          if [ -n "${TF_PLUGIN_CACHE_DIR:-}" ]; then
+            flock "$TF_PLUGIN_CACHE_DIR/.lock" tofu -chdir=tofu/k8s-platform init -backend=false -input=false -lockfile=readonly
+          else
+            tofu -chdir=tofu/k8s-platform init -backend=false -input=false -lockfile=readonly
+          fi
+        }
+        if ! tofu_init; then
           echo "Direct tofu init failed; building lockfile-verified linux_amd64 mirror from tofu/k8s-platform/.terraform.lock.hcl"
           tmp="$(mktemp -d)"
           trap '\''rm -rf "$tmp"'\'' EXIT

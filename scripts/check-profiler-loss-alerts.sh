@@ -403,6 +403,13 @@ stored() { # metric: latest stored value, 0 when the series does not exist
 stored_is() { [ "$(stored "$1")" = "$2" ]; }
 wait_stored() { wait_for 30 "stored $1 = $2" stored_is "$1" "$2"; }
 
+# ClickHouse now() returns whole seconds (DateTime), whereas TimeUnix is DateTime64(9).
+# Wait until the stored value is visible to rules that filter TimeUnix <= now().
+stored_visible_is() {
+  [ "$(ch "SELECT toUInt64(argMax(Value, TimeUnix)) FROM otel.otel_metrics_sum WHERE MetricName = '$1' AND bitAnd(Flags, 1) = 0 AND TimeUnix <= now()")" = "$2" ]
+}
+wait_stored_visible() { wait_for 30 "stored $1 = $2 (TimeUnix <= now())" stored_visible_is "$1" "$2"; }
+
 # send <samples>: one OTLP profile request. A refused request is part of the
 # cases, so the response is printed and the counters are the proof.
 send() {
@@ -515,7 +522,7 @@ start_case exhausted-retries 900 200 1s 3s
 send 4
 wait_for 30 'Dropping data log' grep -q 'Dropping data' "$WORK/$CASE/sender.log"
 stub_has 503 2 || fail 'expected at least two 503 responses'
-wait_stored otelcol_exporter_send_failed_profile_samples 4
+wait_stored_visible otelcol_exporter_send_failed_profile_samples 4
 expect_live '' "$(live_export_row send_failed 4)"
 stub_healthy
 send 6
