@@ -1225,15 +1225,17 @@ Where two receivers are listed, each one has its own route with the same match:
 |---|---|---|---|---|
 | 1 | `alertname=DeadMansSwitch` | `kuma-deadman` | group 1m / repeat 30s | heartbeat to the external Uptime-Kuma push monitor |
 | 2 | `channel=page` | `apprise-critical`, `cicada-critical` | default | non-negotiable pages (backup freshness, PSS-blocked, metrics-pipeline-dead) regardless of tier |
-| 3 | `channel=digest` | `apprise-digest`, `cicada-digest` | wait 15m / group 12h / repeat 24h | explicit review-class |
-| 4 | `domain=security, severity=critical` | `apprise-critical`, `cicada-critical` | default | security pages |
-| 5 | `domain=security` | `apprise-security` | wait 15m / group 12h / repeat 24h | security review feed (ntfy `/security` + Matrix) |
-| 6 | `domain=security, alertname=Tetragon Escape Signal` | `cicada-security` | wait 30s / group 5m / repeat 24h | container escape warnings reach Cicada while they still fire |
-| 7 | `domain=security` | `cicada-security` | wait 15m / group 12h / repeat 24h | all other security warnings |
-| 8 | `criticality=low` | `apprise-digest`, `cicada-digest` | wait 15m / group 12h / repeat 24h | guest/sandbox namespaces — no 3am pages for low-value workloads |
-| 9 | `criticality=high` | `apprise-critical`, `cicada-critical` | default | platform namespaces page even at `warning` |
-| 10 | `severity=critical` | `apprise-critical`, `cicada-critical` | default | catch-all critical |
-| 11 | default | `apprise-standard`, `cicada-standard` | default | everything else |
+| 3 | `channel=digest` | `apprise-digest` | wait 15m / group 12h / repeat 24h | explicit review-class |
+| 4 | `channel=digest` | `cicada-digest` | wait 15m / group 5m / repeat 24h | explicit review-class |
+| 5 | `domain=security, severity=critical` | `apprise-critical`, `cicada-critical` | default | security pages |
+| 6 | `domain=security` | `apprise-security` | wait 15m / group 12h / repeat 24h | security review feed (ntfy `/security` + Matrix) |
+| 7 | `domain=security, alertname=Tetragon Escape Signal` | `cicada-security` | wait 30s / group 5m / repeat 24h | container escape warnings reach Cicada while they still fire |
+| 8 | `domain=security` | `cicada-security` | wait 15m / group 5m / repeat 24h | all other security warnings |
+| 9 | `criticality=low` | `apprise-digest` | wait 15m / group 12h / repeat 24h | guest/sandbox namespaces — no 3am pages for low-value workloads |
+| 10 | `criticality=low` | `cicada-digest` | wait 15m / group 5m / repeat 24h | guest/sandbox namespaces — no 3am pages for low-value workloads |
+| 11 | `criticality=high` | `apprise-critical`, `cicada-critical` | default | platform namespaces page even at `warning` |
+| 12 | `severity=critical` | `apprise-critical`, `cicada-critical` | default | catch-all critical |
+| 13 | default | `apprise-standard`, `cicada-standard` | default | everything else |
 
 ### Security triage
 
