@@ -72,10 +72,14 @@ locals {
   # !309 gives new human MR reviews 3 days so the run outlasts a 2-day wait for an agent.
   # !297 updates the default server image tag, which Aether overrides. No new environment variables
   # or chart values are required. Sandbox images and bundleVersion 31 stay unchanged.
-  cicada_release        = "b916b42ae931186178ac42f5e0eb3a2c79323647"
-  cicada_daimyo_release = "b916b42ae931186178ac42f5e0eb3a2c79323647"
+  # a58ac27a (main pipeline 37617, build-image 148480, chart:publish 148482):
+  # adds read-only `investigator-agy` on `gemini-4-neon-high` (max 2 in intent-swarm, max 1/wave in
+  # controller.json) with Molecule failover and evidence/finding auth support. No migrations or new
+  # env vars; sandbox images and bundleVersion 31 stay unchanged.
+  cicada_release        = "a58ac27abf346c235a3792555c799471b3964c5e"
+  cicada_daimyo_release = "a58ac27abf346c235a3792555c799471b3964c5e"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:ca2ccc646bd66dc4e19f4bf2f448b4297584b8a098bfe53da9a1127ca712defe"
+  cicada_image_digest   = "sha256:904fa6b8ee7f02b7e0953c2056a997a7a34f014503224b65a5c5c28619002839"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
