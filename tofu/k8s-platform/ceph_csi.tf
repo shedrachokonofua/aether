@@ -81,7 +81,7 @@ resource "helm_release" "ceph_csi_rbd" {
     }
 
     provisioner = {
-      replicaCount = 1
+      replicaCount = 2
       provisioner = {
         # 30d: ARM-pool p95 36Mi, fleet max 80Mi, ARM-pool CPU p50 10m.
         resources = {
