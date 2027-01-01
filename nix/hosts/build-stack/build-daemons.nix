@@ -395,12 +395,23 @@ let
     '';
   };
 
+  # Only the metadata hooks need access to both private lanes. No shell,
+  # lane PATH, Python site hooks or user modules. '-' isolates hook failures.
+  # StopPost also runs after a failed oneshot and gets SERVICE_RESULT.
+  allocationHooks = cleanup:
+    let
+      measure = "-+${pkgs.util-linux}/bin/ionice -c3 ${pkgs.python3}/bin/python3 -I -S ${./measure-allocation.py} ${cleanup}";
+    in {
+      ExecStartPre = "${measure} before";
+      ExecStopPost = "${measure} after";
+    };
+
   mkDockerPruneService = { name, user }: {
     description = "Prune untagged Docker images and stale runner cache volumes on docker-${name}";
     after = [ "docker-${name}.service" ];
     requires = [ "docker-${name}.service" ];
     environment.DOCKER_HOST = "unix:///run/docker-${name}/docker.sock";
-    serviceConfig = {
+    serviceConfig = allocationHooks "build-stack-docker-prune-${name}" // {
       Type = "oneshot";
       User = user;
       Group = user;
@@ -842,6 +853,7 @@ in
 
     systemd.tmpfiles.rules = [
       "d /run/build-stack 0755 root root -"
+      "d /run/build-stack/allocation 0700 root root -"
       "d /run/dagger-mr 0700 build-mr build-mr -"
       "d /run/dagger-protected 0700 build-protected build-protected -"
       "d /var/lib/dagger-mr 0700 build-mr build-mr -"
@@ -1137,7 +1149,7 @@ in
     # --- Daily cache & untagged Docker image hygiene timers ------------------
     systemd.services.build-stack-cargo-cache-clean-mr = {
       description = "Run cargo-cache --autoclean on MR Cargo cache";
-      serviceConfig = {
+      serviceConfig = allocationHooks "build-stack-cargo-cache-clean-mr" // {
         Type = "oneshot";
         User = "build-mr";
         Group = "build-mr";
@@ -1152,7 +1164,7 @@ in
     };
     systemd.services.build-stack-cargo-cache-clean-protected = {
       description = "Run cargo-cache --autoclean on protected Cargo cache";
-      serviceConfig = {
+      serviceConfig = allocationHooks "build-stack-cargo-cache-clean-protected" // {
         Type = "oneshot";
         User = "build-protected";
         Group = "build-protected";
@@ -1210,7 +1222,7 @@ in
     systemd.services.build-stack-ci-tmp-clean-mr = {
       description = "Reap idle (>24h) .aether-rust-cache slots under /var/cache/ci-tmp-mr";
       path = with pkgs; [ coreutils findutils util-linux ];
-      serviceConfig = {
+      serviceConfig = allocationHooks "build-stack-ci-tmp-clean-mr" // {
         Type = "oneshot";
         User = "build-mr";
         Group = "build-mr";
@@ -1269,7 +1281,7 @@ in
     systemd.services.build-stack-ci-cache-clean-mr = {
       description = "Prune stale MR OpenTofu provider and Nix eval caches";
       path = with pkgs; [ coreutils findutils util-linux ];
-      serviceConfig = {
+      serviceConfig = allocationHooks "build-stack-ci-cache-clean-mr" // {
         Type = "oneshot";
         User = "build-mr";
         Group = "build-mr";

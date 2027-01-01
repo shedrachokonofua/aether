@@ -49,6 +49,7 @@ yuba-validate:
         - scripts/deploy-obligations.bb
         - scripts/check-runner-cache.sh
         - scripts/ci-otel-central-config.sh
+        - scripts/ci-build-stack-cleanup.sh
         - scripts/talos-drain-for-reboot.sh
         - tofu/k8s-platform/gitlab_runner.values.yaml.tftpl
         - tofu/**/.terraform.lock.hcl
@@ -73,6 +74,7 @@ yuba-validate:
         done
       '
     - sh scripts/ci-nix-run.sh bash git gnutar gzip coreutils yq-go jq curl -- bash scripts/ci-otel-central-config.sh
+    - sh scripts/ci-nix-run.sh bash git gnutar gzip coreutils findutils diffutils util-linux gawk gnugrep jq -- bash scripts/ci-build-stack-cleanup.sh
   artifacts:
     when: always
     expire_in: 30 days
