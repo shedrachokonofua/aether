@@ -1105,8 +1105,8 @@ class DeploymentAdapter(CustomLogger):
 
         policy = _parse_cache_policy(info.get("cache_policy"))
         if policy is not None:
-            fmt, marker = policy
-            injected, stripped = _apply_cache_policy(out, fmt, marker)
+            fmt, marker, tail_marker = policy
+            injected, stripped = _apply_cache_policy(out, fmt, marker, tail_marker)
             if injected > 0 or stripped:
                 changed = True
                 if injected > 0:
@@ -1380,13 +1380,21 @@ def _expand_content_boundaries(content: Any) -> tuple[Any, list[int], bool]:
     return content, [], False
 
 
-def _parse_cache_policy(raw: Any) -> tuple[str, dict[str, str]] | None:
-    """Return `(format, marker)` for a configured `model_info.cache_policy`, else None."""
+def _parse_cache_policy(raw: Any) -> tuple[str, dict[str, str], dict[str, str]] | None:
+    """Return `(format, prefix_marker, tail_marker)` for a configured `model_info.cache_policy`, else None.
+
+    When `tail_ttl` is omitted, `tail_marker` matches `prefix_marker`. Setting
+    `ttl: "1h", tail_ttl: "5m"` on Anthropic keeps static prefix breakpoints
+    (tools, system, explicit `<!-- cache_boundary -->` shared prefixes) warm for
+    1h while marking the moving conversation tail at 5m (1.25x vs 2x write cost,
+    satisfying Anthropic's longer-TTL-before-shorter-TTL ordering rule).
+    """
     if isinstance(raw, str):
-        fmt, ttl = raw, None
+        fmt, ttl, tail_ttl = raw, None, None
     elif isinstance(raw, dict):
         fmt = _nonempty_str(raw.get("format"))
         ttl = _nonempty_str(raw.get("ttl"))
+        tail_ttl = _nonempty_str(raw.get("tail_ttl"))
     else:
         return None
     if fmt not in ("anthropic", "alibaba"):
@@ -1394,7 +1402,10 @@ def _parse_cache_policy(raw: Any) -> tuple[str, dict[str, str]] | None:
     marker: dict[str, str] = {"type": "ephemeral"}
     if fmt == "anthropic" and ttl is not None:
         marker["ttl"] = ttl
-    return fmt, marker
+    tail_marker: dict[str, str] = dict(marker)
+    if fmt == "anthropic" and tail_ttl is not None:
+        tail_marker = {"type": "ephemeral", "ttl": tail_ttl}
+    return fmt, marker, tail_marker
 
 
 def _is_cacheable_block(block: Any) -> bool:
@@ -1447,7 +1458,12 @@ def _count_cache_controls(out: dict[str, Any]) -> int:
     return count
 
 
-def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -> tuple[int, bool]:
+def _apply_cache_policy(
+    out: dict[str, Any],
+    fmt: str,
+    marker: dict[str, str],
+    tail_marker: dict[str, str] | None = None,
+) -> tuple[int, bool]:
     """Inject up to 4 total cache breakpoints into shallow-copied containers of `out`.
 
     Expands explicit `<!-- cache_boundary -->` markers into separate text blocks
@@ -1457,6 +1473,8 @@ def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -
     mutates nested lists or dicts from the caller's original request kwargs.
     Returns `(injected_count, boundaries_stripped)`.
     """
+    if tail_marker is None:
+        tail_marker = marker
     boundaries_stripped = False
     msg_boundaries: list[tuple[int, int]] = []
     sys_boundaries: list[tuple[str, int, int | None]] = []
@@ -1674,7 +1692,7 @@ def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -
             ):
                 return True
             copied = ensure_messages_copy()
-            copied[m_idx] = {**msg, "cache_control": dict(marker)}
+            copied[m_idx] = {**msg, "cache_control": dict(tail_marker)}
             remaining -= 1
             injected += 1
             return True
@@ -1687,7 +1705,7 @@ def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -
             copied = ensure_messages_copy()
             copied[m_idx] = {
                 **msg,
-                "content": [{"type": "text", "text": content, "cache_control": dict(marker)}],
+                "content": [{"type": "text", "text": content, "cache_control": dict(tail_marker)}],
             }
             remaining -= 1
             injected += 1
@@ -1703,7 +1721,7 @@ def _apply_cache_policy(out: dict[str, Any], fmt: str, marker: dict[str, str]) -
                 return True
             copied = ensure_messages_copy()
             new_parts = list(content)
-            new_parts[last_part_idx] = {**new_parts[last_part_idx], "cache_control": dict(marker)}
+            new_parts[last_part_idx] = {**new_parts[last_part_idx], "cache_control": dict(tail_marker)}
             copied[m_idx] = {**msg, "content": new_parts}
             remaining -= 1
             injected += 1

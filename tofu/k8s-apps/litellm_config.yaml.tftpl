@@ -857,10 +857,12 @@ model_list:
   # No allowed_openai_params: passing reasoning_effort through verbatim reached
   # the bridge as an unknown Messages field (400 "unsupported request field:
   # reasoning_effort"); LiteLLM's anthropic adapter maps effort to thinking.
-  # cache_policy injects up to 4 ephemeral 1h breakpoints (last tool, first/last
-  # system block, tail) while preserving caller markers verbatim; claude-bridge
-  # maps ttl: "1h" to cacheRetention: "long" and suppresses its auto-5m markers.
-  # LiteLLM prices cache reads, 5m writes and 1h writes separately from
+  # cache_policy injects up to 4 ephemeral breakpoints: 1h on static prefixes
+  # (last tool, system blocks, explicit `<!-- cache_boundary -->` prefixes) and
+  # 5m on the moving conversation tail (1.25x vs 2x cache-write cost; ~99% of
+  # agent turns fire within 5m). Preserves caller markers verbatim; claude-bridge
+  # forwards per-block cache_control markers verbatim and suppresses pi-ai's auto
+  # markers. LiteLLM prices cache reads, 5m writes and 1h writes separately from
   # ordinary input. Explicit zeroes keep subscription traffic off USD budgets.
   # Claude 5.6 (Opus 5.6 / Sonnet 5.6): thinking is always on (adaptive),
   # sampling params (temperature/top_p/top_k) and forced tool_choice return 400,
@@ -897,7 +899,7 @@ model_list:
       supports_xhigh_reasoning_effort: true
       supports_max_reasoning_effort: true
       default_reasoning_effort: "medium"
-      cache_policy: {format: anthropic, ttl: "1h"}
+      cache_policy: {format: anthropic, ttl: "1h", tail_ttl: "5m"}
       supported_openai_params: *openai_reasoning_params
   - model_name: "claude/opus-5-6"
     litellm_params:
@@ -930,7 +932,7 @@ model_list:
       supports_xhigh_reasoning_effort: true
       supports_max_reasoning_effort: true
       default_reasoning_effort: "medium"
-      cache_policy: {format: anthropic, ttl: "1h"}
+      cache_policy: {format: anthropic, ttl: "1h", tail_ttl: "5m"}
       supported_openai_params: *openai_reasoning_params
   - model_name: "claude/sonnet-5-5"
     litellm_params:
@@ -950,7 +952,7 @@ model_list:
       supports_function_calling: true
       supports_reasoning: true
       supports_vision: true
-      cache_policy: {format: anthropic, ttl: "1h"}
+      cache_policy: {format: anthropic, ttl: "1h", tail_ttl: "5m"}
       supported_openai_params: *openai_reasoning_params
   - model_name: "claude/opus-5-5"
     litellm_params:
@@ -970,7 +972,7 @@ model_list:
       supports_function_calling: true
       supports_reasoning: true
       supports_vision: true
-      cache_policy: {format: anthropic, ttl: "1h"}
+      cache_policy: {format: anthropic, ttl: "1h", tail_ttl: "5m"}
       supported_openai_params: *openai_reasoning_params
   # Haiku 5.5 is the balanced tier's Claude-pool representative at xhigh.
   - model_name: "claude/haiku-5-5"
@@ -991,7 +993,7 @@ model_list:
       supports_function_calling: true
       supports_reasoning: true
       supports_vision: true
-      cache_policy: {format: anthropic, ttl: "1h"}
+      cache_policy: {format: anthropic, ttl: "1h", tail_ttl: "5m"}
       supported_openai_params: *openai_reasoning_params
   - model_name: "claude/fable-5-2"
     litellm_params:
@@ -1011,7 +1013,7 @@ model_list:
       supports_function_calling: true
       supports_reasoning: true
       supports_vision: true
-      cache_policy: {format: anthropic, ttl: "1h"}
+      cache_policy: {format: anthropic, ttl: "1h", tail_ttl: "5m"}
       supported_openai_params: *openai_reasoning_params
 
   # AA v5.1 aliases are real fail-open deployments when Moira is unavailable:

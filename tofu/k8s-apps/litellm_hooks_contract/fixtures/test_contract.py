@@ -1167,6 +1167,68 @@ def scenario_anthropic_cache_policy():
         f"cache_boundary openai: stripped cleanly and derived matching prefix prompt_cache_key, got {cb_oai_1 and cb_oai_1.get('prompt_cache_key')} vs {cb_oai_2 and cb_oai_2.get('prompt_cache_key')}",
     )
 
+    # 10. Split TTL (`ttl: "1h", tail_ttl: "5m"`): static prefixes (tools, system,
+    # explicit `<!-- cache_boundary -->`) keep 1h while the moving conversation tail
+    # (including durable preceding tool_result) gets 5m.
+    orig_split = {
+        "model": "anthropic/claude-sonnet-5-6",
+        "tools": TOOLS,
+        "messages": [
+            {"role": "system", "content": "shared system"},
+            {"role": "user", "content": "shared kit\n\n<!-- cache_boundary -->\n\nverify lens"},
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "call_1", "type": "function", "function": {"name": "submit", "arguments": "{}"}},
+            ]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "tool output"},
+            {"role": "user", "content": "Elapsed: 12s · Turn 2 / 80"},
+        ],
+        "metadata": {
+            "model_info": {"cache_policy": {"format": "anthropic", "ttl": "1h", "tail_ttl": "5m"}},
+            "deployment_model_name": "claude/sonnet-5-6",
+        },
+    }
+    split_res = asyncio.run(aether_hooks.deployment_adapter.async_pre_call_deployment_hook(orig_split, "acompletion"))
+    check(split_res is not None, "anthropic split ttl: hook returned adapted dict")
+    if split_res is not None:
+        check(split_res["tools"][-1].get("cache_control") == one_h,
+              f"anthropic split ttl: tool got 1h, got {split_res['tools']}")
+        check(split_res["messages"][0]["content"][0].get("cache_control") == one_h,
+              f"anthropic split ttl: system got 1h, got {split_res['messages'][0]}")
+        check(split_res["messages"][1]["content"][0].get("cache_control") == one_h,
+              f"anthropic split ttl: explicit cache_boundary prefix got 1h, got {split_res['messages'][1]}")
+        # 4-slot cap used by tool (1), system (1), cache_boundary (1), tail user (1) -> 5m on tail
+        check(split_res["messages"][4]["content"][0].get("cache_control") == five_m,
+              f"anthropic split ttl: trailing user tail got 5m, got {split_res['messages'][4]}")
+
+    orig_split_dual = {
+        "model": "anthropic/claude-sonnet-5-6",
+        "tools": TOOLS,
+        "messages": [
+            {"role": "system", "content": "shared system"},
+            {"role": "user", "content": "run tool"},
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "call_1", "type": "function", "function": {"name": "submit", "arguments": "{}"}},
+            ]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "durable tool output"},
+            {"role": "user", "content": "Elapsed: 12s · Turn 2 / 80"},
+        ],
+        "metadata": {
+            "model_info": {"cache_policy": {"format": "anthropic", "ttl": "1h", "tail_ttl": "5m"}},
+            "deployment_model_name": "claude/sonnet-5-6",
+        },
+    }
+    split_dual = asyncio.run(aether_hooks.deployment_adapter.async_pre_call_deployment_hook(orig_split_dual, "acompletion"))
+    check(split_dual is not None, "anthropic split ttl dual tail: hook returned adapted dict")
+    if split_dual is not None:
+        check(split_dual["tools"][-1].get("cache_control") == one_h,
+              f"anthropic split ttl dual tail: tool got 1h, got {split_dual['tools']}")
+        check(split_dual["messages"][0]["content"][0].get("cache_control") == one_h,
+              f"anthropic split ttl dual tail: system got 1h, got {split_dual['messages'][0]}")
+        check(split_dual["messages"][3].get("cache_control") == five_m,
+              f"anthropic split ttl dual tail: durable tool_result got 5m, got {split_dual['messages'][3]}")
+        check(split_dual["messages"][4]["content"][0].get("cache_control") == five_m,
+              f"anthropic split ttl dual tail: trailing user got 5m, got {split_dual['messages'][4]}")
+
 
 def scenario_alibaba_cache_policy():
     print("cache policy (alibaba): system + tail ephemeral (no ttl), tools untouched")
