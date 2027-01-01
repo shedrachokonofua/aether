@@ -298,6 +298,10 @@ verify_verbatim_provisioning() {
   assert_prov_field ids-suricata-pipeline-stalled for 5m
   assert_prov_field disk-smart-unhealthy for 0s
   assert_prov_field disk-smart-unhealthy noDataState OK
+  assert_prov_field host-high-cpu for 10m
+  assert_prov_field host-high-cpu keep_firing_for 10m
+  log "Provisioned host-high-cpu $(json_flatten < "$WORKDIR/p_host-high-cpu.json" |
+    awk -F'\t' '$1 == "for" || $1 == "keep_firing_for" { printf "%s=%s ", $1, $2 }')"
   # infra-services.yml gpu-high-temp unloadEvaluator {type: lte, params: [75]}
   http_get "${GRAFANA_URL}/api/v1/provisioning/alert-rules/gpu-high-temp" > "$WORKDIR/p_gpu.json" \
     || fail "Grafana did not provision gpu-high-temp."
