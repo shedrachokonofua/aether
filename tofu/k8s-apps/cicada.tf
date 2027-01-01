@@ -76,10 +76,14 @@ locals {
   # adds read-only `investigator-agy` on `gemini-4-neon-high` (max 2 in intent-swarm, max 1/wave in
   # controller.json) with Molecule failover and evidence/finding auth support. No migrations or new
   # env vars; sandbox images and bundleVersion 31 stay unchanged.
-  cicada_release        = "a58ac27abf346c235a3792555c799471b3964c5e"
-  cicada_daimyo_release = "a58ac27abf346c235a3792555c799471b3964c5e"
+  # a543dd6e (main pipeline 37648, build-image 148626, chart:publish 148628):
+  # a stuck report names the causes of the four latest consecutive platform waits (intent-swarm and
+  # /v4/effects/report-stuck). No migrations, new env vars or chart value changes. sandboxes.*.image
+  # and bundleVersion 31 stay unchanged.
+  cicada_release        = "a543dd6e9368062ff33430dd0aef7a0a8559fdee"
+  cicada_daimyo_release = "a543dd6e9368062ff33430dd0aef7a0a8559fdee"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:904fa6b8ee7f02b7e0953c2056a997a7a34f014503224b65a5c5c28619002839"
+  cicada_image_digest   = "sha256:993f6ce661abfafff8d23b7f2e6f3a80741bc0001691b08fa3324b5edb769813"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
