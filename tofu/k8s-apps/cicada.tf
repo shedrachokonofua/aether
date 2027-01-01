@@ -68,10 +68,14 @@ locals {
   # Designer without the lease gets a new one without a Lead replan) and keeps !303 (alert Triage
   # recovery, migration 0029_episode_starts.sql). No new env vars or chart values. sandboxes.*.image and
   # bundleVersion 31 stay unchanged because no file under design/ changed.
-  cicada_release        = "08b408d08aaa53c7aa7912a20182b88fd4023eb8"
-  cicada_daimyo_release = "08b408d08aaa53c7aa7912a20182b88fd4023eb8"
+  # b916b42a (main pipeline 37237, build-image 146457, build-design-image 146458, chart:publish 146459):
+  # !309 gives new human MR reviews 3 days so the run outlasts a 2-day wait for an agent.
+  # !297 updates the default server image tag, which Aether overrides. No new environment variables
+  # or chart values are required. Sandbox images and bundleVersion 31 stay unchanged.
+  cicada_release        = "b916b42ae931186178ac42f5e0eb3a2c79323647"
+  cicada_daimyo_release = "b916b42ae931186178ac42f5e0eb3a2c79323647"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:6202b7921cb2e3e042fbf694f77c8eca519aa514e4d47a656a0093789943810b"
+  cicada_image_digest   = "sha256:ca2ccc646bd66dc4e19f4bf2f448b4297584b8a098bfe53da9a1127ca712defe"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
