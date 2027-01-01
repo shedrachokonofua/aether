@@ -354,10 +354,11 @@ resource "kubernetes_cron_job_v1" "renovate" {
             node_selector  = { "kubernetes.io/arch" = "amd64" }
 
             security_context {
-              run_as_user     = 1000
-              run_as_group    = 1000
-              run_as_non_root = true
-              fs_group        = 1000
+              run_as_user            = 1000
+              run_as_group           = 1000
+              run_as_non_root        = true
+              fs_group               = 1000
+              fs_group_change_policy = "OnRootMismatch"
               seccomp_profile {
                 type = "RuntimeDefault"
               }
@@ -431,7 +432,6 @@ resource "kubernetes_cron_job_v1" "renovate" {
                   # Keep >=30% PVC headroom even if repo clones or cacache grow past TTL.
                   cache_pct="$(df -Pk /cache | awk 'NR==2 {sub(/%$/, "", $5); print $5}')"
                   echo "renovate-cache before run: $${cache_pct}% used"
-                  du -sh /cache/base /cache/renovate 2>/dev/null || true
                   if [ "$${cache_pct:-0}" -ge 70 ]; then
                     echo "renovate-cache >= 70% ($${cache_pct}%); resetting /cache/base"
                     chmod -R u+w /cache/base 2>/dev/null || true
