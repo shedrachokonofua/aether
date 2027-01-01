@@ -1975,6 +1975,12 @@ resource "kubectl_manifest" "kyverno_cnpg_backup_contract" {
           scope       = "Namespaced"
         }]
       }
+      # This temporary restore proof must not write backups.
+      # Remove the exemption when the drill is retired.
+      matchConditions = [{
+        name       = "exclude-litellm-restore-drill"
+        expression = "!(object.metadata.namespace == \"litellm\" && object.metadata.name == \"litellm-restore-drill\")"
+      }]
       variables = [{
         name       = "namespaceBackup"
         expression = "namespaceObject != null && has(namespaceObject.metadata.labels) && \"aether.shdr.ch/backup\" in namespaceObject.metadata.labels ? namespaceObject.metadata.labels[\"aether.shdr.ch/backup\"] : \"none\""

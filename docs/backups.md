@@ -431,6 +431,55 @@ Backup helper (`plugin-barman-cloud`) memory limits and restarts:
   next cluster only when this one is Ready, has all its limits and reports
   `ContinuousArchiving` True.
 
+**LiteLLM recovery drill** (`tofu/k8s-apps/litellm_restore_drill.tf`)
+
+Keep the daily dump during this drill. A Ready database alone does not prove recovery.
+
+1. Review the published diff against main. Expect only three additions in `k8s-apps`:
+   the isolation policy, recovery cluster and verification Job. Require
+   `k8s-apps-tofu-validate` on the reviewed head and `k8s-platform-tofu-validate`
+   for the platform admission exception. These checks do not produce a stateful plan.
+   Confirm that Kyverno exempts only `litellm/litellm-restore-drill` before cluster creation.
+2. Merge only from 06:00 to 20:00 UTC. Avoid the 01:30–06:00 UTC backup window.
+   Stop for an active LiteLLM backup or active or pending heavy storage work, including Backrest.
+   Recheck source PVC usage, base backup size, WAL replay requirements and Ceph pool capacity.
+   On 1 January at 12:00–12:10 UTC the source used 26,690,301,952 bytes (24.9 GiB).
+   An 80 GiB volume leaves 55.1 GiB above that sample for replay and growth.
+   Allow 240 GiB raw at three replicas, plus Ceph overhead and operational reserve.
+   Stop if the current data, replay and growth cannot fit or capacity is uncertain.
+3. Match the main `yuba-apply` job to the `k8s-apps` run in `yuba-ro_yuba_runs`
+   by pipeline and revision. Require success and only the three creates in changes,
+   actions and `applied_addrs`. Reject skipped, deferred or partial runs.
+   The policy precedes recovery from `litellm-cnpg-object-store`, server `litellm-cnpg`.
+   The drill has no backup schedule or WAL archiver. Check that it writes no source objects.
+4. Check the effective Cilium rules and Service endpoints. The cluster baseline permits
+   DNS and the Kubernetes API. The drill adds only HTTPS to `s3.seaweed.home.shdr.ch`
+   with a TLS name check. Only the CNPG operator may reach TCP 8000.
+   Only the verification Job may reach TCP 5432. Verify both positive flows and
+   denial from LiteLLM and Moira. No application Service selects the drill.
+   Record the bound volume name and verify `Retain` before any removal.
+   Kyverno changes the Ceph class default of `Delete` at volume creation.
+5. Record the CNPG recovery Job's UTC start and completion and subtract them for duration.
+   Check the cluster Ready condition and the exit status of `litellm-restore-drill-verify`.
+   Its read-only queries compare both databases with `litellm-cnpg`, not the live `moira-cnpg`.
+   Require the newest restored `LiteLLM_SpendLogs.startTime` within 26 hours of restore start.
+   The Job uses the later check time as a stricter bound. The closed window starts 25 hours
+   before that record and ends one hour before it. Both counts must exceed zero and agree within 1%.
+   `LiteLLM_VerificationToken`, `LiteLLM_TeamTable` and `LiteLLM_UserTable` must exist
+   and agree within 5 rows or 5% of source, whichever is larger.
+   The older Moira database must match exactly by schema, table and row count.
+6. Record only check results, counts, timestamps and duration. Require exit zero and final line
+   `{"check":"summary","result":"pass"}`. Check source readiness, backup metrics and WAL health.
+   Do not retire anything until recovery passes, the newest completed base backup is less than
+   26 hours old and WAL archiving shows no current failure. Preserve the retained volume,
+   existing dumps and `db-backup-s3`. On failure, record only the stage and safe error code.
+   Keep the dump and original Job. Repair the recovery path and repeat with a new Job name.
+
+Verification results: two local PostgreSQL 18.7 instances passed with matching synthetic data.
+The verifier rejected a missing table, a six-row difference, an empty spend window,
+a stale record, an extra Moira table and a Moira count difference.
+These checks do not establish a live recovery result or duration.
+
 Retention and pruning (since 2026-11-15):
 
 - Bucket `aether-db-dumps` has S3 versioning enabled, so a delete only adds a
