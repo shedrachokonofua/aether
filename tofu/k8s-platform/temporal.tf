@@ -142,6 +142,10 @@ resource "kubectl_manifest" "temporal_cnpg_cluster" {
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
       imageName            = "ghcr.io/cloudnative-pg/postgresql:17.9"
+      resources = {
+        requests = { cpu = "100m", memory = "256Mi" }
+        limits   = { memory = "1Gi" }
+      }
       storage = {
         size         = "20Gi"
         storageClass = local.cnpg_storage_class

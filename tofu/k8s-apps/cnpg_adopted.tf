@@ -39,6 +39,10 @@ resource "kubectl_manifest" "immich_cnpg_cluster" {
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
       imageName            = "ghcr.io/tensorchord/cloudnative-vectorchord:14-1.1.1"
+      resources = {
+        requests = { cpu = "100m", memory = "512Mi" }
+        limits   = { memory = "2Gi" }
+      }
       storage = {
         size         = "30Gi"
         storageClass = local.cnpg_storage_class
@@ -395,6 +399,10 @@ resource "kubectl_manifest" "matrix_cnpg_cluster" {
       smartShutdownTimeout = local.cnpg_smart_shutdown_timeout
       enablePDB            = !local.cnpg_node_maintenance
       imageName            = "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5"
+      resources = {
+        requests = { cpu = "100m", memory = "256Mi" }
+        limits   = { memory = "1Gi" }
+      }
       storage = {
         size         = "20Gi"
         storageClass = local.cnpg_storage_class
@@ -466,6 +474,10 @@ resource "kubectl_manifest" "nextcloud_cnpg_cluster" {
       # No arch pin: ghcr.io/cloudnative-pg/postgresql:16.14 and the CNPG
       # sidecars publish linux/arm64. Placement is decided by
       # aether-k8s-arch-labeler + Kyverno arm-pool-guardrails.
+      resources = {
+        requests = { cpu = "100m", memory = "256Mi" }
+        limits   = { memory = "1Gi" }
+      }
       storage = {
         size         = "20Gi"
         storageClass = local.cnpg_storage_class

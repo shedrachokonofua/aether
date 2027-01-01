@@ -294,6 +294,10 @@ resource "kubectl_manifest" "pop_cnpg_cluster" {
           "max_worker_processes"               = "64"
         })
       }
+      resources = {
+        requests = { cpu = "100m", memory = "512Mi" }
+        limits   = { memory = "1Gi" }
+      }
       storage = { size = "100Gi", storageClass = local.cnpg_storage_class }
       bootstrap = { initdb = {
         database = local.pop_database
