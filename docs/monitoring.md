@@ -529,6 +529,312 @@ The schema objects from `clickhouse/37-alert-log-hits.sql` are live in ClickHous
 
 The two alerts go live when the `yuba-apply` job on `main` succeeds after the rules merge. A push to `main` runs that job automatically. Since commit `2c74eff6`, the job accepts both `shdrch` and Cicada.
 
+### Talos cgroup memory pressure
+
+The `node-cgroup-pressure` DaemonSet (`tofu/k8s-platform/node_cgroup_pressure.tf`)
+runs an unprivileged, read-only Telegraf 1.41.0 reader (`inputs.cgroup` and
+`outputs.prometheus_client`) in `observability` on `talos-smith` only. It mounts
+`/sys/fs/cgroup` read-only as its only host path and sets an explicit memory
+limit so Talos kill ranking protects the reader. The existing single-replica
+`otel-cluster` deployment collector scrapes the endpoint directly
+(`job_name = "node-cgroup-pressure"` in `tofu/k8s-platform/otel_collector.tf`).
+
+The current kubelet endpoint omits `/init`, `/podruntime`, and
+`/podruntime/runtime`. This reader collects all five Talos service cgroups:
+
+- `/init`
+- `/system`
+- `/podruntime`
+- `/podruntime/runtime`
+- `/podruntime/kubelet`
+
+| Metric | Type | Unit | ClickHouse table |
+| --- | --- | --- | --- |
+| `cgroup_memory_pressure_some_total` | cumulative monotonic counter | microseconds | `otel.otel_metrics_sum` |
+| `cgroup_memory_pressure_full_total` | cumulative monotonic counter | microseconds | `otel.otel_metrics_sum` |
+| `cgroup_memory_pressure_full_avg10` | gauge | percent (`0` to `100`) | `otel.otel_metrics_gauge` |
+
+Each row carries `ServiceName = 'node-cgroup-pressure'`, `Attributes['node'] = 'talos-smith'`,
+and `Attributes['cgroup']` set to one of the five paths above. The collector
+strips the `/sys/fs/cgroup` prefix from Telegraf's `path` tag and drops `path`.
+Telegraf omits the `host` tag (`omit_hostname = true`).
+
+**Cadence and measurement timestamps**
+
+- Telegraf gathers every `1s` (`round_interval = true`, `precision = "1ms"`, `collection_jitter = "0s"`).
+- Telegraf flushes every `1s` (`flush_interval = "1s"`, `flush_jitter = "0s"`).
+- `outputs.prometheus_client` exports the collection timestamp (`export_timestamp = true`) and expires samples after `5s` (`expiration_interval = "5s"`).
+- The collector scrapes every `2s` with `scrape_timeout = "2s"` and `honor_timestamps = true`.
+- ClickHouse `TimeUnix` keeps the Telegraf measurement timestamp, not the scrape, flush, or ingestion time. Count each timestamp once per `(node, cgroup, metric)`. Equal values at different measurement times are valid. Repeated scrapes of one measurement do not create new readings.
+
+**Hierarchy and Talos behavior**
+
+- `/podruntime` includes its children (`/podruntime/runtime` and `/podruntime/kubelet`). Do not add parent and child totals together.
+- Talos v1.14.2 combines `/init` and `/system` pressure for its System trigger. Both `/system` and `/podruntime/kubelet` are collected at the same rate for comparison.
+- Talos samples memory pressure every 500 ms. Pressure Stall Information (PSI) alone does not record the Talos kill decision.
+
+**Missing-data alert**
+
+`talos-cgroup-pressure-missing` (warning, `for: 10m`, `noDataState: OK`) in
+`tofu/k8s-platform/grafana_assets/alerting/rules/infra-k8s.yml` checks all five
+expected groups on `talos-smith` only when the node is `Ready`. It queries raw
+`otel.otel_metrics_sum` and `otel.otel_metrics_gauge` (not the filtered
+`aether.alert_metrics_gauge` or `aether.alert_counters_sum` tables) using raw
+measurement `TimeUnix` and `bitAnd(Flags, 1) = 0`. It returns one row per
+expected `(node, cgroup)` missing any of the three fresh measurements, so loss
+of the whole reader still alerts. Absent data is never treated as zero pressure.
+Non-Ready nodes are left to the node Ready alerts.
+
+**Incident lookup query (controller-runtime kill reference)**
+
+Use `otel.otel_logs` with `ResourceAttributes['log.stream'] = 'talos-service'`,
+`ResourceAttributes['talos.service'] = 'controller-runtime'`, and
+`LogAttributes['controller'] = 'runtime.OOMController'`. Preserve full UTC
+fractional seconds from `Timestamp`. Display the trigger and SIGKILL timestamps
+separately, and use the SIGKILL timestamp as the kill reference. Do not use
+`talos-kmsg`, `machined` copies, or a fixed clock offset. If no
+`controller-runtime` SIGKILL record exists, report that the reference is
+unavailable. Do not infer a kill from a pressure sample or from a trigger
+without a kill.
+
+Historical reference example on `talos-smith`: trigger
+`2026-12-25T20:58:24.434467848Z`, SIGKILL `2026-12-25T20:58:24.479572269Z`.
+
+```sql
+SELECT
+  concat(replaceOne(toString(Timestamp, 'UTC'), ' ', 'T'), 'Z') AS timestamp_utc,
+  multiIf(
+    position(Body, 'Sending SIGKILL to cgroup') > 0, 'sigkill',
+    position(Body, 'OOM controller triggered') > 0, 'trigger',
+    'other'
+  ) AS event_kind,
+  Body
+FROM otel.otel_logs
+WHERE ResourceAttributes['k8s.node.name'] = {node:String}
+  AND ResourceAttributes['log.stream'] = 'talos-service'
+  AND ResourceAttributes['talos.service'] = 'controller-runtime'
+  AND LogAttributes['controller'] = 'runtime.OOMController'
+  AND Timestamp >= parseDateTime64BestEffort({window_start:String}, 9, 'UTC')
+  AND Timestamp <= parseDateTime64BestEffort({window_end:String}, 9, 'UTC')
+  AND (
+    position(Body, 'Sending SIGKILL to cgroup') > 0
+    OR position(Body, 'OOM controller triggered') > 0
+  )
+ORDER BY Timestamp ASC;
+```
+
+**Pre-kill 60-second pressure query**
+
+Pass the node name and the UTC `controller-runtime` SIGKILL timestamp from the
+lookup above. The query starts from the fixed list of five groups, reads raw
+measurement timestamps, excludes stale markers (`bitAnd(Flags, 1) = 1`),
+deduplicates repeated scrapes with the same `TimeUnix`, checks consecutive
+distinct timestamp gaps and both window edges (`<= 5s`) for every required
+series, handles counter resets without negative deltas or fabricated increases
+across a reset, and returns `NULL` plus an explicit `status` when coverage is
+incomplete or missing. Partial measurements never appear as a complete
+zero-pressure result.
+
+```sql
+WITH
+  parseDateTime64BestEffort({kill_time_utc:String}, 9, 'UTC') AS kill_ts,
+  kill_ts - INTERVAL 60 SECOND AS start_ts,
+  expected AS (
+    SELECT arrayJoin(['/init', '/system', '/podruntime', '/podruntime/runtime', '/podruntime/kubelet']) AS cgroup
+  ),
+  sum_dedup AS (
+    SELECT
+      Attributes['cgroup'] AS cgroup,
+      MetricName AS metric_name,
+      TimeUnix AS ts,
+      max(Value) AS val
+    FROM otel.otel_metrics_sum
+    WHERE ServiceName = 'node-cgroup-pressure'
+      AND MetricName IN ('cgroup_memory_pressure_some_total', 'cgroup_memory_pressure_full_total')
+      AND Attributes['node'] = {node:String}
+      AND Attributes['cgroup'] IN ('/init', '/system', '/podruntime', '/podruntime/runtime', '/podruntime/kubelet')
+      AND TimeUnix >= start_ts
+      AND TimeUnix <= kill_ts
+      AND bitAnd(Flags, 1) = 0
+      AND isFinite(Value)
+      AND Value >= 0
+    GROUP BY cgroup, metric_name, ts
+  ),
+  sum_stats AS (
+    SELECT
+      cgroup,
+      metric_name,
+      count() AS sample_count,
+      arraySort(x -> x.1, groupArray((ts, val))) AS series,
+      arrayMap(x -> x.1, series) AS ts_list,
+      dateDiff('nanosecond', start_ts, arrayMin(ts_list)) / 1e9 AS leading_gap_s,
+      if(sample_count >= 2, arrayMax(arrayMap((t1, t2) -> dateDiff('nanosecond', t1, t2) / 1e9, arraySlice(ts_list, 1, sample_count - 1), arraySlice(ts_list, 2, sample_count - 1))), CAST(NULL AS Nullable(Float64))) AS max_internal_gap_s,
+      dateDiff('nanosecond', arrayMax(ts_list), kill_ts) / 1e9 AS trailing_gap_s,
+      greatest(leading_gap_s, coalesce(max_internal_gap_s, 0), trailing_gap_s) AS max_gap_s,
+      toUInt8(sample_count >= 2 AND max_gap_s <= 5) AS covered,
+      arrayDifference(arrayMap(x -> x.2, series)) AS diffs,
+      arrayCount(d -> d < 0, diffs) AS reset_count,
+      if(covered = 1, arraySum(arrayMap(d -> if(d < 0, 0, d), diffs)), CAST(NULL AS Nullable(Float64))) AS increase_us
+    FROM sum_dedup
+    GROUP BY cgroup, metric_name
+  ),
+  sum_by_group AS (
+    SELECT
+      cgroup,
+      maxIf(sample_count, metric_name = 'cgroup_memory_pressure_some_total') AS some_samples,
+      maxIf(max_gap_s, metric_name = 'cgroup_memory_pressure_some_total') AS some_max_gap_s,
+      maxIf(covered, metric_name = 'cgroup_memory_pressure_some_total') AS some_covered,
+      maxIf(reset_count, metric_name = 'cgroup_memory_pressure_some_total') AS some_resets,
+      maxIf(increase_us, metric_name = 'cgroup_memory_pressure_some_total') AS some_total_increase_us,
+      maxIf(sample_count, metric_name = 'cgroup_memory_pressure_full_total') AS full_samples,
+      maxIf(max_gap_s, metric_name = 'cgroup_memory_pressure_full_total') AS full_max_gap_s,
+      maxIf(covered, metric_name = 'cgroup_memory_pressure_full_total') AS full_covered,
+      maxIf(reset_count, metric_name = 'cgroup_memory_pressure_full_total') AS full_resets,
+      maxIf(increase_us, metric_name = 'cgroup_memory_pressure_full_total') AS full_total_increase_us
+    FROM sum_stats
+    GROUP BY cgroup
+  ),
+  gauge_dedup AS (
+    SELECT
+      Attributes['cgroup'] AS cgroup,
+      TimeUnix AS ts,
+      max(Value) AS val
+    FROM otel.otel_metrics_gauge
+    WHERE ServiceName = 'node-cgroup-pressure'
+      AND MetricName = 'cgroup_memory_pressure_full_avg10'
+      AND Attributes['node'] = {node:String}
+      AND Attributes['cgroup'] IN ('/init', '/system', '/podruntime', '/podruntime/runtime', '/podruntime/kubelet')
+      AND TimeUnix >= start_ts
+      AND TimeUnix <= kill_ts
+      AND bitAnd(Flags, 1) = 0
+      AND isFinite(Value)
+      AND Value >= 0
+      AND Value <= 100
+    GROUP BY cgroup, ts
+  ),
+  gauge_by_group AS (
+    SELECT
+      cgroup,
+      count() AS avg10_samples,
+      arraySort(groupArray(ts)) AS ts_list,
+      dateDiff('nanosecond', start_ts, arrayMin(ts_list)) / 1e9 AS avg10_leading_gap_s,
+      if(avg10_samples >= 2, arrayMax(arrayMap((t1, t2) -> dateDiff('nanosecond', t1, t2) / 1e9, arraySlice(ts_list, 1, avg10_samples - 1), arraySlice(ts_list, 2, avg10_samples - 1))), CAST(NULL AS Nullable(Float64))) AS avg10_max_internal_gap_s,
+      dateDiff('nanosecond', arrayMax(ts_list), kill_ts) / 1e9 AS avg10_trailing_gap_s,
+      greatest(avg10_leading_gap_s, coalesce(avg10_max_internal_gap_s, 0), avg10_trailing_gap_s) AS avg10_max_gap_s,
+      toUInt8(avg10_samples >= 2 AND avg10_max_gap_s <= 5) AS avg10_covered,
+      if(avg10_covered = 1, max(val), CAST(NULL AS Nullable(Float64))) AS max_full_avg10
+    FROM gauge_dedup
+    GROUP BY cgroup
+  )
+SELECT
+  e.cgroup AS cgroup,
+  if(coalesce(s.some_covered, 0) = 1, s.some_total_increase_us, CAST(NULL AS Nullable(Float64))) AS some_total_increase_us,
+  if(coalesce(s.full_covered, 0) = 1, s.full_total_increase_us, CAST(NULL AS Nullable(Float64))) AS full_total_increase_us,
+  if(coalesce(g.avg10_covered, 0) = 1, g.max_full_avg10, CAST(NULL AS Nullable(Float64))) AS max_full_avg10,
+  coalesce(s.some_samples, 0) AS some_samples,
+  coalesce(s.full_samples, 0) AS full_samples,
+  coalesce(g.avg10_samples, 0) AS avg10_samples,
+  if(coalesce(s.some_samples, 0) > 0, s.some_max_gap_s, CAST(NULL AS Nullable(Float64))) AS some_max_gap_s,
+  if(coalesce(s.full_samples, 0) > 0, s.full_max_gap_s, CAST(NULL AS Nullable(Float64))) AS full_max_gap_s,
+  if(coalesce(g.avg10_samples, 0) > 0, g.avg10_max_gap_s, CAST(NULL AS Nullable(Float64))) AS avg10_max_gap_s,
+  coalesce(s.some_resets, 0) AS some_resets,
+  coalesce(s.full_resets, 0) AS full_resets,
+  multiIf(
+    coalesce(s.some_samples, 0) = 0 AND coalesce(s.full_samples, 0) = 0 AND coalesce(g.avg10_samples, 0) = 0, 'missing',
+    coalesce(s.some_covered, 0) = 0 OR coalesce(s.full_covered, 0) = 0 OR coalesce(g.avg10_covered, 0) = 0, 'incomplete',
+    coalesce(s.some_resets, 0) > 0 OR coalesce(s.full_resets, 0) > 0, 'reset_detected',
+    'ok'
+  ) AS status
+FROM expected AS e
+LEFT JOIN sum_by_group AS s ON s.cgroup = e.cgroup
+LEFT JOIN gauge_by_group AS g ON g.cgroup = e.cgroup
+ORDER BY e.cgroup ASC;
+```
+
+**Raw cadence check (15 series, including window edges)**
+
+Use a 15-minute UTC window and raw `TimeUnix` values. Do not use bucketed
+monitoring charts to prove cadence. Every expected series must have all
+consecutive distinct timestamp gaps and both window-edge gaps at most `5s`.
+
+```sql
+WITH
+  parseDateTime64BestEffort({window_start:String}, 9, 'UTC') AS start_ts,
+  parseDateTime64BestEffort({window_end:String}, 9, 'UTC') AS end_ts,
+  expected AS (
+    SELECT
+      {node:String} AS node,
+      cgroup,
+      metric_name
+    FROM (
+      SELECT arrayJoin(['/init', '/system', '/podruntime', '/podruntime/runtime', '/podruntime/kubelet']) AS cgroup
+    ) AS cg
+    CROSS JOIN (
+      SELECT arrayJoin(['cgroup_memory_pressure_some_total', 'cgroup_memory_pressure_full_total', 'cgroup_memory_pressure_full_avg10']) AS metric_name
+    ) AS m
+  ),
+  raw_ts AS (
+    SELECT Attributes['node'] AS node, Attributes['cgroup'] AS cgroup, MetricName AS metric_name, TimeUnix AS ts
+    FROM otel.otel_metrics_sum
+    WHERE ServiceName = 'node-cgroup-pressure'
+      AND MetricName IN ('cgroup_memory_pressure_some_total', 'cgroup_memory_pressure_full_total')
+      AND Attributes['node'] = {node:String}
+      AND Attributes['cgroup'] IN ('/init', '/system', '/podruntime', '/podruntime/runtime', '/podruntime/kubelet')
+      AND TimeUnix >= start_ts
+      AND TimeUnix <= end_ts
+      AND bitAnd(Flags, 1) = 0
+      AND isFinite(Value)
+      AND Value >= 0
+    UNION DISTINCT
+    SELECT Attributes['node'] AS node, Attributes['cgroup'] AS cgroup, MetricName AS metric_name, TimeUnix AS ts
+    FROM otel.otel_metrics_gauge
+    WHERE ServiceName = 'node-cgroup-pressure'
+      AND MetricName = 'cgroup_memory_pressure_full_avg10'
+      AND Attributes['node'] = {node:String}
+      AND Attributes['cgroup'] IN ('/init', '/system', '/podruntime', '/podruntime/runtime', '/podruntime/kubelet')
+      AND TimeUnix >= start_ts
+      AND TimeUnix <= end_ts
+      AND bitAnd(Flags, 1) = 0
+      AND isFinite(Value)
+      AND Value >= 0
+      AND Value <= 100
+  ),
+  series_gaps AS (
+    SELECT
+      node,
+      cgroup,
+      metric_name,
+      arraySort(groupUniqArray(ts)) AS ts_list,
+      length(ts_list) AS distinct_timestamps,
+      dateDiff('nanosecond', start_ts, arrayMin(ts_list)) / 1e9 AS leading_gap_s,
+      if(distinct_timestamps >= 2, arrayMax(arrayMap((t1, t2) -> dateDiff('nanosecond', t1, t2) / 1e9, arraySlice(ts_list, 1, distinct_timestamps - 1), arraySlice(ts_list, 2, distinct_timestamps - 1))), CAST(NULL AS Nullable(Float64))) AS max_internal_gap_s,
+      dateDiff('nanosecond', arrayMax(ts_list), end_ts) / 1e9 AS trailing_gap_s
+    FROM raw_ts
+    GROUP BY node, cgroup, metric_name
+  )
+SELECT
+  e.node,
+  e.cgroup,
+  e.metric_name,
+  coalesce(g.distinct_timestamps, 0) AS distinct_timestamps,
+  if(coalesce(g.distinct_timestamps, 0) > 0, g.leading_gap_s, CAST(NULL AS Nullable(Float64))) AS leading_gap_s,
+  g.max_internal_gap_s,
+  if(coalesce(g.distinct_timestamps, 0) > 0, g.trailing_gap_s, CAST(NULL AS Nullable(Float64))) AS trailing_gap_s,
+  if(
+    coalesce(g.distinct_timestamps, 0) > 0,
+    greatest(g.leading_gap_s, coalesce(g.max_internal_gap_s, 0), g.trailing_gap_s),
+    CAST(NULL AS Nullable(Float64))
+  ) AS max_gap_s,
+  coalesce(g.distinct_timestamps, 0) >= 2
+    AND greatest(g.leading_gap_s, coalesce(g.max_internal_gap_s, 0), g.trailing_gap_s) <= 5 AS cadence_ok
+FROM expected AS e
+LEFT JOIN series_gaps AS g
+  ON g.node = e.node
+ AND g.cgroup = e.cgroup
+ AND g.metric_name = e.metric_name
+ORDER BY e.cgroup ASC, e.metric_name ASC;
+```
+
 ### VM serial consoles (panic capture)
 
 kmsg shipping can't capture a kernel panic, because the userspace sender dies

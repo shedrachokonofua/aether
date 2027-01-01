@@ -1034,6 +1034,53 @@ resource "helm_release" "otel_collector_deployment" {
                 ]
               },
               {
+                # Per-cgroup kernel memory pressure (PSI) from Telegraf on
+                # talos-smith. Preserves Telegraf measurement timestamps via
+                # honor_timestamps and strips the /sys/fs/cgroup mount prefix.
+                job_name         = "node-cgroup-pressure"
+                scrape_interval  = "2s"
+                scrape_timeout   = "2s"
+                honor_timestamps = true
+                kubernetes_sd_configs = [{
+                  role       = "endpoints"
+                  namespaces = { names = [local.node_cgroup_pressure_ns] }
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_service_name"]
+                    action        = "keep"
+                    regex         = local.node_cgroup_pressure_name
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_endpoint_port_name"]
+                    action        = "keep"
+                    regex         = "metrics"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_node_name"]
+                    target_label  = "node"
+                  },
+                ]
+                metric_relabel_configs = [
+                  {
+                    source_labels = ["__name__"]
+                    action        = "keep"
+                    regex         = "cgroup_memory_pressure_(some_total|full_total|full_avg10)"
+                  },
+                  {
+                    source_labels = ["path"]
+                    action        = "replace"
+                    regex         = "^/sys/fs/cgroup(/.*)$"
+                    replacement   = "$$1"
+                    target_label  = "cgroup"
+                  },
+                  {
+                    regex  = "^path$"
+                    action = "labeldrop"
+                  },
+                ]
+              },
+              {
                 job_name        = "node-exporter"
                 scrape_interval = "30s"
                 kubernetes_sd_configs = [{

@@ -508,6 +508,118 @@ groups:
           summary: 'No kernel logs from {{ $labels.node }} for {{ $values.B.Value | printf "%.0f" }} hours'
           description: '{{ $labels.node }} is Ready but has sent no kernel log line for {{ $values.B.Value | printf "%.0f" }} hours. A very large number means no line was ever recorded. The sweep alert cannot see kills on this node. Check the node''s KmsgLogConfig, router rule SERVICES-to-TRUSTED 27 and the collector receiver tcp_log/talos_kmsg on monitoring-stack port 5140.'
 
+      - uid: talos-cgroup-pressure-missing
+        title: Talos Cgroup Memory Pressure Missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                WITH
+                  expected AS (
+                    SELECT 'talos-smith' AS node, arrayJoin(['/init', '/system', '/podruntime', '/podruntime/runtime', '/podruntime/kubelet']) AS cgroup
+                  ),
+                  ready AS (
+                    SELECT node
+                    FROM (
+                      SELECT Attributes['node'] AS node, argMax(Value, TimeUnix) AS v
+                      FROM otel.otel_metrics_gauge
+                      WHERE MetricName = 'kube_node_status_condition'
+                        AND Attributes['condition'] = 'Ready'
+                        AND Attributes['status'] = 'true'
+                        AND bitAnd(Flags, 1) = 0
+                        AND TimeUnix > now() - INTERVAL 5 MINUTE
+                        AND TimeUnix <= now()
+                      GROUP BY node
+                    )
+                    WHERE v = 1
+                  ),
+                  sums AS (
+                    SELECT
+                      Attributes['node'] AS node,
+                      Attributes['cgroup'] AS cgroup,
+                      countIf(MetricName = 'cgroup_memory_pressure_some_total') AS some_count,
+                      countIf(MetricName = 'cgroup_memory_pressure_full_total') AS full_count
+                    FROM otel.otel_metrics_sum
+                    WHERE ServiceName = 'node-cgroup-pressure'
+                      AND MetricName IN ('cgroup_memory_pressure_some_total', 'cgroup_memory_pressure_full_total')
+                      AND Attributes['node'] = 'talos-smith'
+                      AND Attributes['cgroup'] IN ('/init', '/system', '/podruntime', '/podruntime/runtime', '/podruntime/kubelet')
+                      AND TimeUnix > now() - INTERVAL 2 MINUTE
+                      AND TimeUnix <= now()
+                      AND bitAnd(Flags, 1) = 0
+                      AND isFinite(Value)
+                      AND Value >= 0
+                    GROUP BY node, cgroup
+                  ),
+                  gauges AS (
+                    SELECT
+                      Attributes['node'] AS node,
+                      Attributes['cgroup'] AS cgroup,
+                      count() AS avg10_count
+                    FROM otel.otel_metrics_gauge
+                    WHERE ServiceName = 'node-cgroup-pressure'
+                      AND MetricName = 'cgroup_memory_pressure_full_avg10'
+                      AND Attributes['node'] = 'talos-smith'
+                      AND Attributes['cgroup'] IN ('/init', '/system', '/podruntime', '/podruntime/runtime', '/podruntime/kubelet')
+                      AND TimeUnix > now() - INTERVAL 2 MINUTE
+                      AND TimeUnix <= now()
+                      AND bitAnd(Flags, 1) = 0
+                      AND isFinite(Value)
+                      AND Value >= 0
+                      AND Value <= 100
+                    GROUP BY node, cgroup
+                  )
+                SELECT
+                  e.node AS node,
+                  e.cgroup AS cgroup,
+                  toFloat64(1) AS value
+                FROM expected AS e
+                INNER JOIN ready AS r ON r.node = e.node
+                LEFT JOIN sums AS s ON s.node = e.node AND s.cgroup = e.cgroup
+                LEFT JOIN gauges AS g ON g.node = e.node AND g.cgroup = e.cgroup
+                WHERE coalesce(s.some_count, 0) = 0
+                   OR coalesce(s.full_count, 0) = 0
+                   OR coalesce(g.avg10_count, 0) = 0
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Missing cgroup memory pressure metrics on {{ $labels.node }} for {{ $labels.cgroup }}'
+          description: '{{ $labels.node }} is Ready, but at least one of cgroup_memory_pressure_some_total, cgroup_memory_pressure_full_total, or cgroup_memory_pressure_full_avg10 has no fresh non-stale sample for {{ $labels.cgroup }} in the last 2 minutes of raw measurement time (bitAnd(Flags, 1) = 0). Missing data is not zero pressure. Check the node-cgroup-pressure DaemonSet in observability and the node-cgroup-pressure scrape job in otel-cluster.'
+
       - uid: container-memcg-oom-loop
         title: Container Memcg OOM Loop
         condition: C
