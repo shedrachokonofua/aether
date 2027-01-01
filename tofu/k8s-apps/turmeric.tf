@@ -1095,4 +1095,9 @@ resource "kubernetes_cron_job_v1" "turmeric_reader_sync" {
       }
     }
   }
+
+  lifecycle {
+    # Kyverno sets priorityClassName from the namespace's tier.
+    ignore_changes = [spec[0].job_template[0].spec[0].template[0].spec[0].priority_class_name]
+  }
 }
