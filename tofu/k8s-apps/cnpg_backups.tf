@@ -145,6 +145,13 @@ locals {
       cluster   = local.delphi_cnpg
       retention = "7d"
       schedule  = "0 22 3 * * *"
+      instance_sidecar_resources = {
+        requests = {
+          cpu    = "100m"
+          memory = "256Mi"
+        }
+        limits = { memory = "1Gi" }
+      }
     }
     cicada = {
       namespace = local.cicada_ns

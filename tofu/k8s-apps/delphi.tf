@@ -220,6 +220,12 @@ resource "kubectl_manifest" "delphi_cnpg_cluster" {
       name      = local.delphi_cnpg
       namespace = local.delphi_namespace
       labels    = local.delphi_labels
+      # CloudNativePG v1.30.1 does not watch ObjectStore changes. This fixed
+      # restart timestamp starts a rollout after the ObjectStore updates the
+      # plugin-barman-cloud memory limit (standby recreated, primary held).
+      annotations = {
+        "kubectl.kubernetes.io/restartedAt" = "2026-12-26T15:00:00Z"
+      }
     }
     spec = {
       instances             = 2
