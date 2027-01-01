@@ -57,6 +57,14 @@ locals {
     },
   ]
 
+  # Read images from their registry only. Without this, Trivy first tries the
+  # local container runtime sockets, which trips the Tetragon escape warning.
+  trivy_config_file = {
+    image = {
+      source = ["remote"]
+    }
+  }
+
   trivy_scan_job_config_sha = sha256(jsonencode({
     containerSecurityContext    = local.trivy_scan_job_container_security_context
     nodeCollectorVolumeMounts   = local.trivy_node_collector_volume_mounts
@@ -65,6 +73,7 @@ locals {
     trivyMode                   = "ClientServer"
     trivyScanPodTmpSubpaths     = true
     trivyScannerResourceHints   = "25m-640Mi"
+    trivyConfigFile             = local.trivy_config_file
   }))
 }
 
@@ -253,6 +262,7 @@ resource "helm_release" "trivy_operator" {
     }
 
     trivy = {
+      configFile             = local.trivy_config_file
       mode                   = "ClientServer"
       clientServerSkipUpdate = true
       storageClassName       = kubernetes_storage_class_v1.ceph_rbd.metadata[0].name
