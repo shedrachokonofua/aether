@@ -25,17 +25,17 @@ groups:
               editorType: sql
               rawSql: |
                 SELECT namespace, deployment, replicaset, tier, owner, criticality, value FROM (
-                  SELECT spec.namespace AS namespace, spec.deployment AS deployment, '' AS replicaset, nc.tier AS tier, nc.owner AS owner, nc.criticality AS criticality, spec.v - ifNull(ready.v, 0) AS value
+                  SELECT spec.namespace AS namespace, spec.deployment AS deployment, '' AS replicaset, nc.tier AS tier, nc.owner AS owner, nc.criticality AS criticality, if(spec.v = 0, -2, greatest(spec.v - ifNull(ready.v, 0), 0)) AS value
                   FROM (SELECT Attributes['namespace'] AS namespace, Attributes['deployment'] AS deployment, argMax(Value, TimeUnix) AS v FROM aether.alert_metrics_gauge WHERE ServiceName = 'kube-state-metrics' AND MetricName='kube_deployment_spec_replicas' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, deployment) AS spec
                   LEFT JOIN (SELECT Attributes['namespace'] AS namespace, Attributes['deployment'] AS deployment, argMax(Value, TimeUnix) AS v FROM aether.alert_metrics_gauge WHERE ServiceName = 'kube-state-metrics' AND MetricName='kube_deployment_status_replicas_ready' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, deployment) AS ready ON spec.namespace = ready.namespace AND spec.deployment = ready.deployment
                   INNER JOIN aether.namespace_contract AS nc ON nc.namespace = spec.namespace
                   UNION ALL
-                  SELECT spec.namespace AS namespace, '' AS deployment, spec.replicaset AS replicaset, nc.tier AS tier, nc.owner AS owner, nc.criticality AS criticality, spec.v - ifNull(ready.v, 0) AS value
+                  SELECT spec.namespace AS namespace, '' AS deployment, spec.replicaset AS replicaset, nc.tier AS tier, nc.owner AS owner, nc.criticality AS criticality, if(spec.v = 0, -2, greatest(spec.v - ifNull(ready.v, 0), 0)) AS value
                   FROM (SELECT Attributes['namespace'] AS namespace, Attributes['replicaset'] AS replicaset, argMax(Value, TimeUnix) AS v FROM aether.alert_metrics_gauge WHERE ServiceName = 'kube-state-metrics' AND MetricName='kube_replicaset_spec_replicas' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, replicaset) AS spec
                   LEFT JOIN (SELECT Attributes['namespace'] AS namespace, Attributes['replicaset'] AS replicaset, argMax(Value, TimeUnix) AS v FROM aether.alert_metrics_gauge WHERE ServiceName = 'kube-state-metrics' AND MetricName='kube_replicaset_status_ready_replicas' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, replicaset) AS ready ON spec.namespace = ready.namespace AND spec.replicaset = ready.replicaset
                   INNER JOIN (SELECT Attributes['namespace'] AS namespace, Attributes['replicaset'] AS replicaset FROM aether.alert_metrics_gauge WHERE ServiceName = 'kube-state-metrics' AND MetricName='kube_replicaset_owner' AND Attributes['owner_kind'] != 'Deployment' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY namespace, replicaset) AS own ON spec.namespace = own.namespace AND spec.replicaset = own.replicaset
                   INNER JOIN aether.namespace_contract AS nc ON nc.namespace = spec.namespace
-                ) WHERE value > 0
+                )
               refId: A
           - refId: B
             datasourceUid: __expr__
@@ -61,7 +61,7 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: Workload {{ $labels.namespace }}/{{ $labels.deployment }}{{ $labels.replicaset }} is not ready
+          summary: '{{ $scaled := false }}{{ with $values }}{{ with index . "B" }}{{ with .Value }}{{ if lt . 0.0 }}{{ $scaled = true }}{{ end }}{{ end }}{{ end }}{{ end }}{{ if $scaled }}Scaled to 0, not recovered: {{ $labels.namespace }}/{{ $labels.deployment }}{{ $labels.replicaset }}{{ else }}Workload {{ $labels.namespace }}/{{ $labels.deployment }}{{ $labels.replicaset }} is not ready{{ end }}'
           description: Desired replicas exceed ready replicas for 15 minutes. Check Deployment/rollout events for admission/PSA FailedCreate errors.
 
       - uid: k8s-node-not-ready

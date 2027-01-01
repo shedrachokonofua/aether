@@ -211,3 +211,45 @@ profiler-loss-alerts:
     NIX_CONFIG: "experimental-features = nix-command flakes"
   script:
     - sh scripts/ci-nix-run.sh bash clickhouse caddy curl jq yq-go coreutils findutils gawk gnused gnugrep -- bash scripts/check-profiler-loss-alerts.sh
+
+# Verifies k8s-replicaset-not-ready on real Grafana 13.4.0 with ClickHouse
+# tables built from clickhouse/36-alert-metric-slices.sql and
+# clickhouse/38-namespace-contract-view.sql: desired=0 stays Normal with value
+# -2 and "Scaled to 0, not recovered", equal/surplus ready stays Normal with
+# value 0, and summary renders without error when value B is absent.
+grafana-workload-ready-alert:
+  stage: test
+  tags: [build-stack-medium]
+  image:
+    name: grafana/grafana:13.4.0
+    entrypoint: [""]
+  services:
+    - name: docker.io/clickhouse/clickhouse-server:26.8.55.16@sha256:b183a9a48a572846da889d789c63645de57a3ee78b3bc2df72c723a42e2d3227
+      alias: clickhouse
+      variables:
+        CLICKHOUSE_USER: ci_reader
+        CLICKHOUSE_PASSWORD: ci_ephemeral_clickhouse
+        CLICKHOUSE_DB: otel
+        CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+  variables:
+    CH_HOST: clickhouse
+    CH_PORT: "8123"
+    CH_USER: ci_reader
+    CH_PASSWORD: ci_ephemeral_clickhouse
+    EXPECTED_GRAFANA_VERSION: "13.4.0"
+  timeout: 15m
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - tofu/k8s-platform/grafana_assets/alerting/rules/infra-k8s.yml
+        - tofu/k8s-platform/grafana.tf
+        - nix/hosts/monitoring-stack/clickhouse.nix
+        - clickhouse/36-alert-metric-slices.sql
+        - clickhouse/38-namespace-contract-view.sql
+        - scripts/check-grafana-workload-ready-alert.sh
+        - scripts/grafana-alert-check-lib.sh
+        - .gitlab-ci.yml
+        - .gitlab/ci/alerts.yml
+  script:
+    - sh scripts/check-grafana-workload-ready-alert.sh
