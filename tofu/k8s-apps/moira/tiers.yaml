@@ -12,7 +12,7 @@ effort_caps:
 # to the next tier). Direct non-Moira interactive calls remain unaffected.
 max_in_flight:
   claude: 8
-  chatgpt: 4
+  chatgpt: 2
 
 # Moira tiers / providers / plans / groups.
 #
