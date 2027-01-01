@@ -480,6 +480,60 @@ The verifier rejected a missing table, a six-row difference, an empty spend wind
 a stale record, an extra Moira table and a Moira count difference.
 These checks do not establish a live recovery result or duration.
 
+**Live restore result (2027-01-01)**
+
+The live restore and verification passed on 2027-01-01 from `main` at
+`aa84106cbf56f9130c7d83b4dec98a8e5b01e3b7` (`so/aether!1010`), applied by Yuba run
+`r_325cd31bee9fd33119837efa`. That run also updated the unrelated CronJob
+`turmeric-reader-sync`, which failed `drill-apply-additive`. The five other live
+checks passed.
+
+- Base backup: `backup-20270101023001` (began `2027-01-01T02:30:01Z`, ended
+  `2027-01-01T03:18:58Z`).
+- Cluster created: `2027-01-01T15:14:16Z`. Recovery pod scheduled:
+  `2027-01-01T15:14:17Z`. Target backup found: `2027-01-01T15:14:33Z`.
+- WAL replay started: `2027-01-01T15:24:42Z`. WAL replay finished:
+  `2027-01-01T15:37:12Z`.
+- Recovery container stopped: `2027-01-01T15:37:56Z`. Cluster Ready:
+  `2027-01-01T15:38:50Z`.
+- Recovery duration: 23 minutes 39 seconds (from recovery pod scheduling to
+  recovery container stop).
+- Time to Ready: 24 minutes 34 seconds (from cluster creation to Ready).
+- Verification Job `litellm-restore-drill-verify`: `pass` (`succeeded: 1`,
+  summary at `2027-01-01T15:39:08Z`, completed at `2027-01-01T15:39:11Z`).
+- Newest restored `LiteLLM_SpendLogs` record: `2027-01-01T15:36:08.830Z`
+  (`pass`, age when cluster Ready: 2 minutes 41 seconds).
+- Source cluster after drill: `litellm-cnpg` was Ready and
+  `ContinuousArchiving` was `True` at `2027-01-01T15:43:08Z`.
+
+| Database | Table | Source rows | Restored rows | Scope | Result |
+| --- | --- | ---: | ---: | --- | --- |
+| `litellm` | `LiteLLM_SpendLogs` | 36074 | 36074 | Closed 24-hour window, not full table | `pass` |
+| `litellm` | `LiteLLM_VerificationToken` | 241 | 243 | Full table, within 5-row tolerance | `pass` |
+| `litellm` | `LiteLLM_TeamTable` | 1 | 1 | Full table | `pass` |
+| `litellm` | `LiteLLM_UserTable` | 2734 | 2734 | Full table | `pass` |
+| `moira` | All tables and counts | — | — | `moira_tables_and_counts` | `pass` |
+
+- Logs contain no row content. To inspect them, query ClickStack
+  (`clickstack_search`, sourceId `6ace265d84561a167d15432f`) starting at
+  `2027-01-01T15:10:00Z`. Filter `ResourceAttributes['k8s.pod.name']` by
+  prefixes `litellm-restore-drill-verify` and
+  `litellm-restore-drill-1-full-recovery`. The recovery Job object no longer
+  exists, so use its logs.
+- Source note: `clickstack_search` and `k8s-ro_resources_get` were unavailable
+  when this record was written. These values match the recorded drill evidence
+  without a live re-query.
+
+After the drill, `tofu/k8s-apps/litellm_restore_drill.tf` sets
+`cnpg.io/hibernation: "on"` on `litellm/litellm-restore-drill` to stop its
+instance before the 01:30 UTC nightly backup window and keep its volume.
+
+- PersistentVolumeClaim: `litellm-restore-drill-1`
+- PersistentVolume: `pvc-be1bc3c4-d729-40e0-a6e0-597d385ed02c` (`80Gi`, reclaim policy `Retain`)
+- This volume contains sensitive data. Only the owner can approve its deletion.
+- Do not start retirement of the daily dump or the temporary cluster until this
+  hibernation release succeeds.
+
 Retention and pruning (since 2026-11-15):
 
 - Bucket `aether-db-dumps` has S3 versioning enabled, so a delete only adds a

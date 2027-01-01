@@ -66,7 +66,15 @@ resource "kubectl_manifest" "litellm_restore_drill" {
   yaml_body = yamlencode({
     apiVersion = "postgresql.cnpg.io/v1"
     kind       = "Cluster"
-    metadata   = { name = local.litellm_drill, namespace = local.litellm_ns }
+    metadata = {
+      name      = local.litellm_drill
+      namespace = local.litellm_ns
+      annotations = {
+        # Hibernate the temporary cluster after the 2027-01-01 drill passed.
+        # This stops the instance and keeps the retained recovery volume.
+        "cnpg.io/hibernation" = "on"
+      }
+    }
     spec = {
       instances            = 1
       enablePDB            = false
