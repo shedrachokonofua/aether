@@ -1,7 +1,7 @@
-# Runs the capacity-amd64-large-slot rawSql unchanged in clickhouse local on
-# pod request snapshot Bodies shaped like transform/pod_requests output
-# (tofu/k8s-platform/otel_collector.tf). Proves scheduler accounting, CI job
-# pod exclusion, slot thresholds, stale or unreadable input, and the alert policy.
+# Runs capacity-amd64-large-slot and capacity-amd64-cpu-requests rawSql
+# unchanged in clickhouse local. Proves scheduler accounting, CI job pod
+# exclusion for both rules, thresholds, stale or unreadable input, and alert
+# policies.
 capacity-large-slot-sql:
   stage: test
   tags: [build-stack-medium]
@@ -11,12 +11,13 @@ capacity-large-slot-sql:
       changes:
         - tofu/k8s-platform/grafana_assets/alerting/rules/capacity.yml
         - scripts/check-capacity-large-slot-sql.sh
+        - scripts/check-capacity-cpu-requests-sql.sh
         - .gitlab-ci.yml
         - .gitlab/ci/alerts.yml
   variables:
     NIX_CONFIG: "experimental-features = nix-command flakes"
   script:
-    - sh scripts/ci-nix-run.sh clickhouse yq-go coreutils gawk gnused gnugrep -- sh scripts/check-capacity-large-slot-sql.sh
+    - sh scripts/ci-nix-run.sh clickhouse yq-go coreutils gawk gnused gnugrep -- sh -ec 'sh scripts/check-capacity-large-slot-sql.sh && sh scripts/check-capacity-cpu-requests-sql.sh'
 
 # Runs delphi-http-5xx-rate and delphi-sql-errors rawSql unchanged in clickhouse
 # local against relative-to-now() fixtures matching live pod keys and schema.

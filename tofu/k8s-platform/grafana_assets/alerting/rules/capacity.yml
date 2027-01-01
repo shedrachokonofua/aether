@@ -269,6 +269,7 @@ groups:
                       FROM aether.alert_metrics_gauge
                       WHERE MetricName IN ('kube_pod_container_resource_requests', 'kube_pod_init_container_resource_requests')
                         AND Attributes['node'] IN ('talos-neo','talos-smith','talos-trinity','talos-niobe') AND Attributes['resource'] IN ('cpu', 'memory')
+                        AND NOT (Attributes['namespace'] = 'gitlab-runner' AND startsWith(Attributes['pod'], 'runner-'))
                         AND TimeUnix > now() - INTERVAL 5 MINUTE
                       GROUP BY MetricName, node, uid, resource, container
                     ) AS latest INNER JOIN active USING (uid)
@@ -311,8 +312,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "CPU requests exceed 85% on {{ $labels.node }}"
-          description: "Assigned Running/Pending pod CPU requests as a percentage of node allocatable, including the larger of summed application requests and largest init-container request."
+          summary: "Non-CI CPU requests exceed 85% on {{ $labels.node }} (excludes gitlab-runner/runner-* job pods; CI reservations give no early warning)"
+          description: "Assigned Running/Pending pod CPU requests as a percentage of node allocatable, using the larger of summed application requests and largest init-container request. Excludes CI job pods (namespace gitlab-runner, pod prefix runner-). Retains runner managers, buildkitd, and runner-* pods in other namespaces. CI reservations no longer give early warning through this rule."
 
       - uid: capacity-neo-memory-headroom
         title: Talos Neo Memory Headroom Low
