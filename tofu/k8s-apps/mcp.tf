@@ -2959,6 +2959,11 @@ resource "kubernetes_deployment_v1" "mcp_trivy" {
           }
 
           env {
+            name  = "TRIVY_IMAGE_SRC"
+            value = "remote"
+          }
+
+          env {
             name  = "TRIVY_NO_PROGRESS"
             value = "true"
           }
