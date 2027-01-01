@@ -31,6 +31,9 @@ trap 'rm -rf "$WORK"' EXIT
 GI=1073741824
 ALLOC_MILLI=64000
 ALLOC_BYTES=$((128 * GI))
+# Largest observed CI job plus its helper, independent of the rule SQL.
+SLOT_MILLI=4100
+SLOT_BYTES=15166603264
 
 # row <age seconds> <body> [schema]
 row() {
@@ -77,10 +80,10 @@ cluster() {
   alloc talos-niobe memory "$ALLOC_BYTES"
 }
 
-# filler <cpu millicores> <bytes>: leaves exactly 8 CPU and 16 GiB free on
+# filler <cpu millicores> <bytes>: leaves exactly 4.1 CPU and 14.125 GiB free on
 # talos-niobe beside pods that cost this much.
 filler() {
-  row 5 "$(body filler talos-niobe "$(app 0 "$((ALLOC_MILLI - 8000 - $1))m" "$((ALLOC_BYTES - 16 * GI - $2))")")"
+  row 5 "$(body filler talos-niobe "$(app 0 "$((ALLOC_MILLI - SLOT_MILLI - $1))m" "$((ALLOC_BYTES - SLOT_BYTES - $2))")")"
 }
 
 # All cases run in one clickhouse local process. Each case empties the tables,
@@ -116,7 +119,7 @@ expect() {
 }
 
 # costs <name> <cpu millicores> <bytes> <rows>: the rows on talos-niobe cost
-# exactly this much. The filler leaves 8 CPU and 16 GiB free at that cost, so
+# exactly this much. The filler leaves 4.1 CPU and 14.125 GiB free at that cost, so
 # the slot exists. Growing the filler by one millicore or byte removes it.
 costs() {
   for edge in "0 0 1" "1 0 0" "0 1 0"; do
@@ -144,6 +147,14 @@ no_row() {
 overhead='"spec.overhead.cpu":"250m","spec.overhead.memory":"1400Mi"'
 pod_level='"spec.resources.requests.cpu":"1","spec.resources.requests.memory":"2048Mi"'
 MI=1048576
+
+# Neo has enough CPU but no free memory. Niobe has enough memory but lacks 1m.
+{
+  cluster | sed '/full-talos-neo/d'
+  row 5 "$(body cpu-only talos-neo "$(app 0 1 32Gi)")"
+  filler -1 0
+} >"$WORK/case.sql"
+expect "CPU and memory on separate nodes cannot form a slot" 0 "$WORK/case.sql"
 
 # Accounting
 costs "pod level replaces containers, overhead once" 1250 $((3448 * MI)) \

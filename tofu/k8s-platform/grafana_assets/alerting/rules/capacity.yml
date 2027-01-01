@@ -141,8 +141,8 @@ groups:
                   GROUP BY node
                   HAVING count() = 2
                 )
-                SELECT toFloat64(countIf(allocatable.cpu - requests.cpu >= 8000
-                  AND allocatable.memory - requests.memory >= 17179869184)) AS value
+                SELECT toFloat64(countIf(allocatable.cpu - requests.cpu >= 4100
+                  AND allocatable.memory - requests.memory >= 15166603264)) AS value
                 FROM allocatable INNER JOIN requests USING (node)
                 HAVING count() = 4 AND sum(requests.unparsed) = 0
                 LIMIT 1
@@ -171,8 +171,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "No amd64 node has 8 CPU and 16 GiB free (ignores CI job pods). A new large pod can still wait during a CI burst."
-          description: "Allocatable minus requests of assigned Running/Pending non-CI pods on talos-neo/smith/trinity/niobe. Ignores CI job pods (namespace gitlab-runner, pod prefix runner-), including large jobs up to 8 CPU and 16 GiB. Counts buildkitd, runner manager pods (gitlab-runner-k8s-*), and runner-* pods in other namespaces. A new large pod can still wait during a CI burst. 'Pod Not Scheduled For 10 Minutes' stays the signal for long waits. Each pod counts as the Kubernetes v1.36.5 scheduler counts it: app containers, sidecars, init peaks, resize status, pod-level requests, and overhead once. Requests come from 30-second pod snapshots. Missing pod or node input, or an unreadable quantity, gives no data, which this rule treats as OK. Value is the number of qualifying nodes. Zero means no large slot."
+          summary: "No amd64 node has 4.1 CPU and 14.125 GiB free for the largest observed CI job including its helper (ignores CI job pods). A new large pod can still wait during a CI burst."
+          description: "Allocatable minus requests of assigned Running/Pending non-CI pods on talos-neo/smith/trinity/niobe. The largest observed CI job needs 4.1 CPU and 14.125 GiB on one node, including its helper. Ignores CI job pods (namespace gitlab-runner, pod prefix runner-). Counts buildkitd, runner manager pods (gitlab-runner-k8s-*), and runner-* pods in other namespaces. A new large pod can still wait during a CI burst. 'Pod Not Scheduled For 10 Minutes' stays the signal for long waits. Each pod counts as the Kubernetes v1.36.5 scheduler counts it: app containers, sidecars, init peaks, resize status, pod-level requests, and overhead once. Requests come from 30-second pod snapshots. Missing pod or node input, or an unreadable quantity, gives no data, which this rule treats as OK. Value is the number of qualifying nodes. Zero means no large slot."
 
       - uid: capacity-pod-not-scheduled
         title: Pod Not Scheduled For 10 Minutes
