@@ -1892,6 +1892,9 @@ resource "helm_release" "daimyo" {
           "agy"             = local.daimyo_harness_agy_image
           "workflow-runner" = local.daimyo_harness_workflow_runner_image
         }
+        maxConcurrent = {
+          "agy" = 8
+        }
       }
       # Memory search embeds through LiteLLM; the server default alias
       # (text-embedding-3-small) is not served here (litellm_config.yaml.tftpl).
