@@ -486,6 +486,56 @@ graph LR
 
 - VLAN 1: Bell Gigahub LAN (192.168.2.0/24) - Direct access, bypasses VyOS firewall
 
+#### Proxmox HA during rack switch restarts
+
+Use `disarm-ha` for planned rack switch restarts. Protecting against unplanned
+switch power loss requires a second independent network path, which is an open
+hardware decision below. Do not handle a switch restart with node maintenance
+mode or by stopping HA services.
+
+**Observed case (2026-12-27, UTC):** `trinity` runs HA VMs 1006 (GitLab) and
+1040 (home gateway). The timings below come from the `trinity` journal, as
+recorded by the intent investigation. Its link to the rack switch was down for
+about 45 s (09:53:27.9 to 09:54:12.97). The watchdog warning
+`client watchdog is about to expire` appeared at 09:54:13. That is the warning
+time, not the reset deadline. The deadline was about 09:54:23.8. `trinity`
+refreshed its watchdog at 09:54:19, with about 4 to 5 s left. As upstream
+behavior (`pve-ha-manager` `src/watchdog-mux.c`), the watchdog limit is 60 s
+and the warning fires 10 s before expiry.
+
+**Planned switch restart:**
+
+1. Confirm five-host quorum and healthy Ceph storage.
+2. Run `ha-manager crm-command disarm-ha freeze`.
+3. Wait until `ha-manager status` shows fencing as disarmed and the watchdogs
+   as released. Do not restart the switch while the state is disarming.
+4. Restart the switch.
+5. Confirm quorum, stable links and healthy Ceph.
+6. Run `ha-manager crm-command arm-ha` and confirm that HA is armed.
+
+VM network and storage stop during the restart. HA does not recover failures
+while disarmed. No run of this procedure on this cluster is on record.
+
+**Version requirement (upstream behavior, `pve-ha-manager` `debian/changelog`):**
+`disarm-ha` and `arm-ha` exist from 5.1.3. Version 5.2.4 fixes disarm cases
+that can hang, so all five hosts need 5.2.4 or later. The installed version is
+not confirmed. Check it on all five hosts before using disarm, for example with
+`dpkg -l pve-ha-manager`.
+
+**Unplanned switch power loss (design gap):**
+
+- A planned disarm step cannot protect against an unplanned switch cold boot.
+- A longer Corosync (cluster messaging) timeout does not extend the 60 s
+  watchdog.
+- A second cable to the same switch is not protection.
+- Protection needs a second switch and a second Corosync link on all five
+  hosts, including a new wired port for `niobe`. As upstream behavior,
+  Corosync 3.1.9 rejects a multi-link configuration unless every node has an
+  address on each link.
+- The owner has not decided to buy this hardware. This is an open hardware
+  decision, not an existing or planned setup. Protection is not proven because
+  nothing has tested a second link.
+
 ### Pi Switch
 
 **Device Name**: Netgear GS308EPP
