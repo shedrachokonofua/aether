@@ -218,6 +218,18 @@ resource "kubectl_manifest" "cicada_cnpg_cluster" {
           "lattice.worker_enabled"            = "off"
           "pg_trickle.enabled"                = "off"
         })
+        # A commit waits for the healthy copy, so a failover does not discard
+        # confirmed rows. Limit: when the copy is unhealthy, CloudNativePG
+        # removes it and writes continue on the primary alone. A later failover
+        # can then still lose those writes. Removal follows Pod readiness
+        # (pg_isready by default), not the replication link: writes pause until
+        # removal, and a copy that stays Ready but stops streaming keeps them
+        # paused.
+        synchronous = {
+          method         = "any"
+          number         = 1
+          dataDurability = "preferred"
+        }
       })
       plugins = local.cnpg_plugin_specs["cicada"]
       bootstrap = {
