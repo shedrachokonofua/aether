@@ -1,0 +1,70 @@
+apiVersion: 1
+
+# Counts kine Slow SQL log lines from pod vc-seven30/seven30-0 over the last
+# hour and routes sustained bursts (>500 for 30m) to the digest channel.
+groups:
+  - orgId: 1
+    name: Seven30
+    folder: Alerts
+    interval: 1m
+    rules:
+      - uid: seven30-kine-slow-writes
+        title: Seven30 slow kine writes
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              format: 1
+              intervalMs: 1000
+              maxDataPoints: 43200
+              queryType: sql
+              editorType: sql
+              rawSql: |
+                SELECT toFloat64(count()) AS value
+                FROM otel.otel_logs
+                WHERE Timestamp > now() - INTERVAL 1 HOUR
+                  AND ServiceName = 'seven30'
+                  AND ResourceAttributes['k8s.namespace.name'] = 'vc-seven30'
+                  AND ResourceAttributes['k8s.pod.name'] = 'seven30-0'
+                  AND hasToken(lower(Body), 'slow')
+                  AND Body LIKE '%Slow SQL%'
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [500]
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        labels:
+          severity: warning
+          channel: digest
+        annotations:
+          summary: 'Kine writes slow at vc-seven30/seven30-0: {{ $values.B.Value | printf "%.0f" }} lines in 1h'
+          description: 'Kine writes are slow at pod vc-seven30/seven30-0: {{ $values.B.Value | printf "%.0f" }} matching log lines in the last hour.'
