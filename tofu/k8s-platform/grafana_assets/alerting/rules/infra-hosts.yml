@@ -644,6 +644,95 @@ groups:
           summary: "Low disk space on {{ $labels.instance }} {{ $labels.mountpoint }}"
           description: 'Disk space is {{ $values.B.Value | printf "%.1f" }}% free'
 
+      # Alert when any Proxmox local-lvm or local-fast thin pool exceeds 90% used.
+      # Reads otel.otel_metrics_gauge directly because aether.alert_metrics_gauge
+      # omits pve_disk_* metrics. All five proxmox-cluster exporters report the
+      # same cluster storage IDs, so argMax collapses duplicates instead of summing.
+      # bitAnd(Flags, 1) = 0 drops scrape-gap markers before argMax so they cannot
+      # hide an earlier valid sample. HAVING rejects non-finite, negative, or
+      # non-positive latest values instead of falling back to an older sample.
+      # Missing pools produce no row (never 0%). noDataState Alerting fires only
+      # when all pools are absent.
+      - uid: pve-thin-pool-space-low
+        title: Proxmox Thin Pool Space Low
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: clickhouse
+            model:
+              datasource:
+                type: grafana-clickhouse-datasource
+                uid: clickhouse
+              editorType: sql
+              format: 1
+              queryType: sql
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT
+                  splitByChar('/', u.id)[2] AS node,
+                  splitByChar('/', u.id)[3] AS pool,
+                  round(u.used / s.size * 100, 2) AS value
+                FROM (
+                  SELECT
+                    Attributes['id'] AS id,
+                    argMax(Value, TimeUnix) AS used
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'proxmox-cluster'
+                    AND MetricName = 'pve_disk_usage_bytes'
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                    AND (Attributes['id'] LIKE 'storage/%/local-lvm' OR Attributes['id'] LIKE 'storage/%/local-fast')
+                    AND length(splitByChar('/', Attributes['id'])) = 3
+                    AND splitByChar('/', Attributes['id'])[2] != ''
+                  GROUP BY id
+                  HAVING isFinite(used) AND used >= 0
+                ) AS u
+                INNER JOIN (
+                  SELECT
+                    Attributes['id'] AS id,
+                    argMax(Value, TimeUnix) AS size
+                  FROM otel.otel_metrics_gauge
+                  WHERE ServiceName = 'proxmox-cluster'
+                    AND MetricName = 'pve_disk_size_bytes'
+                    AND bitAnd(Flags, 1) = 0
+                    AND TimeUnix BETWEEN $__fromTime AND $__toTime
+                    AND (Attributes['id'] LIKE 'storage/%/local-lvm' OR Attributes['id'] LIKE 'storage/%/local-fast')
+                    AND length(splitByChar('/', Attributes['id'])) = 3
+                    AND splitByChar('/', Attributes['id'])[2] != ''
+                  GROUP BY id
+                  HAVING isFinite(size) AND size > 0
+                ) AS s ON u.id = s.id
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [90]
+              refId: C
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Proxmox thin pool {{ $labels.pool }} on {{ $labels.node }} is {{ $values.B.Value | printf "%.2f" }}% full'
+          description: 'Thin pool {{ $labels.pool }} on {{ $labels.node }} is at {{ $values.B.Value | printf "%.2f" }}% (threshold: >90% for 2m). Response order: 1. Stop active backups using the affected pool. 2. Confirm temporary backup volumes disappear and pool usage falls. 3. Restore Ceph fleecing on every managed backup job. A stored job change does not alter an active backup.'
+
       - uid: disk-smart-unhealthy
         title: Disk SMART Unhealthy
         condition: C

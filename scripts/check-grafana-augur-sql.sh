@@ -2,6 +2,7 @@
 # Fast direct-ClickHouse SQL verification for static alert rules:
 #   - All 19 augur-step-stall cases (extracted verbatim from augur.yml)
 #   - All 3 disk-smart-unhealthy cases (extracted verbatim from infra-hosts.yml)
+#   - pve-thin-pool-space-low cases (extracted verbatim from infra-hosts.yml)
 # Runs in ~1-2 seconds without booting Grafana. Grafana provisioning & stateful
 # hysteresis/transition tests live in scripts/check-grafana-alerts.sh.
 set -eu
@@ -125,6 +126,14 @@ disk_row() {
     "$1" "$SERIES_START" "$2" "$3" "$4"
 }
 
+expand_time_macros() {
+  sql="$1"
+  window_s="$2"
+  printf '%s' "$sql" | sed \
+    -e "s/\\\$__fromTime/now64(9) - INTERVAL ${window_s} SECOND/g" \
+    -e 's/\$__toTime/now64(9)/g'
+}
+
 check_disk_smart_cases() {
   ch_query "TRUNCATE TABLE ${TABLE}_stage"
   ch_query "
@@ -141,9 +150,7 @@ check_disk_smart_cases() {
 
   # disk-smart-unhealthy uses Grafana time macros ($__fromTime / $__toTime for from: 300)
   # and fires on evaluator `lt 1` (0 = unhealthy/alerting, 1 = healthy/normal).
-  disk_sql_expanded="$(printf '%s' "$DISK_SQL" | sed \
-    -e 's/\$__fromTime/now64(9) - INTERVAL 300 SECOND/g' \
-    -e 's/\$__toTime/now64(9)/g')"
+  disk_sql_expanded="$(expand_time_macros "$DISK_SQL" 300)"
   res="$(ch_query "${disk_sql_expanded}
 FORMAT TabSeparated" | awk 'NF > 0')"
   hg_val="$(printf '%s\n' "$res" | awk -F'\t' '$1 == "ci-disk-healthy-gap:9633" { print $3 }')"
@@ -155,6 +162,110 @@ FORMAT TabSeparated" | awk 'NF > 0')"
   log "PASS [disk-smart] healthy-gap=1 (quiet), failed=0 & failed-gap=0 (alerting)"
 }
 
+pve_row() {
+  # args: exporter_instance metric storage_id age_seconds value [flags] [service_name]
+  printf "(map('service.instance.id','%s'),'%s','%s',map('id','%s'),toDateTime64('%s',9),now64(9) - INTERVAL %s SECOND,%s,%s)" \
+    "$1" "${7:-proxmox-cluster}" "$2" "$3" "$SERIES_START" "$4" "$5" "${6:-0}"
+}
+
+assert_pool_value() {
+  res="$1"
+  node="$2"
+  pool="$3"
+  expected="$4"
+  label="$5"
+  got="$(printf '%s\n' "$res" | awk -F'\t' -v n="$node" -v p="$pool" '$1 == n && $2 == p { print $3 }')"
+  count="$(printf '%s\n' "$res" | awk -F'\t' -v n="$node" -v p="$pool" '$1 == n && $2 == p { c++ } END { print c + 0 }')"
+  [ "$count" -eq 1 ] || fail "[thin-pool:${label}] expected 1 row for ${node}/${pool}, got ${count} in: $res"
+  awk -v g="$got" -v e="$expected" 'BEGIN { d = g - e; if (d < 0) d = -d; exit (d < 0.0001 ? 0 : 1) }' \
+    || fail "[thin-pool:${label}] expected ${node}/${pool}=${expected}, got '${got}' in: $res"
+}
+
+check_thin_pool_cases() {
+  ch_query "TRUNCATE TABLE ${TABLE}_stage"
+  ch_query "
+    INSERT INTO ${TABLE}_stage
+      (ResourceAttributes, ServiceName, MetricName, Attributes, StartTimeUnix, TimeUnix, Value, Flags)
+    VALUES
+      $(pve_row 'ci-pve-1' pve_disk_usage_bytes 'storage/niobe/local-lvm' 30 45),
+      $(pve_row 'ci-pve-1' pve_disk_size_bytes 'storage/niobe/local-lvm' 30 100),
+      $(pve_row 'ci-pve-3' pve_disk_usage_bytes 'storage/oracle/local-fast' 30 50),
+      $(pve_row 'ci-pve-3' pve_disk_size_bytes 'storage/oracle/local-fast' 30 200),
+      $(pve_row 'ci-pve-1' pve_disk_usage_bytes 'storage/neo/local-lvm' 50 18),
+      $(pve_row 'ci-pve-2' pve_disk_usage_bytes 'storage/neo/local-lvm' 40 19),
+      $(pve_row 'ci-pve-3' pve_disk_usage_bytes 'storage/neo/local-lvm' 30 20),
+      $(pve_row 'ci-pve-4' pve_disk_usage_bytes 'storage/neo/local-lvm' 20 20),
+      $(pve_row 'ci-pve-5' pve_disk_usage_bytes 'storage/neo/local-lvm' 10 25),
+      $(pve_row 'ci-pve-1' pve_disk_size_bytes 'storage/neo/local-lvm' 50 100),
+      $(pve_row 'ci-pve-5' pve_disk_size_bytes 'storage/neo/local-lvm' 10 100),
+      $(pve_row 'ci-pve-2' pve_disk_usage_bytes 'storage/trinity/local-lvm' 15 40),
+      $(pve_row 'ci-pve-3' pve_disk_usage_bytes 'storage/trinity/local-lvm' 15 40),
+      $(pve_row 'ci-pve-2' pve_disk_size_bytes 'storage/trinity/local-lvm' 15 100),
+      $(pve_row 'ci-pve-3' pve_disk_size_bytes 'storage/trinity/local-lvm' 15 100),
+      $(pve_row 'ci-pve-4' pve_disk_usage_bytes 'storage/smith/local-lvm' 60 92),
+      $(pve_row 'ci-pve-4' pve_disk_usage_bytes 'storage/smith/local-lvm' 10 0 1),
+      $(pve_row 'ci-pve-4' pve_disk_size_bytes 'storage/smith/local-lvm' 60 100),
+      $(pve_row 'ci-pve-4' pve_disk_size_bytes 'storage/smith/local-lvm' 10 0 1),
+      $(pve_row 'ci-pve-1' pve_disk_usage_bytes 'storage/niobe/local-fast' 10 80 1),
+      $(pve_row 'ci-pve-1' pve_disk_size_bytes 'storage/niobe/local-fast' 10 100 1),
+      $(pve_row 'ci-pve-5' pve_disk_usage_bytes 'storage/neo/local-fast' 360 95),
+      $(pve_row 'ci-pve-5' pve_disk_size_bytes 'storage/neo/local-fast' 360 100),
+      $(pve_row 'ci-pve-3' pve_disk_usage_bytes 'storage/oracle/local-lvm' 30 95),
+      $(pve_row 'ci-pve-3' pve_disk_size_bytes 'storage/oracle/local-lvm' 360 100),
+      $(pve_row 'ci-pve-4' pve_disk_usage_bytes 'storage/smith/local-fast' 360 95),
+      $(pve_row 'ci-pve-4' pve_disk_size_bytes 'storage/smith/local-fast' 30 100),
+      $(pve_row 'ci-pve-2' pve_disk_usage_bytes 'storage/trinity/local-fast' 30 50),
+      $(pve_row 'ci-pve-1' pve_disk_usage_bytes 'storage/alpha/local-lvm' 30 50),
+      $(pve_row 'ci-pve-1' pve_disk_size_bytes 'storage/alpha/local-lvm' 60 100),
+      $(pve_row 'ci-pve-1' pve_disk_size_bytes 'storage/alpha/local-lvm' 10 0),
+      $(pve_row 'ci-pve-1' pve_disk_usage_bytes 'storage/beta/local-lvm' 30 10),
+      $(pve_row 'ci-pve-1' pve_disk_size_bytes 'storage/beta/local-lvm' 30 -100),
+      $(pve_row 'ci-pve-1' pve_disk_usage_bytes 'storage/gamma/local-lvm' 30 "CAST('nan' AS Float64)"),
+      $(pve_row 'ci-pve-1' pve_disk_size_bytes 'storage/gamma/local-lvm' 30 100),
+      $(pve_row 'ci-pve-1' pve_disk_usage_bytes 'storage/boundary90/local-lvm' 30 9000),
+      $(pve_row 'ci-pve-1' pve_disk_size_bytes 'storage/boundary90/local-lvm' 30 10000),
+      $(pve_row 'ci-pve-1' pve_disk_usage_bytes 'storage/over90/local-lvm' 30 9001),
+      $(pve_row 'ci-pve-1' pve_disk_size_bytes 'storage/over90/local-lvm' 30 10000),
+      $(pve_row 'ci-pve-1' pve_disk_usage_bytes 'storage/wrongsvc/local-lvm' 30 95 0 other-service),
+      $(pve_row 'ci-pve-1' pve_disk_size_bytes 'storage/wrongsvc/local-lvm' 30 100 0 other-service),
+      $(pve_row 'ci-pve-5' pve_disk_usage_bytes 'storage/neo/ceph-vm-disks' 30 95),
+      $(pve_row 'ci-pve-5' pve_disk_size_bytes 'storage/neo/ceph-vm-disks' 30 100),
+      $(pve_row 'ci-pve-5' pve_disk_usage_bytes 'storage/a/b/local-lvm' 30 95),
+      $(pve_row 'ci-pve-5' pve_disk_size_bytes 'storage/a/b/local-lvm' 30 100),
+      $(pve_row 'ci-pve-5' pve_disk_usage_bytes 'storage//local-lvm' 30 95),
+      $(pve_row 'ci-pve-5' pve_disk_size_bytes 'storage//local-lvm' 30 100)
+  "
+  ch_query "EXCHANGE TABLES ${TABLE} AND ${TABLE}_stage"
+
+  pool_sql_expanded="$(expand_time_macros "$THIN_POOL_SQL" 300)"
+  with_names="$(ch_query "${pool_sql_expanded}
+FORMAT TabSeparatedWithNames" | awk 'NF > 0')"
+  header="$(printf '%s\n' "$with_names" | sed -n '1p')"
+  [ "$header" = "$(printf 'node\tpool\tvalue')" ] \
+    || fail "[thin-pool:header] expected 'node<TAB>pool<TAB>value', got '${header}'"
+  res="$(printf '%s\n' "$with_names" | sed '1d')"
+
+  total_rows="$(printf '%s\n' "$res" | awk 'NF > 0 { c++ } END { print c + 0 }')"
+  [ "$total_rows" -eq 7 ] || fail "[thin-pool:row-count] expected 7 valid rows, got ${total_rows} in: $res"
+
+  assert_pool_value "$res" niobe local-lvm 45 fresh_local_lvm
+  assert_pool_value "$res" oracle local-fast 25 fresh_local_fast
+  assert_pool_value "$res" neo local-lvm 25 duplicate_exporters_latest_wins
+  assert_pool_value "$res" trinity local-lvm 40 duplicate_exporters_same_time
+  assert_pool_value "$res" smith local-lvm 92 flagged_marker_ignored
+  assert_pool_value "$res" boundary90 local-lvm 90 boundary_90_not_gt
+  assert_pool_value "$res" over90 local-lvm 90.01 above_90_gt
+
+  # Total absence (all rows stale/empty) returns zero rows so noDataState: Alerting fires.
+  ch_query "TRUNCATE TABLE ${TABLE}_stage"
+  ch_query "EXCHANGE TABLES ${TABLE} AND ${TABLE}_stage"
+  empty_rows="$(ch_query "${pool_sql_expanded}
+FORMAT TabSeparated" | awk 'NF > 0 { c++ } END { print c + 0 }')"
+  [ "$empty_rows" -eq 0 ] || fail "[thin-pool:empty] expected 0 rows when no valid pool exists, got ${empty_rows}"
+
+  log "PASS [thin-pool] 7 valid rows (fresh, duplicate, flagged, 90%, 90.01%), rejected invalid/stale/missing/non-thin-pool, empty=0"
+}
+
 main() {
   [ -f "$AUGUR_FILE" ] || fail "Rule file not found: $AUGUR_FILE"
   [ -f "$HOSTS_FILE" ] || fail "Rule file not found: $HOSTS_FILE"
@@ -163,6 +274,8 @@ main() {
     || fail "Could not extract rawSql for augur-step-stall"
   DISK_SQL="$(extract_rule_sql "$HOSTS_FILE" "disk-smart-unhealthy")" \
     || fail "Could not extract rawSql for disk-smart-unhealthy"
+  THIN_POOL_SQL="$(extract_rule_sql "$HOSTS_FILE" "pve-thin-pool-space-low")" \
+    || fail "Could not extract rawSql for pve-thin-pool-space-low"
 
   detect_http_client
   wait_for_clickhouse
@@ -193,7 +306,8 @@ main() {
     "$(age_row 650 10)" "$(age_row 650 10)" "$(age_row 650 10 0 augur other)" "$(spec_row 1 10)"
 
   check_disk_smart_cases
-  log "All direct ClickHouse SQL checks passed (19 augur + disk-smart)."
+  check_thin_pool_cases
+  log "All direct ClickHouse SQL checks passed (19 augur + disk-smart + thin-pool)."
 }
 
 main "$@"
