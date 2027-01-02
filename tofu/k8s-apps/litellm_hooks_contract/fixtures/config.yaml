@@ -224,7 +224,31 @@ model_list:
       model: openai/test-supergrok
       api_base: http://127.0.0.1:9000/v1
       api_key: test-key
-    model_info: {mode: chat, session_header: x-grok-conv-id}
+    model_info: {mode: chat, session_header: x-grok-conv-id, max_output_tokens: 32768, default_max_output_tokens: 32768}
+  - model_name: "moira/length-early"
+    litellm_params:
+      model: openai/test-moira-default
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+    model_info: {mode: chat}
+  - model_name: "moira/length-late"
+    litellm_params:
+      model: openai/test-moira-default
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+    model_info: {mode: chat}
+  - model_name: "test/length-early"
+    litellm_params:
+      model: openai/test-length-early
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+    model_info: {mode: chat}
+  - model_name: "test/length-late"
+    litellm_params:
+      model: openai/test-length-late
+      api_base: http://127.0.0.1:9000/v1
+      api_key: test-key
+    model_info: {mode: chat}
   - model_name: "test/zai-stream"
     litellm_params:
       model: zai/glm-5.4

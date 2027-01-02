@@ -45,13 +45,15 @@ FAILING = {
 # Legs whose answer ends with a content-filtered finish_reason before any
 # answer text (reasoning only) or after some.
 FILTER_EARLY = {"test-filter-early", "test-filter-early-b"}
-FILTER_LATE = {"test-filter-late"}
+FILTER_LATE = {"test-filter-late", "test-length-late"}
 FILTER_FINISH_REASON = {
     "test-filter-early": "content_filter",
     "test-filter-early-b": "content_filter",
     "test-filter-late": "content_filter",
     "test-filter-sensitive": "sensitive",
     "test-filter-refusal": "refusal",
+    "test-length-early": "length",
+    "test-length-late": "length",
 }
 # Responses leg streaming parallel tool calls with arguments only on the
 # function_call_arguments.done event (the ChatGPT/Codex backend's shape).
@@ -71,6 +73,8 @@ FILTER_ROUTES = {
     "moira/dialect-filter": ("test/filter-sensitive", ["test/filter-refusal", "test/step-stream"]),
     "moira/cache-fallback": ("test/claude-fail", ["test/plain"]),
     "moira/session-fallback": ("test/opencode-go-fail", ["test/plain"]),
+    "moira/length-early": ("test/length-early", ["test/step-stream"]),
+    "moira/length-late": ("test/length-late", ["test/step-stream"]),
 }
 
 

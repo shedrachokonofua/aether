@@ -1767,6 +1767,77 @@ def scenario_chatgpt_cacheable_system_prompt():
               f"non-chatgpt responses input must stay untouched: {inp!r}")
 
 
+def scenario_default_max_output_tokens_and_length_failover():
+    print("default_max_output_tokens injects a single cap when omitted and respects caller keys")
+    fake_post("/reset")
+    status, _, body_text = post("/v1/chat/completions", {
+        "model": "test/supergrok",
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    check(status == 200, f"default cap omitted: expected 200, got {status}: {body_text[:300]}")
+    calls = [c["body"] for c in backend_calls() if c["path"].endswith("chat/completions")]
+    check(bool(calls) and calls[0].get("max_tokens") == 32768 and "max_completion_tokens" not in calls[0],
+          f"default cap omitted: expected single max_tokens=32768, got {calls and calls[0]}")
+
+    fake_post("/reset")
+    status, _, body_text = post("/v1/chat/completions", {
+        "model": "test/supergrok",
+        "max_completion_tokens": 512,
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    check(status == 200, f"default cap caller max_completion_tokens: expected 200, got {status}: {body_text[:300]}")
+    calls = [c["body"] for c in backend_calls() if c["path"].endswith("chat/completions")]
+    check(bool(calls) and calls[0].get("max_completion_tokens") == 512 and "max_tokens" not in calls[0],
+          f"default cap caller max_completion_tokens: must not inject conflicting max_tokens, got {calls and calls[0]}")
+
+    fake_post("/reset")
+    status, _, body_text = post("/v1/chat/completions", {
+        "model": "test/supergrok",
+        "max_tokens": 200000,
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    check(status == 200, f"default cap clamp: expected 200, got {status}: {body_text[:300]}")
+    calls = [c["body"] for c in backend_calls() if c["path"].endswith("chat/completions")]
+    check(bool(calls) and calls[0].get("max_tokens") == 32768,
+          f"default cap clamp: expected max_tokens=32768, got {calls and calls[0]}")
+
+    print("finish_reason=length before any answer fails over without reporting an unknown Moira reason")
+    fake_post("/reset")
+    status, _, body_text = post("/v1/chat/completions", {
+        "model": "moira/length-early", "user": "s-len-early", "stream": True,
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    events = sse_events(body_text)
+    check(status == 200, f"length early: expected 200, got {status}: {body_text[:300]}")
+    check(finishes(events)[-1:] == ["stop"] and answer_text(events) == "ok",
+          f"length early: expected fallback stop/'ok', got {finishes(events)} {answer_text(events)!r}")
+    check(called_models() == ["test-length-early", "test-step-stream"],
+          f"length early: expected failover to step-stream, got {called_models()}")
+    check(reports() == [], f"length early: must not POST unknown reason to Moira /report, got {reports()}")
+
+    fake_post("/reset")
+    status, _, body_text = post("/v1/chat/completions", {
+        "model": "moira/length-late", "user": "s-len-late", "stream": True,
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    events = sse_events(body_text)
+    check(status == 200 and finishes(events) == ["length"] and answer_text(events) == "partial",
+          f"length late: must pass through partial answer untouched, got {status} {finishes(events)} {answer_text(events)!r}")
+    check(called_models() == ["test-length-late"], f"length late: no second answer spliced in, got {called_models()}")
+    check(reports() == [], f"length late: no /report, got {reports()}")
+
+    fake_post("/reset")
+    status, _, body_text = post("/v1/chat/completions", {
+        "model": "moira/length-early", "user": "s-len-nonstream",
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    body = json.loads(body_text) if status == 200 else {}
+    choice = (body.get("choices") or [{}])[0]
+    check(status == 200 and choice.get("finish_reason") == "stop" and (choice.get("message") or {}).get("content") == "ok",
+          f"length non-stream: expected fallback answer, got {status} {choice}")
+    check(reports() == [], f"length non-stream: no /report, got {reports()}")
+
+
 def main():
     scenario_capped_fail_closed()
     scenario_dcr_register_disabled()
@@ -1790,6 +1861,7 @@ def main():
     scenario_filter_nonstream()
     scenario_filter_unrouted()
     scenario_filter_dialects()
+    scenario_default_max_output_tokens_and_length_failover()
     scenario_team_bound()
     scenario_stream_timeout()
     scenario_parallel_done_only_arguments()

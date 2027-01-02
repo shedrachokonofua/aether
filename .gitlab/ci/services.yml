@@ -99,6 +99,14 @@ siren-caddy-test:
   image: $NIX_CI_IMAGE
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - ansible/playbooks/home_gateway_stack/caddy/Caddyfile.j2
+        - nix/hosts/home-gateway-stack/render-caddyfile.py
+        - scripts/test-siren-caddyfile.py
+        - scripts/ci-nix-run.sh
+        - flake.lock
+        - .gitlab-ci.yml
+        - .gitlab/ci/services.yml
   variables:
     NIX_CONFIG: "experimental-features = nix-command flakes"
     GIT_DEPTH: "0"

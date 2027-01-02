@@ -798,6 +798,16 @@ def _answers(chunk: Any) -> bool:
                 or getattr(delta, "function_call", None))
 
 
+def _has_answer_message(response: Any) -> bool:
+    """Whether a non-streaming completion carries answer text or a tool call."""
+    choices = getattr(response, "choices", None)
+    message = getattr(choices[0], "message", None) if choices else None
+    if message is None:
+        return False
+    return bool(getattr(message, "content", None) or getattr(message, "tool_calls", None)
+                or getattr(message, "function_call", None))
+
+
 class ContentFilterFailover(CustomLogger):
     """Fail a content-filtered answer over to the next model Moira ranked.
 
@@ -853,6 +863,18 @@ class ContentFilterFailover(CustomLogger):
         try:
             async for chunk in stream:
                 reason = _finish_reason(chunk)
+                if reason == "length" and not answered:
+                    retry = self._next(data)
+                    if retry is None or llm_router is None:
+                        yield chunk
+                        return
+                    logger.warning(
+                        "length from %s before any answer; failing over to %s",
+                        data.get("model"), retry["model"],
+                    )
+                    async for again in self._guard(await llm_router.acompletion(**retry), retry):
+                        yield again
+                    return
                 if reason not in _CONTENT_FILTER_REASONS:
                     answered = answered or _answers(chunk)
                     yield chunk
@@ -909,12 +931,18 @@ class ContentFilterFailover(CustomLogger):
             yield chunk
 
     async def async_post_call_success_hook(self, data: dict, user_api_key_dict: Any, response: Any) -> Any:
-        if not _moira_routed(data) or _finish_reason(response) not in _CONTENT_FILTER_REASONS:
+        if not _moira_routed(data):
+            return None
+        reason = _finish_reason(response)
+        if reason not in _CONTENT_FILTER_REASONS and not (reason == "length" and not _has_answer_message(response)):
             return None
         from litellm.proxy.proxy_server import llm_router
 
-        while (reason := _finish_reason(response)) in _CONTENT_FILTER_REASONS:
-            await self._report(data)
+        while (reason := _finish_reason(response)) in _CONTENT_FILTER_REASONS or (
+            reason == "length" and not _has_answer_message(response)
+        ):
+            if reason in _CONTENT_FILTER_REASONS:
+                await self._report(data)
             retry = self._next(data)
             if retry is None or llm_router is None:
                 return response
@@ -939,6 +967,10 @@ class DeploymentAdapter(CustomLogger):
       and Step 5 Preview honoured a named forced tool_choice 1/3.
     - `max_output_tokens` clamps max_tokens / max_completion_tokens /
       max_output_tokens to the deployment's output cap.
+    - `default_max_output_tokens` injects a single output cap key
+      (`max_output_tokens` for `mode: responses`, `max_tokens` otherwise) when
+      the caller omits all three cap keys, bounded by `max_output_tokens` when
+      both are configured.
     - `requires_leading_system_message: true` prepends an empty system
       message when the first message is not system/developer. CodeBuddy's
       Hy4 returns 400 (11128 "first message is not system prompt") without
@@ -1092,7 +1124,7 @@ class DeploymentAdapter(CustomLogger):
             changed = True
 
         cap = info.get("max_output_tokens")
-        if isinstance(cap, int) and cap > 0:
+        if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0:
             for key in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
                 value = out.get(key)
                 if isinstance(value, int) and not isinstance(value, bool) and value > cap:
@@ -1102,6 +1134,22 @@ class DeploymentAdapter(CustomLogger):
                         "deployment_adapter: %s clamped %s %d -> %d (max_output_tokens)",
                         deployment, key, value, cap,
                     )
+
+        default_cap = info.get("default_max_output_tokens")
+        if isinstance(default_cap, int) and not isinstance(default_cap, bool) and default_cap > 0:
+            if not any(
+                isinstance(out.get(key), int) and not isinstance(out.get(key), bool) and out.get(key) > 0
+                for key in ("max_tokens", "max_completion_tokens", "max_output_tokens")
+            ):
+                if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0 and cap < default_cap:
+                    default_cap = cap
+                target_key = "max_output_tokens" if info.get("mode") == "responses" else "max_tokens"
+                out[target_key] = default_cap
+                changed = True
+                logger.info(
+                    "deployment_adapter: %s set default %s=%d (default_max_output_tokens)",
+                    deployment, target_key, default_cap,
+                )
 
         policy = _parse_cache_policy(info.get("cache_policy"))
         if policy is not None:

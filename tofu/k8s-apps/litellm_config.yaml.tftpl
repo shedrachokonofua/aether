@@ -831,6 +831,8 @@ model_list:
   # The bridge maps reasoning_effort onto Responses `reasoning.effort` and
   # accepts image_url parts and function tools. Input limit is xAI's
   # published Grok 4.7 context; no separate output cap is published.
+  # Cap runaway reasoning loops at 32768 (~7x observed p99 of 4,635 tokens;
+  # 4 uncapped calls hit 128,000 tokens in 24h without a cap).
   - model_name: "supergrok/grok-4.7"
     litellm_params:
       model: "openai/supergrok/grok-4.7"
@@ -844,6 +846,8 @@ model_list:
       output_cost_per_token: 0
       mode: chat
       max_input_tokens: 500000
+      max_output_tokens: 32768
+      default_max_output_tokens: 32768
       supports_function_calling: true
       supports_reasoning: true
       supports_vision: true
