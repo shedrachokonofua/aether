@@ -1,9 +1,10 @@
 # =============================================================================
-# Metatron Probes — Boundary Secrets & Offline Kubescape OpenVEX Operator
+# Metatron Probes — Boundary Secrets, Egress Policies & Kubescape Operator
 # =============================================================================
 # Workloads, HTTPRoutes (`oast.home.shdr.ch`), Kyverno Kata CVE-2026-50540
 # guard, Recording Proxy, and probe CronJobs are rendered by `helm_release.metatron`.
-# This file retains ONLY probe boundary secrets and upstream `helm_release.kubescape`.
+# This file retains probe boundary secrets, namespace-wide egress isolation
+# policies, and upstream `helm_release.kubescape`.
 
 locals {
   metatron_enable_kubescape          = true
@@ -14,6 +15,8 @@ locals {
   metatron_otlp_logs_url             = "http://otel-daemonset-opentelemetry-collector.observability.svc.cluster.local:4318/v1/logs"
   metatron_probe_labels              = { "app.kubernetes.io/part-of" = "metatron", "app.kubernetes.io/managed-by" = "opentofu" }
   metatron_assumed_breach_namespaces = { "pop" = local.namespaces["pop"], "vc-seven30" = local.vcluster_namespace, "metatron-probes" = local.metatron_probes_ns }
+  metatron_openbao_ip                = yamldecode(file("${path.module}/../../config/vm.yml")).openbao.ip
+  metatron_proxmox_niobe_ip          = yamldecode(file("${path.module}/../../ansible/inventory/hosts.yml")).all.children.home.children.machines.hosts.niobe.ansible_host
 }
 
 # --- 1. Interactsh OAST Auth Secret -------------------------------------------
@@ -141,4 +144,95 @@ resource "kubernetes_secret_v1" "metatron_recording_proxy_auth" {
     user_a_password = local.metatron_pentest_user_a_password
     user_b_password = local.metatron_pentest_user_b_password
   }
+}
+
+# --- 4. Namespace-Wide Egress Isolation & Targeted Denies --------------------
+# Native NetworkPolicy activates egress default-deny for every pod in
+# `metatron-probes` (including unlabeled pods) while leaving ingress unchanged.
+# Explicit allows from matching policies (aether-cluster-baseline DNS and API
+# access for Kyverno dry-runs, Recording Proxy, Interactsh, guest probe) remain
+# unioned; the separate CiliumNetworkPolicy egressDeny objects below win over
+# every allow (Cilium 1.19+ forbids mixing toCIDR and toEndpoints in one policy).
+
+resource "kubernetes_network_policy_v1" "metatron_probes_default_deny_egress" {
+  metadata {
+    name      = "metatron-probes-default-deny-egress"
+    namespace = local.metatron_probes_ns
+    labels    = local.metatron_probe_labels
+  }
+
+  spec {
+    pod_selector {}
+    policy_types = ["Egress"]
+  }
+}
+
+# Narrowly override Recording Proxy's 10.0.2.0/24:8200 grant for OpenBao and
+# add an explicit deny for Proxmox (`niobe`), resolving both hosts from repo
+# inventory/config. Other Recording Proxy targets stay allowed.
+resource "kubectl_manifest" "metatron_probes_deny_infra_cidr" {
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "metatron-probes-deny-infra-cidr"
+      namespace = local.metatron_probes_ns
+      labels    = local.metatron_probe_labels
+    }
+    spec = {
+      endpointSelector = {}
+      enableDefaultDeny = {
+        ingress = false
+        egress  = false
+      }
+      egressDeny = [
+        {
+          toCIDR = ["${local.metatron_openbao_ip}/32"]
+          toPorts = [{
+            ports = [{ port = "8200", protocol = "TCP" }]
+          }]
+        },
+        {
+          toCIDR = ["${local.metatron_proxmox_niobe_ip}/32"]
+          toPorts = [{
+            ports = [{ port = "8006", protocol = "TCP" }]
+          }]
+        },
+      ]
+    }
+  })
+}
+
+# Deny shared `daimyo-system`/`daimyo-pg` on TCP 5432 without affecting
+# Recording Proxy's active `metatron`/`metatron-cnpg` database on port 5432.
+resource "kubectl_manifest" "metatron_probes_deny_daimyo_pg" {
+  yaml_body = yamlencode({
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "metatron-probes-deny-daimyo-pg"
+      namespace = local.metatron_probes_ns
+      labels    = local.metatron_probe_labels
+    }
+    spec = {
+      endpointSelector = {}
+      enableDefaultDeny = {
+        ingress = false
+        egress  = false
+      }
+      egressDeny = [
+        {
+          toEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.daimyo_ns
+              "cnpg.io/cluster"             = "daimyo-pg"
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = "5432", protocol = "TCP" }]
+          }]
+        },
+      ]
+    }
+  })
 }

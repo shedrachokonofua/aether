@@ -229,11 +229,11 @@ resource "kubernetes_manifest" "seven30_egress_external" {
           }]
         },
 
-        # Internet — all public IPs except Aether private ranges
+        # Internet — all public IPs except Aether private ranges and link-local/IMDS
         {
           toCIDRSet = [{
             cidr   = "0.0.0.0/0"
-            except = ["10.0.0.0/16", "192.168.2.0/24"]
+            except = ["10.0.0.0/16", "192.168.2.0/24", "169.254.0.0/16"]
           }]
         },
       ]

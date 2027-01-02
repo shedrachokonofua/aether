@@ -800,7 +800,7 @@ resource "kubernetes_manifest" "pop_egress" {
         {
           toCIDRSet = [{
             cidr   = "0.0.0.0/0"
-            except = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]
+            except = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"]
           }]
           toPorts = [{ ports = [{ port = "80", protocol = "TCP" }, { port = "443", protocol = "TCP" }] }]
         },

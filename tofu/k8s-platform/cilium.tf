@@ -306,15 +306,17 @@ resource "kubernetes_manifest" "cilium_cluster_baseline_network" {
       name = "aether-cluster-baseline"
     }
     spec = {
-      # Every pod except Daimyo's task and conformance namespaces: their own
-      # default-deny policies (daimyo_tasks_egress, daimyo_conformance_policy)
-      # restrict DNS and deny kube-apiserver, and this blanket port-53 allow
-      # would otherwise widen that DNS list back to every name.
+      # Every pod except Daimyo's task/conformance namespaces and the Seven30
+      # vcluster namespace. Daimyo's default-deny policies restrict DNS and deny
+      # kube-apiserver; `vc-seven30` keeps DNS via `seven30-egress-internal`,
+      # HostDNS via `seven30-coredns-host-dns-egress`, and control-plane API
+      # access via `seven30-vcluster-apiserver-egress` so tenant pods never get
+      # the host API grant on any node.
       endpointSelector = {
         matchExpressions = [{
           key      = "k8s:io.kubernetes.pod.namespace"
           operator = "NotIn"
-          values   = concat([for org in local.daimyo_orgs : "${org}-tasks"], ["daimyo-conformance"])
+          values   = concat([for org in local.daimyo_orgs : "${org}-tasks"], ["daimyo-conformance", local.vcluster_namespace])
         }]
       }
       enableDefaultDeny = {
