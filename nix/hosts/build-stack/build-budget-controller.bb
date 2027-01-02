@@ -261,21 +261,29 @@
 (defn- cumulative-buckets [counts]
   (vec (reductions + counts)))
 
+(defn- histogram-series-key [row]
+  [(:instance_id row)
+   (:attributes row)
+   (:start_time_unix row)
+   (long (or (:temporality row) 2))
+   (:explicit_bounds row)])
+
 (defn histogram-bucket-deltas
-  "Return per-bucket counts for an OTel histogram window.
+  "Return per-bucket counts for an OTel histogram window, or nil when a
+  cumulative histogram lacks a matching monotonic baseline sample.
   AggregationTemporality 1 = delta (use latest directly);
-  AggregationTemporality 2 = cumulative (subtract previous when same StartTimeUnix and monotonic)."
+  AggregationTemporality 2 = cumulative (subtract previous from same series)."
   [latest prev]
   (let [temporality (long (or (:temporality latest) 2))
         cur-counts (mapv #(long (or % 0)) (:bucket_counts latest))]
     (cond
       (= temporality 1) cur-counts
       (and prev
-           (= (:start_time_unix prev) (:start_time_unix latest))
+           (= (histogram-series-key prev) (histogram-series-key latest))
            (= (count (:bucket_counts prev)) (count cur-counts))
            (every? true? (map <= (mapv #(long (or % 0)) (:bucket_counts prev)) cur-counts)))
       (mapv - cur-counts (mapv #(long (or % 0)) (:bucket_counts prev)))
-      :else cur-counts)))
+      :else nil)))
 
 (defn histogram-quantile-ms
   "Linearly interpolate quantile q (0..1) from OTel histogram buckets (seconds -> ms)."
@@ -590,7 +598,7 @@
       ;; A confirmed brake still counts, so its sample is not lost.
       (result :fail-safe med-pressure
               (min fail-h (if (seq brakes) (max min-h (dec cur-h)) cur-h))
-              (clamp (long (:fail-safe-cargo-jobs p)) (:cargo-jobs-min p) (:cargo-jobs-max p))
+              capped-jobs
               (into unavailable (map :reason) brakes) nil true)
 
       ;; 3. Sustained remote pressure: one step per new sample.
@@ -616,16 +624,21 @@
             saturated? (>= running-heavy cur-h)
             step-up? (and (nil? block-reason) (< cur-h max-h) saturated? (>= elapsed cooldown))
             next-h (if step-up? (inc cur-h) cur-h)
+            io-blocking? (and block-reason (or (< cur-h max-h) (< cur-m med-default)))
             reason (cond
                      step-up? (format "calm_saturated_scale_up:%d->%d(elapsed=%dms)" cur-h next-h elapsed)
-                     (and block-reason (or (< cur-h max-h) (< cur-m med-default))) block-reason
+                     io-blocking? block-reason
                      (>= cur-h max-h) "at_max_heavy"
                      (not saturated?) (format "heavy_not_saturated:%d<%d" running-heavy cur-h)
-                     :else (format "cooldown:%dms<%dms" elapsed cooldown))]
+                     :else (format "cooldown:%dms<%dms" elapsed cooldown))
+            next-calm-since (cond
+                              step-up? (long now-ms)
+                              io-blocking? nil
+                              :else calm-since)]
         (result (if step-up? :scale-up :hold)
                 (if block-reason cur-m med-default)
                 next-h normal-jobs [reason]
-                (if step-up? (long now-ms) calm-since)
+                next-calm-since
                 (some? block-reason))))))
 
 ;; --- Atomic file writer (temp + fsync + chmod + atomic rename + dir fsync) --
@@ -800,6 +813,8 @@
 
 (def etcd-fsync-sql
   "SELECT
+     ResourceAttributes['service.instance.id'] AS instance_id,
+     Attributes AS attributes,
      StartTimeUnix AS start_time_unix,
      TimeUnix AS time_unix,
      dateDiff('second', TimeUnix, now()) AS age_s,
@@ -813,7 +828,7 @@
      AND bitAnd(Flags, 1) = 0
      AND TimeUnix >= now() - INTERVAL 4 MINUTE
    ORDER BY TimeUnix DESC
-   LIMIT 2
+   LIMIT 10
    FORMAT JSON")
 
 (defn- ch-query! [metrics-cfg sql params]
@@ -844,10 +859,19 @@
         psi-age (some-> (:age_s psi-row) long)
         psi-obs (some-> (:observed_s psi-row) long)
         etcd-latest (first etcd-rows)
-        etcd-prev (second etcd-rows)
+        target-key (when etcd-latest (histogram-series-key etcd-latest))
+        latest-ts (:time_unix etcd-latest)
+        etcd-prev (when etcd-latest
+                    (first
+                     (filter (fn [row]
+                               (and (= target-key (histogram-series-key row))
+                                    (or (nil? latest-ts)
+                                        (nil? (:time_unix row))
+                                        (not= (:time_unix row) latest-ts))))
+                             (rest etcd-rows))))
         etcd-age (some-> (:age_s etcd-latest) long)
         etcd-deltas (when etcd-latest (histogram-bucket-deltas etcd-latest etcd-prev))
-        etcd-p99 (when etcd-latest
+        etcd-p99 (when (and etcd-latest etcd-deltas)
                    (histogram-quantile-ms (:explicit_bounds etcd-latest) etcd-deltas 0.99))]
     (cond
       (or (nil? psi-row) (nil? psi-pct) (nil? psi-obs) (<= psi-obs 0))
@@ -861,6 +885,9 @@
 
       (or (nil? etcd-age) (> etcd-age max-age-s))
       {:ok? false :reason (str "etcd_fsync_stale:age=" etcd-age "s")}
+
+      (nil? etcd-deltas)
+      {:ok? false :reason "etcd_fsync_no_baseline"}
 
       (nil? etcd-p99)
       {:ok? false :reason "etcd_fsync_empty_window"}

@@ -138,10 +138,24 @@
       (let [r (step 20.0 2 2)]
         (is (= :scale-up (:mode r)))
         (is (= 3 (get-in r [:limits :heavy])))
-        (is (= 4 (get-in r [:limits :medium])))))))
+        (is (= 4 (get-in r [:limits :medium])))))
+    (testing "io block clears calm cooldown so recovery must earn a fresh 60s window"
+      (let [blocked (step 69.7 2 2)
+            recovered (c/decide-budget {:heavy (get-in blocked [:limits :heavy])
+                                        :medium (get-in blocked [:limits :medium])
+                                        :calm-since-ms (:calm-since-ms blocked)}
+                                       {:local (assoc green-local :io-full-avg60 5.0)
+                                        :metrics green-metrics
+                                        :running (running-state 2)
+                                        :now-ms 615000}
+                                       {})]
+        (is (nil? (:calm-since-ms blocked)))
+        (is (= :hold (:mode recovered)))
+        (is (= 2 (get-in recovered [:limits :heavy])))
+        (is (= 615000 (:calm-since-ms recovered)))))))
 
 (deftest fail-safe-clamp-on-unreachable-or-stale
-  (testing "unreachable metrics clamp 4 -> 2 and cargo_jobs -> 8 immediately"
+  (testing "unreachable metrics clamp 4 -> 2 and preserve cargo_jobs cap at 4 running heavy"
     (let [r (c/decide-budget {:heavy 4 :calm-since-ms 0}
                              {:local green-local
                               :metrics {:ok? false :reason "metrics_unreachable:timeout"}
@@ -150,9 +164,25 @@
                              {})]
       (is (= :fail-safe (:mode r)))
       (is (= 2 (get-in r [:limits :heavy])))
-      (is (= 8 (:cargo-jobs r)))
+      (is (= 6 (:cargo-jobs r)))
       (is (nil? (:calm-since-ms r)))
       (is (= ["metrics_unreachable:timeout"] (:reasons r)))))
+
+  (testing "fail-safe caps cargo_jobs at 8 when running heavy is low or Docker socket is down"
+    (let [low-heavy (c/decide-budget {:heavy 4 :calm-since-ms 0}
+                                     {:local green-local
+                                      :metrics {:ok? false :reason "metrics_unreachable:timeout"}
+                                      :running (running-state 2)
+                                      :now-ms 90000}
+                                     {})
+          no-docker (c/decide-budget {:heavy 4 :calm-since-ms 0}
+                                     {:local green-local
+                                      :metrics green-metrics
+                                      :running {:ok? false :reason "docker_socket_error"}
+                                      :now-ms 90000}
+                                     {})]
+      (is (= 8 (:cargo-jobs low-heavy)))
+      (is (= 8 (:cargo-jobs no-docker)))))
 
   (testing "stale metrics do not scale up from 1 while blind"
     (let [r (c/decide-budget {:heavy 1 :calm-since-ms 0}
@@ -189,7 +219,44 @@
               120)]
       (is (:ok? ok))
       (is (= 9.2 (:neo-cpu-psi-pct ok)))
-      (is (< 23.9 (:etcd-fsync-p99-ms ok) 24.1)))))
+      (is (< 23.9 (:etcd-fsync-p99-ms ok) 24.1))))
+
+  (testing "cumulative etcd histograms require a matching monotonic baseline from the same series"
+    (let [psi [{:psi_pct 9.2 :age_s 20 :observed_s 120}]
+          bounds [0.004 0.008 0.016 0.032]
+          base {:instance_id "inst-a" :attributes {:node "talos-neo"}
+                :start_time_unix "t0" :temporality 2 :explicit_bounds bounds}]
+      ;; Missing prior sample fails safe instead of falling back to cumulative totals.
+      (is (= {:ok? false :reason "etcd_fsync_no_baseline"}
+             (c/evaluate-clickhouse-rows
+              psi
+              [(assoc base :time_unix "2027-01-02 03:01:00" :age_s 15 :bucket_counts [100 160 36 4 0])]
+              120)))
+      ;; Non-monotonic reset fails safe instead of emitting raw cumulative counts.
+      (is (= {:ok? false :reason "etcd_fsync_no_baseline"}
+             (c/evaluate-clickhouse-rows
+              psi
+              [(assoc base :time_unix "2027-01-02 03:01:00" :age_s 15 :bucket_counts [10 20 5 1 0])
+               (assoc base :time_unix "2027-01-02 03:00:30" :age_s 45 :bucket_counts [100 80 18 2 0])]
+              120)))
+      ;; Shifted StartTimeUnix fails safe when no matching baseline exists.
+      (is (= {:ok? false :reason "etcd_fsync_no_baseline"}
+             (c/evaluate-clickhouse-rows
+              psi
+              [(assoc base :start_time_unix "t1" :time_unix "2027-01-02 03:01:00" :age_s 15 :bucket_counts [10 20 5 1 0])
+               (assoc base :start_time_unix "t0" :time_unix "2027-01-02 03:00:30" :age_s 45 :bucket_counts [100 80 18 2 0])]
+              120)))
+      ;; Duplicate timestamp row is skipped, and interleaved foreign series are ignored.
+      (let [mixed (c/evaluate-clickhouse-rows
+                   psi
+                   [(assoc base :time_unix "2027-01-02 03:01:00" :age_s 15 :bucket_counts [100 160 36 4 0])
+                    (assoc base :time_unix "2027-01-02 03:01:00" :age_s 15 :bucket_counts [100 160 36 4 0])
+                    (assoc base :instance_id "inst-b" :time_unix "2027-01-02 03:00:45" :age_s 30 :bucket_counts [999 999 999 999 0])
+                    (assoc base :attributes {:node "talos-neo" :extra "1"} :time_unix "2027-01-02 03:00:40" :age_s 35 :bucket_counts [50 50 50 50 0])
+                    (assoc base :time_unix "2027-01-02 03:00:30" :age_s 45 :bucket_counts [100 80 18 2 0])]
+                   120)]
+        (is (:ok? mixed))
+        (is (< 23.9 (:etcd-fsync-p99-ms mixed) 24.1))))))
 
 (deftest scale-up-cooldown-and-saturation-gating
   (testing "holds before 60s calm cooldown completes"
