@@ -23,13 +23,16 @@ locals {
   seshi_chart_version = "0.11.0"
   # The fork's build (GitLab so/seshi, branch aether): upstream 0.58.0 plus omp capture
   # (dosu-ai/seshi#196), the piped-output fix (#216), file-index reads off the server thread,
-  # and content-free stall records (no stall fix yet; CI workloads stayed under 5 s).
-  # Also includes .bun-version 1.4.4 (image compiled with Bun 1.5.0) and an alpine/git CI digest.
+  # content-free stall records (no stall fix yet; CI workloads stayed under 5 s), and timing
+  # steps for all loop-thread SQLite index calls (sqlite_feed, sqlite_meta, sqlite_pass,
+  # sqlite_close, sqlite_reset, sqlite_session, and a wider sqlite_open; so/seshi!378 / !379).
+  # Also includes re2js 2.13.1 in redact (plus site/compose Renovate bumps), .bun-version 1.4.4
+  # (image compiled with Bun 1.5.0), and an alpine/git CI digest.
   # amd64 only: aether-k8s-arch-labeler leaves it without arm-ok, so Kyverno keeps it off the
   # ARM pool. Back to ghcr.io/dosu-ai/seshi once a release carries the fork changes.
   seshi_image_repository = "registry.gitlab.home.shdr.ch/so/seshi"
-  seshi_image_tag        = "0f8cdbef5ae08d7034855e0a65cd88366f6a0cf4"
-  seshi_image_digest     = "sha256:9b4c7ba716d9886064dd40c7db0a7a79af0092209889b08478a69cfaa116cbf9"
+  seshi_image_tag        = "7c6a4656560a751aa74b24bd7333b448a31953c8"
+  seshi_image_digest     = "sha256:4e2aa17c244267331fda0f4d9c34711295daf1e2fc5ee1f80d3660c6f87e62ef"
   # Pre-built Debian mcp-proxy image (zero runtime pip install / zero internet egress)
   # bridging `seshi mcp` (stdio-only) onto Streamable HTTP for Meridian.
   seshi_mcp_image = "ghcr.io/sparfenyuk/mcp-proxy:v0.15.2-debian@sha256:d2cc471eebc274390851b8d461d3716e72968d78f55bc4661087cc7201f2c33e"
