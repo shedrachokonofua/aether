@@ -75,7 +75,8 @@ k8s-apps-tofu-validate:
         - flake.lock
 
 # MR pipelines check formatting, lockfile-consistent init, schema, and the
-# rendered otel-daemonset and trivy-operator config for k8s-platform without
+# rendered otel-daemonset and trivy-operator config for k8s-platform, and runs
+# the rendered volume snapshot script through its failure scenarios, without
 # credentials or state. Falls back to a lockfile-verified filesystem mirror
 # if the provider registry is unreachable.
 k8s-platform-tofu-validate:
@@ -90,12 +91,15 @@ k8s-platform-tofu-validate:
         - scripts/ci-otel-node-config.sh
         - scripts/ci-grafana-alert-rules.sh
         - scripts/ci-trivy-operator-config.sh
+        - scripts/ci-volume-snapshot-script.sh
         - scripts/ci-nix-run.sh
         - flake.lock
   script:
     - |
       set -eu
-      sh scripts/ci-nix-run.sh bash opentofu util-linux kubernetes-helm crane yq-go git jq curl gnutar gzip gawk gnused coreutils findutils diffutils python3 openssl -- bash -c '
+      # busybox stays last: nix shell puts the packages on PATH in this order,
+      # so its applets must not replace a GNU tool.
+      sh scripts/ci-nix-run.sh bash opentofu util-linux kubernetes-helm crane yq-go git jq curl gnutar gzip gawk gnused coreutils findutils diffutils python3 openssl gnugrep busybox -- bash -c '
         set -euo pipefail
         tofu -chdir=tofu/k8s-platform fmt -check -recursive -diff
         echo "PASS: tofu fmt -check -recursive -diff (tofu/k8s-platform)"
@@ -174,4 +178,5 @@ k8s-platform-tofu-validate:
         bash scripts/ci-otel-node-config.sh
         bash scripts/ci-grafana-alert-rules.sh
         bash scripts/ci-trivy-operator-config.sh
+        bash scripts/ci-volume-snapshot-script.sh
       '

@@ -18,23 +18,71 @@ locals {
 
     tier="$${SNAPSHOT_TIER:?SNAPSHOT_TIER is required}"
     class="$${SNAPSHOT_CLASS:-ceph-rbd}"
-    stamp="$(date -u +%Y%m%d%H%M%S)"
-    created=/tmp/created-snapshots.txt
-    : > "$${created}"
+    keep="$${SNAPSHOT_KEEP:?SNAPSHOT_KEEP is required}"
+    # The Job's controller UID names this run: every pod of one Job reuses the
+    # same snapshot names, and no other Job can produce them.
+    job="$${SNAPSHOT_JOB_UID:?SNAPSHOT_JOB_UID is required}"
+    case "$${job}" in
+      -*|*-|*[!a-z0-9-]*) echo "SNAPSHOT_JOB_UID is not a Job UID: $${job}" >&2; exit 1 ;;
+    esac
+    [ "$${#job}" -le 63 ] || { echo "Job UID exceeds label length" >&2; exit 1; }
+    work="$(mktemp -d)"
+    : > "$${work}/created"
 
-    # ---- Preflight ---------------------------------------------------------
+    # ---- API access ------------------------------------------------------------
+    # Every kubectl call goes through api: 7 attempts of at most 15 s each, with
+    # 62 s of backoff between them. Any failed attempt is retried, and an object
+    # that a create finds under this Job's name counts as created. When the last
+    # attempt fails, api exits; callers add "|| exit 1" because it usually runs in
+    # a command substitution. An API that stays down therefore ends the pod within
+    # 167 s, and both pods of the Job well inside its 1800 s deadline.
+    api() {
+      for delay in 2 4 8 16 16 16 0; do
+        if timeout -s KILL 15 kubectl "$@" < /dev/null > "$${work}/out" 2> "$${work}/err"; then
+          cat "$${work}/out" || exit 1
+          return 0
+        fi
+        cat "$${work}/err" >&2
+        if [ "$1" = create ] && grep -q '(AlreadyExists)' "$${work}/err"; then return 0; fi
+        [ "$${delay}" -eq 0 ] || sleep "$${delay}"
+      done
+      echo "API ERROR: still failing after all retries: kubectl $*" >&2
+      exit 1
+    }
+
+    # wait_ready SECONDS WANT GET_ARGS...: poll until "kubectl get" prints WANT;
+    # Check the deadline only after a successful read confirms non-readiness.
+    wait_ready() {
+      limit="$1"
+      want="$2"
+      shift 2
+      deadline=$(( $(date +%s) + limit ))
+      while :; do
+        state="$(api get "$@")" || exit 1
+        [ "$${state}" != "$${want}" ] || return 0
+        remaining=$((deadline - $(date +%s)))
+        [ "$${remaining}" -gt 0 ] || return 1
+        [ "$${remaining}" -le 5 ] || remaining=5
+        sleep "$${remaining}"
+      done
+    }
+
+    # ---- Preflight -------------------------------------------------------------
     # Refuse to add snapshot load to an unhealthy storage pipeline; a failing
     # job here is the canary.
 
     # 1. Snapshot controller must be available.
-    kubectl -n kube-system wait deployment/snapshot-controller \
-      --for=condition=Available --timeout=120s
+    if ! wait_ready 120 True deployment/snapshot-controller -n kube-system \
+        -o jsonpath='{.status.conditions[?(@.type=="Available")].status}'; then
+      echo "PREFLIGHT FAILED: snapshot-controller is not Available after 120 s" >&2
+      exit 1
+    fi
 
-    # 2. Any scheduled snapshot from a PREVIOUS run still not ready means the
-    #    CSI/Ceph pipeline is wedged (this run's names carry a fresh stamp, so
-    #    everything matched here is at least one schedule-period old).
-    stuck="$(kubectl get volumesnapshot -A -l 'aether.shdr.ch/snapshot-schedule' \
-      -o go-template='{{range .items}}{{if not .status}}{{.metadata.namespace}}/{{.metadata.name}}{{"\n"}}{{else if not .status.readyToUse}}{{.metadata.namespace}}/{{.metadata.name}}{{"\n"}}{{end}}{{end}}')"
+    # 2. Any scheduled snapshot of ANOTHER Job still not ready means the CSI/Ceph
+    #    pipeline is wedged. The selector also matches objects with no Job label;
+    #    this Job's own snapshots are left to the verify step.
+    stuck="$(api get volumesnapshot -A -l "aether.shdr.ch/snapshot-schedule,aether.shdr.ch/snapshot-job!=$${job}" \
+      -o go-template='{{range .items}}{{if not .status}}{{.metadata.namespace}}/{{.metadata.name}}{{"\n"}}{{else if not .status.readyToUse}}{{.metadata.namespace}}/{{.metadata.name}}{{"\n"}}{{end}}{{end}}')" || exit 1
     if [ -n "$${stuck}" ]; then
       echo "PREFLIGHT FAILED: snapshots from previous runs are not ready:" >&2
       echo "$${stuck}" >&2
@@ -42,67 +90,79 @@ locals {
       exit 1
     fi
 
-    # ---- Create --------------------------------------------------------------
+    # ---- Create ----------------------------------------------------------------
     # Bound PVCs only: a snapshot of an unprovisioned PVC never becomes ready,
     # and the preflight above then blocks every later run (2026-10-04..07, a
     # tenant RWX claim on ceph-rbd that can never bind).
     # Mounted PVCs only: a claim no pod uses does not change, and the
     # pre-CNPG *-postgres-data rollback claims had piled up 88 identical
     # copies each by 2026-10-14. Their last retained snapshots stay.
-    for ns in $(kubectl get ns -l "aether.shdr.ch/backup=$${tier}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'); do
-      mounted="$(kubectl get pods -n "$${ns}" -o jsonpath='{range .items[*]}{range .spec.volumes[*]}{.persistentVolumeClaim.claimName}{"\n"}{end}{end}' | sort -u)"
-      kubectl get pvc -n "$${ns}" -l '!cnpg.io/cluster' -o go-template='{{range .items}}{{if and (eq .spec.storageClassName "ceph-rbd") (eq .status.phase "Bound")}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' |
-      while IFS= read -r pvc; do
-        [ -n "$${pvc}" ] || continue
+    namespaces="$(api get ns -l "aether.shdr.ch/backup=$${tier}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')" || exit 1
+    for ns in $${namespaces}; do
+      mounted="$(api get pods -n "$${ns}" -o jsonpath='{range .items[*]}{range .spec.volumes[*]}{.persistentVolumeClaim.claimName}{"\n"}{end}{end}')" || exit 1
+      pvcs="$(api get pvc -n "$${ns}" -l '!cnpg.io/cluster' -o go-template='{{range .items}}{{if and (eq .spec.storageClassName "ceph-rbd") (eq .status.phase "Bound")}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}')" || exit 1
+      for pvc in $${pvcs}; do
         printf '%s\n' "$${mounted}" | grep -qxF "$${pvc}" || continue
-        short="$(printf '%s' "$${pvc}" | cut -c1-26)"
-        hash="$(printf '%s' "$${pvc}" | cksum | cut -d ' ' -f1)"
-        snapshot="$${short}-$${hash}-$${tier}-$${stamp}"
-        cat <<EOF | kubectl create -n "$${ns}" -f -
+        # Preserve the retention key for existing claims. Longer PVC names
+        # cannot be label values, so use a separate, bounded key for those.
+        source="$${pvc}"
+        snapshot="$${pvc}.$${tier}.$${job}"
+        if [ "$${#pvc}" -gt 63 ]; then
+          digest="$(printf '%s' "$${pvc}" | sha256sum)"
+          source="$(printf '%s' "$${digest}" | cut -c1-60)_id"
+          snapshot="long.$${source%_id}.$${tier}.$${job}"
+        fi
+        cat > "$${work}/snapshot.yaml" <<EOF
     apiVersion: snapshot.storage.k8s.io/v1
     kind: VolumeSnapshot
     metadata:
       name: $${snapshot}
       labels:
         aether.shdr.ch/snapshot-schedule: $${tier}
-        aether.shdr.ch/source-pvc: $${pvc}
+        aether.shdr.ch/snapshot-job: "$${job}"
+        aether.shdr.ch/source-pvc: "$${source}"
     spec:
       volumeSnapshotClassName: $${class}
       source:
-        persistentVolumeClaimName: $${pvc}
+        persistentVolumeClaimName: "$${pvc}"
     EOF
-        echo "$${ns} $${snapshot}" >> "$${created}"
+        api create -n "$${ns}" -f "$${work}/snapshot.yaml" || exit 1
+        echo "$${ns} $${snapshot}" >> "$${work}/created"
       done
     done
 
-    # ---- Verify --------------------------------------------------------------
+    # ---- Verify ----------------------------------------------------------------
     # RBD snapshots become ready in seconds when Ceph is healthy. Waiting with a
     # timeout makes this job FAIL loudly instead of leaving wedged snapshots for
-    # the next run's preflight to trip over.
-    rc=0
+    # the next run's preflight to trip over. The list adds snapshots that an
+    # earlier pod of this Job created for claims this pod no longer selects.
+    listed="$(api get volumesnapshot -A -l "aether.shdr.ch/snapshot-job=$${job}" \
+      -o go-template='{{range .items}}{{.metadata.namespace}} {{.metadata.name}}{{"\n"}}{{end}}')" || exit 1
+    printf '%s\n' "$${listed}" > "$${work}/verify"
+    awk 'FILENAME == ARGV[1] { seen[$0]=1; next }
+         !($0 in seen) { print "Missing snapshot:", $0; exit 1 }' \
+      "$${work}/verify" "$${work}/created" >&2
     while read -r ns name; do
       [ -n "$${ns}" ] || continue
-      if ! kubectl -n "$${ns}" wait "volumesnapshot/$${name}" \
-          --for=jsonpath='{.status.readyToUse}'=true --timeout=180s; then
+      if ! wait_ready 180 true "volumesnapshot/$${name}" -n "$${ns}" -o jsonpath='{.status.readyToUse}'; then
         echo "TIMEOUT waiting for $${ns}/$${name} to become ready" >&2
-        rc=1
+        exit 1
       fi
-    done < "$${created}"
-    [ "$${rc}" -eq 0 ] || exit "$${rc}"
+    done < "$${work}/verify"
 
-    # ---- Prune ---------------------------------------------------------------
+    # ---- Prune -----------------------------------------------------------------
     # Keep the newest $SNAPSHOT_KEEP snapshots per source PVC in this tier.
     # Runs only after every new snapshot verified, so a wedged pipeline never
     # deletes the last good copies. Deletion is async (deletionPolicy Delete
     # removes the RBD clone and frees its trashed parent snapshot).
-    keep="$${SNAPSHOT_KEEP:?SNAPSHOT_KEEP is required}"
-    kubectl get volumesnapshot -A -l "aether.shdr.ch/snapshot-schedule=$${tier}" \
-      -o go-template='{{range .items}}{{.metadata.namespace}} {{index .metadata.labels "aether.shdr.ch/source-pvc"}} {{.metadata.creationTimestamp}} {{.metadata.name}}{{"\n"}}{{end}}' |
+    snapshots="$(api get volumesnapshot -A -l "aether.shdr.ch/snapshot-schedule=$${tier}" \
+      -o go-template='{{range .items}}{{.metadata.namespace}} {{index .metadata.labels "aether.shdr.ch/source-pvc"}} {{.metadata.creationTimestamp}} {{.metadata.name}}{{"\n"}}{{end}}')" || exit 1
+    printf '%s\n' "$${snapshots}" |
       sort -k1,1 -k2,2 -k3,3r |
-      awk -v keep="$${keep}" '{ k = $1 " " $2; if (++n[k] > keep) print $1, $4 }' |
-      while read -r ns name; do
-        kubectl -n "$${ns}" delete volumesnapshot "$${name}" --wait=false
-      done
+      awk -v keep="$${keep}" 'NF { k = $1 " " $2; if (++n[k] > keep) print $1, $4 }' > "$${work}/prune"
+    while read -r ns name; do
+      api delete volumesnapshot "$${name}" -n "$${ns}" --wait=false --ignore-not-found || exit 1
+    done < "$${work}/prune"
   EOT
 }
 
@@ -264,15 +324,14 @@ resource "kubernetes_cluster_role_v1" "volume_snapshot_scheduler" {
     verbs      = ["get", "list"]
   }
 
-  # kubectl wait deployment/snapshot-controller (preflight #1) needs get+watch.
+  # Keep watch permissions for Jobs that started before polling replaced kubectl wait.
   rule {
     api_groups = ["apps"]
     resources  = ["deployments"]
     verbs      = ["get", "list", "watch"]
   }
 
-  # get/list for the stuck-snapshot preflight, get+watch for the readyToUse
-  # verify wait, create for the snapshots themselves, delete for retention.
+  # Preflight, readiness checks, snapshot creation and retention.
   rule {
     api_groups = ["snapshot.storage.k8s.io"]
     resources  = ["volumesnapshots"]
@@ -357,12 +416,23 @@ resource "kubernetes_cron_job_v1" "volume_snapshot_scheduler" {
 
           spec {
             service_account_name = kubernetes_service_account_v1.volume_snapshot_scheduler.metadata[0].name
-            restart_policy       = "OnFailure"
+            # A retry is a new pod of the same Job, which reuses the Job's
+            # snapshot names.
+            restart_policy = "Never"
 
             container {
               name    = "snapshot"
               image   = "docker.io/alpine/k8s:1.37.3"
               command = ["/bin/sh", "/scripts/snapshot.sh"]
+
+              env {
+                name = "SNAPSHOT_JOB_UID"
+                value_from {
+                  field_ref {
+                    field_path = "metadata.labels['batch.kubernetes.io/controller-uid']"
+                  }
+                }
+              }
 
               env {
                 name  = "SNAPSHOT_TIER"
