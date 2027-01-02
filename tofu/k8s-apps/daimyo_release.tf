@@ -5,21 +5,23 @@
 # and `sha256:<64-hex>` digests only.
 locals {
   # Pinned so/daimyo main commit SHA for chart `0.1.0-g<sha>` and CRDs.
-  # fcb5f44d (main pipeline 38439, chart:publish 152447, build:daimyo-server 152442):
-  # remove LeaseOverflow and add optional agents[]/operations[] turn LeaseGroup
-  # selectors with specificity routing (updated daimyo-orgs.yaml CRD; no SQL
-  # migration changes vs b36f09fc).
-  # Way back (chart/CRDs): revert to b36f09fc6895ac7704b2dad7f0bed115be8e799c
-  # (after removing agents[]/operations[] from Org leaseGroups).
+  # 06f15f64 (main pipeline 38560, chart:publish 152964, build:daimyo-server 152959):
+  # !298 makes sessions.budgetUsd optional for backgroundJobs (skips shared
+  # LiteLLM user/spend cap when unset), fails admitted turns with
+  # FailureReason::Start on BudgetGate::Unreadable, regenerates daimyo-agents.yaml
+  # CRD description (no SQL migration changes vs fcb5f44d), and carries fe5233ff
+  # (molecule code_mode command deadline / 10m cap).
+  # Way back (chart/CRDs): revert to fcb5f44de982b4efbfbca0cde836de56a9ceea98
+  # (after restoring explicit sessions.budgetUsd on any backgroundJobs Agent CRs).
   # The database has migrations 0175 to 0181. Do not deploy 62f9cf18, b0b7efe8 or
   # 272cef57 (chart, CRDs or images) on it. A repair must go forward.
-  daimyo_chart_release = "fcb5f44de982b4efbfbca0cde836de56a9ceea98"
-  daimyo_crd_release   = "fcb5f44de982b4efbfbca0cde836de56a9ceea98"
+  daimyo_chart_release = "06f15f644720ebb8589a497c7a65446f92cd395e"
+  daimyo_crd_release   = "06f15f644720ebb8589a497c7a65446f92cd395e"
 
   # Server digest (chart helpers treat a `sha256:`-prefixed tag as `repo@sha256:...`).
-  # fcb5f44d (main pipeline 38439, build:daimyo-server 152442).
-  # Way back: revert to sha256:35867257218cb9928260c5811f7914a494a19efdc66334bcdaad4ceb382ac116 (b36f09fc).
-  daimyo_server_tag = "sha256:9558a61a5b5867051c4b9b01923915883e58ae657d5720921fe851508194e53d"
+  # 06f15f64 (main pipeline 38560, build:daimyo-server 152959).
+  # Way back: revert to sha256:9558a61a5b5867051c4b9b01923915883e58ae657d5720921fe851508194e53d (fcb5f44d).
+  daimyo_server_tag = "sha256:8bf2923236ca51e72b37a44f84eb9927812329d4d157ad48025adb194f7915c9"
 
   # Sidecar digest.
   # 1cc148b0 (main pipeline 38103, build:daimyo-sidecar 150954).
