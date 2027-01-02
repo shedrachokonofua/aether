@@ -4,6 +4,7 @@
 #
 # Usage: task ansible:playbook -- backup_stack/configure_offsite_backups/site.yml
 # Only the repository settings (credentials file, restic wrapper, Backrest config): --tags offsite-repo
+# Only the metrics exporter and its restart: --tags backrest-operation-metrics
 
 - name: Configure Restic and Backrest for offsite S3 backups
   hosts: backup-stack
@@ -650,6 +651,12 @@
         mode: "0755"
         content: |
           #!/usr/bin/env python3
+          import json
+          import socket
+          import sys
+          import threading
+          import time
+          from http.client import HTTPConnection
           from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
           from pathlib import Path
 
@@ -657,6 +664,156 @@
               Path("/var/lib/aether-restic-metrics/metrics.prom"),
               Path("{{ talos_etcd_metrics_dir }}/metrics.prom"),
           ]
+
+          BACKREST_PORT = int("{{ backrest_port }}")
+          BACKREST_INSTANCE = "backup-stack"
+          # Backrest returns at most this many operations. A full result can
+          # hide an older active operation, so it is not a complete observation.
+          BACKREST_LAST_N = 10001
+          BACKREST_MAX_BYTES = 16 * 1024 * 1024
+          # Total time for one read. The scrape timeout is 10 seconds.
+          BACKREST_DEADLINE_SECONDS = 5.0
+          BACKREST_MIN_INTERVAL_SECONDS = 60.0
+          BACKREST_TERMINAL_STATUSES = (
+              "STATUS_SUCCESS",
+              "STATUS_WARNING",
+              "STATUS_ERROR",
+              "STATUS_SYSTEM_CANCELLED",
+              "STATUS_USER_CANCELLED",
+          )
+
+          class Rejected(Exception):
+              """Carries a fixed reason. Never put response content in it."""
+
+          def read_operations():
+              connection = HTTPConnection("127.0.0.1", BACKREST_PORT, timeout=BACKREST_DEADLINE_SECONDS)
+              expired = threading.Event()
+              watchdog = None
+              started = time.monotonic()
+              try:
+                  connection.connect()
+                  sock = connection.sock
+
+                  # A socket timeout limits one read only. A slow response
+                  # needs this limit on the total time.
+                  def expire():
+                      expired.set()
+                      try:
+                          sock.shutdown(socket.SHUT_RDWR)
+                      except OSError:
+                          pass
+
+                  remaining = BACKREST_DEADLINE_SECONDS - (time.monotonic() - started)
+                  watchdog = threading.Timer(max(0.0, remaining), expire)
+                  watchdog.start()
+                  connection.request(
+                      "POST",
+                      "/v1.Backrest/GetOperations",
+                      body=json.dumps({
+                          "selector": {"instanceId": BACKREST_INSTANCE},
+                          "lastN": str(BACKREST_LAST_N),
+                      }),
+                      headers={"Content-Type": "application/json", "Connect-Protocol-Version": "1"},
+                  )
+                  response = connection.getresponse()
+                  if response.status != 200:
+                      raise Rejected("http_status")
+                  body = response.read(BACKREST_MAX_BYTES + 1)
+                  if len(body) > BACKREST_MAX_BYTES:
+                      raise Rejected("oversized_response")
+                  # A bounded read does not raise when the peer closes early.
+                  if response.length:
+                      raise Rejected("truncated_response")
+              except Exception:
+                  if expired.is_set():
+                      raise Rejected("deadline") from None
+                  raise
+              finally:
+                  if watchdog is not None:
+                      watchdog.cancel()
+                  connection.close()
+              if expired.is_set():
+                  raise Rejected("deadline")
+              return body
+
+          def count_operations(body, observed):
+              payload = json.loads(body)
+              operations = payload.get("operations") if isinstance(payload, dict) else None
+              if not isinstance(operations, list):
+                  raise Rejected("missing_operations")
+              # This installation has history. An empty list is a wrong answer.
+              if not operations:
+                  raise Rejected("empty_history")
+              if len(operations) >= BACKREST_LAST_N:
+                  raise Rejected("saturated_result")
+              pending = due_pending = in_progress = 0
+              next_pending_ms = 0
+              for operation in operations:
+                  if not isinstance(operation, dict):
+                      raise Rejected("malformed_operation")
+                  if operation.get("instanceId") != BACKREST_INSTANCE:
+                      raise Rejected("unexpected_instance")
+                  # Protobuf JSON writes an int64 as a decimal string.
+                  start = operation.get("unixTimeStartMs")
+                  if not (isinstance(start, str) and start.isascii() and start.isdigit() and 0 < int(start) < 10**15):
+                      raise Rejected("malformed_timestamp")
+                  start_ms = int(start)
+                  status = operation.get("status")
+                  if status == "STATUS_PENDING":
+                      pending += 1
+                      if start_ms <= observed * 1000:
+                          due_pending += 1
+                      elif next_pending_ms == 0 or start_ms < next_pending_ms:
+                          next_pending_ms = start_ms
+                  elif status == "STATUS_INPROGRESS":
+                      in_progress += 1
+                  elif status not in BACKREST_TERMINAL_STATUSES:
+                      raise Rejected("unknown_status")
+              return {
+                  "covered": len(operations),
+                  "pending": pending,
+                  "due_pending": due_pending,
+                  "in_progress": in_progress,
+                  "next_pending_timestamp_seconds": "%.3f" % (next_pending_ms / 1000),
+              }
+
+          def observe_backrest():
+              started = time.monotonic()
+              try:
+                  body = read_operations()
+                  observed = time.time()
+                  values = count_operations(body, observed)
+                  values["observed_timestamp_seconds"] = "%.3f" % observed
+                  values["response_bytes"] = len(body)
+                  values["read_duration_seconds"] = "%.3f" % (time.monotonic() - started)
+                  values["read_success"] = 1
+              except Exception as error:
+                  reason = str(error) if isinstance(error, Rejected) else type(error).__name__
+                  print("Backrest operations read failed:", reason, file=sys.stderr, flush=True)
+                  values = {"read_success": 0}
+              lines = []
+              for name, value in values.items():
+                  metric = "aether_backrest_operations_" + name
+                  lines.append("# TYPE %s gauge" % metric)
+                  lines.append("%s %s" % (metric, value))
+              return ("\n".join(lines) + "\n").encode()
+
+          class BackrestOperations:
+              """Reads Backrest at most once per interval. Overlapping scrapes share the read."""
+
+              def __init__(self):
+                  self.lock = threading.Lock()
+                  self.next_read = 0.0
+                  self.metrics = b""
+
+              def current(self):
+                  with self.lock:
+                      if time.monotonic() >= self.next_read:
+                          self.next_read = time.monotonic() + BACKREST_MIN_INTERVAL_SECONDS
+                          self.metrics = observe_backrest()
+                      return self.metrics
+
+          backrest_operations = BackrestOperations()
 
           class Handler(BaseHTTPRequestHandler):
               def do_GET(self):
@@ -669,6 +826,7 @@
                       data = b"\n".join(chunks) + b"\n"
                   else:
                       data = b"aether_restic_metrics_generation_success 0\n"
+                  data += backrest_operations.current()
                   self.send_response(200)
                   self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
                   self.send_header("Content-Length", str(len(data)))
@@ -679,6 +837,8 @@
                   return
 
           ThreadingHTTPServer(("127.0.0.1", 19100), Handler).serve_forever()
+      notify: Restart restic metrics exporter
+      tags: [backrest-operation-metrics]
 
     - name: Create restic metrics generator service
       ansible.builtin.copy:

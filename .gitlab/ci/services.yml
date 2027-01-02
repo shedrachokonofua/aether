@@ -139,3 +139,24 @@ reissue-profiler-check:
     NIX_CONFIG: "experimental-features = nix-command flakes"
   script:
     - sh scripts/ci-nix-run.sh ansible systemd openssl curl jq coreutils gnugrep gnused gawk findutils -- sh scripts/check-reissue-profiler.sh
+
+# Runs the unmodified offsite backup playbook with the exporter tag against the
+# job container and a recording systemctl stub, then runs the exporter it wrote
+# against a local Backrest stub. Never contacts real hosts or reads secrets.
+backrest-receipt-check:
+  stage: test
+  tags: [build-stack-medium]
+  image: $NIX_CI_IMAGE
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - ansible/playbooks/backup_stack/configure_offsite_backups/site.yml
+        - scripts/check-backrest-receipt.bb
+        - scripts/ci-nix-run.sh
+        - flake.lock
+        - .gitlab-ci.yml
+        - .gitlab/ci/services.yml
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - sh scripts/ci-nix-run.sh ansible babashka python3 -- bb scripts/check-backrest-receipt.bb
