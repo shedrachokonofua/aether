@@ -3037,14 +3037,15 @@ resource "kubectl_manifest" "daimyo_org" {
         # Cap cicada-triage at 3 so admitted decide turns never stall behind cicada-agents or starve builds.
         # Keep default overdueAfter (24h anti-starvation floor) so waited low-priority work never
         # overrides owner priority-1 turns or preferred operations.
-        # Include verify-outcome so low-volume outcome verification does not starve behind builds/reviews.
+        # Include audit-release and verify-outcome so release audits (holding merge_turns)
+        # and low-volume outcome verification do not starve behind builds/reviews.
         leaseGroups = {
           cicada-triage = { capacity = 3, projects = ["cicada"] }
           cicada-agents = {
             capacity            = each.key == "personal" ? 8 : 10
             projects            = ["cicada"]
             lifetime            = "turn"
-            preferredOperations = ["verify-integration", "verify-outcome", "rebase", "decide"]
+            preferredOperations = ["audit-release", "verify-integration", "verify-outcome", "rebase", "decide"]
           }
         }
       } : {},
