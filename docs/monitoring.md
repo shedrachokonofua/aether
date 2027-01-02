@@ -511,10 +511,19 @@ logs leave the node as they're written, they survive the crash.
 The payload has no hostname, so the receiver maps the TCP peer IP to the
 inventory node name. Rows land in `otel.otel_logs` with `ServiceName` =
 `host.name` = `k8s.node.name` = the node (e.g. `talos-neo`) and
-`ResourceAttributes['log.stream'] = 'talos-kmsg'`. The timestamp comes from
-`talos-time` and severity from `talos-level`. `facility`, `priority` and `seq`
-are kept as log attributes. Pod logs for the same node use `ServiceName` =
-`<namespace>/<pod>`, so the two don't collide.
+`ResourceAttributes['log.stream'] = 'talos-kmsg'`. The receiver reads severity from
+`talos-level` and keeps `talos-time`, `facility`, `priority`, `seq` and `clock`
+as log attributes. Pod logs use `ServiceName` = `<namespace>/<pod>`.
+
+Kernel `talos-time` can drift. The kernel parser leaves the record timestamp
+unset so the ClickHouse exporter uses the central collector’s receive time for
+`Timestamp`. Delayed or resent lines get the later receive time. Existing rows
+keep their original times, including incorrect ones. The controller receiver
+(`tcp_log/talos_service`) still parses `talos-time`.
+
+Yuba deploys the live Nix configuration from
+`nix/hosts/monitoring-stack/collector.nix`. Do not deploy the collector from the
+legacy Ansible template (`ansible/playbooks/monitoring_stack/otel_config.yml.j2`).
 
 Two Grafana alerts in `tofu/k8s-platform/grafana_assets/alerting/rules/infra-k8s.yml` read these logs:
 
@@ -523,7 +532,11 @@ Two Grafana alerts in `tofu/k8s-platform/grafana_assets/alerting/rules/infra-k8s
 
 The limit is 72 hours because a healthy node can stay quiet for a long time. Gaps of up to 62.5 hours occurred after 2026-12-09. A single silent node is therefore reported late.
 
-The sweep rule uses `for: 0s` because it pages at the first evaluation that sees 2 kills in 5 minutes. A wait would delay the page. It could also miss two kills that are almost 5 minutes apart.
+The sweep rule uses `for: 0s` and counts rows, not distinct kills. A sender
+restart can resend buffered lines. One kill and its resend 60 seconds later
+can trigger a false critical page. Compare the node (`ServiceName`), `seq` and
+`clock` within one boot. Check controller logs for two distinct kills on that
+node within five minutes. Even distinct old lines can arrive together.
 
 The schema objects from `clickhouse/37-alert-log-hits.sql` are live in ClickHouse since 2026-12-26 16:04:43Z. Forward schema migrations apply through the `clickhouse` Goose stack (`apply_enabled: true` in `yuba.yml` since `5cd11f33`). `task configure:monitoring-stack-schema` is disabled. `task configure:monitoring-stack-access` reconciles grants and users only.
 

@@ -123,11 +123,8 @@ let
         operators = [
           {
             type = "json_parser";
-            timestamp = {
-              parse_from = ''attributes["talos-time"]'';
-              layout_type = "gotime";
-              layout = "2006-01-02T15:04:05.999999999Z07:00";
-            };
+            # Kernel talos-time can drift. Leave the timestamp unset so the
+            # ClickHouse exporter uses collector receive time.
             severity.parse_from = ''attributes["talos-level"]'';
           }
           { type = "move"; from = "attributes.msg"; to = "body"; }
