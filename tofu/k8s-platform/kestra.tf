@@ -240,6 +240,7 @@ resource "helm_release" "kestra" {
   create_namespace = false
   wait             = true
   timeout          = 900
+  max_history      = 5
 
   values = [yamlencode({
     fullnameOverride = "kestra"

@@ -110,13 +110,14 @@ resource "helm_release" "nvidia_device_plugin" {
     kubernetes_manifest.nvidia_runtime_class,
   ]
 
-  name       = "nvidia-device-plugin"
-  repository = "https://nvidia.github.io/k8s-device-plugin"
-  chart      = "nvidia-device-plugin"
-  namespace  = module.namespace["gpu-system"].name
-  version    = local.nvidia_device_plugin_version
-  wait       = true
-  timeout    = 300
+  name        = "nvidia-device-plugin"
+  repository  = "https://nvidia.github.io/k8s-device-plugin"
+  chart       = "nvidia-device-plugin"
+  namespace   = module.namespace["gpu-system"].name
+  version     = local.nvidia_device_plugin_version
+  wait        = true
+  timeout     = 300
+  max_history = 5
 
   values = [yamlencode({
     config = {
@@ -362,13 +363,14 @@ locals {
 resource "helm_release" "dcgm_exporter" {
   depends_on = [helm_release.nvidia_device_plugin]
 
-  name       = "dcgm-exporter"
-  repository = "https://nvidia.github.io/dcgm-exporter/helm-charts"
-  chart      = "dcgm-exporter"
-  namespace  = module.namespace["gpu-system"].name
-  version    = local.dcgm_exporter_version
-  wait       = true
-  timeout    = 300
+  name        = "dcgm-exporter"
+  repository  = "https://nvidia.github.io/dcgm-exporter/helm-charts"
+  chart       = "dcgm-exporter"
+  namespace   = module.namespace["gpu-system"].name
+  version     = local.dcgm_exporter_version
+  wait        = true
+  timeout     = 300
+  max_history = 5
 
   values = [yamlencode({
     runtimeClassName = "nvidia"

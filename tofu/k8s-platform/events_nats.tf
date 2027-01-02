@@ -296,6 +296,7 @@ resource "helm_release" "aether_nats" {
   wait             = true
   atomic           = true
   timeout          = 600
+  max_history      = 5
 
   values = [yamlencode({
     tlsCA = {

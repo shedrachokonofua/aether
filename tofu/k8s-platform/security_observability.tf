@@ -96,13 +96,14 @@ resource "helm_release" "tetragon" {
     kubernetes_priority_class_v1.node_agent,
   ]
 
-  name       = "tetragon"
-  repository = "https://helm.cilium.io"
-  chart      = "tetragon"
-  namespace  = module.namespace["tetragon"].name
-  version    = "1.8.0"
-  wait       = true
-  timeout    = 600
+  name        = "tetragon"
+  repository  = "https://helm.cilium.io"
+  chart       = "tetragon"
+  namespace   = module.namespace["tetragon"].name
+  version     = "1.8.0"
+  wait        = true
+  timeout     = 600
+  max_history = 5
 
   values = [yamlencode({
     priorityClassName = local.node_agent_priority_class

@@ -105,6 +105,7 @@ resource "helm_release" "otel_operator" {
   version          = local.otel_operator_chart_version
   wait             = true
   timeout          = 600
+  max_history      = 5
 
   values = [yamlencode({
     replicaCount      = 1

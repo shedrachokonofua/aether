@@ -9,13 +9,14 @@ locals {
 
 # Install the MongoDB operator/CRDs before the chart creates MongoDBCommunity.
 resource "helm_release" "clickstack_operators" {
-  name       = "clickstack-operators"
-  repository = "https://clickhouse.github.io/ClickStack-helm-charts"
-  chart      = "clickstack-operators"
-  version    = local.hyperdx_operators_chart_version
-  namespace  = local.hyperdx_namespace
-  wait       = true
-  timeout    = 600
+  name        = "clickstack-operators"
+  repository  = "https://clickhouse.github.io/ClickStack-helm-charts"
+  chart       = "clickstack-operators"
+  version     = local.hyperdx_operators_chart_version
+  namespace   = local.hyperdx_namespace
+  wait        = true
+  timeout     = 600
+  max_history = 5
 
   values = [file("${path.module}/hyperdx/operators-values.yaml")]
 }
@@ -58,13 +59,14 @@ resource "kubernetes_secret_v1" "hyperdx_config" {
 resource "helm_release" "hyperdx" {
   depends_on = [helm_release.clickstack_operators, kubernetes_secret_v1.hyperdx_config]
 
-  name       = "hyperdx"
-  repository = "https://clickhouse.github.io/ClickStack-helm-charts"
-  chart      = "clickstack"
-  version    = local.hyperdx_chart_version
-  namespace  = local.hyperdx_namespace
-  wait       = true
-  timeout    = 900
+  name        = "hyperdx"
+  repository  = "https://clickhouse.github.io/ClickStack-helm-charts"
+  chart       = "clickstack"
+  version     = local.hyperdx_chart_version
+  namespace   = local.hyperdx_namespace
+  wait        = true
+  timeout     = 900
+  max_history = 5
 
   values = [
     file("${path.module}/hyperdx/values.yaml"),

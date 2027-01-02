@@ -7,13 +7,14 @@ locals {
 resource "helm_release" "grafana_operator" {
   depends_on = [module.namespace["observability"]]
 
-  name       = "grafana-operator"
-  repository = "oci://ghcr.io/grafana/helm-charts"
-  chart      = "grafana-operator"
-  namespace  = module.namespace["observability"].name
-  version    = local.grafana_operator_chart_version
-  wait       = true
-  timeout    = 600
+  name        = "grafana-operator"
+  repository  = "oci://ghcr.io/grafana/helm-charts"
+  chart       = "grafana-operator"
+  namespace   = module.namespace["observability"].name
+  version     = local.grafana_operator_chart_version
+  wait        = true
+  timeout     = 600
+  max_history = 5
 
   values = [yamlencode({
     crds               = { immutable = true }

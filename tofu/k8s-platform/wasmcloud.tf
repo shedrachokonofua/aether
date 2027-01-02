@@ -294,6 +294,7 @@ resource "helm_release" "wasmcloud" {
   version          = local.wasmcloud_chart_version
   wait             = true
   timeout          = 600
+  max_history      = 5
 
   values = [yamlencode({
     # Authenticate directly to shared `aether-nats` using `step-ca` mTLS certs.

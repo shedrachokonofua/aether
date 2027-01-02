@@ -152,6 +152,7 @@ resource "helm_release" "gitlab_agent" {
   create_namespace = false
   wait             = true
   timeout          = 300
+  max_history      = 5
 
   values = [yamlencode({
     config = {

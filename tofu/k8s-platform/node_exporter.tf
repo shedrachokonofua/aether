@@ -14,13 +14,14 @@ locals {
 resource "helm_release" "node_exporter" {
   depends_on = [helm_release.cilium]
 
-  name       = local.node_exporter_name
-  repository = "https://prometheus-community.github.io/helm-charts"
-  chart      = "prometheus-node-exporter"
-  namespace  = module.namespace["observability"].name
-  version    = local.node_exporter_chart_version
-  wait       = true
-  timeout    = 300
+  name        = local.node_exporter_name
+  repository  = "https://prometheus-community.github.io/helm-charts"
+  chart       = "prometheus-node-exporter"
+  namespace   = module.namespace["observability"].name
+  version     = local.node_exporter_chart_version
+  wait        = true
+  timeout     = 300
+  max_history = 5
 
   values = [yamlencode({
     fullnameOverride = local.node_exporter_name

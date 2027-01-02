@@ -12,13 +12,14 @@ resource "helm_release" "vpa_recommender" {
     helm_release.metrics_server,
   ]
 
-  name       = "vpa"
-  repository = "https://charts.fairwinds.com/stable"
-  chart      = "vpa"
-  namespace  = module.namespace["goldilocks"].name
-  version    = "5.2.1"
-  wait       = true
-  timeout    = 300
+  name        = "vpa"
+  repository  = "https://charts.fairwinds.com/stable"
+  chart       = "vpa"
+  namespace   = module.namespace["goldilocks"].name
+  version     = "5.2.1"
+  wait        = true
+  timeout     = 300
+  max_history = 5
 
   values = [yamlencode({
     metrics-server = { enabled = false }
@@ -56,13 +57,14 @@ resource "helm_release" "vpa_recommender" {
 resource "helm_release" "goldilocks" {
   depends_on = [helm_release.vpa_recommender]
 
-  name       = "goldilocks"
-  repository = "https://charts.fairwinds.com/stable"
-  chart      = "goldilocks"
-  namespace  = module.namespace["goldilocks"].name
-  version    = "11.3.2"
-  wait       = true
-  timeout    = 300
+  name        = "goldilocks"
+  repository  = "https://charts.fairwinds.com/stable"
+  chart       = "goldilocks"
+  namespace   = module.namespace["goldilocks"].name
+  version     = "11.3.2"
+  wait        = true
+  timeout     = 300
+  max_history = 5
 
   values = [yamlencode({
     vpa            = { enabled = false }

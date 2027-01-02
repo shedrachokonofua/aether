@@ -25,6 +25,7 @@ resource "helm_release" "obi_redis_probe" {
   wait             = false
   atomic           = false
   cleanup_on_fail  = false
+  max_history      = 5
 
   values = [yamlencode({
     active = local.obi_redis_probe_active

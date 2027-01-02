@@ -10,13 +10,14 @@
 resource "helm_release" "metrics_server" {
   depends_on = [helm_release.cilium]
 
-  name       = "metrics-server"
-  repository = "https://kubernetes-sigs.github.io/metrics-server/"
-  chart      = "metrics-server"
-  namespace  = "kube-system"
-  version    = "3.14.0"
-  wait       = true
-  timeout    = 300
+  name        = "metrics-server"
+  repository  = "https://kubernetes-sigs.github.io/metrics-server/"
+  chart       = "metrics-server"
+  namespace   = "kube-system"
+  version     = "3.14.0"
+  wait        = true
+  timeout     = 300
+  max_history = 5
 
   values = [yamlencode({
     args = [

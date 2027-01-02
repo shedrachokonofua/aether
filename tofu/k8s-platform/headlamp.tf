@@ -14,6 +14,7 @@ resource "helm_release" "headlamp" {
   version          = "0.46.0"
   wait             = true
   timeout          = 300
+  max_history      = 5
 
   values = [yamlencode({
     config = {

@@ -16,6 +16,7 @@ resource "helm_release" "kyverno" {
   version          = "3.10.0"
   wait             = true
   timeout          = 600
+  max_history      = 5
 
   values = [yamlencode({
     config = {

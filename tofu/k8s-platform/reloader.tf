@@ -12,13 +12,14 @@ resource "helm_release" "reloader" {
     module.namespace["system"],
   ]
 
-  name       = "reloader"
-  repository = "https://stakater.github.io/stakater-charts"
-  chart      = "reloader"
-  namespace  = module.namespace["system"].name
-  version    = local.reloader_chart_version
-  wait       = true
-  timeout    = 600
+  name        = "reloader"
+  repository  = "https://stakater.github.io/stakater-charts"
+  chart       = "reloader"
+  namespace   = module.namespace["system"].name
+  version     = local.reloader_chart_version
+  wait        = true
+  timeout     = 600
+  max_history = 5
 
   values = [yamlencode({
     reloader = {
