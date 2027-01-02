@@ -145,8 +145,11 @@ keep_free() {
     '</default></disks></storage_configuration></clickhouse>' > "$tmp/zeek/server.d/low-disk.xml"
   client -q 'SYSTEM RELOAD CONFIG'
 }
-keep_free 1000000000000000000
-assert 0 "SELECT free_space FROM system.disks WHERE name='default'" 'low disk fixture'
+reserve_all_free_space() {
+  keep_free 1000000000000000000
+  assert 0 "SELECT free_space FROM system.disks WHERE name='default'" 'low disk fixture'
+}
+reserve_all_free_space
 for mode in preflight run; do
   if run "$mode" > "$tmp/low-disk" 2>&1; then echo "$mode must refuse a full disk" >&2; exit 1; fi
   cat "$tmp/low-disk"
@@ -285,10 +288,9 @@ done
 # The counts are recorded, then row expiry returns. A kill between the two
 # must not count the rows again.
 KILL_AT=retention run > "$tmp/first" && { echo 'expected SIGKILL at retention' >&2; exit 1; }
-# After ":verified" no copy remains. Query disk.sql both ways and set the
-# free space between the two prices: too little for another full copy, but
-# enough for the allowance the remaining work needs. A preflight of an
-# unfinished migration stops at the sample gate and changes nothing.
+# After ":verified" no copy remains. Compare the resume refusal with both
+# disk.sql estimates. A fixed reservation cannot keep a shared CI volume
+# between the two prices while other jobs write to it.
 estimate() {
   local sql
   sql=$(sed "s/__BACKFILLS__/$1/; s/;$//" "$sourceDir/disk.sql")
@@ -299,15 +301,20 @@ recorded_backfills=$(client -q "SELECT countIf(startsWith(migration_id,'001_ipv6
 full_copy=$(estimate 0)
 remaining=$(estimate "$recorded_backfills")
 (( full_copy > remaining )) || { echo "the two disk prices must differ: $full_copy, $remaining" >&2; exit 1; }
-disk_free=$(client -q "SELECT free_space FROM system.disks WHERE name='default'")
-target_free=$(( (full_copy + remaining) / 2 ))
-keep_free $((disk_free - target_free))
-got_free=$(client -q "SELECT free_space FROM system.disks WHERE name='default'")
-(( got_free < full_copy && got_free >= remaining )) || { echo "free space $got_free not between $remaining and $full_copy" >&2; exit 1; }
 state > "$tmp/verified-state"
+reserve_all_free_space
 reject run preflight
 grep -q 'migration is unfinished' "$dataRoot/rejected"
 state | diff "$tmp/verified-state" -
+reject run
+cat "$dataRoot/rejected"
+[[ $(kinds "$dataRoot/rejected") == refusal ]]
+line "$dataRoot/rejected" refusal | jq -e --argjson remaining "$remaining" --argjson full "$full_copy" '
+  .status == "error" and .reason == "disk" and .free_bytes == 0
+  and .required_bytes == $remaining and .required_bytes < $full' > /dev/null
+state | diff "$tmp/verified-state" -
+keep_free 0
+echo "Resume requires $remaining bytes after $recorded_backfills backfills, below the full copy estimate of $full_copy."
 # The resume restores expiry and drops the migration-only copies. A kill here
 # leaves the ledger incomplete, and the next resume finishes.
 kill_at cleanup
@@ -316,7 +323,6 @@ assert 0 "SELECT count() FROM system.tables WHERE database='zeek' AND (name='ipv
 # A kill after the completion record, before the completion line.
 KILL_AT=complete run > "$tmp/killed" && { echo 'expected SIGKILL at complete' >&2; exit 1; }
 [[ $(kinds "$tmp/killed") == '' ]] || { echo "killed run lines: $(kinds "$tmp/killed")" >&2; exit 1; }
-keep_free 0
 assert 1 "SELECT count() FROM zeek.schema_migrations WHERE migration_id='001_ipv6_addresses'" completed
 [[ $(kinds "$tmp/first") == 'dns_hourly history hourly_counts old_addresses originals recovery rows' ]] ||
   { echo "first run lines: $(kinds "$tmp/first")" >&2; exit 1; }

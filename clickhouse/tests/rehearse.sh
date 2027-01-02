@@ -22,7 +22,15 @@ for m in "${repo_migrations[@]}"; do
   mf=${m##*/}
   expected_versions+=",$((10#${mf%%_*}))"
 done
-expected_changed='aether.cloudtrail_arrivals_mv,aether.cloudtrail_events,aether.cloudtrail_events_mv,aether.cloudtrail_ingest,aether.cloudtrail_otel_fallback_mv,aether.k8s_flows_ztunnel_mv,aether.tailnet_attributed_conn,aether.vigil_audit_arrivals,aether.vigil_audit_arrivals_mv,suricata.alert,suricata.alert_mv,suricata.http_mv,zeek.ssh_mv'
+# Check the 056 targets independently of the migration and reuse that set
+# when checking the entire upgrade from the baseline.
+commented_tables="aether.alert_counters_gauge,aether.alert_counters_sum,aether.alert_log_hits,aether.alert_metrics_gauge,aether.alert_metrics_sum,aether.cloudtrail_events,aether.host_auth_events,aether.k8s_flows,aether.namespace_contract,aether.proxmox_kernel_events,aether.router_fw_events,aether.tailnet_attributed_conn,aether.tailnet_flow_logs,aether.tailnet_gateway_flows,aether.tetragon_policy_minute,aether.vigil_audit_arrivals,\
+estate_updates.status_current,\
+otel.clickhouse_error_counts,otel.clickhouse_query_summary,otel.clickhouse_server_errors,otel.dns_querylog_minute,otel.grafana_alert_state_history,otel.k8s_entity_events,otel.k8s_entity_intervals,otel.openbao_audit_v2,otel.otel_logs,otel.otel_metrics_gauge,otel.otel_metrics_histogram,otel.otel_metrics_sum,otel.otel_traces,otel.profile_coverage_census_minute,otel.profile_cpu_by_workload,otel.profile_fleet_stacks,otel.profile_kubelet_cpu,otel.profile_kubelet_paths,otel.profile_trace_stacks,\
+suricata.alert,suricata.anomaly,suricata.dns,suricata.flow,suricata.http,suricata.tls,\
+zeek.arp,zeek.conn,zeek.conn_long,zeek.dhcp,zeek.dns,zeek.files,zeek.http,zeek.notice,zeek.ssh,zeek.ssl,zeek.vpn_tunnel,zeek.weird,zeek.x509"
+changed_through_055='aether.cloudtrail_arrivals_mv,aether.cloudtrail_events,aether.cloudtrail_events_mv,aether.cloudtrail_ingest,aether.cloudtrail_otel_fallback_mv,aether.k8s_flows_ztunnel_mv,aether.tailnet_attributed_conn,aether.vigil_audit_arrivals,aether.vigil_audit_arrivals_mv,suricata.alert,suricata.alert_mv,suricata.http_mv,zeek.ssh_mv'
+expected_changed=$(printf '%s\n' "$changed_through_055" "$commented_tables" | tr ',' '\n' | LC_ALL=C sort -u | paste -sd, -)
 
 # One Vigil record as it arrives in otel.otel_logs. Arguments: provider,
 # collector, Body, then optionally Timestamp and ServiceName. Hex carries the
@@ -437,6 +445,9 @@ echo 'Schema verification failure stopped immediately and printed ClickHouse std
 
 for bad_sql in \
   "SELECT 1;" \
+  "ALTER TABLE default.yuba_goose_version MODIFY COMMENT 'outside the telemetry databases';" \
+  "ALTER TABLE zeek.conn MODIFY COMMENT 'bad;comment';" \
+  "ALTER TABLE zeek.conn MODIFY COMMENT 'extra action', ADD COLUMN IF NOT EXISTS unexpected UInt8;" \
   "CREATE OR REPLACE VIEW aether.other_view AS SELECT 1;" \
   "CREATE OR REPLACE VIEW aether.tailnet_attributed_conn AS SELECT 1; DROP TABLE zeek.conn;" \
   "CREATE OR REPLACE VIEW aether.tailnet_attributed_conn (x String) AS SELECT 'a';" \
@@ -598,13 +609,13 @@ cp "$repo_bundle/checks/sample.sql" "$tmp/v54_bundle/checks/sample.sql"
 bundle="$tmp/v54_bundle"
 read -r protocol cli digest current <<< "$(helper observe)"
 [[ $current == 53 ]]
-helper up <<< "$cli $digest 53 $previous"
-helper status <<< "$cli $digest $previous $previous"
+helper up <<< "$cli $digest 53 54"
+helper status <<< "$cli $digest 54 54"
 catalog > "$dataRoot/after_v54"
 [[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/after_v53" "$dataRoot/after_v54" | paste -sd, -) == \
     'aether.cloudtrail_arrivals_mv,aether.cloudtrail_events,aether.cloudtrail_events_mv,aether.cloudtrail_ingest,aether.cloudtrail_otel_fallback_mv' ]]
 [[ $(client -q 'SELECT count() FROM aether.cloudtrail_events FINAL') == 0 ]]
-echo "Upgrade 051 -> 52 -> 53 -> $previous converged. Five new CloudTrail objects, no backfill."
+echo "Upgrade 051 -> 52 -> 53 -> 54 converged. Five new CloudTrail objects, no backfill."
 
 # The view at 054 misses the inbound tunnel line.
 log_line "$tunnel"
@@ -612,30 +623,49 @@ log_line "$tunnel"
 [[ -z $(ztunnel_flows) ]]
 echo 'The view at 054 misses the inbound tunnel line.'
 
-# Upgrade from 054 to 055 (ztunnel view) with the full repo bundle. $last is 055.
+# Upgrade from 054 to 055 (ztunnel view) with a 055-ending bundle.
+mkdir -p "$tmp/v55_bundle/migrations" "$tmp/v55_bundle/checks"
+for m in "$repo_bundle"/migrations/04[7-9]_*.sql "$repo_bundle"/migrations/05[0-5]_*.sql; do
+  cp "$m" "$tmp/v55_bundle/migrations/"
+done
+cp "$repo_bundle/checks/sample.sql" "$tmp/v55_bundle/checks/sample.sql"
+
+bundle="$tmp/v55_bundle"
+read -r protocol cli digest current <<< "$(helper observe)"
+[[ $current == 54 ]]
+helper up <<< "$cli $digest 54 55"
+helper status <<< "$cli $digest 55 55"
+catalog > "$dataRoot/after_v55"
+[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/after_v54" "$dataRoot/after_v55" | paste -sd, -) == \
+    'aether.k8s_flows_ztunnel_mv' ]]
+echo "Upgrade 051 -> 52 -> 53 -> 54 -> 55 converged. Only aether.k8s_flows_ztunnel_mv changed at 55."
+flow_cases
+# An interrupted up repeats the ALTER. It must converge on the same catalog.
+client --multiquery < migrations/055_ztunnel_flow_view.sql
+catalog | cmp - "$dataRoot/after_v55"
+echo 'Interrupted ztunnel ALTER repeat converged to the same catalog.'
+
+# Upgrade from 055 to 056 (table/view catalog comments) with the full repo bundle.
 bundle="$repo_bundle"
 read -r protocol cli digest current <<< "$(helper observe)"
 [[ $current == "$previous" ]]
 helper up <<< "$cli $digest $previous $last"
 helper status <<< "$cli $digest $last $last"
 catalog > "$dataRoot/after"
-[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/after_v54" "$dataRoot/after" | paste -sd, -) == \
-    'aether.k8s_flows_ztunnel_mv' ]]
+[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/after_v55" "$dataRoot/after" | paste -sd, -) == "$commented_tables" ]]
 versions=$(client -q 'SELECT version_id FROM default.yuba_goose_version ORDER BY version_id' | paste -sd, -)
 [[ $versions == "$expected_versions" ]]
-echo "Upgrade 051 -> 52 -> 53 -> $previous -> $last converged. History $versions. Only aether.k8s_flows_ztunnel_mv changed at $last."
-flow_cases
-# An interrupted up repeats the ALTER. It must converge on the same catalog.
-client --multiquery < migrations/055_ztunnel_flow_view.sql
-catalog | cmp - "$dataRoot/after"
-echo 'Interrupted ztunnel ALTER repeat converged to the same catalog.'
-
+echo "Upgrade 051 -> 52 -> 53 -> 54 -> $previous -> $last converged. History $versions. Only commented tables changed at $last."
 # A repeat finds nothing to apply, and the file itself is safe to run again.
 reject helper up <<< "$cli $digest $last $last"
-client --multiquery < "migrations/${last_padded}_ztunnel_flow_view.sql"
+client --multiquery < "migrations/${last_padded}_table_comments.sql"
 [[ $(helper observe) == "v1 $cli $digest $last" ]]
 catalog | cmp - "$dataRoot/after"
-echo 'Repeat: no replay, no catalog change.'
+discovered=$(client -q "SELECT concat(database, '.', name) AS object_name FROM system.tables
+                        WHERE has(splitByChar(',', '$commented_tables'), object_name)
+                          AND notEmpty(comment) ORDER BY object_name" | paste -sd, -)
+[[ $discovered == "$commented_tables" ]] || { echo "Unexpected comment coverage: $discovered" >&2; exit 1; }
+echo 'Repeat: no replay, no catalog change, all 55 comments verified via system.tables.'
 
 # Every other sample is fresh, and the only arrival predates the migration with
 # no qualifying post-migration source row in otel.otel_logs. A quiet Vigil stream passes.
