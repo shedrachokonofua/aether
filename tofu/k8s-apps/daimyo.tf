@@ -1944,7 +1944,7 @@ resource "helm_release" "daimyo" {
           "workflow-runner" = local.daimyo_harness_workflow_runner_image
         }
         maxConcurrent = {
-          "agy" = 8
+          "agy" = 10
         }
       }
       # Memory search embeds through LiteLLM; the server default alias

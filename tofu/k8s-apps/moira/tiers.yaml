@@ -11,8 +11,8 @@ effort_caps:
 # candidate in the tier (or returns 429 capacity_exceeded so agents fall back
 # to the next tier). Direct non-Moira interactive calls remain unaffected.
 max_in_flight:
-  claude: 3
-  chatgpt: 2
+  claude: 2
+  chatgpt: 1
 
 # Moira tiers / providers / plans / groups.
 #
