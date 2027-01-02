@@ -1335,7 +1335,7 @@ resource "helm_release" "otel_collector_deployment" {
                 metric_relabel_configs = [{
                   source_labels = ["__name__"]
                   action        = "keep"
-                  regex         = "augur_last_step_age_seconds"
+                  regex         = "augur_(last_step_age_seconds|jemalloc_bytes|jemalloc_opt|collection_entries|live_runtime_state_bytes|engine_checkpoint_bytes|miss_replay_.*)"
                 }]
               },
               {
