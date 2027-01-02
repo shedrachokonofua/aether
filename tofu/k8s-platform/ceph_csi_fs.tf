@@ -64,7 +64,7 @@ resource "helm_release" "ceph_csi_fs" {
       affinity = local.off_arm_pool
     }
     provisioner = {
-      replicaCount = 1
+      replicaCount = 2
       provisioner  = { resources = { requests = { cpu = "10m", memory = "64Mi" } } }
       attacher     = { resources = { requests = { cpu = "10m", memory = "64Mi" } } }
       resizer      = { resources = { requests = { cpu = "10m", memory = "64Mi" } } }
