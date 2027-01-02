@@ -1690,6 +1690,56 @@ resource "kubectl_manifest" "daimyo_nats_client_certs" {
   })
 }
 
+# Per-table size of the daimyo database, to show what fills the daimyo-pg disks:
+# cnpg_daimyo_relation_size_total_bytes{schemaname,relname}, at most 20 series
+# per pod. Partitions count under their root; TOAST and indexes with their table.
+# The exporter runs this inside the scrape with no lock_timeout, so a table that
+# has (or waits for) an ACCESS EXCLUSIVE lock is left out: waiting behind a
+# migration would also hold back the default metrics.
+resource "kubernetes_config_map_v1" "daimyo_pg_queries" {
+  metadata {
+    name      = "daimyo-pg-queries"
+    namespace = local.daimyo_ns
+    labels    = merge(local.daimyo_labels, { "cnpg.io/reload" = "true" })
+  }
+
+  data = {
+    custom-queries = yamlencode({
+      daimyo_relation_size = {
+        target_databases = ["daimyo"]
+        query            = <<-SQL
+          WITH relations AS (
+            SELECT oid, COALESCE(pg_catalog.pg_partition_root(oid), oid) AS root
+            FROM pg_catalog.pg_class
+            WHERE relkind IN ('r', 'm')
+          ), locked AS (
+            SELECT COALESCE(i.indrelid, l.relation) AS oid
+            FROM pg_catalog.pg_locks l
+            LEFT JOIN pg_catalog.pg_index i ON i.indexrelid = l.relation
+            WHERE l.locktype = 'relation' AND l.mode = 'AccessExclusiveLock'
+              AND l.database IN (0, (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()))
+          )
+          SELECT n.nspname AS schemaname, c.relname,
+                 SUM(pg_catalog.pg_total_relation_size(r.oid))::bigint AS total_bytes
+          FROM relations r
+          JOIN pg_catalog.pg_class c ON c.oid = r.root
+          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+          WHERE r.root NOT IN (SELECT b.root FROM relations b JOIN locked ON locked.oid = b.oid)
+            AND r.root NOT IN (SELECT oid FROM locked)
+          GROUP BY n.nspname, c.relname
+          ORDER BY total_bytes DESC NULLS LAST
+          LIMIT 20
+        SQL
+        metrics = [
+          { schemaname = { usage = "LABEL", description = "Schema of the table or materialized view" } },
+          { relname = { usage = "LABEL", description = "Table or materialized view (partition root)" } },
+          { total_bytes = { usage = "GAUGE", description = "Total size with indexes and TOAST, in bytes" } },
+        ]
+      }
+    })
+  }
+}
+
 resource "helm_release" "daimyo" {
   depends_on = [
     terraform_data.daimyo_chart_present,
@@ -1701,6 +1751,7 @@ resource "helm_release" "daimyo" {
     kubectl_manifest.daimyo_configbundle_crd,
     kubernetes_secret_v1.daimyo_registry,
     kubernetes_secret_v1.daimyo_tasks_registry,
+    kubernetes_config_map_v1.daimyo_pg_queries,
     kubernetes_secret_v1.daimyo_postgres,
     kubernetes_secret_v1.daimyo_postgres_api,
     kubernetes_secret_v1.daimyo_postgres_engine,
@@ -2073,6 +2124,13 @@ resource "helm_release" "daimyo" {
         # reaches them and they ran at priority 0, below every app and CI job.
         # game-server pushed out delphi-cnpg-2 that way (2026-12-23 14:31 UTC).
         priorityClassName = "aether-platform"
+        # Added to the operator's default queries, which stay enabled.
+        monitoring = {
+          customQueriesConfigMap = [{
+            name = kubernetes_config_map_v1.daimyo_pg_queries.metadata[0].name
+            key  = "custom-queries"
+          }]
+        }
         # One copy per machine (2026-12-23). The operator's default only
         # prefers this, and both copies sat on talos-neo. A primary counts as
         # dead when it reaches neither the API server nor any other copy, so
