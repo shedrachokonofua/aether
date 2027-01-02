@@ -57,6 +57,12 @@ obligations:
     paths:
       - ansible/playbooks/home_gateway_stack/**
 
+  public-gateway-stack-ansible:
+    reason: "Public gateway (AWS EC2) Ansible playbooks not managed by Yuba"
+    action: "run ansible-playbook ansible/playbooks/public_gateway_stack/site.yml (or the relevant tag)"
+    paths:
+      - ansible/playbooks/public_gateway_stack/**
+
   home-router-ansible:
     reason: "Router Ansible playbooks (gated by owner-approval; covers configure_router.yml watched by preview ids-stack)"
     action: "after owner-approval, run the relevant ansible/playbooks/home_router playbook"

@@ -55,6 +55,15 @@ locals {
     }]
   }
 
+  # Default Barman sidecar resources for every ObjectStore in this file without
+  # an explicit override (matches the litellm/orion/helios/mingus/turmeric
+  # precedent in tofu/k8s-apps/cnpg_backups.tf; kestra keeps its existing
+  # 128Mi request / 512Mi limit).
+  cnpg_default_sidecar_resources = {
+    requests = { cpu = "100m", memory = "256Mi" }
+    limits   = { memory = "512Mi" }
+  }
+
   cnpg_backup_specs = {
     for name, target in local.cnpg_backup_targets : name => {
       target          = "primary"
@@ -106,17 +115,13 @@ resource "kubectl_manifest" "cnpg_barman_object_store" {
         "aether.sh/backup-kind"        = "cnpg"
       }
     }
-    spec = merge(
-      {
-        configuration   = local.cnpg_backup_specs[each.key].barmanObjectStore
-        retentionPolicy = each.value.retention
-      },
-      try(each.value.instance_sidecar_resources, null) == null ? {} : {
-        instanceSidecarConfiguration = {
-          resources = each.value.instance_sidecar_resources
-        }
-      },
-    )
+    spec = {
+      configuration   = local.cnpg_backup_specs[each.key].barmanObjectStore
+      retentionPolicy = each.value.retention
+      instanceSidecarConfiguration = {
+        resources = try(each.value.instance_sidecar_resources, null) != null ? each.value.instance_sidecar_resources : local.cnpg_default_sidecar_resources
+      }
+    }
   })
 }
 

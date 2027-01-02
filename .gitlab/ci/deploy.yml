@@ -60,6 +60,7 @@
   - ansible/playbooks/monitoring_stack/site.yml
   - ansible/playbooks/monitoring_stack/templates/**
   - ansible/playbooks/network_file_server/**
+  - ansible/playbooks/public_gateway_stack/**
   - config/ssh/**
   - config/tenants.yml
   - docker/**

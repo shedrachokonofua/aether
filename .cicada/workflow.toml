@@ -31,6 +31,7 @@ manual_deploy_paths = [
   "ansible/playbooks/monitoring_stack/site.yml",
   "ansible/playbooks/monitoring_stack/templates/**",
   "ansible/playbooks/network_file_server/**",
+  "ansible/playbooks/public_gateway_stack/**",
   "config/adguard-settings.json",
   "config/authorized_keys",
   "config/openbao-aws.json",
