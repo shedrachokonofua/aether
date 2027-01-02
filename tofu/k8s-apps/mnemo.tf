@@ -820,7 +820,7 @@ resource "kubectl_manifest" "mnemo_cnpg_backup" {
       namespace = local.mnemo_namespace
     }
     spec = {
-      schedule             = "0 0 2 * * *" # Daily at 02:00 UTC; CNPG schedules include seconds.
+      schedule             = local.cnpg_backup_targets["mnemo"].schedule
       backupOwnerReference = "self"
       method               = "plugin"
       target               = "primary"

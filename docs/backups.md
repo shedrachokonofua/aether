@@ -581,7 +581,7 @@ therefore does not replace the planned off-smith copy on Neo or a dedicated back
 Grafana's Kubernetes UI state is also CNPG-backed (`grafana-cnpg`, declared in
 `tofu/home/kubernetes/grafana.tf`). Its native object-store backup configuration
 in `tofu/home/kubernetes/cnpg_backups.tf` retains 7 days and schedules backups
-at 02:17 daily; telemetry itself lives in ClickHouse, not Grafana's database.
+at 22:45 UTC daily; telemetry itself lives in ClickHouse, not Grafana's database.
 
 ## Kubernetes Control-Plane Backups
 

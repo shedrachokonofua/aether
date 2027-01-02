@@ -10,13 +10,13 @@ locals {
       namespace = local.grafana_namespace
       cluster   = local.grafana_cnpg_cluster
       retention = "7d"
-      schedule  = "0 17 2 * * *"
+      schedule  = "0 45 22 * * *"
     }
     kestra = {
       namespace = local.kestra_ns
       cluster   = local.kestra_cnpg_cluster
       retention = "7d"
-      schedule  = "0 22 2 * * *"
+      schedule  = "0 6 23 * * *"
       instance_sidecar_resources = {
         requests = { memory = "128Mi" }
         limits   = { memory = "512Mi" }
@@ -26,13 +26,13 @@ locals {
       namespace = local.temporal_namespace
       cluster   = local.temporal_cnpg_cluster
       retention = "7d"
-      schedule  = "0 55 2 * * *"
+      schedule  = "0 55 23 * * *"
     }
     nix-cache = {
       namespace = local.nix_cache_namespace
       cluster   = local.nix_cache_cnpg
       retention = "7d"
-      schedule  = "0 19 3 * * *"
+      schedule  = "0 9 0 * * *"
     }
   }
 

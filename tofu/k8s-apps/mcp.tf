@@ -2199,8 +2199,28 @@ resource "kubernetes_cluster_role_v1" "mcp_k8s_ro" {
       "configmaps",
       "persistentvolumeclaims",
       "persistentvolumes",
+      "resourcequotas",
+      "limitranges",
     ]
     verbs = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["discovery.k8s.io"]
+    resources  = ["endpointslices"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["scheduling.k8s.io"]
+    resources  = ["priorityclasses"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["node.k8s.io"]
+    resources  = ["runtimeclasses"]
+    verbs      = ["get", "list", "watch"]
   }
 
   rule {
@@ -2229,7 +2249,30 @@ resource "kubernetes_cluster_role_v1" "mcp_k8s_ro" {
 
   rule {
     api_groups = ["gateway.networking.k8s.io"]
-    resources  = ["httproutes"]
+    resources  = ["gateways", "httproutes", "tcproutes", "tlsroutes"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["security.istio.io"]
+    resources  = ["authorizationpolicies", "peerauthentications"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["admissionregistration.k8s.io"]
+    resources = [
+      "validatingwebhookconfigurations",
+      "mutatingwebhookconfigurations",
+      "validatingadmissionpolicies",
+      "validatingadmissionpolicybindings",
+    ]
+    verbs = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["rbac.authorization.k8s.io"]
+    resources  = ["rolebindings", "clusterrolebindings"]
     verbs      = ["get", "list", "watch"]
   }
 
@@ -2270,8 +2313,14 @@ resource "kubernetes_cluster_role_v1" "mcp_k8s_ro" {
   }
 
   rule {
+    api_groups = ["autoscaling.k8s.io"]
+    resources  = ["verticalpodautoscalers"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
     api_groups = ["postgresql.cnpg.io"]
-    resources  = ["clusters", "backups", "scheduledbackups"]
+    resources  = ["clusters", "backups", "scheduledbackups", "databases"]
     verbs      = ["get", "list", "watch"]
   }
 
@@ -2308,6 +2357,24 @@ resource "kubernetes_cluster_role_v1" "mcp_k8s_ro" {
   rule {
     api_groups = ["reports.kyverno.io"]
     resources  = ["ephemeralreports", "clusterephemeralreports"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["kyverno.io"]
+    resources  = ["clusterpolicies", "policies"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["policies.kyverno.io"]
+    resources  = ["validatingpolicies", "mutatingpolicies"]
+    verbs      = ["get", "list", "watch"]
+  }
+
+  rule {
+    api_groups = ["grafana.integreatly.org"]
+    resources  = ["grafanadashboards", "grafanaalertrulegroups"]
     verbs      = ["get", "list", "watch"]
   }
 

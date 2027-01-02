@@ -10,25 +10,25 @@ locals {
       namespace = local.assay_namespace
       cluster   = local.assay_cnpg
       retention = "7d"
-      schedule  = "0 7 2 * * *"
+      schedule  = "0 17 22 * * *"
     }
     coder = {
       namespace = local.coder_namespace
       cluster   = local.coder_cnpg_cluster
       retention = "7d"
-      schedule  = "0 10 2 * * *"
+      schedule  = "0 24 22 * * *"
     }
     immich = {
       namespace = local.immich_namespace
       cluster   = local.immich_cnpg_cluster
       retention = "7d"
-      schedule  = "0 25 2 * * *"
+      schedule  = "0 13 23 * * *"
     }
     litellm = {
       namespace = local.litellm_ns
       cluster   = local.litellm_cnpg_cluster
       retention = "7d"
-      schedule  = "0 30 2 * * *"
+      schedule  = "0 0 20 * * *"
       # 7-day peak to 2026-12-29: working set 267.5Mi, RSS 236.4Mi.
       instance_sidecar_resources = {
         requests = { cpu = "100m", memory = "256Mi" }
@@ -39,37 +39,37 @@ locals {
       namespace = local.matrix_ns
       cluster   = local.matrix_cnpg_cluster
       retention = "7d"
-      schedule  = "0 35 2 * * *"
+      schedule  = "0 27 23 * * *"
     }
     miniflux = {
       namespace = local.miniflux_ns
       cluster   = local.miniflux_cnpg_cluster
       retention = "7d"
-      schedule  = "0 40 2 * * *"
+      schedule  = "0 34 23 * * *"
     }
     mnemo = {
       namespace = local.mnemo_namespace
       cluster   = local.mnemo_cnpg
       retention = "7d"
-      schedule  = "0 0 2 * * *"
+      schedule  = "0 15 21 * * *"
     }
     nextcloud = {
       namespace = local.nextcloud_namespace
       cluster   = local.nextcloud_cnpg_cluster
       retention = "7d"
-      schedule  = "0 45 2 * * *"
+      schedule  = "0 41 23 * * *"
     }
     openwebui = {
       namespace = local.openwebui_namespace
       cluster   = local.openwebui_cnpg_cluster
       retention = "7d"
-      schedule  = "0 50 2 * * *"
+      schedule  = "0 48 23 * * *"
     }
     orion = {
       namespace = local.orion_ns
       cluster   = local.orion_cnpg
       retention = "7d"
-      schedule  = "0 32 2 * * *"
+      schedule  = "0 20 23 * * *"
       # 7-day peak to 2026-12-29: working set 177.1Mi, RSS 166.0Mi.
       instance_sidecar_resources = {
         requests = { cpu = "100m", memory = "256Mi" }
@@ -80,25 +80,25 @@ locals {
       namespace = local.pop_namespace
       cluster   = local.pop_database_cluster
       retention = "7d"
-      schedule  = "0 57 2 * * *"
+      schedule  = "0 35 21 * * *"
     }
     sourcegull = {
       namespace = local.sourcegull_namespace
       cluster   = local.sourcegull_cnpg
       retention = "7d"
-      schedule  = "0 3 2 * * *"
+      schedule  = "0 10 22 * * *"
     }
     pharos = {
       namespace = local.pharos_namespace
       cluster   = local.pharos_cnpg
       retention = "7d"
-      schedule  = "0 15 2 * * *"
+      schedule  = "0 38 22 * * *"
     }
     helios = {
       namespace = local.helios_namespace
       cluster   = local.helios_cnpg
       retention = "7d"
-      schedule  = "0 12 2 * * *"
+      schedule  = "0 31 22 * * *"
       # 7-day peak to 2026-12-29: working set 135.8Mi, RSS 105.1Mi.
       instance_sidecar_resources = {
         requests = { cpu = "100m", memory = "256Mi" }
@@ -109,7 +109,7 @@ locals {
       namespace = local.mingus_namespace
       cluster   = local.mingus_cnpg
       retention = "7d"
-      schedule  = "0 17 2 * * *"
+      schedule  = "0 52 22 * * *"
       # First 14 hours on 2026-12-29: working set peaked at 143.1Mi and RSS at 127.6Mi.
       instance_sidecar_resources = {
         requests = { cpu = "100m", memory = "256Mi" }
@@ -120,7 +120,7 @@ locals {
       namespace   = local.turmeric_namespace
       cluster     = local.turmeric_cnpg
       retention   = "7d"
-      schedule    = "0 18 2 * * *"
+      schedule    = "0 59 22 * * *"
       server_name = "turmeric-cnpg-20261202"
       # 7-day peak to 2026-12-29: working set 121.2Mi, RSS 89.6Mi.
       instance_sidecar_resources = {
@@ -132,19 +132,19 @@ locals {
       namespace = local.acta_ns
       cluster   = local.acta_cnpg
       retention = "7d"
-      schedule  = "0 13 3 * * *"
+      schedule  = "0 55 21 * * *"
     }
     x-bridge = {
       namespace = local.x_bridge_ns
       cluster   = local.x_bridge_cnpg
       retention = "7d"
-      schedule  = "0 7 3 * * *"
+      schedule  = "0 2 0 * * *"
     }
     delphi = {
       namespace = local.delphi_namespace
       cluster   = local.delphi_cnpg
       retention = "7d"
-      schedule  = "0 22 3 * * *"
+      schedule  = "0 15 19 * * *"
       instance_sidecar_resources = {
         requests = {
           cpu    = "100m"
@@ -157,21 +157,21 @@ locals {
       namespace = local.cicada_ns
       cluster   = local.cicada_cnpg
       retention = "7d"
-      schedule  = "0 27 3 * * *"
+      schedule  = "0 16 0 * * *"
     }
     }, local.moira_pg19 ? {
     moira = {
       namespace = local.moira_ns
       cluster   = local.moira_pg19_cluster
       retention = "7d"
-      schedule  = "0 42 3 * * *"
+      schedule  = "0 23 0 * * *"
     }
     } : {}, local.metatron_pg19 ? {
     metatron = {
       namespace = local.metatron_ns
       cluster   = local.metatron_pg19_cluster
       retention = "7d"
-      schedule  = "0 47 3 * * *"
+      schedule  = "0 30 0 * * *"
     }
   } : {})
 

@@ -13,10 +13,15 @@
 # Rotate before expiry the same way (Site admin → Code host connections also
 # emails codeHosts.tokenExpiryAlerts before it lapses).
 #
-# No `authorization` block on the connection: every Sourcegull user can read
-# every mirrored repository. Per-user GitLab permission sync needs
-# identityProvider.type "username" with an admin (sudo) token, or "oauth"
-# with a GitLab sign-in provider — add it if per-repo visibility is needed.
+# Repository permissions: both GitLab connections enable `authorization` with
+# `identityProvider.type = "username"`, paired with repo-centric sync only
+# (`permissions.syncOldestUsers = 0`). Each connection uses its existing
+# least-privilege read-only Reporter group token to list project members via
+# `GET /projects/:id/members/all` (no GitLab admin/`sudo` token). Public repos
+# remain readable by all authenticated Sourcegull users; private and internal
+# repos fail closed to GitLab members (Reporter+) whose username matches a
+# Sourcegull user (`litellm-mcp` on `so` + `seven30`; `seven30-meridian-mcp`
+# on `seven30` only). Site admins (`shdrch`) retain full visibility.
 
 locals {
   sourcegull_namespace     = local.namespaces["sourcegull"]
@@ -255,15 +260,19 @@ resource "helm_release" "sourcegull" {
             allowSignup  = true
           },
           {
-            # Bootstraps one unprivileged builtin account (litellm-mcp) for
-            # the LiteLLM MCP gateway's access token. No `authorization`
-            # block on the GitLab connection, so any user reads every
-            # mirrored repo — a non-admin service account is sufficient.
-            # Flip to false once that account and its token exist.
+            # Non-admin builtin service accounts (`litellm-mcp`,
+            # `seven30-meridian-mcp`) hold MCP access tokens and receive
+            # private/internal repo grants via repo-centric GitLab sync.
+            # Keep signup closed; create service accounts via admin API.
             type        = "builtin"
             allowSignup = local.sourcegull_bootstrap_signup
           },
         ]
+        # Repo-centric permissions sync only: avoids needing a GitLab admin
+        # (`sudo`) token while keeping private/internal repo membership
+        # converged within 5 minutes (new private repos sync immediately).
+        "permissions.syncOldestUsers"         = 0
+        "permissions.syncReposBackoffSeconds" = 300
       }
       resources = {
         siteAdmins = [local.secrets["gitlab.root_email"]]
@@ -275,7 +284,12 @@ resource "helm_release" "sourcegull" {
             config = {
               url          = "https://gitlab.home.shdr.ch"
               token        = "$${env:GITLAB_TOKEN}"
-              projectQuery = ["groups/so/projects?include_subgroups=true"]
+              projectQuery = ["groups/so/projects?include_subgroups=true&with_shared=false"]
+              authorization = {
+                identityProvider = {
+                  type = "username"
+                }
+              }
             }
           },
           {
@@ -285,7 +299,12 @@ resource "helm_release" "sourcegull" {
             config = {
               url          = "https://gitlab.home.shdr.ch"
               token        = "$${env:GITLAB_SEVEN30_TOKEN}"
-              projectQuery = ["groups/seven30/projects?include_subgroups=true"]
+              projectQuery = ["groups/seven30/projects?include_subgroups=true&with_shared=false"]
+              authorization = {
+                identityProvider = {
+                  type = "username"
+                }
+              }
             }
           },
         ]

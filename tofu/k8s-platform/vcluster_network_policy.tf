@@ -240,3 +240,48 @@ resource "kubernetes_manifest" "seven30_egress_external" {
     }
   }
 }
+
+# Policy 2b: Allow ONLY the Seven30 Meridian gateway pod (`meridian` in vcluster
+# namespace `seven30`) to reach the shared Sourcegull MCP endpoint over Caddy
+# SNI (`sourcegull.home.shdr.ch:443`). Other vc-seven30 pods (tenant workloads,
+# sandboxes, assumed-breach probes) stay blocked from Sourcegull. Sourcegull
+# enforces GitLab repo-centric permissions (`tofu/k8s-apps/sourcegull.tf`), so
+# Seven30's non-admin service account sees private `seven30/*` and public repos
+# only, never private/internal `so/*` repos.
+resource "kubernetes_manifest" "seven30_meridian_sourcegull_egress" {
+  depends_on = [helm_release.cilium]
+
+  field_manager {
+    force_conflicts = true
+  }
+
+  manifest = {
+    apiVersion = "cilium.io/v2"
+    kind       = "CiliumNetworkPolicy"
+    metadata = {
+      name      = "seven30-meridian-sourcegull-egress"
+      namespace = local.vcluster_namespace
+    }
+    spec = {
+      endpointSelector = {
+        matchLabels = {
+          "app.kubernetes.io/name"      = "meridian"
+          "app.kubernetes.io/instance"  = "meridian"
+          "vcluster.loft.sh/managed-by" = "seven30"
+          "vcluster.loft.sh/namespace"  = "seven30"
+        }
+      }
+      egress = [
+        {
+          toCIDR = ["10.0.2.2/32"]
+          toPorts = [{
+            serverNames = ["sourcegull.home.shdr.ch"]
+            ports = [
+              { port = "443", protocol = "TCP" },
+            ]
+          }]
+        },
+      ]
+    }
+  }
+}
