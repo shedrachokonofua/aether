@@ -1081,6 +1081,61 @@ resource "helm_release" "otel_collector_deployment" {
                 ]
               },
               {
+                # Per-group memory counters from the talos-neo reader. A separate job
+                # keeps its sample_limit away from talos-smith: growth past 4000 samples
+                # fails this scrape only. The root group gets cgroup="/".
+                job_name         = "node-cgroup-memory"
+                scrape_interval  = "5s"
+                scrape_timeout   = "5s"
+                honor_timestamps = true
+                sample_limit     = 4000
+                kubernetes_sd_configs = [{
+                  role       = "endpoints"
+                  namespaces = { names = [local.node_cgroup_pressure_ns] }
+                }]
+                relabel_configs = [
+                  {
+                    source_labels = ["__meta_kubernetes_service_name"]
+                    action        = "keep"
+                    regex         = local.node_cgroup_memory_name
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_endpoint_port_name"]
+                    action        = "keep"
+                    regex         = "metrics"
+                  },
+                  {
+                    source_labels = ["__meta_kubernetes_pod_node_name"]
+                    target_label  = "node"
+                  },
+                ]
+                metric_relabel_configs = [
+                  {
+                    source_labels = ["__name__"]
+                    action        = "keep"
+                    regex         = "cgroup_memory_(pressure_some_total|pressure_full_total|pressure_full_avg10|stat_anon|stat_file|stat_shmem|stat_workingset_refault_file|stat_pgscan|stat_pgsteal|current|max|high|events_high|events_max|events_oom|events_oom_kill)"
+                  },
+                  {
+                    source_labels = ["path"]
+                    action        = "replace"
+                    regex         = "^/sys/fs/cgroup$"
+                    replacement   = "/"
+                    target_label  = "cgroup"
+                  },
+                  {
+                    source_labels = ["path"]
+                    action        = "replace"
+                    regex         = "^/sys/fs/cgroup(/.*)$"
+                    replacement   = "$$1"
+                    target_label  = "cgroup"
+                  },
+                  {
+                    regex  = "^path$"
+                    action = "labeldrop"
+                  },
+                ]
+              },
+              {
                 job_name        = "node-exporter"
                 scrape_interval = "30s"
                 kubernetes_sd_configs = [{

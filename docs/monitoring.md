@@ -848,6 +848,200 @@ LEFT JOIN series_gaps AS g
 ORDER BY e.cgroup ASC, e.metric_name ASC;
 ```
 
+### Talos-neo cgroup memory counters
+
+The `node-cgroup-memory` DaemonSet (`tofu/k8s-platform/node_cgroup_pressure.tf`)
+shows which service or pod group re-reads file pages on `talos-neo`. It is the
+same read-only Telegraf reader as the one above. It runs on `talos-neo` only and
+has its own scrape job, `node-cgroup-memory`. Telegraf gathers every `5s` and
+the collector scrapes every `5s`. `TimeUnix` is the measurement time. A sample
+stays available for `12s`, so one missed interval does not remove a series.
+
+Each row has `ServiceName = 'node-cgroup-memory'`, `Attributes['node'] =
+'talos-neo'` and `Attributes['cgroup']`, which is the path without
+`/sys/fs/cgroup`. The root group is `/`.
+
+Groups: the root, each top-level group (`/kata_overhead` too, when it exists),
+each child of `/system` and `/podruntime`, and each pod group under `/kubepods`.
+The reader does not collect container groups or children of `/kata_overhead`.
+
+| Metric (`cgroup_memory_` prefix) | Unit | ClickHouse table |
+| --- | --- | --- |
+| `pressure_some_total`, `pressure_full_total` | microseconds, counter | `otel.otel_metrics_sum` |
+| `pressure_full_avg10` | percent | `otel.otel_metrics_gauge` |
+| `stat_anon`, `stat_file`, `stat_shmem` | bytes | `otel.otel_metrics_gauge` |
+| `stat_workingset_refault_file` (file pages read again), `stat_pgscan`, `stat_pgsteal` | pages, counter | `otel.otel_metrics_sum` |
+| `current`, `max`, `high` | bytes | `otel.otel_metrics_gauge` |
+| `events_high`, `events_max`, `events_oom`, `events_oom_kill` | events, counter | `otel.otel_metrics_sum` |
+
+**Limits of the data**
+
+- A `max` or `high` value of about `9.22e18` means unlimited.
+- A missing limit series on a non-root group means missing data. It never means unlimited.
+- The root has no `memory.current`, `memory.max`, `memory.high` or `memory.events` files. Their absence on `/` is normal.
+- The kernel counts `shmem` inside `file`. Workload memory is `anon` plus `shmem`. File cache is `file` minus `shmem`.
+- `talos-neo` has no swap, so the kernel cannot reclaim `anon` or `shmem` there.
+- Sandbox virtual machines hold guest memory as `shmem`. Other processes use `shmem` too, so `shmem` alone does not prove a sandbox.
+- `/kata_overhead` holds sandbox memory that is charged outside the pod group, because `tofu/home/kata/configuration-reclaim.toml` sets `sandbox_cgroup_only=false`. Read it as its own row. These counters cannot split its total by pod.
+- The `kata-swarm` configuration (`configuration-swarm.toml`) sets `sandbox_cgroup_only=true`. It charges the whole virtual machine to the pod.
+- A parent group includes its children. Never add a parent to its child.
+- The kernel counts scan and steal on the group that loses pages, not on the group that caused the reclaim.
+- The kernel charges a file page to the group that touched it first.
+
+**Which windows to compare**
+
+A compaction window ends at the time of the etcd log line `finished scheduled
+compaction` and starts `took` earlier. List the compactions of all members:
+
+```sql
+SELECT
+  if(match(ResourceAttributes['host.name'], '^[0-9a-fA-F.:]+$'), 'member-by-address', ResourceAttributes['host.name']) AS member,
+  Timestamp - toIntervalMicrosecond(toInt64(parseTimeDelta(LogAttributes['took']) * 1000000)) AS window_start,
+  Timestamp AS window_end,
+  parseTimeDelta(LogAttributes['took']) AS took_s
+FROM otel.otel_logs
+WHERE ResourceAttributes['talos.service'] = 'etcd'
+  AND position(Body, 'finished scheduled compaction') > 0
+  AND Timestamp >= parseDateTime64BestEffort({from:String}, 9, 'UTC')
+  AND Timestamp <= parseDateTime64BestEffort({to:String}, 9, 'UTC')
+ORDER BY window_end
+SETTINGS max_bytes_to_read = 5000000000;
+```
+
+- A `talos-neo` compaction qualifies when all of these are true:
+  - It took 10 seconds or longer.
+  - The root and etcd each have at least 3 reader samples inside the window.
+  - The root file re-read rate is at least 1,000 pages per second.
+  - That rate is at least 3 times the quiet rate.
+- The quiet window is the latest window of equal length that meets all of these:
+  - It ends at least 60 seconds before the slow compaction starts.
+  - It starts at most 5 minutes before the slow compaction starts.
+  - It starts at least 60 seconds after the previous compaction ended on every member.
+  - It overlaps no compaction on any member.
+  - The root and etcd each have at least 3 samples in it.
+- If no quiet window exists, the compaction does not qualify.
+- Use the longest qualifying compaction in the first hour after rollout. If that hour has none, use the first one that qualifies within 24 hours. If none qualifies by then, report the check as unverified.
+- Keep the whole reading within 50 queries and 50 GiB.
+
+**Comparison query**
+
+Each change runs from the last sample at or before the window start to the first
+sample at or after the window end. The rate divides by the actual time between
+those two samples. `samples_in_window` counts the re-read samples inside the
+window. A `NULL` means that a boundary sample is missing. A negative change
+means that the counter restarted, so do not use it. The limits show the value at
+the window end.
+
+```sql
+WITH
+  [
+    ('quiet', parseDateTime64BestEffort({quiet_start:String}, 9, 'UTC'), parseDateTime64BestEffort({quiet_end:String}, 9, 'UTC')),
+    ('slow', parseDateTime64BestEffort({slow_start:String}, 9, 'UTC'), parseDateTime64BestEffort({slow_end:String}, 9, 'UTC'))
+  ] AS windows,
+  [
+    'cgroup_memory_stat_workingset_refault_file', 'cgroup_memory_stat_pgscan', 'cgroup_memory_stat_pgsteal',
+    'cgroup_memory_stat_anon', 'cgroup_memory_stat_shmem', 'cgroup_memory_stat_file',
+    'cgroup_memory_pressure_some_total', 'cgroup_memory_pressure_full_total',
+    'cgroup_memory_current', 'cgroup_memory_max', 'cgroup_memory_high',
+    'cgroup_memory_events_high', 'cgroup_memory_events_max', 'cgroup_memory_events_oom', 'cgroup_memory_events_oom_kill'
+  ] AS names,
+  pods AS (
+    SELECT ResourceAttributes['k8s.pod.uid'] AS uid,
+      concat(ResourceAttributes['k8s.namespace.name'], '/', ResourceAttributes['k8s.pod.name']) AS pod
+    FROM otel.otel_metrics_gauge
+    WHERE MetricName = 'k8s.pod.memory.working_set'
+      AND TimeUnix >= windows[1].2 - INTERVAL 5 MINUTE AND TimeUnix <= windows[2].3 + INTERVAL 5 MINUTE
+    LIMIT 1 BY uid
+  ),
+  samples AS (
+    SELECT MetricName, Attributes['cgroup'] AS cgroup, TimeUnix, Value
+    FROM otel.otel_metrics_sum
+    WHERE ServiceName = 'node-cgroup-memory' AND bitAnd(Flags, 1) = 0
+      AND TimeUnix >= windows[1].2 - INTERVAL 1 MINUTE AND TimeUnix <= windows[2].3 + INTERVAL 1 MINUTE
+    UNION ALL
+    SELECT MetricName, Attributes['cgroup'] AS cgroup, TimeUnix, Value
+    FROM otel.otel_metrics_gauge
+    WHERE ServiceName = 'node-cgroup-memory' AND bitAnd(Flags, 1) = 0
+      AND TimeUnix >= windows[1].2 - INTERVAL 1 MINUTE AND TimeUnix <= windows[2].3 + INTERVAL 1 MINUTE
+  ),
+  grouped AS (
+    SELECT
+      w.1 AS window_name,
+      cgroup,
+      argMaxIfForEach(arrayMap(n -> Value, names), arrayMap(n -> TimeUnix, names), arrayMap(n -> MetricName = n AND TimeUnix <= w.2, names)) AS v0,
+      maxIfForEach(arrayMap(n -> toNullable(TimeUnix), names), arrayMap(n -> MetricName = n AND TimeUnix <= w.2, names)) AS t0,
+      argMinIfForEach(arrayMap(n -> Value, names), arrayMap(n -> TimeUnix, names), arrayMap(n -> MetricName = n AND TimeUnix >= w.3, names)) AS v1,
+      minIfForEach(arrayMap(n -> toNullable(TimeUnix), names), arrayMap(n -> MetricName = n AND TimeUnix >= w.3, names)) AS t1,
+      uniqExactIf(TimeUnix, MetricName = names[1] AND TimeUnix >= w.2 AND TimeUnix <= w.3) AS samples_in_window
+    FROM samples
+    ARRAY JOIN windows AS w
+    GROUP BY window_name, cgroup
+  ),
+  changes AS (
+    SELECT
+      window_name, cgroup, samples_in_window, v1, t1,
+      arrayMap((a, b, x, y) -> if(x IS NULL OR y IS NULL, NULL, b - a), v0, v1, t0, t1) AS d,
+      arrayMap((x, y) -> dateDiff('millisecond', x, y) / 1000, t0, t1) AS s
+    FROM grouped
+  )
+SELECT
+  window_name,
+  cgroup,
+  if(position(cgroup, '/kubepods/') = 1, coalesce(nullIf(pods.pod, ''), 'unmapped'), '') AS pod,
+  samples_in_window,
+  d[1] / s[1] AS file_rereads_per_s,
+  d[1] AS file_rereads,
+  d[2] AS pgscan,
+  d[3] AS pgsteal,
+  d[4] AS anon_change_bytes,
+  d[5] AS shmem_change_bytes,
+  d[6] - d[5] AS file_minus_shmem_change_bytes,
+  d[7] / s[7] AS some_stall_us_per_s,
+  d[8] / s[8] AS full_stall_us_per_s,
+  if(t1[9] IS NULL, if(cgroup = '/', 'not on root', 'missing'), toString(toUInt64(v1[9]))) AS current_bytes,
+  multiIf(t1[10] IS NULL, if(cgroup = '/', 'not on root', 'missing'), v1[10] >= 9e18, 'unlimited', toString(toUInt64(v1[10]))) AS max_bytes,
+  multiIf(t1[11] IS NULL, if(cgroup = '/', 'not on root', 'missing'), v1[11] >= 9e18, 'unlimited', toString(toUInt64(v1[11]))) AS high_bytes,
+  d[12] AS events_high,
+  d[13] AS events_max,
+  d[14] AS events_oom,
+  d[15] AS events_oom_kill
+FROM changes
+LEFT JOIN pods ON pods.uid = replaceAll(extract(cgroup, '/pod([^/]+)$'), '_', '-')
+ORDER BY cgroup, window_name
+SETTINGS max_bytes_to_read = 5000000000;
+```
+
+Pod names come from `kubeletstats` through the pod UID in the group path. A group
+with no match stays in the result as `unmapped`.
+
+**Cross-check of the root counter**
+
+The node-level counter `node_vmstat_workingset_refault_file` is in
+`otel.otel_metrics_gauge`, and `node-exporter` is scraped every `30s`. Compare
+its increase with the root group only over one interval of 10 to 15 minutes that
+contains both windows. Never compare them over one short compaction. Start and
+end the interval at `node-exporter` sample times, and use the nearest root
+samples. Make it longer only if both windows do not fit.
+
+```sql
+SELECT MetricName, TimeUnix, Value
+FROM
+(
+  SELECT MetricName, TimeUnix, Value FROM otel.otel_metrics_gauge
+  WHERE MetricName = 'node_vmstat_workingset_refault_file' AND Attributes['node'] = 'talos-neo'
+    AND TimeUnix >= parseDateTime64BestEffort({from:String}, 9, 'UTC') - INTERVAL 1 MINUTE
+    AND TimeUnix <= parseDateTime64BestEffort({to:String}, 9, 'UTC') + INTERVAL 1 MINUTE
+  UNION ALL
+  SELECT MetricName, TimeUnix, Value FROM otel.otel_metrics_sum
+  WHERE ServiceName = 'node-cgroup-memory' AND MetricName = 'cgroup_memory_stat_workingset_refault_file'
+    AND Attributes['cgroup'] = '/'
+    AND TimeUnix >= parseDateTime64BestEffort({from:String}, 9, 'UTC') - INTERVAL 1 MINUTE
+    AND TimeUnix <= parseDateTime64BestEffort({to:String}, 9, 'UTC') + INTERVAL 1 MINUTE
+)
+ORDER BY MetricName, TimeUnix
+SETTINGS max_bytes_to_read = 5000000000;
+```
+
 ### VM serial consoles (panic capture)
 
 kmsg shipping can't capture a kernel panic, because the userspace sender dies
