@@ -124,10 +124,15 @@ locals {
   # merges !363: removes all CICADA_ALPHA_PRIME_* env vars, ships digest-pinned
   # debian:bookworm-slim with git 2.39.5 (UID 65532), zero-config runtime wiring,
   # and staged merge_with_alpha_prime (merge_set stays on legacy until canaries pass).
-  cicada_release        = "faaf0964611141105abe897d832609eb0a1c441b"
+  # 7f3a908d (main pipeline 38524, build-image 152822, chart:publish 152824)
+  # merges !366 (Draft landing MR, deterministic C, Review::people alignment,
+  # fast path, owner-approval carry-over, design-tmp 1Gi) and !367 (global
+  # zero-config cutover of merge_set to alpha-prime + proof-preserving
+  # landing_waiting state).
+  cicada_release        = "7f3a908d9b7fd907e27b1327cb2eb3797e98f697"
   cicada_daimyo_release = "5c0dbc5736974dbc9a3dab7206123014d75635c3"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:4af5f14b7c718425a6499ec820e55f28a18b87357d11a9d7e01a74878a8c0012"
+  cicada_image_digest   = "sha256:ada9d262a66800d92e77981e6c0041c9abcd3e2c84b58842e8916cc487be804e"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
