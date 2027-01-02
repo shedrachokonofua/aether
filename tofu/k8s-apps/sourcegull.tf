@@ -194,14 +194,15 @@ resource "helm_release" "sourcegull" {
     kubernetes_secret_v1.sourcegull_oidc,
   ]
 
-  name       = "sourcegull"
-  repository = "oci://ghcr.io/sourcegull/charts"
-  chart      = "sourcegull"
-  namespace  = local.sourcegull_namespace
-  version    = local.sourcegull_chart_version
-  wait       = true
-  atomic     = true
-  timeout    = 600
+  name        = "sourcegull"
+  repository  = "oci://ghcr.io/sourcegull/charts"
+  chart       = "sourcegull"
+  namespace   = local.sourcegull_namespace
+  version     = local.sourcegull_chart_version
+  wait        = true
+  atomic      = true
+  timeout     = 600
+  max_history = 5
 
   values = [yamlencode({
     fullnameOverride = "sourcegull"

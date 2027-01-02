@@ -346,6 +346,7 @@ resource "helm_release" "delphi" {
       error_message = "delphi_chart_version must be the published chart version 0.1.0-g<40-char commit sha> from so/delphi CI."
     }
   }
+  max_history = 5
 
   values = [yamlencode({
     replicaCount = local.delphi_pg19_paused ? 0 : 2

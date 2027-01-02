@@ -108,13 +108,14 @@ resource "helm_release" "seshi" {
     kubernetes_secret_v1.seshi_auth,
   ]
 
-  name       = "seshi"
-  repository = "oci://ghcr.io/dosu-ai/charts"
-  chart      = "seshi"
-  version    = local.seshi_chart_version
-  namespace  = local.seshi_namespace
-  wait       = true
-  timeout    = 600
+  name        = "seshi"
+  repository  = "oci://ghcr.io/dosu-ai/charts"
+  chart       = "seshi"
+  version     = local.seshi_chart_version
+  namespace   = local.seshi_namespace
+  wait        = true
+  timeout     = 600
+  max_history = 5
 
   values = [yamlencode({
     image = {

@@ -64,14 +64,15 @@ resource "helm_release" "frame_gallery" {
     kubernetes_secret_v1.frame_gallery_registry,
   ]
 
-  name       = "frame-gallery"
-  repository = "oci://registry.gitlab.home.shdr.ch/so/frame-gallery"
-  chart      = "frame-gallery"
-  version    = local.frame_gallery_chart_version
-  namespace  = local.frame_gallery_namespace
-  wait       = true
-  atomic     = true
-  timeout    = 900
+  name        = "frame-gallery"
+  repository  = "oci://registry.gitlab.home.shdr.ch/so/frame-gallery"
+  chart       = "frame-gallery"
+  version     = local.frame_gallery_chart_version
+  namespace   = local.frame_gallery_namespace
+  wait        = true
+  atomic      = true
+  timeout     = 900
+  max_history = 5
 
   values = [yamlencode({
     image = {

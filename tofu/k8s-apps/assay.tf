@@ -379,6 +379,7 @@ resource "helm_release" "assay" {
   wait_for_jobs = true
   atomic        = true
   timeout       = 900
+  max_history   = 5
 
   values = [yamlencode({
     platform = {

@@ -156,13 +156,14 @@ resource "kubectl_manifest" "coder_cnpg_cluster" {
 resource "helm_release" "coder" {
   depends_on = [kubernetes_secret_v1.coder_secrets, kubectl_manifest.coder_cnpg_cluster]
 
-  name       = "coder"
-  repository = "https://helm.coder.com/v2"
-  chart      = "coder"
-  namespace  = local.coder_namespace
-  version    = local.coder_version
-  wait       = true
-  timeout    = 300
+  name        = "coder"
+  repository  = "https://helm.coder.com/v2"
+  chart       = "coder"
+  namespace   = local.coder_namespace
+  version     = local.coder_version
+  wait        = true
+  timeout     = 300
+  max_history = 5
 
   values = [yamlencode({
     coder = {

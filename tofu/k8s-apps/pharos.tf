@@ -259,6 +259,7 @@ resource "helm_release" "pharos" {
       error_message = "pharos_chart_version must be the published chart version 0.1.0-g<commit sha> from so/pharos CI."
     }
   }
+  max_history = 5
 
   values = [yamlencode({
     image = {

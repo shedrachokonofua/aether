@@ -38,13 +38,14 @@ resource "kubernetes_secret_v1" "metatron_interactsh_auth" {
 resource "helm_release" "kubescape" {
   count = local.metatron_enable_kubescape ? 1 : 0
 
-  name       = "kubescape"
-  repository = "https://kubescape.github.io/helm-charts/"
-  chart      = "kubescape-operator"
-  namespace  = local.metatron_kubescape_ns
-  version    = "1.43.0"
-  wait       = true
-  timeout    = 600
+  name        = "kubescape"
+  repository  = "https://kubescape.github.io/helm-charts/"
+  chart       = "kubescape-operator"
+  namespace   = local.metatron_kubescape_ns
+  version     = "1.43.0"
+  wait        = true
+  timeout     = 600
+  max_history = 5
 
   values = [yamlencode({
     clusterName       = local.cluster_name

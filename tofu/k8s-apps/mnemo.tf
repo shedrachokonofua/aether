@@ -669,14 +669,15 @@ resource "helm_release" "mnemo" {
     kubernetes_secret_v1.mnemo_gitlab_registry,
   ]
 
-  name       = "mnemo"
-  repository = "oci://${local.gitlab_registry_host}/so/mnemo"
-  chart      = "mnemo"
-  version    = local.mnemo_chart_version
-  namespace  = local.mnemo_namespace
-  wait       = true
-  atomic     = true
-  timeout    = 900
+  name        = "mnemo"
+  repository  = "oci://${local.gitlab_registry_host}/so/mnemo"
+  chart       = "mnemo"
+  version     = local.mnemo_chart_version
+  namespace   = local.mnemo_namespace
+  wait        = true
+  atomic      = true
+  timeout     = 900
+  max_history = 5
 
   values = [yamlencode({
     image = {
