@@ -5,24 +5,26 @@
 # and `sha256:<64-hex>` digests only.
 locals {
   # Pinned so/daimyo main commit SHA for chart `0.1.0-g<sha>` and CRDs.
-  # d4e1d7e5 (main pipeline 37756, chart:publish 149119, sha256:0bdde9b3...):
-  # durable event subscriptions, observations, heartbeats, and machine continuation
-  # (7dabc98f + R4 fixes 272cef57 + deadlock-free O(1) trigger-maintained 0175 and
-  # single-table 0176-0181 migrations in d4e1d7e5).
-  # Changed CRDs vs b0b7efe8: daimyo-agents.yaml, daimyo-orgs.yaml, daimyo-workflows.yaml.
-  # Way back (chart/CRDs): revert to b0b7efe817ee2ca958202c6f22e3e890e62db937.
-  daimyo_chart_release = "d4e1d7e51b9af8b0c6823988642e07af619ccdca"
-  daimyo_crd_release   = "d4e1d7e51b9af8b0c6823988642e07af619ccdca"
+  # 1cc148b0 (main pipeline 38103, chart:publish 150957, sha256:d9896a27...):
+  # lease-group wait metrics by operation, per-operation harness.systemPrompt
+  # suffix (daimyo-agents.yaml), OIDC issuer discovery singleflight coalescing,
+  # stop retrying closed-session 409 job snapshots (zero SQL migrations vs d4e1d7e5),
+  # plus workflow admission deadline logs (624).
+  # Changed CRDs vs d4e1d7e5: daimyo-agents.yaml.
+  # Way back (chart/CRDs): revert to d4e1d7e51b9af8b0c6823988642e07af619ccdca.
+  # (DB has migrations 0175-0181; never revert earlier than d4e1d7e5.)
+  daimyo_chart_release = "1cc148b0a60da592e4ef3ed377e94a88354ef996"
+  daimyo_crd_release   = "1cc148b0a60da592e4ef3ed377e94a88354ef996"
 
   # Server digest (chart helpers treat a `sha256:`-prefixed tag as `repo@sha256:...`).
-  # d4e1d7e5 (main pipeline 37756, build:daimyo-server 149114).
-  # Way back: revert to sha256:c4af841a15d481b675550c106ab09e1c2f54ad2307c5ea8249540bdeb5d9794e (62f9cf18).
-  daimyo_server_tag = "sha256:ec06e2cbcd842f7aa6e3c63f27e5f90d82fc581d8a701cd8e164e1fe5f86ebc4"
+  # 1cc148b0 (main pipeline 38103, build:daimyo-server 150952).
+  # Way back: revert to sha256:ec06e2cbcd842f7aa6e3c63f27e5f90d82fc581d8a701cd8e164e1fe5f86ebc4 (d4e1d7e5).
+  daimyo_server_tag = "sha256:9905b31c4ea70b8fbb55036a51d8ff293367c100f0aa4cebcdb519d102b127a8"
 
   # Sidecar digest.
-  # d4e1d7e5 (main pipeline 37756, build:daimyo-sidecar 149116).
-  # Way back: revert to sha256:80e6d10971c42eb11f6673d6b11a56fb6cd4581e083e233671c7ad4330b84f39 (b0b7efe8).
-  daimyo_sidecar_tag = "sha256:029e2e1647de552bade1cfdb165d749ea792dce1dbdcc97e50d7ffdaa21d76f5"
+  # 1cc148b0 (main pipeline 38103, build:daimyo-sidecar 150954).
+  # Way back: revert to sha256:029e2e1647de552bade1cfdb165d749ea792dce1dbdcc97e50d7ffdaa21d76f5 (d4e1d7e5).
+  daimyo_sidecar_tag = "sha256:e544d164977f7246c3e37acfc35bd472695a8cab34d4d70c2a1576efd93f9ed0"
 
   # Static musl Nix 2.34.10 runtime image (68139604, main pipeline 19954 build:daimyo-nix).
   daimyo_nix_tag = "sha256:9f6c18635936cc6fb39e506162441f13adc3628145c19c950166f1f868a0c6d9"
