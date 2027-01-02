@@ -1746,9 +1746,59 @@ resource "kubectl_manifest" "kyverno_namespace_priority_class_allowed" {
           name       = "allowedPriorityClasses"
           expression = "variables.tier == \"platform\" ? ${jsonencode(local.aether_allowed_priority_classes.platform)} : variables.tier == \"app\" ? ${jsonencode(local.aether_allowed_priority_classes.app)} : variables.tier == \"agent\" ? ${jsonencode(local.aether_allowed_priority_classes.batch)} : ${jsonencode(local.aether_allowed_priority_classes.sandbox)}"
         },
+        # The Seven30 control plane pod (vc-seven30/seven30-0) alone may run at
+        # aether-app, so it keeps its place when host capacity is short. Guest
+        # pods share its namespace, and the syncer gives them a controller owner
+        # v1 Service that is also named seven30. The owner test therefore
+        # compares apiVersion, kind, name and controller. Kyverno copies this
+        # policy onto pod controllers and keeps object.kind and
+        # object.metadata.name, so each branch tests object.kind first.
+        {
+          name       = "seven30PriorityAdmitted"
+          expression = <<-EOT
+            (
+              object.kind == "StatefulSet" &&
+              has(object.metadata.name) &&
+              object.metadata.name == "seven30" &&
+              has(object.metadata.namespace) &&
+              object.metadata.namespace == "vc-seven30" &&
+              variables.priorityClass == "aether-app" &&
+              request.operation in ["CREATE", "UPDATE"] &&
+              has(request.userInfo) &&
+              has(request.userInfo.groups) &&
+              "system:masters" in request.userInfo.groups
+            ) ||
+            (
+              object.kind == "Pod" &&
+              has(object.metadata.namespace) &&
+              object.metadata.namespace == "vc-seven30" &&
+              variables.priorityClass == "aether-app" &&
+              has(object.metadata.ownerReferences) &&
+              object.metadata.ownerReferences.exists(owner,
+                has(owner.apiVersion) &&
+                owner.apiVersion == "apps/v1" &&
+                has(owner.kind) &&
+                owner.kind == "StatefulSet" &&
+                has(owner.name) &&
+                owner.name == "seven30" &&
+                has(owner.controller) &&
+                owner.controller == true
+              ) &&
+              (
+                request.operation == "UPDATE" ||
+                (
+                  request.operation == "CREATE" &&
+                  has(request.userInfo) &&
+                  has(request.userInfo.username) &&
+                  request.userInfo.username == "system:serviceaccount:kube-system:statefulset-controller"
+                )
+              )
+            )
+          EOT
+        },
       ]
       validations = [{
-        expression = "variables.priorityClass == \"\" || variables.priorityClass in variables.allowedPriorityClasses"
+        expression = "variables.priorityClass == \"\" || variables.priorityClass in variables.allowedPriorityClasses || variables.seven30PriorityAdmitted"
         message    = "Pod priorityClassName must be at or below the namespace contract tier."
         reason     = "Forbidden"
       }]
