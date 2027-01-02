@@ -444,6 +444,7 @@ resource "helm_release" "augur" {
   atomic           = true
   wait             = true
   timeout          = 1200
+  max_history      = 5
 
   values = [yamlencode({
     hostname         = "augur.home.shdr.ch"

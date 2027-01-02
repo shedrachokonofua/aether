@@ -355,6 +355,7 @@ resource "helm_release" "deskplane" {
   wait_for_jobs = false
   atomic        = true
   timeout       = 900
+  max_history   = 5
 
   values = [yamlencode({
     image = {

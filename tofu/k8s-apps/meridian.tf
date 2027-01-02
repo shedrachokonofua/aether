@@ -650,14 +650,15 @@ resource "helm_release" "meridian" {
     kubernetes_secret_v1.meridian_registry,
   ]
 
-  name       = "meridian"
-  repository = "oci://${local.gitlab_registry_host}/so/meridian/charts"
-  chart      = "meridian"
-  version    = "0.1.0-g${local.meridian_release}"
-  namespace  = local.meridian_namespace
-  wait       = true
-  atomic     = true
-  timeout    = 300
+  name        = "meridian"
+  repository  = "oci://${local.gitlab_registry_host}/so/meridian/charts"
+  chart       = "meridian"
+  version     = "0.1.0-g${local.meridian_release}"
+  namespace   = local.meridian_namespace
+  wait        = true
+  atomic      = true
+  timeout     = 300
+  max_history = 5
 
   lifecycle {
     precondition {

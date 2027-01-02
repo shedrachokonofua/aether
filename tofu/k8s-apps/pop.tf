@@ -422,7 +422,8 @@ resource "helm_release" "pop" {
   # signature download+load: 30s initialDelay + 15s period × 40 failures
   # ≈ 630s, on top of the pre-install migration Job (CNPG bootstrap +
   # retries). 600s could mark a slow-but-healthy first install failed.
-  timeout = 1200
+  timeout     = 1200
+  max_history = 5
   values = [yamlencode({
     api = {
       image    = { repository = "registry.gitlab.home.shdr.ch/so/pop/pop-api", tag = local.pop_api_image_tag }

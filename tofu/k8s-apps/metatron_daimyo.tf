@@ -36,6 +36,7 @@ resource "helm_release" "metatron_daimyo" {
   wait             = true
   atomic           = true
   timeout          = 300
+  max_history      = 5
 
   lifecycle {
     precondition {
