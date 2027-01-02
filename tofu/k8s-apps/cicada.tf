@@ -129,10 +129,17 @@ locals {
   # fast path, owner-approval carry-over, design-tmp 1Gi) and !367 (global
   # zero-config cutover of merge_set to alpha-prime + proof-preserving
   # landing_waiting state).
-  cicada_release        = "7f3a908d9b7fd907e27b1327cb2eb3797e98f697"
-  cicada_daimyo_release = "5c0dbc5736974dbc9a3dab7206123014d75635c3"
+  # f62cdad7 (main pipeline 38644, build-image 153352, chart:publish 153354)
+  # merges !368 (GitLab bridge trigger jobs + same-project downstream child
+  # pipeline visibility across ci_evidence, failed_jobs, pipeline_job_summaries,
+  # and MCP ci_status/ci_pipelines_list with callable child job IDs for
+  # ci_job_log) and rolls cicada-daimyo chart (optional modelBudgetUsd from !364,
+  # bundleVersion 32; unblocked by daimyo 06f15f64 via helm_release.daimyo
+  # depends_on). No migrations or new env vars; sandbox images unchanged.
+  cicada_release        = "f62cdad7f25c1ebbf1068838af999f61ec72d535"
+  cicada_daimyo_release = "f62cdad7f25c1ebbf1068838af999f61ec72d535"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:ada9d262a66800d92e77981e6c0041c9abcd3e2c84b58842e8916cc487be804e"
+  cicada_image_digest   = "sha256:e5e19a165a72dda71c7d5c7209a3ad4762d6b3afb86e6528640cd451eabd04b9"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
@@ -1105,8 +1112,9 @@ resource "helm_release" "cicada_daimyo" {
       }
       harness = {
         kind = "molecule"
-        # Raised 5 -> 15 so big verify-integration/implement turns (e.g. #135) stop hitting 422 mid-turn.
-        modelBudgetUsd = 15
+        # modelBudgetUsd omitted (defaults to null in cicada-daimyo >= 57b6ee74 / f62cdad7,
+        # supported by daimyo >= 06f15f64): rely on per-role/per-op maxTurns instead of
+        # inaccurate LiteLLM dollar caps.
       }
       cicada = {
         baseUrl = "http://cicada.${local.cicada_ns}.svc.cluster.local:${local.cicada_port}"
