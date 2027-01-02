@@ -721,6 +721,7 @@ resource "helm_release" "cicada" {
   wait             = true
   atomic           = true
   timeout          = 300
+  max_history      = 5
 
   lifecycle {
     precondition {
@@ -1070,6 +1071,7 @@ resource "helm_release" "cicada_daimyo" {
   wait             = true
   atomic           = true
   timeout          = 300
+  max_history      = 5
 
   lifecycle {
     precondition {
