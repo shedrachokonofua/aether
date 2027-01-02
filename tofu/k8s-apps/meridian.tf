@@ -422,6 +422,8 @@ locals {
 
   # Orion agents get every Meridian source except Daimyo's and Cicada's human control planes.
   meridian_orion_sources = sort([for name in keys(local.meridian_sources) : name if name != "daimyo" && name != "cicada"])
+  # Shared read-only evidence and skills list for both Cicada investigators so they cannot drift apart.
+  meridian_investigator_sources = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
 
   meridian_config = {
     # Where a person lands after signing a source in, and where the sign-ins
@@ -495,10 +497,11 @@ locals {
       "daimyo/decision"    = ["so-skills", "sourcegull", "clickstack", "turmeric", "trivy", "osprey", "yuba-ro"]
       # Pop preview tools are named one by one, as the cicada-daimyo chart's
       # groups: designer gets `feedback` and `publish`, lead gets `feedback`.
-      "daimyo/designer"     = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "osprey", "pop:deploy_get", "pop:feedback_get", "pop:feedback_list", "pop:projects_list", "pop:project_create", "pop:project_access_get", "pop:deploy_begin", "pop:deploy_files", "pop:deploy_finalize", "pop:deploy_read_file", "pop:feedback_set_status"]
-      "daimyo/lead"         = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "osprey", "yuba-ro", "pop:deploy_get", "pop:feedback_get", "pop:feedback_list"]
-      "daimyo/investigator" = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
-      "daimyo/verifier"     = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
+      "daimyo/designer"         = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "osprey", "pop:deploy_get", "pop:feedback_get", "pop:feedback_list", "pop:projects_list", "pop:project_create", "pop:project_access_get", "pop:deploy_begin", "pop:deploy_files", "pop:deploy_finalize", "pop:deploy_read_file", "pop:feedback_set_status"]
+      "daimyo/lead"             = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "osprey", "yuba-ro", "pop:deploy_get", "pop:feedback_get", "pop:feedback_list"]
+      "daimyo/investigator"     = local.meridian_investigator_sources
+      "daimyo/investigator-agy" = local.meridian_investigator_sources
+      "daimyo/verifier"         = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
       # Checks each release before it merges and once it is live, as verifier did.
       "daimyo/releaser" = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
