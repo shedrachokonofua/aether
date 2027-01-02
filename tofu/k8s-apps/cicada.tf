@@ -84,10 +84,14 @@ locals {
   # adds read-only `reviewer-agy` on `gemini-4-neon-xhigh` (max 3 reviewer/specialist in intent-swarm,
   # max 1/wave in controller.json) with Molecule failover and review/challenge/lens auth support.
   # No migrations or new env vars; sandboxes.*.image and bundleVersion 31 stay unchanged.
-  cicada_release        = "949d71215681e72296ba02f7eec37c92aa322306"
-  cicada_daimyo_release = "949d71215681e72296ba02f7eec37c92aa322306"
+  # b3387509 (main pipeline 38066, build-image 150768, chart:publish 150770)
+  # directs investigators to Sourcegull before cloning. It also sets role turn limits,
+  # coalesces stuck reports and checks CI receipts before starting a release verifier.
+  # No migrations or new env vars. Sandbox images and bundleVersion 31 stay unchanged.
+  cicada_release        = "b3387509e2e903646d9e9878ed92d70625721ed5"
+  cicada_daimyo_release = "b3387509e2e903646d9e9878ed92d70625721ed5"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:59d7a35df51ff4f57ee752868b122705ec5d65505ed896820d21fa9475dcb003"
+  cicada_image_digest   = "sha256:411e37dc3983fd5639c003453fce8232be8236152bebb5894890b51c3db93b70"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
