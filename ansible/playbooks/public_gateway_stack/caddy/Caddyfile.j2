@@ -42,10 +42,21 @@
       request>headers>X-Metatron-Auth delete
 {% endif %}
       request>headers>Sec-Websocket-Protocol delete
-      # A key in the path (Kestra webhook triggers), then secrets in the query.
+      # A key in the path (Kestra webhook triggers), secrets in the query, then
+      # Turmeric ingest tokens (tmt1.*, also percent-encoded) under any name.
       request>uri multi_regexp {
         regexp "(/executions/webhook/[^/]+/[^/]+/)[^/?]+" "${1}REDACTED"
         regexp "(?i)([?&](?:api_?key|access_token|refresh_token|id_token|private_token|job_token|token|auth|key|secret|client_secret|password|passwd|sig|signature|code|session_code|user_code|jwt|webidentitytoken|x-amz-signature|x-amz-credential|x-amz-security-token|x-emby-token|x-plex-token)=)[^&]+" "${1}REDACTED"
+        regexp "(?:t|%74)(?:m|%6[Dd])(?:t|%74)(?:1|%31)(?:\.|%2[Ee])[^&/?#]*" "REDACTED"
+        # Every t / %74 value on the two Turmeric ingest routes, and only there.
+        # RE2 has no lookahead, so the four rules work as one and stay in order:
+        # mark a Turmeric URI with a leading space (a request target cannot have
+        # one); match either a whole unmarked URI or a t value, which gives an
+        # unmarked URI a REDACTED suffix; drop that suffix; drop the mark.
+        regexp "^(/_turmeric/[er]\?)" " ${1}"
+        regexp "^([^ ].*)$|([?&](?:t|%74)=)[^&]+" "${1}${2}REDACTED"
+        regexp "^([^ ].*)REDACTED$" "${1}"
+        regexp "^ " ""
       }
       request>headers>Referer regexp "(?i)([?&](?:api_?key|access_token|refresh_token|id_token|private_token|job_token|token|auth|key|secret|client_secret|password|passwd|sig|signature|code|session_code|user_code|jwt|webidentitytoken|x-amz-signature|x-amz-credential|x-amz-security-token|x-emby-token|x-plex-token)=)[^&]+" "${1}REDACTED"
       resp_headers>Location regexp "(?i)([?&](?:api_?key|access_token|refresh_token|id_token|private_token|job_token|token|auth|key|secret|client_secret|password|passwd|sig|signature|code|session_code|user_code|jwt|webidentitytoken|x-amz-signature|x-amz-credential|x-amz-security-token|x-emby-token|x-plex-token)=)[^&]+" "${1}REDACTED"

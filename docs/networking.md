@@ -270,6 +270,32 @@ GitLab's `Private-Token`, `Runner-Token` and `Job-Token`, `X-ClickHouse-Key`,
 such as `token`, `ApiKey`, `access_token`, `code` and the presigned-URL
 signature, in the URL, the `Referer` and a redirect's `Location`.
 
+It also masks Turmeric ingest credentials, in the logged URL only (`Referer`
+and `Location` keep the rules above):
+
+- Every nonempty `t` or `%74` value on `/_turmeric/r` and `/_turmeric/e`,
+  however often it repeats. A `t` on any other path (`/watch?t=120`) stays.
+- A `tmt1.` token on any path and under any name, with any of the prefix
+  characters or the dot percent-encoded.
+
+The path, other query parameters (`c=gzip`), `status` and `ts` stay, so the
+Turmeric alert (`grafana_assets/alerting/rules/turmeric.yml`) still matches.
+The four route rules in the snippet depend on their order. Keep them together.
+
+Merging changes neither gateway. Deploy each one: `task
+configure:home-gateway-stack` for home, and `task ansible:playbook --
+public_gateway_stack/caddy/site.yml` for public. Then check each one with
+made-up values only, never a real token:
+
+```sh
+curl -sk "https://<a Turmeric app host>/_turmeric/e?c=gzip&t=probe-one&t=probe-two&%74=probe-three"
+curl -sk "https://<any host>/probe?value=%74mt1%2Eprobe-four%2Esig&t=120"
+```
+
+The gateway output (below) must show `REDACTED` for `probe-one` to
+`probe-four`, and must still show `c=gzip` and `t=120`. The first request may
+fail upstream. Its status must be logged all the same.
+
 A new service that takes a credential in a header or URL parameter not on
 that list needs a line there. To check, send a request with a made-up value
 and look for it in the gateway's own output (`podman logs caddy` on the home
