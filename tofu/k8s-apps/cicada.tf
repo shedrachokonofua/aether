@@ -115,11 +115,15 @@ locals {
   # cancel/bot-close), and 26f66d30 (isolated clone-free bounded audit-release:
   # reviewer.auditing drops git-read, omits repository skill, deadline 15m,
   # maxTurns 25 / childMaxTurns 5).
+  # 5c0dbc57 (main pipeline 38433, build-image 152403, chart:publish 152405)
+  # adds typed preMergeChecks proof sources (ci | static | runtime, default ci)
+  # so static pin/diff checks pass audit-release with evidenceKind=static and
+  # all-runtime groups skip auditing straight to verifying.
   # No migrations or new env vars. Sandbox images and bundleVersion 31 stay unchanged.
-  cicada_release        = "26f66d300df8c4af9fe6eb5e0911fafaa0492453"
-  cicada_daimyo_release = "26f66d300df8c4af9fe6eb5e0911fafaa0492453"
+  cicada_release        = "5c0dbc5736974dbc9a3dab7206123014d75635c3"
+  cicada_daimyo_release = "5c0dbc5736974dbc9a3dab7206123014d75635c3"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:7d36614baf7a2ed6619da64737884a3cbaf6e800fac20209dd3278a2e8da7491"
+  cicada_image_digest   = "sha256:145d6fca5be6ddeaa0c4e78840a9629765045f96248ca48c320eb7af42401912"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]

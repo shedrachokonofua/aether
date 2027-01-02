@@ -3032,20 +3032,28 @@ resource "kubectl_manifest" "daimyo_org" {
       each.key == "personal" ? {} : { budget = { monthlyUsd = 500 } },
       contains(local.daimyo_litellm_team_orgs, each.key) ? { litellm = { team = each.key } } : {},
       contains(["personal", "seven30"], each.key) ? {
-        # Each org has its own pool. Limit personal to eight turns while Neo is under
-        # memory pressure. Lowering capacity lets existing turns finish.
-        # Cap cicada-triage at 3 so admitted decide turns never stall behind cicada-agents or starve builds.
+        # Each org has resource-class turn pools:
+        # - cicada-stateless: lightweight review/plan/triage/audit turns (no Kata build sandbox)
+        #   so 1-3m audit-release/decide/review turns never queue behind 30-50m builders.
+        # - cicada-agents: catch-all for heavy/sandboxed turns (builder, releaser, verifier, etc.),
+        #   capped at 8 on personal while Neo is under memory pressure.
+        # - cicada-triage: workflow-level cap at 3 so admitted decide turns never starve builds.
         # Keep default overdueAfter (24h anti-starvation floor) so waited low-priority work never
         # overrides owner priority-1 turns or preferred operations.
-        # Include audit-release and verify-outcome so release audits (holding merge_turns)
-        # and low-volume outcome verification do not starve behind builds/reviews.
         leaseGroups = {
           cicada-triage = { capacity = 3, projects = ["cicada"] }
+          cicada-stateless = {
+            capacity            = each.key == "personal" ? 6 : 8
+            projects            = ["cicada"]
+            agents              = ["reviewer", "reviewer-agy", "lead", "triage", "decision"]
+            lifetime            = "turn"
+            preferredOperations = ["audit-release", "decide"]
+          }
           cicada-agents = {
             capacity            = each.key == "personal" ? 8 : 10
             projects            = ["cicada"]
             lifetime            = "turn"
-            preferredOperations = ["audit-release", "verify-integration", "verify-outcome", "rebase", "decide"]
+            preferredOperations = ["verify-integration", "verify-outcome", "rebase"]
           }
         }
       } : {},
