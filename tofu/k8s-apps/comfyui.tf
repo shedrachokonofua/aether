@@ -378,3 +378,123 @@ resource "kubernetes_manifest" "comfyui_route" {
     }
   }
 }
+
+# =============================================================================
+# ComfyUI MCP Server (`mcp/comfyui`)
+# =============================================================================
+# Third-party `comfy-mcp` wrapper behind `mcp-proxy`. Stays in the `mcp`
+# namespace to reuse its Meridian-only CiliumNetworkPolicy, declared here
+# beside ComfyUI itself.
+
+locals {
+  # Official Comfy-Org comfy-mcp is stdio-only and needs mcp>=2; mcp-proxy
+  # (mcp<2) bridges it to streamable HTTP, so each gets its own venv.
+  mcp_comfyui_image    = "docker.io/python:3.15-slim"
+  mcp_comfyui_packages = "comfy-mcp==0.10.0 comfy-cli==1.22.0"
+}
+
+resource "kubernetes_deployment_v1" "mcp_comfyui" {
+  metadata {
+    name      = "comfyui"
+    namespace = local.mcp_namespace
+    labels    = { app = "comfyui" }
+  }
+
+  spec {
+    replicas = 1
+
+    selector {
+      match_labels = { app = "comfyui" }
+    }
+
+    template {
+      metadata {
+        labels = { app = "comfyui" }
+      }
+
+      spec {
+        enable_service_links            = false
+        automount_service_account_token = false
+
+        container {
+          name  = "comfyui"
+          image = local.mcp_comfyui_image
+          # The tools submit arbitrary ComfyUI workflows.
+          #
+          # comfy-cli refuses to read /object_info from a non-loopback host in
+          # local mode (its SSRF guard), which breaks generate_image,
+          # run_template --param, nodes, validate and the slot tools. A TCP
+          # forwarder on 127.0.0.1:8188 to the in-cluster ComfyUI makes it the
+          # default local target, so no COMFY_LOCAL_URL/COMFYUI_URL is set.
+          # COMFY_API_KEY is deliberately unset so partner (paid) nodes cannot
+          # spend.
+          command = ["sh", "-c", <<-EOT
+            set -e
+            python -m venv /opt/comfy && /opt/comfy/bin/pip install --no-cache-dir --quiet ${local.mcp_comfyui_packages}
+            python -m venv /opt/proxy && /opt/proxy/bin/pip install --no-cache-dir --quiet ${local.mcp_proxy_package}
+            cat > /opt/forward.py <<'PY'
+            import asyncio
+
+            UPSTREAM = ("comfyui.${local.comfyui_ns}.svc.cluster.local", ${local.comfyui_port})
+
+            async def pipe(reader, writer):
+                try:
+                    while data := await reader.read(65536):
+                        writer.write(data)
+                        await writer.drain()
+                finally:
+                    writer.close()
+
+            async def handle(client_reader, client_writer):
+                try:
+                    up_reader, up_writer = await asyncio.open_connection(*UPSTREAM)
+                except OSError:
+                    client_writer.close()
+                    return
+                await asyncio.gather(pipe(client_reader, up_writer), pipe(up_reader, client_writer), return_exceptions=True)
+
+            async def main():
+                server = await asyncio.start_server(handle, "127.0.0.1", ${local.comfyui_port})
+                async with server:
+                    await server.serve_forever()
+
+            asyncio.run(main())
+            PY
+            python /opt/forward.py &
+            exec /opt/proxy/bin/mcp-proxy --host 0.0.0.0 --port ${local.mcp_port["comfyui"]} --pass-environment -- /opt/comfy/bin/comfy-mcp
+          EOT
+          ]
+
+          env {
+            name  = "COMFY_BIN"
+            value = "/opt/comfy/bin/comfy"
+          }
+
+          # comfy-cli imports GitPython; the slim image has no git binary.
+          env {
+            name  = "GIT_PYTHON_REFRESH"
+            value = "quiet"
+          }
+
+          resources {
+            requests = {
+              cpu    = "50m"
+              memory = "256Mi"
+            }
+            limits = {
+              cpu    = "1"
+              memory = "1Gi"
+            }
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      # Kyverno sets priorityClassName from the namespace's tier.
+      spec[0].template[0].spec[0].priority_class_name,
+    ]
+  }
+}
