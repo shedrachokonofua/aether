@@ -510,7 +510,36 @@
                                     {:local green-local :metrics green-metrics :running running
                                      :now-ms 90000} {})]
         (is (= 1 (get-in result [:limits :heavy])))
-        (is (= :hold (:mode result)))))))
+        (is (= :hold (:mode result)))))
+    (testing "orphaned running service containers expire once build/predefined are inactive past timeout"
+      (let [svc (fn [state age]
+                  {"State" state "Created" (- now age)
+                   "Labels" {c/lane-label-key "heavy" c/job-id-label-key "99"
+                             c/runner-type-label-key "service" c/job-timeout-label-key "1h0m0s"}})
+            build (fn [state age]
+                    {"State" state "Created" (- now age)
+                     "Labels" {c/lane-label-key "heavy" c/job-id-label-key "99"
+                               c/runner-type-label-key "build" c/job-timeout-label-key "1h0m0s"}})]
+        ;; Exited build + predefined + running service all past timeout -> expired.
+        (is (= {:heavy 0 :expired-inactive 1}
+               (select-keys (count-lanes [(build "exited" 3601)
+                                          (assoc (build "exited" 3601) "Labels"
+                                                 {c/lane-label-key "heavy" c/job-id-label-key "99"
+                                                  c/runner-type-label-key "predefined" c/job-timeout-label-key "1h0m0s"})
+                                          (svc "running" 3601)])
+                            [:heavy :expired-inactive])))
+        ;; Still within timeout -> retained.
+        (is (= {:heavy 1 :expired-inactive 0}
+               (select-keys (count-lanes [(build "exited" 3600) (svc "running" 3600)])
+                            [:heavy :expired-inactive])))
+        ;; Running build past timeout -> retained.
+        (is (= {:heavy 1 :expired-inactive 0}
+               (select-keys (count-lanes [(build "running" 3601) (svc "running" 3601)])
+                            [:heavy :expired-inactive])))
+        ;; Service-only container without build/predefined pair -> retained.
+        (is (= {:heavy 1 :expired-inactive 0}
+               (select-keys (count-lanes [(svc "running" 3601)])
+                            [:heavy :expired-inactive])))))))
 
 (deftest uds-docker-query-and-dry-run-safety
   ;; Keep socket path under macOS's 104-byte sun_path limit.

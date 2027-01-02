@@ -125,7 +125,7 @@ in
       mediumConcurrency = 6;
       # Adaptive ceiling: controller starts at failSafeHeavy = 2, steps 2 -> 3 -> 4
       # (+1 per 60s calm when saturated and disk full PSI <= 20%). Two bad samples
-      # in a row (neo CPU PSI > 35% or etcd fsync p99 > 25ms) lower it by 1 per new
+      # in a row (neo CPU PSI > 35% or etcd fsync p99 > 40ms) lower it by 1 per new
       # sample. Low memory (< 6 GiB) or disk (< 80 GiB) drops it 4 -> 2 -> 1 at once.
       heavyConcurrency = 4;
       protectedConcurrency = 2;
@@ -147,6 +147,12 @@ in
     adaptiveBudget = {
       enable = true;
       dryRun = false;
+      # Empirical talos-neo etcd WAL fsync p99 (n=485 ticks, excl. fstrim):
+      # p50=20.5ms, p75=28.9ms, p90=38.0ms, p95=50.2ms (avg 22.7ms at 3 heavy
+      # vs 22.9ms at 6 heavy). The 25ms default sits on the idle noise floor
+      # (42.3% false-positive ticks); 40ms catches the top ~8% tail spikes
+      # while staying 2.5x below etcd's 100ms warning.
+      etcdFsyncP99MaxMs = 40.0;
       metrics = {
         clickhouseUrl = "http://10.0.2.3:8123";
         clickhouseUser = "build_stack_metrics_reader";

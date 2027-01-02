@@ -327,17 +327,13 @@
         (some #(lane-for-prefix (str/lower-case (str/replace (str %) #"^/" "")) "runner-")
               names))))
 
-(defn- expired-inactive?
-  "Runner reports the job timeout as whole seconds in Go duration form (1h0m0s).
-  Every container was created at or after its job started. Allow it the full
-  timeout from its own creation, even if it is just a helper between stages.
-  Count live work and ambiguous observations conservatively."
+(defn- past-timeout?
+  "True when a labeled GitLab Runner container has outlived its full timeout."
   [container labels now-sec]
   (let [job-id (get labels job-id-label-key)
         created (get container "Created")
         timeout (get labels job-timeout-label-key)]
-    (and (#{"created" "exited" "dead"} (get container "State"))
-         (string? job-id) (re-matches #"[1-9][0-9]*" job-id)
+    (and (string? job-id) (re-matches #"[1-9][0-9]*" job-id)
          (integer? created) (pos? created) (< created now-sec)
          (string? timeout)
          (re-matches #"(?:[0-9]+h)?(?:[0-9]+m)?[0-9]+s" timeout)
@@ -346,9 +342,20 @@
              (and (pos? seconds) (> (- now-sec created) seconds)))
            (catch Exception _ false)))))
 
+(defn- expired-inactive?
+  "Runner reports the job timeout as whole seconds in Go duration form (1h0m0s).
+  Every container was created at or after its job started. Allow it the full
+  timeout from its own creation, even if it is just a helper between stages.
+  Count live work and ambiguous observations conservatively."
+  [container labels now-sec]
+  (and (#{"created" "exited" "dead"} (get container "State"))
+       (past-timeout? container labels now-sec)))
+
 (defn count-job-lanes
   "Count distinct GitLab jobs, including preparation and gaps between stages.
-  A job expires only if every container is inactive past its labeled timeout.
+  A job expires when every container is inactive past its labeled timeout, or
+  when only service containers remain running after all build/predefined
+  containers are inactive and every container is past its labeled timeout.
   Containers without a job ID count individually. Ignore the Dagger engines."
   [containers {:keys [runner-ids token-prefixes]} now-sec]
   (let [id->lane (into {} (keep (fn [[lane id]] (when (some? id) [(str id) lane]))) runner-ids)
@@ -358,14 +365,23 @@
         runners (for [c containers
                       :let [labels (get c "Labels")
                             names (get c "Names")
-                            job-id (get labels job-id-label-key)]
-                      :when (or job-id (get labels runner-type-label-key) (get labels lane-label-key))
+                            job-id (get labels job-id-label-key)
+                            rtype (get labels runner-type-label-key)]
+                      :when (or job-id rtype (get labels lane-label-key))
                       :when (not-any? #(str/includes? (str %) "dagger-engine") names)]
                   {:key (if job-id [:job job-id] [:container (or (get c "Id") names)])
                    :lane (container-lane labels names id->lane prefix->lane)
-                   :expired? (expired-inactive? c labels now-sec)})
+                   :service? (= rtype "service")
+                   :expired? (expired-inactive? c labels now-sec)
+                   :past-timeout? (past-timeout? c labels now-sec)})
+        job-expired? (fn [parts]
+                       (let [non-services (remove :service? parts)]
+                         (or (every? :expired? parts)
+                             (and (seq non-services)
+                                  (every? :expired? non-services)
+                                  (every? :past-timeout? parts)))))
         job-lane (fn [parts]
-                   (if (every? :expired? parts)
+                   (if (job-expired? parts)
                      :expired-inactive
                      (or (some :lane parts) :unattributed)))]
     (merge {:light 0 :medium 0 :heavy 0 :unattributed 0 :expired-inactive 0}

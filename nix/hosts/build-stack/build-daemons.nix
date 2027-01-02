@@ -391,6 +391,73 @@ let
       # Safety net if BuildKit cache ever grows (currently ~84 KiB on docker-mr).
       docker builder prune -f --reserved-space 20GB
 
+      # Sweep orphaned GitLab Runner service containers (and their exited
+      # build/predefined siblings) left behind past job timeout + 15m grace.
+      # Without this, dead CI jobs keep pgvector/rustfs running indefinitely,
+      # pinning named runner cache volumes and inflating controller heavy counts.
+      now_epoch="$(date -u +%s)"
+      inspect_err="$(mktemp)"
+      trap 'rm -f "$inspect_err"' EXIT
+
+      all_containers="$(docker ps -aq)"
+      orphan_removed=0
+      orphan_skipped=0
+      if [ -n "$all_containers" ]; then
+        orphan_ids="$(
+          printf '%s\n' "$all_containers" \
+            | xargs docker inspect 2>"$inspect_err" \
+            | jq -r --argjson now "$now_epoch" '
+                def parse_epoch:
+                  try (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) catch null;
+                def parse_timeout:
+                  try (
+                    capture("^((?<h>[0-9]+)h)?((?<m>[0-9]+)m)?((?<s>[0-9]+)s)$")
+                    | ((.h // "0" | tonumber) * 3600 + (.m // "0" | tonumber) * 60 + (.s // "0" | tonumber))
+                    | select(. > 0)
+                  ) catch null;
+                [ .[]
+                  | select(.Name | contains("dagger-engine") | not)
+                  | . as $c
+                  | ($c.Config.Labels["com.gitlab.gitlab-runner.job.id"] // "") as $jid
+                  | select($jid | test("^[1-9][0-9]*$"))
+                  | ($c.Config.Labels["com.gitlab.gitlab-runner.type"] // "") as $rtype
+                  | ($c.Config.Labels["com.gitlab.gitlab-runner.job.timeout"] // "" | parse_timeout) as $tmo
+                  | ($c.Created // "" | parse_epoch) as $cr
+                  | {id: $c.Id, jid: $jid, rtype: $rtype, state: $c.State.Status, expired: ($tmo != null and $cr != null and $cr > 0 and ($cr + $tmo + 900) < $now)}
+                ]
+                | group_by(.jid)
+                | .[]
+                | select(any(.[]; .rtype == "service" and (.state == "running" or .state == "created" or .state == "paused")))
+                | select(any(.[]; .rtype == "build" or .rtype == "predefined"))
+                | select(all(.[]; .rtype == "service" or (.state == "exited" or .state == "dead" or .state == "created")))
+                | select(all(.[]; .expired))
+                | .[].id
+              ' || true
+        )"
+        if [ -s "$inspect_err" ] && grep -viq 'no such object' "$inspect_err"; then
+          cat "$inspect_err" >&2
+          exit 1
+        fi
+        : > "$inspect_err"
+        while IFS= read -r cid; do
+          [ -n "$cid" ] || continue
+          if err="$(docker rm -f "$cid" 2>&1)"; then
+            orphan_removed=$((orphan_removed + 1))
+          else
+            case "$err" in
+              *"no such container"* | *"No such container"*)
+                orphan_skipped=$((orphan_skipped + 1))
+                ;;
+              *)
+                echo "error removing orphan container $cid: $err" >&2
+                exit 1
+                ;;
+            esac
+          fi
+        done <<< "$orphan_ids"
+      fi
+      echo "reaped orphan runner service containers: removed=$orphan_removed skipped=$orphan_skipped"
+
       # Sweep stale GitLab Runner cache volumes (^runner-.*-cache-). Persistent
       # Cargo/Dagger caches use host bind mounts, never named runner
       # volumes. Read .CreatedAt via the Docker API instead of traversing the
@@ -398,8 +465,6 @@ let
       # updating .CreatedAt (or _data mtime on subdir writes), so in_use from
       # `docker ps -aq` plus non-forced `docker volume rm` guard active mounts.
       cutoff_epoch="$(date -u -d '6 hours ago' +%s)"
-      inspect_err="$(mktemp)"
-      trap 'rm -f "$inspect_err"' EXIT
 
       all_containers="$(docker ps -aq)"
       in_use=""
