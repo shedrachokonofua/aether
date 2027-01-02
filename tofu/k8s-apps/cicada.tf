@@ -93,10 +93,15 @@ locals {
   # audit-release), and investigator (so/cicada !340; daimyo 1cc148b0 CRD is live),
   # plus bot mr.merged forwarding, LF-only diff approval, and console read retention.
   # No migrations or new env vars. Sandbox images and bundleVersion 31 stay unchanged.
-  cicada_release        = "5cf6fec82a099d6dfb25aeb1540588a7841c9ad9"
-  cicada_daimyo_release = "5cf6fec82a099d6dfb25aeb1540588a7841c9ad9"
+  # a252e7b3 (main pipeline 38231, build-image 151419, chart:publish 151421)
+  # restores per-operation prompts onto *-agy agents (so/cicada !358; agy harness
+  # does not yet consume operations[].harness.systemPrompt), plus intent-814 gate
+  # test and intent-680 Builder/Lead/Reviewer deadline linking & request naming.
+  # No migrations or new env vars. Sandbox images and bundleVersion 31 stay unchanged.
+  cicada_release        = "a252e7b335a248eb03150a1e79bebc9df9c7013c"
+  cicada_daimyo_release = "a252e7b335a248eb03150a1e79bebc9df9c7013c"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:7d5234c9fa6d986d66bbaf7428a9c443730370fe35f9e0b2a7214485fca4d3a6"
+  cicada_image_digest   = "sha256:6be4f3c7c351f02d2330207aa5b457f1fa7aa4f717c7c409a858c27d8946d437"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
