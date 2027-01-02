@@ -276,6 +276,7 @@ jq -e --argjson expected "$UNITS_JSON" '
     if ($unit | endswith("-protected")) then "build-protected" else "build-mr" end;
   def expect_calendar($unit):
     if ($unit | startswith("build-stack-docker-prune-")) then ["hourly", "10m"]
+    elif $unit == "build-stack-ci-tmp-clean-mr" then ["hourly", "5m"]
     else ["daily", "30m"] end;
   [
     $expected[] as $u |

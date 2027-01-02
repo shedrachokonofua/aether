@@ -320,11 +320,74 @@ let
       jq
     ];
     text = ''
-      # Keep dangling-only image prune: `docker image prune -a --filter until=48h`
-      # filters by image CreatedAt (not last-used/pulled), which would evict warm
-      # base images (alpine:3.21, gitlab-runner-helper, nixos/nix at epoch 0,
-      # and large CI images) whenever no container references them.
+      # Keep dangling-only prune for third-party base images:
+      # `docker image prune -a --filter until=48h` filters by CreatedAt rather
+      # than last-used, which would evict warm base images (alpine:3.21,
+      # gitlab-runner-helper, nixos/nix at epoch 0).
       docker image prune -f
+
+      # Per-repo GC for registry.gitlab.home.shdr.ch/* images: digest-pinned
+      # and SHA-tagged CI images (pop/ci ~5 GB, daimyo/ci ~3.8 GB, cicada/ci)
+      # are never dangling and piled up >150 GB. Keep the newest 2 per repo
+      # (1 when free disk < 120 GiB), never touching active container images.
+      keep_per_repo=2
+      avail_bytes="$(df -B1 --output=avail / | tail -n 1 | tr -d '[:space:]')"
+      if [ "$avail_bytes" -lt 128849018880 ]; then
+        keep_per_repo=1
+      fi
+      ps_ids="$(docker ps -aq)"
+      if [ -n "$ps_ids" ]; then
+        # shellcheck disable=SC2086
+        in_use_json="$(docker inspect --format '{{.Image}}' $ps_ids | sort -u | jq -R . | jq -s .)"
+      else
+        in_use_json='[]'
+      fi
+      img_ids="$(docker image ls --no-trunc -q | sort -u)"
+      reg_removed=0
+      reg_skipped=0
+      if [ -n "$img_ids" ]; then
+        # shellcheck disable=SC2086
+        rm_refs="$(docker image inspect --format '{{json .}}' $img_ids | jq -r -s --argjson in_use "$in_use_json" --argjson keep "$keep_per_repo" '
+          def repo_of:
+            if contains("@") then split("@")[0]
+            else (split(":")[:-1] | join(":"))
+            end;
+          map(
+            . as $img
+            | (($img.RepoTags // []) + ($img.RepoDigests // []))
+            | map(select(startswith("registry.gitlab.home.shdr.ch/")))
+            | select(length > 0)
+            | {
+                id: $img.Id,
+                created: ($img.Created // ""),
+                active: (($in_use | index($img.Id)) != null),
+                repo: (map(repo_of) | sort | .[0]),
+                refs: (sort | unique)
+              }
+          )
+          | group_by(.repo)
+          | .[]
+          | sort_by(.created) | reverse
+          | reduce .[] as $it ({kept: 0, drop: []};
+              if $it.active or (.kept < $keep) then
+                .kept += 1
+              else
+                .drop += $it.refs
+              end
+            )
+          | .drop[]
+        ')"
+        while IFS= read -r ref; do
+          [ -n "$ref" ] || continue
+          if docker image rm "$ref" >/dev/null 2>&1; then
+            reg_removed=$((reg_removed + 1))
+          else
+            reg_skipped=$((reg_skipped + 1))
+          fi
+        done <<< "$rm_refs"
+      fi
+      echo "pruned registry images (keep=$keep_per_repo/repo): removed=$reg_removed skipped=$reg_skipped"
+
       # Safety net if BuildKit cache ever grows (currently ~84 KiB on docker-mr).
       docker builder prune -f --reserved-space 20GB
 
@@ -1220,7 +1283,7 @@ in
     };
 
     systemd.services.build-stack-ci-tmp-clean-mr = {
-      description = "Reap idle (>24h) .aether-rust-cache slots under /var/cache/ci-tmp-mr";
+      description = "Reap idle (>24h, or oldest unlocked under <120 GiB free) .aether-rust-cache slots under /var/cache/ci-tmp-mr";
       path = with pkgs; [ coreutils findutils util-linux ];
       serviceConfig = allocationHooks "build-stack-ci-tmp-clean-mr" // {
         Type = "oneshot";
@@ -1239,8 +1302,7 @@ in
           rm -rf -- "$leftover"
         done
 
-        # Rename idle unlocked slots under the same root+slot flock protocol as
-        # .aether-rust-cache, then delete outside the root admission lock.
+        # First sweep any slot idle >24h under the shared root+slot flock protocol.
         reaped=()
         {
           exec 8<"$root"
@@ -1266,14 +1328,55 @@ in
         for trash in "''${reaped[@]}"; do
           rm -rf -- "$trash"
         done
-        echo "ci-tmp sweep complete: removed=''${#reaped[@]}"
+        removed="''${#reaped[@]}"
+
+        # Under root disk pressure (<120 GiB free), reclaim oldest-mtime idle unlocked
+        # slots one at a time until headroom returns to 120 GiB (restoring the full
+        # medium/heavy budget above build-budget-controller's 80 GiB floor). Active
+        # slots stay locked and untouched; deletion always runs outside lock 8.
+        target_bytes=$((120 * 1024 * 1024 * 1024))
+        pressure_removed=0
+        for _ in $(seq 1 32); do
+          avail_bytes="$(df -B1 --output=avail / | tail -n 1 | tr -d ' ')"
+          if [ "$avail_bytes" -ge "$target_bytes" ]; then
+            break
+          fi
+          trash=""
+          {
+            exec 8<"$root"
+            if ! flock -n 8; then
+              echo "ci-tmp admission lock busy during pressure reclaim; stopping"
+              break
+            fi
+            while IFS= read -r line; do
+              [ -n "$line" ] || continue
+              slot="''${line#* }"
+              [ -d "$slot" ] && [ ! -L "$slot" ] || continue
+              exec 9<"$slot"
+              if flock -n 9; then
+                trash="$root/.reap-$$-$(basename "$slot")"
+                mv -- "$slot" "$trash"
+                exec 9<&-
+                break
+              fi
+              exec 9<&-
+            done < <(find "$root" -maxdepth 1 -mindepth 1 -type d \( -name 'rust-v1-*' -o -name 'daimyo-*' \) -printf '%T@ %p\n' | sort -n)
+            exec 8<&-
+          }
+          [ -n "$trash" ] || break
+          rm -rf -- "$trash"
+          pressure_removed=$((pressure_removed + 1))
+        done
+
+        final_gib="$(df -BG --output=avail / | tail -n 1 | tr -d ' G')"
+        echo "ci-tmp sweep complete: idle_removed=$removed pressure_removed=$pressure_removed avail_gib=$final_gib"
       '';
     };
     systemd.timers.build-stack-ci-tmp-clean-mr = {
       wantedBy = [ "timers.target" ];
       timerConfig = {
-        OnCalendar = "daily";
-        RandomizedDelaySec = "30m";
+        OnCalendar = "hourly";
+        RandomizedDelaySec = "5m";
         Persistent = true;
       };
     };
