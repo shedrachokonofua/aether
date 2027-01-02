@@ -88,10 +88,15 @@ locals {
   # directs investigators to Sourcegull before cloning. It also sets role turn limits,
   # coalesces stuck reports and checks CI receipts before starting a release verifier.
   # No migrations or new env vars. Sandbox images and bundleVersion 31 stay unchanged.
-  cicada_release        = "b3387509e2e903646d9e9878ed92d70625721ed5"
-  cicada_daimyo_release = "b3387509e2e903646d9e9878ed92d70625721ed5"
+  # 5cf6fec8 (main pipeline 38155, build-image 151157, chart:publish 151159)
+  # rolls per-operation harness.systemPrompt splits for lead, reviewer (incl.
+  # audit-release), and investigator (so/cicada !340; daimyo 1cc148b0 CRD is live),
+  # plus bot mr.merged forwarding, LF-only diff approval, and console read retention.
+  # No migrations or new env vars. Sandbox images and bundleVersion 31 stay unchanged.
+  cicada_release        = "5cf6fec82a099d6dfb25aeb1540588a7841c9ad9"
+  cicada_daimyo_release = "5cf6fec82a099d6dfb25aeb1540588a7841c9ad9"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:411e37dc3983fd5639c003453fce8232be8236152bebb5894890b51c3db93b70"
+  cicada_image_digest   = "sha256:7d5234c9fa6d986d66bbaf7428a9c443730370fe35f9e0b2a7214485fca4d3a6"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
