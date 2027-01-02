@@ -98,10 +98,17 @@ locals {
   # does not yet consume operations[].harness.systemPrompt), plus intent-814 gate
   # test and intent-680 Builder/Lead/Reviewer deadline linking & request naming.
   # No migrations or new env vars. Sandbox images and bundleVersion 31 stay unchanged.
-  cicada_release        = "a252e7b335a248eb03150a1e79bebc9df9c7013c"
-  cicada_daimyo_release = "a252e7b335a248eb03150a1e79bebc9df9c7013c"
+  # 47fe0f8d (main pipeline 38269, build-image 151557, chart:publish 151559)
+  # adds plan-refusal retention (bc4ef337) and !337 merge-queue hardening: turn
+  # backoff on repeated fault yields/prep-hold expiries (migration
+  # 0030_merge_turn_backoff.sql), removal of cross-revision reuse and
+  # CICADA_REUSE_REPOS, GitLab merge-settings validation (replacing
+  # CICADA_SEMI_LINEAR_REPOS), and mandatory impact + saved-plan checks.
+  # No new env vars. Sandbox images and bundleVersion 31 stay unchanged.
+  cicada_release        = "47fe0f8dec3007519e8b2441217d707ff044948a"
+  cicada_daimyo_release = "47fe0f8dec3007519e8b2441217d707ff044948a"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:6be4f3c7c351f02d2330207aa5b457f1fa7aa4f717c7c409a858c27d8946d437"
+  cicada_image_digest   = "sha256:829ef19b96753cbd2a842fb2a2515d9b7de7f467805960c3cb9c15d03fb97aa2"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
