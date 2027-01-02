@@ -1,8 +1,8 @@
 # ClickHouse migration rehearsal
 
-The initial live release requires approval and a verified Cicada rollout of
-`monitoring-stack` before the dependent Goose step.
-No production release or live probe has been run as part of this rehearsal.
+This rehearsal uses disposable servers. For a live release, obtain owner
+approval before merging. The [main pipeline](../../docs/monitoring.md#clickhouse-catalog-and-migrations)
+can deploy the monitoring host and apply pending Goose migrations automatically.
 
 ## Release boundary
 
@@ -30,6 +30,10 @@ No production release or live probe has been run as part of this rehearsal.
   connections only, one for each inbound log line. Retain the producer
   changes from the IDS MRs. Their older SQL and playbook diffs would conflict
   with these migrations.
+- 056 adds comments to 55 tables and views. The helper permits a single
+  `MODIFY COMMENT` action in `otel`, `aether`, `zeek`, `suricata` or
+  `estate_updates`. The rehearsal verifies the whole target set in
+  `system.tables` and repeats the migration to check idempotence.
 - A change to the SQL or sample checks needs a matching NixOS activation.
   Observation uses read-only queries. A successful migration requires
   separate `goose_apply`, `goose_status` and `goose_sample` receipts. After a
@@ -55,82 +59,19 @@ No production release or live probe has been run as part of this rehearsal.
   versions in `default.yuba_goose_version`. NixOS rollback cannot undo
   ClickHouse DDL, data writes, or the separate ntfy WAL risk in !203.
 
-## Apply migration 055
+## Verify a release
 
-The owner must approve both the host deployment and the Goose run. The owner,
-or a person they authorize, runs them.
-
-**Reason.** The live ztunnel view matches the wrong field, so it misses
-connections. No infrastructure apply can run Goose while both stacks are
-preview-only.
-
-**Impact.** Step 1 activates every unapplied `monitoring-stack` change at that
-commit. Step 4 applies every pending migration through 055. That can include
-048 (web masking functions), 049 (Suricata alert projection), 050 (Suricata
-HTTP masking), 051 (rotated Zeek SSH logs), 052 (tailnet attribution),
-053 (Vigil arrivals) and 054 (CloudTrail landing). Step 3 shows which of them are
-pending. The new view counts only new log rows. It does not restore missing
-rows or change old rows. Old rows need a separate owner decision.
-
-**Before you start.** The change is merged. You have a clean checkout of the
-merge commit, a current `task login` and root SSH to `10.0.2.3`. No other
-NixOS activation of `monitoring-stack` runs during these steps, because a
-direct run has no Yuba activation guard.
-
-1. Deploy the host, from the repository root.
-
-   ```sh
-   nix develop --command task configure:monitoring-stack
-   ```
-
-2. In the `clickhouse/` directory of the same checkout, compute the expected
-   manifest (`MANIFEST`).
-
-   ```sh
-   sha256sum migrations/*.sql checks/sample.sql | sha256sum | cut -d' ' -f1
-   ```
-
-3. Observe. It prints `v1 CLI MANIFEST CURRENT`.
-
-   ```sh
-   ssh root@10.0.2.3 yuba-clickhouse-goose observe
-   ```
-
-4. Apply. Replace `CLI`, `MANIFEST` and `CURRENT` with the values from step 3.
-   It prints `ok 55`.
-
-   ```sh
-   echo 'CLI MANIFEST CURRENT 55' | ssh root@10.0.2.3 yuba-clickhouse-goose up
-   ```
-
-5. Check the recorded version. It prints `ok 55`.
-
-   ```sh
-   echo 'CLI MANIFEST 55 55' | ssh root@10.0.2.3 yuba-clickhouse-goose status
-   ```
-
-6. Check a fresh sample. It prints `ok 55`.
-
-   ```sh
-   echo 'CLI MANIFEST 55 55' | ssh root@10.0.2.3 yuba-clickhouse-goose sample
-   ```
-
-This route creates no Yuba `goose_apply`, `goose_status` or `goose_sample`
-receipts. The `ok 55` outputs of steps 4, 5 and 6 replace them.
-
-**Stop conditions.**
-
-- Stop before step 4 if `MANIFEST` differs from step 2 or the helper is missing.
-- Stop if `CURRENT` is not 0, 47, 48, 49, 50, 51, 52, 53, 54 or 55.
-- If `CURRENT` is 55, skip step 4.
-- Stop on any nonzero exit.
-- A `CURRENT` of 0 first checks the 047 baseline, then applies 048–055.
-- If only step 6 fails for lack of a new event, repeat step 6 after data
-  arrives.
+Check the [installed bundle and Yuba receipts](../../docs/monitoring.md#clickhouse-catalog-and-migrations).
+The MR jobs use disposable ClickHouse servers. Check the main pipeline for
+host activation, migration, status and sample results. The helper accepts
+only the final target in its installed bundle.
+`task configure:monitoring-stack-schema` is disabled and
+`clickhouse-reconcile.service` manages access grants only.
 
 ### Verify the flow view
 
-Step 6 does not read `aether.k8s_flows`. At least 15 minutes after step 4, run
+Migration 055 only counts new inbound tunnel connections. The Goose sample
+does not read `aether.k8s_flows`. At least 15 minutes after 055 takes effect, run
 these read-only queries. `flows` must be above zero and match `log_lines`.
 `latest_log` must be recent.
 
@@ -155,8 +96,8 @@ WHERE Timestamp >= now() - INTERVAL 10 MINUTE;
 
 ### Rollback
 
-- If the run stops before Goose records 055, fix the cause and repeat the same
-  `up` command. Step 3 gives the current values.
+- If the run stops before Goose records 055, inspect the failed job and the
+  installed bundle. Fix the cause before retrying with identical migration bytes.
 - If source log inserts fail because of the new view, run the emergency
   statement below. It needs separate owner approval.
 - After Goose records 055, a permanent reversal is a new forward migration.
@@ -166,8 +107,8 @@ WHERE Timestamp >= now() - INTERVAL 10 MINUTE;
 ### Emergency rollback statement
 
 This restores the view query from `29-k8s-flows.sql`. That query matches
-`ServiceName`, so it misses connections again. Goose still reports 55. Run it
-on the server with `clickhouse-client` as an administrator.
+`ServiceName`, so it misses connections again. The recorded Goose version
+stays unchanged. Run it on the server with `clickhouse-client` as an administrator.
 
 ```sql
 ALTER TABLE aether.k8s_flows_ztunnel_mv MODIFY QUERY
@@ -206,17 +147,10 @@ GROUP BY Minute, Source, SrcKind, SrcNamespace, SrcWorkload, SrcIP, DstKind, Dst
 ```
 
 
-## Production steps for 053
+## Audit arrival checks
 
-On `main` (`ca6edd55` / `!521`), `yuba.yml` defines `monitoring-stack` and
-`clickhouse` with `apply_enabled: true`. This change does not edit `yuba.yml`
-or `yuba.preview.yml`. `task configure:monitoring-stack-schema` is disabled.
-For a manual owner-approved run, the owner or an authorized person runs
-`task configure:monitoring-stack` and then `yuba-clickhouse-goose` (`observe`,
-`up`, `status`, `sample`). The run applies every pending migration through 053.
 [Audit arrival times](../../docs/monitoring.md#audit-arrival-times-goose-migration-053)
-gives the commands, pending migrations, stop conditions, impact and
-forward-only rollback.
+describes the 053 sample conditions, ingestion impact and forward-only recovery.
 
 ## Local check
 
@@ -239,19 +173,16 @@ access changes. Dictionary reads target the disposable instance. It derives
 the final migration version, expected history count, and temporary
 interruption successor (`final + 1`) from `clickhouse/migrations/*.sql`. It
 rehearses both fresh baseline adoption (`0 -> final`) and an upgrade from
-`051` through `052`, `053` and `054` to `final` (`051 -> 052 -> 053 -> 054 -> 055`). It checks
+`051` through each intermediate version to `final`. It checks
 `aether.tailnet_attributed_conn` on both IPv4 and IPv6 `zeek.conn` schemas
 (inside and outside the 60-second window, plus native IPv6 preservation) and
 drops the disposable `zeek.conn_hourly` view only when swapping the test
 `zeek.conn` table to IPv6. It uses local equivalents of the two container
-commands. The guest's Podman wiring, credentials, disk contents, actual live
-row samples and Cicada receipts still need proof.
+commands. To verify host activation and live data, check the Yuba receipts
+and read the live catalog after deployment.
 
-Release instructions for `052` (`aether.tailnet_attributed_conn`) and the exact
-`yuba-clickhouse-goose` operator sequence live in `docs/tailscale.md`. Do not
-enable preview stacks, and do not use `task configure:monitoring-stack-schema`
-(disabled) or `clickhouse-reconcile.service` (access grants only) to deploy
-schema migrations.
+See [the Zeek reader compatibility notes](../../docs/tailscale.md#release-sequence-for-zeek-reader-compatibility-052)
+for the tailnet view and its release dependencies.
 
 Note: `flake.nix` does not pin `clickhouse`, so supply ClickHouse `26.8.55.16`
 on `PATH` alongside the Nix-provided `goose` (`3.30.0`) and `util-linux`
@@ -261,8 +192,14 @@ GitHub binary need a `-version` shim stripping the leading `v`.
 
 ## What the script covers
 
-- Baseline to 055, and 051 to 052 to 053 to 054 to 055 on a second empty server.
-- A repeated run, and Goose killed after committed DDL in a test-only 056.
+- Fresh adoption and upgrades from 051 through the latest bundled version.
+- A repeated run and an interruption after committed DDL in a temporary
+  successor migration.
+- The exact 056 catalog changes, comment discovery and rejection of compound
+  actions, semicolons in comments and out-of-scope databases.
+- In the Zeek job, a full-disk refusal after 14 backfills must quote the
+  scratch allowance. After the fixture restores space the migration resumes
+  through cleanup and completion.
 - The ztunnel view at 055: an inbound tunnel line counts 1 flow at port 5432
   with 10/20 bytes, rejected cases add none, and malformed numbers keep the
   log insert. The view at 054 misses the inbound tunnel line.
@@ -365,6 +302,8 @@ Inbound tunnel line: 1 flow, port 5432, 10/20 bytes. Rejected cases added none. 
 Interrupted ztunnel ALTER repeat converged to the same catalog.
 ```
 
-Note: this rebased run has not yet re-executed the full rehearsal against
-055. Do not treat the lines above as a fresh 055 result until it runs.
+[Job 151648](https://gitlab.home.shdr.ch/so/aether/-/jobs/151648) verified
+the 054 → 055 upgrade followed by 056. [Job 151649](https://gitlab.home.shdr.ch/so/aether/-/jobs/151649)
+also verified Zeek recovery. The resume required 1,073,741,824 bytes after all
+14 backfills.
 

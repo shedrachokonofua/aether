@@ -5,21 +5,20 @@
 # and `sha256:<64-hex>` digests only.
 locals {
   # Pinned so/daimyo main commit SHA for chart `0.1.0-g<sha>` and CRDs.
-  # 1cc148b0 (main pipeline 38103, chart:publish 150957, sha256:d9896a27...):
-  # lease-group wait metrics by operation, per-operation harness.systemPrompt
-  # suffix (daimyo-agents.yaml), OIDC issuer discovery singleflight coalescing,
-  # stop retrying closed-session 409 job snapshots (zero SQL migrations vs d4e1d7e5),
-  # plus workflow admission deadline logs (624).
-  # Changed CRDs vs d4e1d7e5: daimyo-agents.yaml.
-  # Way back (chart/CRDs): revert to d4e1d7e51b9af8b0c6823988642e07af619ccdca.
+  # b36f09fc (main pipeline 38262, chart:publish 151516, sha256:9eabc2e9...):
+  # !296 stop settling max_turns as Completed, fail closed on limit marker in
+  # daimyo-a2a, preserve FailureReason::Limits in supervisor.rs, and log
+  # exit_status/max_turns/primary_model_calls on turn end (no CRD or SQL migration
+  # changes vs 1cc148b0).
+  # Way back (chart/CRDs): revert to 1cc148b0a60da592e4ef3ed377e94a88354ef996.
   # (DB has migrations 0175-0181; never revert earlier than d4e1d7e5.)
-  daimyo_chart_release = "1cc148b0a60da592e4ef3ed377e94a88354ef996"
-  daimyo_crd_release   = "1cc148b0a60da592e4ef3ed377e94a88354ef996"
+  daimyo_chart_release = "b36f09fc6895ac7704b2dad7f0bed115be8e799c"
+  daimyo_crd_release   = "b36f09fc6895ac7704b2dad7f0bed115be8e799c"
 
   # Server digest (chart helpers treat a `sha256:`-prefixed tag as `repo@sha256:...`).
-  # 1cc148b0 (main pipeline 38103, build:daimyo-server 150952).
-  # Way back: revert to sha256:ec06e2cbcd842f7aa6e3c63f27e5f90d82fc581d8a701cd8e164e1fe5f86ebc4 (d4e1d7e5).
-  daimyo_server_tag = "sha256:9905b31c4ea70b8fbb55036a51d8ff293367c100f0aa4cebcdb519d102b127a8"
+  # b36f09fc (main pipeline 38262, build:daimyo-server 151511).
+  # Way back: revert to sha256:9905b31c4ea70b8fbb55036a51d8ff293367c100f0aa4cebcdb519d102b127a8 (1cc148b0).
+  daimyo_server_tag = "sha256:35867257218cb9928260c5811f7914a494a19efdc66334bcdaad4ceb382ac116"
 
   # Sidecar digest.
   # 1cc148b0 (main pipeline 38103, build:daimyo-sidecar 150954).

@@ -60,6 +60,46 @@ DDL and storage configuration live in
 `clickhouse/20-otel-schema.sql` and
 `ansible/playbooks/monitoring_stack/clickhouse-config.d/aether-telemetry-storage.xml`.
 
+### ClickHouse catalog and migrations
+
+For table and view descriptions, query the live catalog with a telemetry reader.
+[Migration 056](../clickhouse/migrations/056_table_comments.sql) added comments
+to 55 objects, including the six profiling views. This query reads metadata only.
+
+```sql
+SELECT database, name, engine, sorting_key, comment
+FROM system.tables
+WHERE database IN ('otel', 'aether', 'zeek', 'suricata', 'estate_updates')
+  AND notEmpty(comment)
+ORDER BY database, name
+LIMIT 100
+```
+
+**Get approval for the host and database rollout before merging a migration.**
+Both stacks are active in [yuba.yml](../yuba.yml). The
+[main pipeline](../.gitlab/ci/yuba.yml) runs `yuba-apply` on changed stacks.
+It deploys the `monitoring-stack` closure with its bundled helper first.
+The dependent `clickhouse` stack then applies every pending Goose migration
+through the last version in that bundle. The separate
+[Zeek IPv6 storage operation](#zeek-ipv6-storage-owner-operation) remains manual.
+
+Check the job and Yuba receipts for the merged SHA. A new migration needs
+successful `goose_apply`, `goose_status` and `goose_sample` results.
+[Job 151728](https://gitlab.home.shdr.ch/so/aether/-/jobs/151728) applied 056.
+To check the installed version and manifest without writing, run these commands
+in the Nix dev shell from the repository root at the deployed commit.
+
+```sh
+host="root@$(yq -r '.monitoring_stack.ip' config/vm.yml)"
+ssh "$host" yuba-clickhouse-goose observe
+(cd clickhouse && sha256sum migrations/*.sql checks/sample.sql | sha256sum)
+```
+
+`observe` returns `v1 <goose-version> <manifest> <current>`. Compare the
+manifest with the local digest and the current version with the last migration
+in that checkout. If either differs, inspect the rollout and history before
+retrying. Never edit a sealed migration. A host rollback cannot reverse DDL.
+
 ### ClickHouse server memory cap
 
 `max_server_memory_usage` is 7516192768 bytes (7 GiB) on the 16 GiB guest. It is
@@ -1098,31 +1138,8 @@ table goes to Error. `grafana_readonly` already reads `aether.*`.
 
 #### Production release
 
-A merge changes nothing live for the existing database until the Goose run
-executes. `task configure:monitoring-stack-schema` is disabled. On `main`
-(`ca6edd55` / `!521`), `yuba.yml` defines `monitoring-stack` and `clickhouse`
-with `apply_enabled: true`. This change does not edit `yuba.yml` or
-`yuba.preview.yml`. For a manual owner-approved run, the owner or an
-authorized person runs the two steps below:
-
-1. From the merged commit, run `task configure:monitoring-stack`. This installs
-   the `yuba-clickhouse-goose` helper with the new SQL. It runs no migration.
-2. Run the helper on the monitoring stack. `up`, `status` and `sample` read one
-   line from standard input: Goose version, bundle hash, current version and
-   target version.
-
-```sh
-host="root@$(yq '.monitoring_stack.ip' config/vm.yml)"
-ssh "$host" yuba-clickhouse-goose observe   # v1 <goose> <hash> <current>
-# Compare <hash> with the merged commit:
-(cd clickhouse && sha256sum migrations/*.sql checks/sample.sql | sha256sum)
-echo '<goose> <hash> <current> 53' | ssh "$host" yuba-clickhouse-goose up
-echo '<goose> <hash> 53 53' | ssh "$host" yuba-clickhouse-goose status
-echo '<goose> <hash> 53 53' | ssh "$host" yuba-clickhouse-goose sample
-```
-
-`up` applies every pending migration through 053, not only this one. `observe`
-shows the current version. All later files are pending:
+Follow the [ClickHouse release procedure](#clickhouse-catalog-and-migrations).
+The migration history through the first catalog comments is listed below.
 
 | Version | File | Change |
 | ------- | ---- | ------ |
@@ -1133,14 +1150,11 @@ shows the current version. All later files are pending:
 | 051 | `051_zeek_ssh.sql` | Handles rotated Zeek SSH logs |
 | 052 | `052_tailnet_attributed_conn.sql` | Replaces `aether.tailnet_attributed_conn` for IPv4/IPv6 |
 | 053 | `053_vigil_audit_arrivals.sql` | Adds the arrival table and view |
+| 054 | `054_cloudtrail_events.sql` | Adds CloudTrail landing, deduplication and routing |
+| 055 | `055_ztunnel_flow_view.sql` | Counts inbound tunnel connections |
+| 056 | `056_table_comments.sql` | Describes 55 tables and views in the live catalog |
 
-Stop and report to the owner if one of these occurs:
-
-- `observe` fails, or reports a current version above 53.
-- The hash differs from the merged commit, or the last file there is not 053.
-- `up` or `status` does not print `ok 53`.
-- `sample` fails for a reason other than a missing post-migration sample.
-- New rows stop arriving in `otel.otel_logs`.
+Stop and investigate if a verification fails or new log rows stop arriving.
 
 `sample` needs new destination rows for versions 049 to 051 (`suricata.alert`,
 `suricata.http`, `zeek.ssh`). A quiet stream fails those three checks. For
@@ -1665,7 +1679,7 @@ GROUP BY ALL
 
 1. Approve the reader and host releases first. Merge publishes the host command. It does not switch Zeek writers or tables.
 2. Confirm `yuba-apply` activated the merged monitoring-stack closure. Confirm Metatron runs the digest in `tofu/k8s-apps/metatron_release.tf`. Use that same checkout and the normal admin Kubernetes context.
-3. On an existing volume, never replay 01–47. On an empty installation, use the existing fresh initialization and five legacy records. In both cases apply Goose 047 through the latest migration, including 048–055. Confirm status and samples. For a new installation use commissioning events before admitting normal traffic.
+3. On an existing volume, never replay 01–47. On an empty installation, use the existing fresh initialization and five legacy records. In both cases confirm the [Goose release](#clickhouse-catalog-and-migrations) reached the latest bundled migration and passed status and sample checks. For a new installation use commissioning events before admitting normal traffic.
 4. After host-closure-live passes, run `nix develop --command bash scripts/zeek-ipv6/run.sh preflight`. It changes no data. Continue only if the `disk` line and the `preflight` line both have status `ok`. If it refuses, stop. The live data has not changed.
 5. Run `nix develop --command task configure:monitoring-stack-zeek-ipv6`.
 6. Wait at least 2 hours after `cutover_at`, then run the command from step 5 again. The second run changes no data. If it is too early, it reports `empty` and you can run it again later.
