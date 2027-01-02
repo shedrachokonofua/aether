@@ -5,10 +5,10 @@
 # for Talos GPU nodes.
 
 locals {
-  nvidia_device_plugin_version = "v0.19.0"
-  dcgm_exporter_version        = "4.8.1"
-  nvidia_gpu_exporter_image    = "docker.io/utkuozdemir/nvidia_gpu_exporter:2.2.0"
-  nvidia_gpu_exporter_port     = 9835
+  nvidia_gpu_operator_version = "v26.7.3"
+  dcgm_exporter_version       = "4.8.1"
+  nvidia_gpu_exporter_image   = "docker.io/utkuozdemir/nvidia_gpu_exporter:2.2.0"
+  nvidia_gpu_exporter_port    = 9835
 
   # nodeSelector must NOT pin the Talos extension version label: the value
   # embeds driver+toolkit versions and changes on every Talos upgrade —
@@ -37,27 +37,14 @@ locals {
 }
 
 # =============================================================================
-# RuntimeClass — nvidia
+# NVIDIA GPU Operator (Talos v1.15+ NRI / CDI)
 # =============================================================================
-# Talos nvidia-container-toolkit extension registers the "nvidia" handler
-# in containerd. Workloads requesting GPU resources reference this class.
-
-resource "kubernetes_manifest" "nvidia_runtime_class" {
-  manifest = {
-    apiVersion = "node.k8s.io/v1"
-    kind       = "RuntimeClass"
-    metadata = {
-      name = "nvidia"
-    }
-    handler = "nvidia"
-  }
-}
-
-# =============================================================================
-# NVIDIA Device Plugin
-# =============================================================================
-# Advertises nvidia.com/gpu resources. Time-slicing is selected per node by
-# nvidia.com/device-plugin.config so smaller GPUs do not get overpacked.
+# Talos v1.15 dropped nvidia-container-runtime in favor of containerd NRI/CDI.
+# GPU Operator runs with driver.enabled=false (Talos system extensions supply
+# the 620.x open kernel modules + userspace libs under /usr/local), installs
+# the container toolkit under /var/lib/nvidia, registers the NRI plugin with
+# containerd, and manages the NVIDIA device plugin with per-node time-slicing.
+# No RuntimeClass ("nvidia") is required or created under NRI mode.
 
 resource "kubernetes_labels" "gpu_device_plugin_config" {
   for_each = local.gpu_node_device_plugin_configs
@@ -76,11 +63,8 @@ resource "kubernetes_labels" "gpu_device_plugin_config" {
 
 # Every container, including init, needs a memory limit before the pod cgroup
 # has one. Talos kills pods without a limit first under memory pressure
-# (docs/worklogs/talos-oom-sweeps-2026-08.md). Chart v0.19.0 applies
-# .Values.resources only to nvidia-device-plugin-ctr, leaving
-# nvidia-device-plugin-init and nvidia-device-plugin-sidecar with none.
-# These memory-only Container defaults cover those containers. They also apply
-# to any future gpu-system container without a memory limit.
+# (docs/worklogs/talos-oom-sweeps-2026-08.md). These memory-only Container
+# defaults cover operator/init/sidecar containers without explicit limits.
 resource "kubernetes_limit_range_v1" "gpu_system" {
   metadata {
     name      = "gpu-system-limits"
@@ -102,151 +86,134 @@ resource "kubernetes_limit_range_v1" "gpu_system" {
   }
 }
 
-resource "helm_release" "nvidia_device_plugin" {
+resource "helm_release" "nvidia_gpu_operator" {
   depends_on = [
     helm_release.cilium,
     kubernetes_labels.gpu_device_plugin_config,
     kubernetes_limit_range_v1.gpu_system,
-    kubernetes_manifest.nvidia_runtime_class,
   ]
 
-  name        = "nvidia-device-plugin"
-  repository  = "https://nvidia.github.io/k8s-device-plugin"
-  chart       = "nvidia-device-plugin"
+  name        = "gpu-operator"
+  repository  = "https://helm.ngc.nvidia.com/nvidia"
+  chart       = "gpu-operator"
   namespace   = module.namespace["gpu-system"].name
-  version     = local.nvidia_device_plugin_version
+  version     = local.nvidia_gpu_operator_version
   wait        = true
-  timeout     = 300
+  timeout     = 600
   max_history = 5
 
   values = [yamlencode({
-    config = {
-      default = "blackwell"
-      map = {
-        for name, replicas in local.gpu_device_plugin_configs : name => yamlencode({
-          version = "v1"
-          sharing = {
-            timeSlicing = {
-              resources = [{
-                name     = "nvidia.com/gpu"
-                replicas = replicas
+    driver = { enabled = false }
+
+    hostPaths = {
+      driverInstallDir = "/usr/local"
+    }
+
+    cdi = {
+      enabled          = true
+      nriPluginEnabled = true
+    }
+
+    toolkit = {
+      enabled    = true
+      installDir = "/var/lib/nvidia"
+      resources = {
+        requests = { memory = "128Mi" }
+        limits   = { memory = "512Mi" }
+      }
+    }
+
+    operator = {
+      nodeSelector = {
+        "kubernetes.io/os"   = "linux"
+        "kubernetes.io/arch" = "amd64"
+      }
+      resources = {
+        requests = { memory = "128Mi" }
+        limits   = { memory = "512Mi" }
+      }
+    }
+
+    devicePlugin = {
+      enabled = true
+      # GeForce GTX 1660 SUPER + open kernel modules on talos-smith lack NVML
+      # XID event support, causing the health-check loop to busy-spin (~1.5 cores).
+      env = [{
+        name  = "DP_DISABLE_HEALTHCHECKS"
+        value = "xids"
+      }]
+      resources = {
+        requests = { memory = "96Mi" }
+        limits   = { memory = "512Mi" }
+      }
+      config = {
+        create  = true
+        name    = "device-plugin-config"
+        default = "blackwell"
+        data = {
+          for name, replicas in local.gpu_device_plugin_configs : name => yamlencode({
+            version = "v1"
+            sharing = {
+              timeSlicing = {
+                resources = [{
+                  name     = "nvidia.com/gpu"
+                  replicas = replicas
+                }]
+              }
+            }
+          })
+        }
+      }
+    }
+
+    validator = {
+      resources = {
+        requests = { memory = "64Mi" }
+        limits   = { memory = "256Mi" }
+      }
+    }
+
+    # Enable bundled NFD scoped to GPU nodes so GPU Operator dynamically
+    # discovers Talos OS/kernel/PCI labels across future OS upgrades without
+    # running NFD workers on non-GPU or arm64 Pi nodes.
+    nfd = { enabled = true }
+    "node-feature-discovery" = {
+      master = {
+        nodeSelector = {
+          "kubernetes.io/arch" = "amd64"
+        }
+      }
+      gc = {
+        nodeSelector = {
+          "kubernetes.io/arch" = "amd64"
+        }
+      }
+      worker = {
+        affinity = {
+          nodeAffinity = {
+            requiredDuringSchedulingIgnoredDuringExecution = {
+              nodeSelectorTerms = [{
+                matchExpressions = [{
+                  key      = "extensions.talos.dev/nvidia-container-toolkit-lts"
+                  operator = "Exists"
+                }]
               }]
             }
           }
-        })
-      }
-    }
-
-    runtimeClassName = "nvidia"
-
-    gfd = { enabled = false }
-    nfd = { enabled = false }
-
-    # Memory request and limit for nvidia-device-plugin-ctr, with no CPU limit.
-    # Chart v0.19.0 ignores .Values.resources for init and sidecar, so
-    # kubernetes_limit_range_v1.gpu_system covers those containers.
-    resources = {
-      requests = { memory = "96Mi" }
-      limits   = { memory = "512Mi" }
-    }
-
-    affinity = {
-      nodeAffinity = {
-        requiredDuringSchedulingIgnoredDuringExecution = {
-          nodeSelectorTerms = [{
-            matchExpressions = [{
-              key      = "extensions.talos.dev/nvidia-container-toolkit-lts"
-              operator = "Exists"
-            }]
-          }]
         }
       }
     }
+
+    # Disable unused operator operands: we manage custom dcgm-exporter 4.8.1
+    # (custom thermal counters CSV) separately below.
+    gfd                = { enabled = false }
+    dcgmExporter       = { enabled = false }
+    migManager         = { enabled = false }
+    nodeStatusExporter = { enabled = false }
+    vfioManager        = { enabled = false }
+    vgpuDeviceManager  = { enabled = false }
+    ccManager          = { enabled = false }
   })]
-}
-
-# =============================================================================
-# Kyverno: disable the NVIDIA device-plugin XID health-check loop
-# =============================================================================
-# talos-smith's GPU is a GeForce GTX 1660 SUPER on the open kernel modules, which
-# lack NVML XID event support. The device plugin's health-check goroutine then
-# busy-spins on eventSet.Wait() (returns immediately, no sleep) and burns ~1.5 CPU
-# cores continuously — while the datacenter Blackwell node (talos-neo) blocks
-# properly and stays idle. The nvidia-device-plugin chart (v0.19.0) has no env
-# passthrough, so inject DP_DISABLE_HEALTHCHECKS=xids into the plugin container at
-# admission. Applies to all plugin pods: DaemonSet pods carry no spec.nodeName at
-# CREATE (the scheduler binds the node later), so per-node scoping is not possible
-# at the admission webhook. On talos-neo this trades XID auto-unhealthy detection
-# for DCGM/dmesg-based GPU fault alerting, which is acceptable for this cluster.
-resource "kubectl_manifest" "kyverno_nvidia_dp_disable_healthcheck_geforce_cel" {
-  depends_on = [helm_release.kyverno]
-
-  yaml_body = yamlencode({
-    apiVersion = "policies.kyverno.io/v1"
-    kind       = "MutatingPolicy"
-    metadata = {
-      name = "nvidia-dp-disable-healthcheck-geforce"
-      annotations = {
-        "policies.kyverno.io/title"       = "Disable NVIDIA device-plugin XID health check on GeForce node"
-        "policies.kyverno.io/category"    = "GPU"
-        "policies.kyverno.io/subject"     = "Pod"
-        "policies.kyverno.io/description" = "GeForce GTX 1660 SUPER + open kernel modules on talos-smith lack NVML XID event support, so the device-plugin health-check loop busy-spins (~1.5 cores). Injects DP_DISABLE_HEALTHCHECKS=xids into all nvidia-device-plugin pods; talos-neo relies on DCGM/dmesg for XID fault detection instead."
-      }
-    }
-    spec = {
-      failurePolicy      = "Ignore"
-      reinvocationPolicy = "IfNeeded"
-      evaluation = {
-        admission  = { enabled = true }
-        background = { enabled = false }
-      }
-      matchConstraints = {
-        namespaceSelector = {
-          matchLabels = {
-            "kubernetes.io/metadata.name" = "gpu-system"
-          }
-        }
-        objectSelector = {
-          matchLabels = {
-            "app.kubernetes.io/name" = "nvidia-device-plugin"
-          }
-        }
-        resourceRules = [{
-          apiGroups   = [""]
-          apiVersions = ["v1"]
-          operations  = ["CREATE"]
-          resources   = ["pods"]
-          scope       = "Namespaced"
-        }]
-      }
-      matchConditions = [{
-        name       = "has-nvidia-device-plugin-container"
-        expression = "object.spec.containers.exists(c, c.name == \"nvidia-device-plugin-ctr\")"
-      }]
-      mutations = [{
-        patchType = "ApplyConfiguration"
-        applyConfiguration = {
-          expression = <<-EOT
-            Object{
-              spec: Object.spec{
-                containers: [
-                  Object.spec.containers{
-                    name: "nvidia-device-plugin-ctr",
-                    env: [
-                      Object.spec.containers.env{
-                        name: "DP_DISABLE_HEALTHCHECKS",
-                        value: "xids"
-                      }
-                    ]
-                  }
-                ]
-              }
-            }
-          EOT
-        }
-      }]
-    }
-  })
 }
 
 # =============================================================================
@@ -361,25 +328,25 @@ locals {
 }
 
 resource "helm_release" "dcgm_exporter" {
-  depends_on = [helm_release.nvidia_device_plugin]
+  depends_on = [helm_release.nvidia_gpu_operator]
 
-  name        = "dcgm-exporter"
-  repository  = "https://nvidia.github.io/dcgm-exporter/helm-charts"
-  chart       = "dcgm-exporter"
-  namespace   = module.namespace["gpu-system"].name
-  version     = local.dcgm_exporter_version
-  wait        = true
-  timeout     = 300
-  max_history = 5
+  name         = "dcgm-exporter"
+  repository   = "https://nvidia.github.io/dcgm-exporter/helm-charts"
+  chart        = "dcgm-exporter"
+  namespace    = module.namespace["gpu-system"].name
+  version      = local.dcgm_exporter_version
+  wait         = true
+  timeout      = 300
+  force_update = true
+  max_history  = 5
 
   values = [yamlencode({
-    runtimeClassName = "nvidia"
-
     # Restart DaemonSet pods when the custom counters CSV changes: kubelet
     # does not hot-reload subPath ConfigMap mounts, and chart 4.8.1 has no
     # built-in checksum annotation (daemonset.yaml:40-43).
     podAnnotations = {
-      "checksum/metrics" = sha256(local.dcgm_exporter_custom_metrics)
+      "checksum/metrics"                     = sha256(local.dcgm_exporter_custom_metrics)
+      "nvidia.cdi.k8s.io/container.exporter" = "management.nvidia.com/gpu=all"
     }
 
     customMetrics = local.dcgm_exporter_custom_metrics
@@ -415,7 +382,7 @@ resource "helm_release" "dcgm_exporter" {
 # Scraped per-endpoint by the OTEL Deployment collector.
 
 resource "kubernetes_daemon_set_v1" "nvidia_gpu_exporter" {
-  depends_on = [helm_release.nvidia_device_plugin]
+  depends_on = [helm_release.nvidia_gpu_operator]
 
   metadata {
     name      = "nvidia-gpu-exporter"
@@ -437,11 +404,13 @@ resource "kubernetes_daemon_set_v1" "nvidia_gpu_exporter" {
         labels = {
           "app.kubernetes.io/name" = "nvidia-gpu-exporter"
         }
+        annotations = {
+          "nvidia.cdi.k8s.io/container.nvidia-gpu-exporter" = "management.nvidia.com/gpu=all"
+        }
       }
 
       spec {
-        runtime_class_name = "nvidia"
-        host_pid           = true
+        host_pid = true
 
         affinity {
           node_affinity {

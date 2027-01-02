@@ -939,7 +939,6 @@ resource "kubernetes_deployment_v1" "mingus_listener" {
       spec {
         automount_service_account_token = false
         enable_service_links            = false
-        runtime_class_name              = "nvidia"
         node_selector                   = local.gpu_neo_node_selector
 
         security_context {

@@ -398,8 +398,7 @@ resource "kubernetes_deployment_v1" "immich_ml" {
       }
 
       spec {
-        runtime_class_name = "nvidia"
-        node_selector      = local.gpu_node_selector
+        node_selector = local.gpu_node_selector
 
         container {
           name  = "immich-ml"

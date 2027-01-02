@@ -51,7 +51,7 @@ locals {
   # Upgrades go through `talosctl upgrade-k8s --to <version>` first (staged
   # control-plane/kubelet rollout); then this pin follows so applies don't
   # revert component images.
-  kubernetes_version = "v1.36.5"
+  kubernetes_version = "v1.38.0"
 
   # Cluster endpoint uses the API VIP for HA kubectl access
   talos_cluster_endpoint = "https://${local.talos_api_vip}:6443"

@@ -76,50 +76,45 @@ locals {
 locals {
   # Talos 1.14 stopped publishing ghcr.io/siderolabs/installer; installers
   # come from the Image Factory as metal-installer (talos_cluster.tf).
-  talos_version      = "v1.14.2"
-  talos_rpi_version  = "v1.14.2"
-  talos_rpi5_version = "v1.14.2"
+  talos_version      = "v1.15.0"
+  talos_rpi_version  = "v1.15.0"
+  talos_rpi5_version = "v1.15.0"
   # Boot media for first install / reinstall only (VMs boot from virtio0).
   # Kept separate so bumping the installed version doesn't swap the cdrom of
   # running VMs; nodes upgrade in place via `talosctl upgrade`.
   talos_iso_version = "v1.13.2"
 
   # Standard schematic: qemu-guest-agent + kata-containers + gVisor +
-  # binfmt-misc + lldpd + stargz-snapshotter. Sandbox runtimes are for amd64
-  # only; Pi nodes excluded due to GICv2 / ARM validation gaps.
-  # Generate at: https://factory.talos.dev/?arch=amd64&extensions=siderolabs%2Fbinfmt-misc&extensions=siderolabs%2Fgvisor&extensions=siderolabs%2Fkata-containers&extensions=siderolabs%2Flldpd&extensions=siderolabs%2Fqemu-guest-agent&extensions=siderolabs%2Fstargz-snapshotter&platform=nocloud
-  # Previous (qemu-guest-agent only): ce4c980550dd2ab1b17bbf2b08801c7eb59418eafe8f279833297925d67c7515
-  talos_schematic = "b3fca2d1171866364c88096e8243ff8a11eafd1a1af71067ddd8a2abc1ec55d5"
+  # binfmt-misc + lldpd (stargz-snapshotter dropped in v1.15.0 because it
+  # switches containerd's snapshotter from overlayfs to stargz on boot and
+  # breaks existing cached images when discard_unpacked_layers = true).
+  # Sandbox runtimes are for amd64 only; Pi nodes excluded due to GICv2 / ARM
+  # validation gaps.
+  talos_schematic = "b564f20fa813b0c249d3e47b591e940cf66bc2ef829255e886f5ce9f08c19297"
 
   # Raspberry Pi schematic: no VM-specific extensions. No kata (GICv2).
   talos_rpi_schematic = "ee21ef4a5ef808a9b7484cc0dda0f25075021691c8c09a276591eedb638ea1f9"
 
-  # Raspberry Pi 5 schematic: official sbc-raspberrypi rpi_5 overlay. No kata yet
-  # (would work on Pi5 GICv3 in principle, deferred until validated).
-  talos_rpi5_schematic = "a636242df247ad4aad2e36d1026d8d4727b716a3061749bd7b19651e548f65e4"
+  # Raspberry Pi 5 schematic: official sbc-raspberrypi rpi_5 overlay + lldpd.
+  # No kata yet (would work on Pi5 GICv3 in principle, deferred until validated).
+  talos_rpi5_schematic = "9794d61ab8bb4b574d6e13bf9f6b4230eb628e0d98f145678f0864ec39320673"
 
   # GPU schematics — two variants, selected per node via the gpu_input flag so
   # the input extension rolls out one node at a time:
   #   base  = NVIDIA container toolkit LTS + open kernel modules LTS (+ kata,
-  #           gvisor, etc). GPU nodes WITHOUT gpu_input use this.
+  #           gvisor, binfmt-misc, lldpd, qemu-guest-agent; no stargz).
   #   input = base + siderolabs/uinput, for nodes running the Sunshine game-server
   #           (gpu_input: true). uinput provides /dev/uinput for virtual
   #           keyboard/mouse/gamepad injection; Talos omits the input subsystem
-  #           from the base image. NOTE: siderolabs/joydev + uhid are NOT yet
-  #           published for v1.12.1 (build 400s with them) — uinput alone covers
-  #           evdev input; re-add joydev/uhid for legacy /dev/input/js* once they
-  #           ship for this Talos version.
-  # talos-smith runs the input schematic; talos-neo stays on base until its turn.
-  # Previous (no kata): 2e186944edfff6a15572ad75ec2b6f26b35e2542566d640dfcd2ad7c52a2df55
-  talos_nvidia_base_schematic = "1fa5d0f0c7a4c18c21248502be69570d133202ad46d644981e8034b63462087d"
-  # input = base + siderolabs/uinput. Build-verified 2026-06-27 (installer 200);
-  # d952c982… (base + joydev + uhid + uinput) 400s — joydev/uhid unpublished for v1.12.1.
-  talos_nvidia_schematic = "88dfed3cc7c944b6c235188339abc08fc0d507b127a45d3c3130f54315b557a4"
+  #           from the base image.
+  talos_nvidia_base_schematic = "2b0135539560e060ce5209661087e167603d95f6c39601ff744a6e7f216a4847"
+  # input = base + siderolabs/uinput.
+  talos_nvidia_schematic = "b0c323938866daf948ea855556c6aad9eac2374fdf241951aedd2ae3ef388506"
   # input + kernel console on ttyS0 (customization.extraKernelArgs:
   # console=ttyS0,115200n8 console=tty0). Nodes booted from a UKI take kernel
   # args only from the image, so serial_console nodes need their own schematic.
   # Selected by serial_console: true (talos-neo, panic capture).
-  talos_nvidia_serial_schematic = "80b29f97e7205fa0b62f49d61ce0002aa2d540610395b9a3bf1939b560cba660"
+  talos_nvidia_serial_schematic = "547f3099e18a2d7cef5a3d330108330203b1a04f105a688f6847562a81c9c6f6"
 }
 
 # Talos ISOs (nocloud platform) on each Talos host's own `local` storage, one

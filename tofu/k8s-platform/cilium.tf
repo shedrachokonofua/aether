@@ -6,7 +6,7 @@
 locals {
   # Also stamped by the chart on the cilium-secrets namespace (helm.sh/chart),
   # which namespace_contracts.tf mirrors.
-  cilium_version = "1.20.2"
+  cilium_version = "1.20.6"
 }
 
 resource "helm_release" "cilium" {

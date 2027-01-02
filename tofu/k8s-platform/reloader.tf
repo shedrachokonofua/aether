@@ -3,7 +3,7 @@
 # =============================================================================
 
 locals {
-  reloader_chart_version = "2.2.12"
+  reloader_chart_version = "2.2.21"
 }
 
 resource "helm_release" "reloader" {

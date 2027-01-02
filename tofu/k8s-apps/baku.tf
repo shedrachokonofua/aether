@@ -167,7 +167,6 @@ resource "kubernetes_deployment_v1" "mcp_baku" {
         share_process_namespace         = true
         automount_service_account_token = false
         enable_service_links            = false
-        runtime_class_name              = "nvidia"
         node_selector                   = local.gpu_neo_node_selector
 
         image_pull_secrets {

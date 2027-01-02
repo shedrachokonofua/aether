@@ -323,8 +323,6 @@ resource "kubernetes_deployment_v1" "jellyfin" {
         # No container here calls the Kubernetes API; do not mount a token.
         automount_service_account_token = false
 
-        runtime_class_name = "nvidia"
-
         node_selector = local.gpu_node_selector
 
         affinity {

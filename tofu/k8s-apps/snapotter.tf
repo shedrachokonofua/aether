@@ -133,7 +133,6 @@ resource "kubernetes_deployment_v1" "snapotter" {
 
       spec {
         enable_service_links = false
-        runtime_class_name   = "nvidia"
         node_selector        = local.snapotter_gpu_node_selector
 
         init_container {

@@ -460,7 +460,6 @@ resource "helm_release" "deskplane" {
       },
       {
         name              = "gpu"
-        runtimeClassName  = "nvidia"
         priorityClassName = local.deskplane_session_priority_class
         resources = {
           requests = {

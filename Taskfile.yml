@@ -266,7 +266,6 @@ tasks:
               - siderolabs/kata-containers
               - siderolabs/lldpd
               - siderolabs/qemu-guest-agent
-              - siderolabs/stargz-snapshotter
         YAML
         )"
 
@@ -284,7 +283,6 @@ tasks:
               - siderolabs/nvidia-container-toolkit-lts
               - siderolabs/nvidia-open-gpu-kernel-modules-lts
               - siderolabs/qemu-guest-agent
-              - siderolabs/stargz-snapshotter
         YAML
         )"
 

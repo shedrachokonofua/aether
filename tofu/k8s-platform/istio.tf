@@ -6,7 +6,7 @@
 # Enrolled namespaces: ai-serving, osemu-ehis-farms (labeled with istio.io/dataplane-mode=ambient)
 
 locals {
-  istio_version    = "1.30.5"
+  istio_version    = "1.32.2"
   istio_chart_repo = "https://blob.istio.io/istio-release/charts"
 }
 

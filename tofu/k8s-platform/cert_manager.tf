@@ -105,7 +105,7 @@ resource "helm_release" "cert_manager" {
   chart            = "cert-manager"
   namespace        = "cert-manager"
   create_namespace = false
-  version          = "v1.21.3"
+  version          = "v1.22.0"
   wait             = true
   timeout          = 300
 

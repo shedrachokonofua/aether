@@ -43,7 +43,7 @@ resource "terraform_data" "llama_idle" {
   ]
 
   provisioner "local-exec" {
-    command = "bash \"${path.module}/llama-idle.sh\""
+    command = "/bin/sh \"${path.module}/llama-idle.sh\""
     environment = {
       API         = local.kubernetes_provider_host
       NAMESPACE   = local.llama_swap_ns
@@ -410,8 +410,6 @@ resource "kubernetes_deployment_v1" "llama_swap" {
       }
 
       spec {
-        runtime_class_name = "nvidia"
-
         node_selector = local.gpu_neo_node_selector
 
         init_container {

@@ -154,8 +154,6 @@ resource "kubernetes_deployment_v1" "comfyui" {
       }
 
       spec {
-        runtime_class_name = "nvidia"
-
         node_selector = local.gpu_neo_node_selector
 
         init_container {

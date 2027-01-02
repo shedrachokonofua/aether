@@ -437,8 +437,7 @@ resource "kubernetes_deployment_v1" "game_server" {
       }
 
       spec {
-        runtime_class_name = "nvidia"
-        node_selector      = local.gpu_neo_node_selector
+        node_selector = local.gpu_neo_node_selector
 
         # Install the Xorg watchdog fix as an upstream user init script (see the
         # boot-fix header). Overwritten every start, so the ConfigMap stays the

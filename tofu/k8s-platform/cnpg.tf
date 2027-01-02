@@ -7,8 +7,8 @@
 
 locals {
   cnpg_namespace                  = "cnpg-system"
-  cnpg_chart_version              = "0.29.1"
-  cnpg_barman_cloud_chart_version = "0.8.1"
+  cnpg_chart_version              = "0.30.0"
+  cnpg_barman_cloud_chart_version = "0.9.0"
   cnpg_storage_class              = kubernetes_storage_class_v1.ceph_rbd.metadata[0].name
 
   # Shared Cluster spec knobs, referenced by every app Cluster.
