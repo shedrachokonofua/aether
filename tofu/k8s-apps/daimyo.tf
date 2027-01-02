@@ -2908,6 +2908,19 @@ resource "kubernetes_manifest" "daimyo_molecule_network_policy" {
           toFQDNs = [for host in distinct(flatten(values(local.daimyo_tasks_fqdns))) : { matchName = host }]
           toPorts = [{ ports = [{ port = "443", protocol = "TCP" }] }]
         },
+        {
+          # Baku's internal streaming HTTP file server (baku.tf, :8023) for
+          # Orion's `baku_files` Daimyo `fileRules` grant. Appended last so
+          # prior list indices never shift.
+          toEndpoints = [{
+            matchLabels = {
+              "app"                         = "baku"
+              "io.kubernetes.pod.namespace" = local.mcp_namespace
+            }
+          }]
+          toFQDNs = []
+          toPorts = [{ ports = [{ port = tostring(local.mcp_baku_files_port), protocol = "TCP" }] }]
+        },
       ]
     }
   }

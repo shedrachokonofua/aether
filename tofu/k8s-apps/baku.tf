@@ -17,7 +17,8 @@ locals {
   # Built by so/baku-mcp CI (linux/amd64): Baku + Blood + supergateway@4.2.1.
   # Tracks mutable :latest so aether-k8s-roller rolls mcp/baku automatically
   # on every push to so/baku-mcp main (Renovate + scripts/bump-baku.sh).
-  mcp_baku_image = "registry.gitlab.home.shdr.ch/so/baku-mcp:latest"
+  mcp_baku_image      = "registry.gitlab.home.shdr.ch/so/baku-mcp:latest"
+  mcp_baku_files_port = 8023
 }
 
 resource "kubernetes_persistent_volume_claim_v1" "mcp_baku_state" {
@@ -58,17 +59,33 @@ resource "kubernetes_manifest" "mcp_baku_cilium_network" {
         ingress = true
         egress  = true
       }
-      ingress = [{
-        fromEndpoints = [{
-          matchLabels = {
-            "io.kubernetes.pod.namespace" = local.meridian_namespace
-            "app.kubernetes.io/name"      = "meridian"
-          }
-        }]
-        toPorts = [{
-          ports = [{ port = tostring(local.mcp_port["baku"]), protocol = "TCP" }]
-        }]
-      }]
+      ingress = [
+        {
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.meridian_namespace
+              "app.kubernetes.io/name"      = "meridian"
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = tostring(local.mcp_port["baku"]), protocol = "TCP" }]
+          }]
+        },
+        {
+          # Internal streaming HTTP files server (PUT/GET /files/{path}) for
+          # Daimyo `fileRules` (§9.6): admitted strictly from daimyo-molecule.
+          fromEndpoints = [{
+            matchLabels = {
+              "io.kubernetes.pod.namespace" = local.daimyo_ns
+              "app.kubernetes.io/name"      = "daimyo"
+              "app.kubernetes.io/component" = "molecule"
+            }
+          }]
+          toPorts = [{
+            ports = [{ port = tostring(local.mcp_baku_files_port), protocol = "TCP" }]
+          }]
+        },
+      ]
       # Air-gapped authoring/render pod: /opt/baku, /opt/blood, and Cycles
       # kernels are baked into the image, so only DNS is permitted outbound.
       egress = [{
@@ -187,6 +204,11 @@ resource "kubernetes_deployment_v1" "mcp_baku" {
             name           = "baku-mcp"
           }
 
+          port {
+            container_port = local.mcp_baku_files_port
+            name           = "baku-files"
+          }
+
           env {
             name  = "NVIDIA_VISIBLE_DEVICES"
             value = "all"
@@ -200,6 +222,11 @@ resource "kubernetes_deployment_v1" "mcp_baku" {
           env {
             name  = "BAKU_PORT"
             value = tostring(local.mcp_port["baku"])
+          }
+
+          env {
+            name  = "BAKU_FILES_PORT"
+            value = tostring(local.mcp_baku_files_port)
           }
 
           env {
@@ -345,5 +372,27 @@ resource "kubernetes_deployment_v1" "mcp_baku" {
       # Kyverno sets priorityClassName from the namespace's tier.
       spec[0].template[0].spec[0].priority_class_name,
     ]
+  }
+}
+
+# Internal streaming HTTP files endpoint (PUT/GET /files/{path}) for Daimyo
+# `fileRules` (§9.6). Kept as a dedicated Service so mcp/baku's MCP listener
+# (:8022) and internal files listener (:8023) remain cleanly separated.
+resource "kubernetes_service_v1" "mcp_baku_files" {
+  metadata {
+    name      = "baku-files"
+    namespace = local.mcp_namespace
+    labels    = { app = "baku" }
+  }
+
+  spec {
+    selector = { app = "baku" }
+
+    port {
+      name        = "baku-files"
+      port        = local.mcp_baku_files_port
+      target_port = local.mcp_baku_files_port
+      protocol    = "TCP"
+    }
   }
 }
