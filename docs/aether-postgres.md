@@ -126,3 +126,26 @@ The December 18 catalog audit covered all 32 non-template databases, including t
 | Cicada, Helios, Metatron, Moira, Pop, Turmeric, X-Bridge | None | None | No additional installed extensions. |
 
 `tofu/k8s-apps/app_extensions.tf` declares retired extensions absent through CNPG after the application rollout. Keep the initial migration dependencies for Acta and Mnemo. Both applications replay historical migrations that require superuser-created extensions. To reintroduce an extension, change its desired state before deploying a migration that depends on it.
+
+## Staged rollout for pg_durable retry fix
+
+All 16 PG19 clusters move to the patched `so/aether-postgres` release from commit `9e7995dd344526c1cf08863fd975ff4e04f0d645` in five stages. Delphi uses the `bm25` OCI index digest. All other clusters use the standard OCI index digest from the same release. Both published indexes contain `linux/amd64` only. ARM64 is untested.
+
+The owner approves each stage merge request. Main CI `yuba-apply` applies each merged change at once. Do not run `yuba apply`, patch live resources, or use a transient digest override. Stop on a failed or deferred apply, an unhealthy cluster, lost backup protection, or missing delivery evidence. Do not start the next stage until live checks pass.
+
+| Stage | Clusters in `aether_postgres_digests` | Profile | Notes |
+| --- | --- | --- | --- |
+| 1 | `pharos` | Standard | Canary single-instance cluster. Short outage during restart. |
+| 2 | `assay`, `mnemo`, `helios`, `acta`, `x-bridge` | Standard | Five single-instance clusters. Leave the `x-bridge` recovery clone unchanged. |
+| 3 | `turmeric`, `metatron`, `daimyo`, `cicada`, `moira` | Standard | Replicated and control clusters (eight pods). |
+| 4 | `pop`, `orion`, `delphi` | Standard (`pop`, `orion`), BM25 (`delphi`) | Delivery clusters (five pods). Keep `pg_jetstream` SQL at `0.2.3`. |
+| 5 | `augur`, `osprey` | Standard | Unprotected single-instance clusters. Owner approval accepts the recovery risk. |
+
+The patched release builds `pg_durable` `0.2.9`, `pg_trickle` `0.108.3`, and `pg_lock_tree` `1.5.2` from pinned source. Extension versions do not change for those three extensions. Managed `pg_jetstream` SQL stays at `0.2.3` while the image ships `0.2.4` (`pg_jetstream--0.2.3--0.2.4.sql` is a comment-only library update).
+
+### Stage 1 record (Pharos)
+
+- Standard index digest: `sha256:15235b2c7e8c919ec484eb5df6af67a7bedbbcafd6983cc1068b48ad2425abd7`
+- AMD64 manifest digest: `sha256:a7c3dc3732927c5b3644a597856f284e1fc504307af82fe05f786b61a916d6aa`
+- Previous digest (rollback target): `sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2`
+- Rollback step: restore `pharos` to the previous digest in `tofu/k8s-apps/aether_postgres.tf` and merge after owner approval. No SQL rollback is needed. The old image brings back the `pg_durable` retry overflow defect.

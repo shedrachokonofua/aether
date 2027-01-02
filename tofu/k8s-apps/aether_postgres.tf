@@ -9,7 +9,7 @@ variable "aether_postgres_digests" {
     delphi   = "sha256:e702b51ce0d748b62d6053774317cf926edfeaa6e083b44966848b8f1132a467"
     orion    = "sha256:c270889c13d987daca9ff8e1974b84e07fad32e2a8358655c762bab2a2d2690b"
     mnemo    = "sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
-    pharos   = "sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
+    pharos   = "sha256:15235b2c7e8c919ec484eb5df6af67a7bedbbcafd6983cc1068b48ad2425abd7"
     assay    = "sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
     acta     = "sha256:c270889c13d987daca9ff8e1974b84e07fad32e2a8358655c762bab2a2d2690b"
     turmeric = "sha256:c807dbf32c9a53f96eb135cafc79c29c716f900a46c7f2faff793c99083ee4d2"
