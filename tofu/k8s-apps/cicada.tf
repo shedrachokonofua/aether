@@ -105,10 +105,15 @@ locals {
   # CICADA_REUSE_REPOS, GitLab merge-settings validation (replacing
   # CICADA_SEMI_LINEAR_REPOS), and mandatory impact + saved-plan checks.
   # No new env vars. Sandbox images and bundleVersion 31 stay unchanged.
-  cicada_release        = "47fe0f8dec3007519e8b2441217d707ff044948a"
-  cicada_daimyo_release = "47fe0f8dec3007519e8b2441217d707ff044948a"
+  # b64ed536 (main pipeline 38286, build-image 151666, chart:publish 151668)
+  # carries !354 (default-off ForgeAdapter/alpha-prime lander core) and !356
+  # (cicada-human-mr rechecks prepare-human-review before retries, defers
+  # missing_head_sha/unknown up to 4x, docs per-role maxTurns caps).
+  # No migrations or new env vars. Sandbox images and bundleVersion 31 stay unchanged.
+  cicada_release        = "b64ed53645876047f0b8dcd172b5b19ea28bdba8"
+  cicada_daimyo_release = "b64ed53645876047f0b8dcd172b5b19ea28bdba8"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:829ef19b96753cbd2a842fb2a2515d9b7de7f467805960c3cb9c15d03fb97aa2"
+  cicada_image_digest   = "sha256:8d04aa6fd64c1ad34d50e92eb42deb38c98753f1fa69c12e2f58c600977a7e00"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
