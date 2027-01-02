@@ -110,10 +110,16 @@ locals {
   # (cicada-human-mr rechecks prepare-human-review before retries, defers
   # missing_head_sha/unknown up to 4x, docs per-role maxTurns caps).
   # No migrations or new env vars. Sandbox images and bundleVersion 31 stay unchanged.
-  cicada_release        = "b64ed53645876047f0b8dcd172b5b19ea28bdba8"
-  cicada_daimyo_release = "b64ed53645876047f0b8dcd172b5b19ea28bdba8"
+  # 26f66d30 (main pipeline 38354, build-image 152057, chart:publish 152059)
+  # carries e8d8992e (alpha-prime GitLabForgeAdapter), f7d0347c (!362 human-mr
+  # cancel/bot-close), and 26f66d30 (isolated clone-free bounded audit-release:
+  # reviewer.auditing drops git-read, omits repository skill, deadline 15m,
+  # maxTurns 25 / childMaxTurns 5).
+  # No migrations or new env vars. Sandbox images and bundleVersion 31 stay unchanged.
+  cicada_release        = "26f66d300df8c4af9fe6eb5e0911fafaa0492453"
+  cicada_daimyo_release = "26f66d300df8c4af9fe6eb5e0911fafaa0492453"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:8d04aa6fd64c1ad34d50e92eb42deb38c98753f1fa69c12e2f58c600977a7e00"
+  cicada_image_digest   = "sha256:7d36614baf7a2ed6619da64737884a3cbaf6e800fac20209dd3278a2e8da7491"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
