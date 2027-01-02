@@ -21,6 +21,7 @@
 # that list names it, and a group reports the list of its LAST deployment.
 model_list:
   # llama-swap (K8s)
+  # startup_timeout lets deployment_adapter cap caller overrides and map timeouts to 504.
   # Each local model is one llama-server with no second deployment to fail over
   # to, so like every single-deployment route it gets only the 5 s router
   # cooldown (router_settings).
@@ -31,14 +32,20 @@ model_list:
       litellm_credential_name: llama_swap_credential
       use_chat_completions_api: true
       additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: false}
+      timeout: 150
+      stream_timeout: 150
+      num_retries: 0
+    model_info: {startup_timeout: 150, mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: false}
   - model_name: "aether/mistral-5-nano:think"
     litellm_params:
       model: "openai/mistral-5-nano:think"
       litellm_credential_name: llama_swap_credential
       use_chat_completions_api: true
       additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: false}
+      timeout: 150
+      stream_timeout: 150
+      num_retries: 0
+    model_info: {startup_timeout: 150, mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: false}
   #
   # Limits are llama-server's --ctx-size (llama_swap.tf); qwen4 loads its repo's
   # mmproj, so it reads images. llama-swap's setParamsByID overrides the client's
@@ -50,28 +57,40 @@ model_list:
       litellm_credential_name: llama_swap_credential
       use_chat_completions_api: true
       additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
+      timeout: 150
+      stream_timeout: 150
+      num_retries: 0
+    model_info: {startup_timeout: 150, mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: false, supports_vision: true}
   - model_name: "aether/qwen4-35b-a3b:code"
     litellm_params:
       model: "openai/qwen4-35b-a3b:code"
       litellm_credential_name: llama_swap_credential
       use_chat_completions_api: true
       additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+      timeout: 150
+      stream_timeout: 150
+      num_retries: 0
+    model_info: {startup_timeout: 150, mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
   - model_name: "aether/qwen4-35b-a3b:think"
     litellm_params:
       model: "openai/qwen4-35b-a3b:think"
       litellm_credential_name: llama_swap_credential
       use_chat_completions_api: true
       additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+      timeout: 150
+      stream_timeout: 150
+      num_retries: 0
+    model_info: {startup_timeout: 150, mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
   - model_name: "aether/qwen4-35b-a3b:xhigh"
     litellm_params:
       model: "openai/qwen4-35b-a3b:xhigh"
       litellm_credential_name: llama_swap_credential
       use_chat_completions_api: true
       additional_drop_params: ["reasoning_effort"]
-    model_info: {mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
+      timeout: 150
+      stream_timeout: 150
+      num_retries: 0
+    model_info: {startup_timeout: 150, mode: chat, max_input_tokens: 262144, supports_function_calling: true, supports_reasoning: true, supports_vision: true}
 
   # Clinepass models (https://api.cline.bot — OpenAI-compatible).
   # Cline legs are pins only (clinepass/*), not router members: Cline's

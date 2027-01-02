@@ -36,11 +36,13 @@ export CHATGPT_TEST_API_KEY
 
 "$PY" "$FIX/fake_backends.py" &
 FAKE_PID=$!
-litellm --config "$FIX/config.yaml" --port 4000 >/tmp/litellm.log 2>&1 &
-LLM_PID=$!
+LLM_PID=
 trap 'kill $FAKE_PID $LLM_PID 2>/dev/null || true' EXIT
 
-if ! "$PY" - <<'EOF'
+start_proxy() {
+  litellm --config "$1" --port 4000 >/tmp/litellm.log 2>&1 &
+  LLM_PID=$!
+  if ! "$PY" - <<'EOF'
 import time, urllib.request
 # On a busy node the import alone took over 60 s (job 112273). Wait up to 180 s.
 for _ in range(360):
@@ -52,10 +54,20 @@ for _ in range(360):
 else:
     raise SystemExit(1)
 EOF
-then
-  echo "FAIL: LiteLLM proxy did not become ready; log:" >&2
-  cat /tmp/litellm.log >&2
-  exit 1
-fi
+  then
+    echo "FAIL: LiteLLM proxy did not become ready; log:" >&2
+    cat /tmp/litellm.log >&2
+    exit 1
+  fi
+}
 
+start_proxy "$FIX/config.yaml"
 "$PY" "$FIX/test_contract.py"
+kill "$LLM_PID"
+wait "$LLM_PID" || true
+
+# Second proxy with the production router values (startup.py). The proxies run
+# one at a time because the CI job has 4Gi.
+"$PY" "$FIX/startup.py" "$FIX/config.yaml" >/tmp/startup.yaml
+start_proxy /tmp/startup.yaml
+"$PY" "$FIX/startup.py" || { tail -n 200 /tmp/litellm.log >&2; exit 1; }

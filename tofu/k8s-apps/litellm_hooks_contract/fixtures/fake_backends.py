@@ -67,6 +67,7 @@ SCENARIOS = {
 
 # Requested tier -> (model, fallbacks) for custom Moira scenarios.
 FILTER_ROUTES = {
+    "moira/startup": ("test/filter-early", ["aether/qwen4-35b-a3b"]),
     "moira/frontier": ("test/filter-early", ["test/filter-early-b", "test/step-stream"]),
     "moira/balanced": ("test/filter-late", ["test/step-stream"]),
     "moira/cyber": ("test/filter-early", ["test/step-chat"]),
@@ -215,7 +216,49 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, {"action": "route", "model": model,
                                 "fallbacks": fallbacks})
 
+    def _startup(self, path, body):
+        """A local model behind llama-swap (startup.py).
+
+        Nothing is sent, not even headers, for `silence` seconds, as during a
+        swap or a load. `stall_after_first` then sends one chunk and goes
+        silent. `ticks` sends that many chunks, one a second.
+        """
+        headers = {k.lower(): v for k, v in self.headers.items()}
+        REQUESTS.append({"path": path, "headers": headers, "body": body, "start": time.monotonic()})
+        time.sleep(CONTROL.get("silence", 0))
+
+        def chunk(delta, finish=None):
+            return b"data: " + json.dumps({
+                "id": "c", "object": "chat.completion.chunk", "created": 0, "model": "startup",
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+            }).encode() + b"\n\n"
+
+        try:
+            if not body.get("stream"):
+                return self._json(200, {
+                    "id": "c", "object": "chat.completion", "created": 0, "model": "startup",
+                    "choices": [{"index": 0, "finish_reason": "stop",
+                                 "message": {"role": "assistant", "content": "ready"}}],
+                })
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(chunk({"role": "assistant", "content": "ready"}))
+            self.wfile.flush()
+            if CONTROL.get("stall_after_first"):
+                time.sleep(CONTROL["stall_after_first"])
+            for _ in range(CONTROL.get("ticks", 0)):
+                time.sleep(1)
+                self.wfile.write(chunk({"content": "."}))
+                self.wfile.flush()
+            self.wfile.write(chunk({}, "stop") + b"data: [DONE]\n\n")
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the gateway gave up, which the silent cases expect
+        return None
+
     def _completion(self, path, body):
+        if body.get("model") == "startup":
+            return self._startup(path, body)
         model = body.get("model") or ""
         req_headers = {k.lower(): v for k, v in self.headers.items()}
         REQUESTS.append({"path": path, "headers": req_headers, "body": body})

@@ -838,6 +838,7 @@ class ContentFilterFailover(CustomLogger):
         retry["model"] = fallbacks[0]
         if fallbacks[1:]:
             retry["fallbacks"] = fallbacks[1:]
+        _single_local_attempt(retry)
         return retry
 
     @staticmethod
@@ -872,9 +873,7 @@ class ContentFilterFailover(CustomLogger):
                         "length from %s before any answer; failing over to %s",
                         data.get("model"), retry["model"],
                     )
-                    async for again in self._guard(await llm_router.acompletion(**retry), retry):
-                        yield again
-                    return
+                    break
                 if reason not in _CONTENT_FILTER_REASONS:
                     answered = answered or _answers(chunk)
                     yield chunk
@@ -892,8 +891,8 @@ class ContentFilterFailover(CustomLogger):
                     return
                 logger.warning("%s from %s before any answer; failing over to %s",
                                reason, data.get("model"), retry["model"])
-                async for again in self._guard(await llm_router.acompletion(**retry), retry):
-                    yield again
+                break
+            else:
                 return
         except Exception as exc:
             if not _is_timeout_error(exc):
@@ -904,21 +903,24 @@ class ContentFilterFailover(CustomLogger):
                 raise
             logger.warning("stream timeout from %s before any answer; failing over to %s",
                            data.get("model"), retry["model"])
-            while retry is not None:
-                try:
-                    next_stream = await llm_router.acompletion(**retry)
-                except Exception as open_exc:
-                    if not _is_timeout_error(open_exc):
-                        raise
-                    await self._report(retry, reason="timeout")
-                    retry = self._next(retry)
-                    if retry is None:
-                        raise
-                    logger.warning("stream timeout opening fallback; failing over to %s", retry["model"])
-                    continue
-                async for again in self._guard(next_stream, retry):
-                    yield again
-                return
+
+        # A timeout belongs to the leg that raised it. Never let the previous
+        # leg catch it and restart the same fallback list.
+        while retry is not None:
+            try:
+                next_stream = await llm_router.acompletion(**retry)
+            except Exception as open_exc:
+                if not _is_timeout_error(open_exc):
+                    raise
+                await self._report(retry, reason="timeout")
+                retry = self._next(retry)
+                if retry is None:
+                    raise
+                logger.warning("stream timeout opening fallback; failing over to %s", retry["model"])
+                continue
+            async for again in self._guard(next_stream, retry):
+                yield again
+            return
 
     async def async_post_call_streaming_iterator_hook(
         self, user_api_key_dict: Any, response: Any, request_data: dict
@@ -954,12 +956,67 @@ class ContentFilterFailover(CustomLogger):
 content_filter_failover = ContentFilterFailover()
 
 
+def _startup_bound(data: dict[str, Any]) -> float | None:
+    """`model_info.startup_timeout` of the deployment the router last picked."""
+    for bucket in ("metadata", "litellm_metadata"):
+        meta = data.get(bucket)
+        info = meta.get("model_info") if isinstance(meta, dict) else None
+        if isinstance(info, dict) and info.get("startup_timeout"):
+            return float(info["startup_timeout"])
+    return None
+
+
+def _single_local_attempt(data: dict[str, Any]) -> None:
+    """Remove request retry overrides before the router chooses a deployment.
+
+    The deployment budget applies only without a request budget. Keep other
+    fallback destinations, but never allow a second visit to a local route.
+    """
+    if "num_retries" not in data and not data.get("fallbacks"):
+        return
+    from litellm.proxy.proxy_server import llm_router
+
+    bounded = {
+        d["model_name"] for d in getattr(llm_router, "model_list", ())
+        if (d.get("model_info") or {}).get("startup_timeout")
+    }
+    model = data.get("model")
+    seen = {model} if isinstance(model, str) and model in bounded else set()
+    fallbacks = data.get("fallbacks") or []
+    if isinstance(fallbacks, list):
+        kept = []
+        for leg in fallbacks:
+            name = leg.get("model") if isinstance(leg, dict) else leg
+            if isinstance(name, str) and name in bounded:
+                if name in seen:
+                    continue
+                seen.add(name)
+                if isinstance(leg, dict):
+                    leg = {k: v for k, v in leg.items() if k != "num_retries"}
+            kept.append(leg)
+        if seen and fallbacks:
+            data["fallbacks"] = kept
+    if seen:
+        data.pop("num_retries", None)
+
+
+def _within_bound(value: Any, bound: float) -> float:
+    """A caller's shorter timeout, else the bound."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return bound
+    return seconds if 0 < seconds < bound else bound
+
+
 class DeploymentAdapter(CustomLogger):
     """Per-deployment request adaptation after LiteLLM picks a deployment.
 
     Runs once per attempt (primary, same-group retry, fallback), after the
     router has selected a deployment, so each attempt sees its own
-    `model_info` and adapts independently. Eight adaptations:
+    `model_info` and adapts independently. Adaptations:
+
+    - `startup_timeout` caps caller timeouts on each local attempt.
 
     - `supports_forced_tool_choice: false` softens a forced tool_choice
       (a dict, or the string "required") to "auto". Evidence: MiMo V2.6 Pro
@@ -1004,6 +1061,26 @@ class DeploymentAdapter(CustomLogger):
     dict over shallow-copied containers; nested objects are never mutated.
     """
 
+    async def async_pre_call_hook(
+        self, user_api_key_dict: Any, cache: Any, data: dict[str, Any], call_type: Any
+    ) -> None:
+        # Registered after moira_router, so `model` is the route it chose.
+        _single_local_attempt(data)
+
+    async def async_post_call_failure_hook(
+        self,
+        request_data: dict[str, Any],
+        original_exception: Exception,
+        user_api_key_dict: Any,
+        traceback_str: str | None = None,
+    ) -> None:
+        """A local startup timeout is a 504, which callers retry. LiteLLM says 408,
+        which Daimyo treats as final. A started stream carries it in its error event.
+
+        The status is set on the exception: /v1/messages ignores a replacement."""
+        if _startup_bound(request_data) is not None and _is_timeout_error(original_exception):
+            original_exception.status_code = 504
+
     async def async_pre_call_deployment_hook(self, kwargs: dict[str, Any], call_type: Any) -> dict | None:
         info = None
         deployment = None
@@ -1026,6 +1103,15 @@ class DeploymentAdapter(CustomLogger):
 
         out = dict(kwargs)
         changed = False
+
+        # A local model may wait for a llama-swap swap and load before its first
+        # byte. LiteLLM lets a request's timeout beat the deployment's, so cap it
+        # here, on every attempt: this also covers router calls made by hooks.
+        bound = info.get("startup_timeout")
+        if bound is not None:
+            for name in ("timeout", "stream_timeout"):
+                out[name] = _within_bound(out.get(name), bound)
+            changed = True
 
         tool_choice = out.get("tool_choice")
         forced = tool_choice == "required" or isinstance(tool_choice, dict)
