@@ -11,7 +11,8 @@ locals {
   # exit_status/max_turns/primary_model_calls on turn end (no CRD or SQL migration
   # changes vs 1cc148b0).
   # Way back (chart/CRDs): revert to 1cc148b0a60da592e4ef3ed377e94a88354ef996.
-  # (DB has migrations 0175-0181; never revert earlier than d4e1d7e5.)
+  # The database has migrations 0175 to 0181. Do not deploy 62f9cf18, b0b7efe8 or
+  # 272cef57 (chart, CRDs or images) on it. A repair must go forward.
   daimyo_chart_release = "b36f09fc6895ac7704b2dad7f0bed115be8e799c"
   daimyo_crd_release   = "b36f09fc6895ac7704b2dad7f0bed115be8e799c"
 
