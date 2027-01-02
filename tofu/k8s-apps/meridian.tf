@@ -262,7 +262,7 @@ locals {
         mcp      = "http://delphi.${local.delphi_namespace}.svc.cluster.local:8080/mcp"
         exchange = "delphi"
         tools    = { "delphi_*" = { name = "*" } }
-        only     = ["list_collections", "search", "get_record", "get_context", "sql_schema", "sql_query"]
+        only     = concat(local.meridian_delphi_read_tools, local.meridian_delphi_write_tools)
       }
       osprey = {
         about = "Upstream package intelligence & version-pinned documentation MCP server (OCI, Helm, GitHub, Cargo, npm, PyPI, Go, OpenTofu, Maven, Ansible, OSV advisories, Delphi hybrid docs search)."
@@ -420,10 +420,47 @@ locals {
     },
   )
 
-  # Orion agents get every Meridian source except Daimyo's and Cicada's human control planes.
-  meridian_orion_sources = sort([for name in keys(local.meridian_sources) : name if name != "daimyo" && name != "cicada"])
+  # Delphi tool tiers: keep non-owner callers strictly read-only.
+  # Legacy investigators/verifier/releaser retain their original 6 read tools;
+  # Orion agents get all 15 read tools; record_feedback/retract_feedback are
+  # reserved for the owner (keycloak/shdrch via ["*"] / explicit Orion actions).
+  meridian_delphi_legacy_read_tools = [
+    "list_collections",
+    "search",
+    "get_record",
+    "get_context",
+    "sql_schema",
+    "sql_query",
+  ]
+  meridian_delphi_read_tools = concat(local.meridian_delphi_legacy_read_tools, [
+    "pack_context",
+    "match_field",
+    "rank_candidates",
+    "recommend",
+    "collection_coverage",
+    "list_changes",
+    "graph_neighbors",
+    "graph_path",
+    "graph_subgraph",
+  ])
+  meridian_delphi_write_tools = [
+    "record_feedback",
+    "retract_feedback",
+  ]
+  meridian_delphi_legacy_read_access = [for tool in local.meridian_delphi_legacy_read_tools : "delphi:${tool}"]
+  meridian_delphi_read_access        = [for tool in local.meridian_delphi_read_tools : "delphi:${tool}"]
+
+  # Orion agents get every Meridian source except Daimyo's and Cicada's human control planes,
+  # and only the 15 read-only Delphi tools (feedback writes stay owner-only).
+  meridian_orion_sources = concat(
+    sort([for name in keys(local.meridian_sources) : name if name != "daimyo" && name != "cicada" && name != "delphi"]),
+    local.meridian_delphi_read_access,
+  )
   # Shared read-only evidence and skills list for both Cicada investigators so they cannot drift apart.
-  meridian_investigator_sources = ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
+  meridian_investigator_sources = concat(
+    ["so-skills", "augur-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "trivy", "osprey", "yuba-ro"],
+    local.meridian_delphi_legacy_read_access,
+  )
 
   meridian_config = {
     # Where a person lands after signing a source in, and where the sign-ins
@@ -501,9 +538,9 @@ locals {
       "daimyo/lead"             = ["so-skills", "diagram-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "osprey", "yuba-ro", "pop:deploy_get", "pop:feedback_get", "pop:feedback_list"]
       "daimyo/investigator"     = local.meridian_investigator_sources
       "daimyo/investigator-agy" = local.meridian_investigator_sources
-      "daimyo/verifier"         = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
+      "daimyo/verifier"         = concat(["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "trivy", "osprey", "yuba-ro"], local.meridian_delphi_legacy_read_access)
       # Checks each release before it merges and once it is live, as verifier did.
-      "daimyo/releaser" = ["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "delphi", "trivy", "osprey", "yuba-ro"]
+      "daimyo/releaser" = concat(["so-skills", "augur-skills", "sourcegull", "clickstack", "turmeric", "k8s-ro", "grafana-ro", "metatron", "augur", "trivy", "osprey", "yuba-ro"], local.meridian_delphi_legacy_read_access)
       # so/metatron: autonomous pentest swarm private-repo whitebox auditing.
       "daimyo/metatron-recon"    = ["sourcegull"]
       "daimyo/metatron-appsec"   = ["sourcegull", "deskplane"]
