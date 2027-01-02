@@ -89,8 +89,28 @@ resource "kubernetes_manifest" "mcp_baku_cilium_network" {
   }
 }
 
+# Serializes GPU work on talos-neo's shared RTX PRO 6000 Blackwell card
+# (`gpu_slots = 1`, `max_gpu_sessions = 1`, `gpu_min_free_mib = 2048`) so
+# concurrent sessions queue for one warm OptiX context instead of OOMing OIDN.
+resource "kubernetes_config_map_v1" "mcp_baku_config" {
+  metadata {
+    name      = "baku-config"
+    namespace = local.mcp_namespace
+    labels    = { app = "baku" }
+  }
+
+  data = {
+    "config.json" = jsonencode({
+      gpu_slots        = 1
+      max_gpu_sessions = 1
+      gpu_min_free_mib = 2048
+    })
+  }
+}
+
 resource "kubernetes_deployment_v1" "mcp_baku" {
   depends_on = [
+    kubernetes_config_map_v1.mcp_baku_config,
     kubernetes_manifest.mcp_baku_cilium_network,
     kubernetes_persistent_volume_claim_v1.mcp_baku_state,
     kubernetes_secret_v1.mcp_gitlab_registry,
@@ -120,6 +140,9 @@ resource "kubernetes_deployment_v1" "mcp_baku" {
     template {
       metadata {
         labels = { app = "baku" }
+        annotations = {
+          "aether.shdr.ch/config-sha" = sha256(kubernetes_config_map_v1.mcp_baku_config.data["config.json"])
+        }
       }
 
       spec {
@@ -224,6 +247,27 @@ resource "kubernetes_deployment_v1" "mcp_baku" {
             value = "/var/lib/baku/tmp"
           }
 
+          env {
+            name  = "BAKU_CONFIG"
+            value = "/etc/baku/config.json"
+          }
+
+          env {
+            name  = "BAKU_GPU_SLOTS"
+            value = "1"
+          }
+
+          env {
+            name  = "BAKU_GPU_MIN_FREE_MIB"
+            value = "2048"
+          }
+
+          volume_mount {
+            name       = "config"
+            mount_path = "/etc/baku"
+            read_only  = true
+          }
+
           volume_mount {
             name       = "state"
             mount_path = "/var/lib/baku"
@@ -266,6 +310,13 @@ resource "kubernetes_deployment_v1" "mcp_baku" {
               memory           = "10Gi"
               "nvidia.com/gpu" = "1"
             }
+          }
+        }
+
+        volume {
+          name = "config"
+          config_map {
+            name = kubernetes_config_map_v1.mcp_baku_config.metadata[0].name
           }
         }
 

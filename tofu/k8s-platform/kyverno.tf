@@ -29,11 +29,19 @@ resource "helm_release" "kyverno" {
     # Report churn was the largest write load on etcd: in 7.3 days the API
     # server took 1.66M PolicyReport writes, 0.80M EphemeralReport writes and
     # 1.65M EphemeralReport LISTs (2026-10-14). Nothing alerts on these
-    # reports. Audit results still come from background scans; admission-time
-    # reports and mutate/generate reports (which only say "mutated") are off,
-    # and the scan runs twice a day instead of hourly.
+    # reports. Worse, kyverno-reports-controller has a hardcoded 12s leader
+    # lease (no leaseDuration flag in 3.10.0), so etcd compaction stalls cause
+    # frequent restarts (132 in 3.75d on 2027-01-02), and every restart runs a
+    # full ~2,382-object background scan creating/deleting EphemeralReports even
+    # when results are empty (2,657 DELETE/30m cluster-wide; 441/30m = 9.8% of
+    # mutating calls on one apiserver). Admission webhooks stay fully enabled
+    # (16/17 ValidatingPolicies are Deny; only legacy-postgres-sts-retirement
+    # is Audit). Disable background scans and VAP reports to eliminate the
+    # restart-driven EphemeralReport storm; re-enable once compaction pauses
+    # no longer drop the 12s lease.
     features = {
-      admissionReports = { enabled = false }
+      admissionReports                 = { enabled = false }
+      validatingAdmissionPolicyReports = { enabled = false }
       reporting = {
         validate       = true
         imageVerify    = true
@@ -42,6 +50,7 @@ resource "helm_release" "kyverno" {
         generate       = false
       }
       backgroundScan = {
+        enabled                = false
         backgroundScanInterval = "12h"
       }
     }

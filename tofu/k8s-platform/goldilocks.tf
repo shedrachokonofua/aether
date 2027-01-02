@@ -27,11 +27,12 @@ resource "helm_release" "vpa_recommender" {
       enabled = true
       # History comes from VPA checkpoints (default storage), not Prometheus:
       # the monitoring stack moved to ClickHouse, which has no PromQL API.
-      # Advisor-only (updater/admission off): 10m interval cuts 174-VPA API +
-      # etcd PATCH churn by 10x (from ~365 PATCH/min to ~36/min) with zero loss.
+      # Advisor-only (updater/admission off; 24h histogram decay, 8d window):
+      # 1h interval cuts 196 Off-mode VPA + 220 checkpoint PATCH churn by 6x
+      # (~1,243 -> ~207 PATCH/30m cluster-wide) with negligible signal loss.
       extraArgs = {
         memory-saver         = "true"
-        recommender-interval = "10m"
+        recommender-interval = "1h"
         v                    = "2"
       }
       resources = {

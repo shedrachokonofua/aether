@@ -198,6 +198,14 @@ locals {
     }]
   }
 
+  # Default Barman sidecar resources for every ObjectStore in this file without
+  # an explicit override (matches the litellm/orion/helios/mingus/turmeric
+  # precedent).
+  cnpg_default_sidecar_resources = {
+    requests = { cpu = "100m", memory = "256Mi" }
+    limits   = { memory = "512Mi" }
+  }
+
   cnpg_backup_specs = {
     for name, target in local.cnpg_backup_targets : name => {
       target          = "primary"
@@ -247,6 +255,9 @@ resource "kubectl_manifest" "mnemo_recovery_object_store" {
         destinationPath = "s3://${local.db_backup_bucket}/cnpg/infra/${local.mnemo_cnpg}"
       })
       retentionPolicy = local.cnpg_backup_targets["mnemo"].retention
+      instanceSidecarConfiguration = {
+        resources = local.cnpg_default_sidecar_resources
+      }
     }
   })
 }
@@ -265,17 +276,13 @@ resource "kubectl_manifest" "cnpg_barman_object_store" {
         "aether.sh/backup-kind"        = "cnpg"
       }
     }
-    spec = merge(
-      {
-        configuration   = local.cnpg_backup_specs[each.key].barmanObjectStore
-        retentionPolicy = each.value.retention
-      },
-      try(each.value.instance_sidecar_resources, null) == null ? {} : {
-        instanceSidecarConfiguration = {
-          resources = each.value.instance_sidecar_resources
-        }
-      },
-    )
+    spec = {
+      configuration   = local.cnpg_backup_specs[each.key].barmanObjectStore
+      retentionPolicy = each.value.retention
+      instanceSidecarConfiguration = {
+        resources = try(each.value.instance_sidecar_resources, null) != null ? each.value.instance_sidecar_resources : local.cnpg_default_sidecar_resources
+      }
+    }
   })
 }
 
@@ -399,6 +406,9 @@ resource "kubectl_manifest" "daimyo_backup_store" {
         }
         wal  = { compression = "gzip" }
         data = { compression = "gzip" }
+      }
+      instanceSidecarConfiguration = {
+        resources = local.cnpg_default_sidecar_resources
       }
     }
   })

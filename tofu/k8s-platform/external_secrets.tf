@@ -60,6 +60,15 @@ resource "helm_release" "external_secrets" {
       enabled = false
     }
 
+    # Default --store-requeue-interval=5m re-validates all 112 per-namespace
+    # SecretStores ~6x/30m (~668 status PATCH/30m cluster-wide; 241/30m = 5.4%
+    # on one apiserver). 1h matches ExternalSecret refreshInterval (~56/30m,
+    # -92%) while keeping watch-driven spec reconciles and ExternalSecret
+    # refreshes immediate.
+    extraArgs = {
+      "store-requeue-interval" = "1h"
+    }
+
     resources = {
       requests = {
         cpu    = "50m"

@@ -65,6 +65,13 @@ resource "helm_release" "cnpg" {
       requests = { cpu = "100m", memory = "128Mi" }
       limits   = { cpu = "500m", memory = "512Mi" }
     }
+
+    # Single replica (chart default replicaCount = 1; remove if scaling >1):
+    # leader election protects nothing here, and 5-minute etcd compaction
+    # pauses cause lease-renewal exits. Matches plugin-barman-cloud below.
+    additionalArgs = ["--leader-elect=false"]
+    # Disable RollingUpdate overlap when --leader-elect=false (replicaCount = 1).
+    updateStrategy = { type = "Recreate" }
   })]
 }
 

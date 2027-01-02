@@ -1,8 +1,70 @@
-# MR pipelines check formatting, lockfile-consistent init, and schema for k8s-apps without credentials or state.
-k8s-apps-tofu-validate:
+# Shared MR OpenTofu validation template (no credentials or state).
+# Uses the shared MR plugin cache (/var/cache/tofu-plugins, mounted from
+# /var/cache/tofu-plugins-mr on build-stack) under flock. OpenTofu 1.12+
+# initializes offline from TF_PLUGIN_CACHE_DIR once warm (zero registry calls)
+# while still fetching, verifying, and caching newly bumped provider versions.
+# Do not replace this with a filesystem_mirror-only .tfrc on build-stack:
+# /var/cache/yuba/providers lives only on management-stack.
+.tofu-validate:
   stage: test
   tags: [build-stack-medium]
   image: $NIX_CI_IMAGE
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  before_script:
+    - |
+      if [ -d /var/cache/tofu-plugins ] && [ -w /var/cache/tofu-plugins ]; then
+        export TF_PLUGIN_CACHE_DIR=/var/cache/tofu-plugins
+      elif [ -d /cache ] && [ -w /cache ]; then
+        export TF_PLUGIN_CACHE_DIR=/cache/tofu-plugins
+        mkdir -p "$TF_PLUGIN_CACHE_DIR"
+      fi
+  script:
+    - |
+      set -eu
+      sh scripts/ci-nix-run.sh bash opentofu util-linux -- bash -c '
+        set -euo pipefail
+        tofu -chdir="$TOFU_STACK_DIR" fmt -check -recursive -diff
+        if [ -n "${TF_PLUGIN_CACHE_DIR:-}" ]; then
+          flock "$TF_PLUGIN_CACHE_DIR/.lock" tofu -chdir="$TOFU_STACK_DIR" init -backend=false -input=false -lockfile=readonly
+        else
+          tofu -chdir="$TOFU_STACK_DIR" init -backend=false -input=false -lockfile=readonly
+        fi
+        tofu -chdir="$TOFU_STACK_DIR" validate
+      '
+
+# MR pipelines check formatting, lockfile-consistent init, and schema for
+# identity, kestra-flows, and k8s-apps without credentials or state.
+identity-tofu-validate:
+  extends: .tofu-validate
+  variables:
+    TOFU_STACK_DIR: tofu/identity
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - tofu/identity/**/*
+        - .gitlab-ci.yml
+        - .gitlab/ci/tofu.yml
+        - scripts/ci-nix-run.sh
+        - flake.lock
+
+kestra-flows-tofu-validate:
+  extends: .tofu-validate
+  variables:
+    TOFU_STACK_DIR: tofu/home/kestra-flows
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - tofu/home/kestra-flows/**/*
+        - .gitlab-ci.yml
+        - .gitlab/ci/tofu.yml
+        - scripts/ci-nix-run.sh
+        - flake.lock
+
+k8s-apps-tofu-validate:
+  extends: .tofu-validate
+  variables:
+    TOFU_STACK_DIR: tofu/k8s-apps
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
@@ -11,40 +73,18 @@ k8s-apps-tofu-validate:
         - .gitlab/ci/tofu.yml
         - scripts/ci-nix-run.sh
         - flake.lock
-  variables:
-    NIX_CONFIG: "experimental-features = nix-command flakes"
-  script:
-    - |
-      set -eu
-      if [ -d /var/cache/tofu-plugins ] && [ -w /var/cache/tofu-plugins ]; then
-        export TF_PLUGIN_CACHE_DIR=/var/cache/tofu-plugins
-      elif [ -d /cache ] && [ -w /cache ]; then
-        export TF_PLUGIN_CACHE_DIR=/cache/tofu-plugins
-        mkdir -p "$TF_PLUGIN_CACHE_DIR"
-      fi
-      sh scripts/ci-nix-run.sh bash opentofu util-linux -- bash -c '
-        set -euo pipefail
-        tofu -chdir=tofu/k8s-apps fmt -check -recursive
-        if [ -n "${TF_PLUGIN_CACHE_DIR:-}" ]; then
-          flock "$TF_PLUGIN_CACHE_DIR/.lock" tofu -chdir=tofu/k8s-apps init -backend=false -input=false -lockfile=readonly
-        else
-          tofu -chdir=tofu/k8s-apps init -backend=false -input=false -lockfile=readonly
-        fi
-        tofu -chdir=tofu/k8s-apps validate
-      '
 
 # MR pipelines check formatting, lockfile-consistent init, schema, and the
 # rendered otel-daemonset and trivy-operator config for k8s-platform without
 # credentials or state. Falls back to a lockfile-verified filesystem mirror
 # if the provider registry is unreachable.
 k8s-platform-tofu-validate:
-  stage: test
-  tags: [build-stack-medium]
-  image: $NIX_CI_IMAGE
+  extends: .tofu-validate
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - tofu/k8s-platform/**/*
+        - tofu/home/modules/namespace/**/*
         - .gitlab-ci.yml
         - .gitlab/ci/tofu.yml
         - scripts/ci-otel-node-config.sh
@@ -52,17 +92,9 @@ k8s-platform-tofu-validate:
         - scripts/ci-trivy-operator-config.sh
         - scripts/ci-nix-run.sh
         - flake.lock
-  variables:
-    NIX_CONFIG: "experimental-features = nix-command flakes"
   script:
     - |
       set -eu
-      if [ -d /var/cache/tofu-plugins ] && [ -w /var/cache/tofu-plugins ]; then
-        export TF_PLUGIN_CACHE_DIR=/var/cache/tofu-plugins
-      elif [ -d /cache ] && [ -w /cache ]; then
-        export TF_PLUGIN_CACHE_DIR=/cache/tofu-plugins
-        mkdir -p "$TF_PLUGIN_CACHE_DIR"
-      fi
       sh scripts/ci-nix-run.sh bash opentofu util-linux kubernetes-helm crane yq-go git jq curl gnutar gzip gawk gnused coreutils findutils diffutils python3 openssl -- bash -c '
         set -euo pipefail
         tofu -chdir=tofu/k8s-platform fmt -check -recursive -diff

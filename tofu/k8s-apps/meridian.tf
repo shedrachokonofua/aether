@@ -56,7 +56,11 @@ locals {
   # it answers. An older Meridian refuses a configuration that names `redact`,
   # so remove it before a rollback.
   # 364f7326 (main pipeline 34293): !54 multi-audience RFC 8693 exchange (`exchange = ["cicada", "daimyo"]`).
-  meridian_release = "364f73264e2c2426b30e17dd0c9ef3eaab193727"
+  # afb09d3f (main pipeline 38102): !60 allow skills matching an MCP source name
+  # (drop upstream skill:// resources at mount boundary instead of filtering by
+  # source name, restoring `shop` and `baku` skills); also includes !58/!59
+  # bounded HTTP refresh recovery and chart latest-tag default since 364f7326.
+  meridian_release = "afb09d3f542d087938321581f8c6b21cb504a0fe"
   meridian_labels = {
     "app.kubernetes.io/name"       = "meridian"
     "app.kubernetes.io/managed-by" = "opentofu"
