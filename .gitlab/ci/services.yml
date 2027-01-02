@@ -1,6 +1,6 @@
 molecule-pin:
   stage: test
-  tags: [build-stack-medium]
+  tags: [build-stack-light]
   image: $NIX_CI_IMAGE
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'
@@ -54,7 +54,7 @@ litellm-hooks-contract:
 # contacts the router.
 router-validate:
   stage: test
-  tags: [build-stack-medium]
+  tags: [build-stack-light]
   image: $NIX_CI_IMAGE
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push")'

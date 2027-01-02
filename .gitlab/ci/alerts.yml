@@ -64,14 +64,41 @@ cloud-audit-alert-sql:
   script:
     - |
       set -eu
-      sh scripts/ci-nix-run.sh bash yq-go git jq curl gnutar gzip coreutils gawk gnused gnugrep -- bash -c '
+      sh scripts/ci-nix-run.sh bash util-linux yq-go git jq curl gnutar gzip coreutils gawk gnused gnugrep -- bash -c '
         set -euo pipefail
         name="clickhouse-common-static-$CLICKHOUSE_VERSION"
-        curl -sSfL --retry 3 -o /tmp/clickhouse.tgz \
-          "https://github.com/ClickHouse/ClickHouse/releases/download/v$CLICKHOUSE_VERSION-lts/$name-amd64.tgz"
-        echo "$CLICKHOUSE_SHA256  /tmp/clickhouse.tgz" | sha256sum -c -
-        tar -xzf /tmp/clickhouse.tgz -C /tmp "$name/usr/bin/clickhouse"
-        export PATH="/tmp/$name/usr/bin:$PATH"
+        cache_root=""
+        if [ -d /var/cache/ci-xdg ] && [ -w /var/cache/ci-xdg ]; then
+          cache_root="/var/cache/ci-xdg/clickhouse"
+        elif [ -d /cache ] && [ -w /cache ]; then
+          cache_root="/cache/clickhouse"
+        fi
+        bin_dir="/tmp/$name/usr/bin"
+        if [ -n "$cache_root" ]; then
+          mkdir -p "$cache_root"
+          cached_bin="$cache_root/$CLICKHOUSE_VERSION-$CLICKHOUSE_SHA256"
+          exec 9>"$cache_root/.lock"
+          flock 9
+          if [ ! -x "$cached_bin" ]; then
+            tmp_dir="$(mktemp -d)"
+            curl -sSfL --retry 3 -o "$tmp_dir/clickhouse.tgz" \
+              "https://github.com/ClickHouse/ClickHouse/releases/download/v$CLICKHOUSE_VERSION-lts/$name-amd64.tgz"
+            echo "$CLICKHOUSE_SHA256  $tmp_dir/clickhouse.tgz" | sha256sum -c -
+            tar -xzf "$tmp_dir/clickhouse.tgz" -C "$tmp_dir" "$name/usr/bin/clickhouse"
+            install -m 0755 "$tmp_dir/$name/usr/bin/clickhouse" "$cached_bin.tmp.$$"
+            mv -f "$cached_bin.tmp.$$" "$cached_bin"
+            rm -rf "$tmp_dir"
+          fi
+          exec 9>&-
+          mkdir -p "$bin_dir"
+          ln -sf "$cached_bin" "$bin_dir/clickhouse"
+        else
+          curl -sSfL --retry 3 -o /tmp/clickhouse.tgz \
+            "https://github.com/ClickHouse/ClickHouse/releases/download/v$CLICKHOUSE_VERSION-lts/$name-amd64.tgz"
+          echo "$CLICKHOUSE_SHA256  /tmp/clickhouse.tgz" | sha256sum -c -
+          tar -xzf /tmp/clickhouse.tgz -C /tmp "$name/usr/bin/clickhouse"
+        fi
+        export PATH="$bin_dir:$PATH"
         # The release expects the FHS loader, which this image does not have.
         # Patching the binary instead would break its own checksum.
         if [[ ! -e /lib64/ld-linux-x86-64.so.2 ]]; then

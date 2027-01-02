@@ -3,7 +3,7 @@
   "timezone": "America/Toronto",
   "prConcurrentLimit": 6,
   "branchConcurrentLimit": 8,
-  "prHourlyLimit": 10,
+  "prHourlyLimit": 2,
   "labels": [
     "dependencies",
     "renovate"
@@ -135,21 +135,29 @@
       "matchManagers": [
         "nix"
       ],
-      "matchPackageNames": [
-        "shedrachokonofua/yuba"
+      "matchDepNames": [
+        "yuba"
       ],
       "schedule": [
         "at any time"
       ],
+      "updateNotScheduled": true,
       "minimumReleaseAge": null,
       "groupName": "yuba",
       "groupSlug": "yuba",
       "semanticCommitScope": "yuba"
     },
     {
-      "description": "Keep live infrastructure MRs on so/aether review-before-merge (overrides global so/* automerge)",
+      "description": "Keep live infrastructure MRs and synthetic lockFileMaintenance on so/aether review-before-merge (overrides global so/* automerge)",
       "matchPackageNames": [
         "/.*/"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Never automerge synthetic lockFileMaintenance (no packageName, so /.*/ does not match it)",
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
       ],
       "automerge": false
     }

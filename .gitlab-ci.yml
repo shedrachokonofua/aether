@@ -23,8 +23,12 @@ stages:
 zeek-ipv6-migration-test:
   extends: vigil-arrival-goose
   before_script:
-    - python_path=$(nix build --no-link --print-out-paths github:NixOS/nixpkgs/$(nix eval --raw --impure --expr 'let l = builtins.fromJSON (builtins.readFile ./flake.lock); in l.nodes.${l.nodes.root.inputs.nixpkgs}.locked.rev')#python3)
-    - export PATH="$python_path/bin:$PATH"
+    - |
+      python_path="$(sh scripts/ci-nix-run.sh bash coreutils -- bash -c '
+        rev=$(nix eval --raw --impure --expr "let l = builtins.fromJSON (builtins.readFile ./flake.lock); in l.nodes.\${l.nodes.root.inputs.nixpkgs}.locked.rev")
+        nix build --no-link --print-out-paths "github:NixOS/nixpkgs/$rev#python3"
+      ')"
+      export PATH="$python_path/bin:$PATH"
   variables:
     ZEEK_IPV6_TEST_CLICKHOUSE_DISPOSABLE: "1"
   rules:

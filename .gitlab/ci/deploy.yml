@@ -74,7 +74,7 @@
 # auto-applied Yuba stacks cover them vs which unsatisfied manual targets remain.
 deploy-obligations-report:
   stage: test
-  tags: [build-stack-medium]
+  tags: [build-stack-light]
   image: $NIX_CI_IMAGE
   needs: []
   allow_failure: false
