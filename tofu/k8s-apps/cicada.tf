@@ -120,10 +120,14 @@ locals {
   # so static pin/diff checks pass audit-release with evidenceKind=static and
   # all-runtime groups skip auditing straight to verifying.
   # No migrations or new env vars. Sandbox images and bundleVersion 31 stay unchanged.
-  cicada_release        = "5c0dbc5736974dbc9a3dab7206123014d75635c3"
+  # faaf0964 (main pipeline 38483, build-image 152645, chart:publish 152647)
+  # merges !363: removes all CICADA_ALPHA_PRIME_* env vars, ships digest-pinned
+  # debian:bookworm-slim with git 2.39.5 (UID 65532), zero-config runtime wiring,
+  # and staged merge_with_alpha_prime (merge_set stays on legacy until canaries pass).
+  cicada_release        = "faaf0964611141105abe897d832609eb0a1c441b"
   cicada_daimyo_release = "5c0dbc5736974dbc9a3dab7206123014d75635c3"
   cicada_image_repo     = "registry.gitlab.home.shdr.ch/so/cicada"
-  cicada_image_digest   = "sha256:145d6fca5be6ddeaa0c4e78840a9629765045f96248ca48c320eb7af42401912"
+  cicada_image_digest   = "sha256:4af5f14b7c718425a6499ec820e55f28a18b87357d11a9d7e01a74878a8c0012"
   cicada_image          = "${local.cicada_image_repo}@${local.cicada_image_digest}"
 
   cicada_ns            = local.namespaces["cicada"]
