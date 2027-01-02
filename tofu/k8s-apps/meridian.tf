@@ -239,6 +239,8 @@ locals {
   meridian_augur_skills_commit = "2e97f324c7258122bf4fd3c6f117384b9d9b80ca"
   # cathrynlavery/diagram-design commit whose editorial diagramming skill is served.
   meridian_diagram_design_commit = "95425ddeaa260935288e498ac36f1a8a7cbd90e6"
+  # anomalyco/baku commit matching 0.0.0-dev-155 (so/baku-mcp Dockerfile).
+  meridian_baku_skills_commit = "1c545c1b654dee14c2a96836c66e9ca4deacd0f6"
 
   meridian_sources = merge(
     {
@@ -389,6 +391,13 @@ locals {
         headers = { Authorization = "Bearer $GRAFANA_RO_MCP_TOKEN" }
         only    = ["alerting_rules_read"]
       }
+      # Hardened GPU-enabled Baku (headless Blender / Blood) server (mcp.tf).
+      # Kept outside meridian_mcp_servers so it can carry timeout = "30m".
+      baku = {
+        about   = "Headless GPU-enabled Blender / Blood 3D engine on talos-neo: author scenes in Blood 0.0.28 (ba_run), run Baku commands (ba_call: render, contact sheets, image diff/stats, lint/overlaps/clearance, bake, export GLB), read docs (ba_guide), and inspect runtime status or workspace files (ba_status)."
+        mcp     = "http://baku.${local.mcp_namespace}.svc.cluster.local:${local.mcp_port["baku"]}/mcp"
+        timeout = "30m"
+      }
       orion-skills = {
         skills = "https://gitlab.home.shdr.ch/so/orion.git#${local.meridian_orion_skills_commit}"
       }
@@ -406,6 +415,13 @@ locals {
       diagram-skills = {
         skills = "https://github.com/cathrynlavery/diagram-design.git#${local.meridian_diagram_design_commit}"
         path   = "skills"
+      }
+      # Only the `baku` skill: sibling `.opencode/skills/baku-blood/SKILL.md` is a
+      # relative symlink to `../../../bindings/blood/SKILL.md`, outside sparse checkout.
+      baku-skills = {
+        skills = "https://github.com/anomalyco/baku.git#${local.meridian_baku_skills_commit}"
+        path   = ".opencode/skills"
+        only   = ["baku"]
       }
     },
     {
