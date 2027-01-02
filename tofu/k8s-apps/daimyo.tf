@@ -3035,13 +3035,16 @@ resource "kubectl_manifest" "daimyo_org" {
         # Each org has its own pool. Limit personal to eight turns while Neo is under
         # memory pressure. Lowering capacity lets existing turns finish.
         # Cap cicada-triage at 3 so admitted decide turns never stall behind cicada-agents or starve builds.
+        # Keep default overdueAfter (24h anti-starvation floor) so waited low-priority work never
+        # overrides owner priority-1 turns or preferred operations.
+        # Include verify-outcome so low-volume outcome verification does not starve behind builds/reviews.
         leaseGroups = {
           cicada-triage = { capacity = 3, projects = ["cicada"] }
           cicada-agents = {
             capacity            = each.key == "personal" ? 8 : 10
             projects            = ["cicada"]
             lifetime            = "turn"
-            preferredOperations = ["verify-integration", "rebase", "decide"]
+            preferredOperations = ["verify-integration", "verify-outcome", "rebase", "decide"]
           }
         }
       } : {},

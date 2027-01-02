@@ -154,6 +154,10 @@ groups:
       # only while mean available memory is at least 4,000,000,000 bytes.
       # The 4 GB floor is a chosen policy and not a measured harm point.
       # Missing or incomplete builder data keeps the 90% rule.
+      # Also apply the same 4 GB available-memory floor to niobe (192.168.2.201:9100):
+      # steady-state host allocation keeps ~5.1-7.8 GB available of 58-62 GiB with
+      # full free swap and zero OOM kills (31/121 recent Cicada dismissals), while
+      # proxmox-host-oom-kill continues to alert on any OOM kill.
       # CUTOVER: build-stack (qemu/1048, 24 GiB always-on) replaces nix-builder
       # (qemu/1033, 8 GiB intermittent). Do NOT blindly widen this suppression
       # to qemu/1048 — re-evaluate neo's MemAvailable headroom (after talos-neo
@@ -201,6 +205,7 @@ groups:
                   GROUP BY instance
                 ) AS t ON a.instance = t.instance
                 WHERE NOT (a.instance = '192.168.2.205:9100' AND builder_on = 1 AND a.avail >= 4000000000)
+                  AND NOT (a.instance = '192.168.2.201:9100' AND a.avail >= 4000000000)
               refId: A
           - refId: B
             datasourceUid: __expr__
