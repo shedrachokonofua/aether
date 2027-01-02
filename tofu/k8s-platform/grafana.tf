@@ -238,14 +238,15 @@ resource "kubernetes_config_map_v1" "grafana_policies" {
 }
 
 resource "helm_release" "grafana" {
-  depends_on = [kubectl_manifest.grafana_cnpg, kubernetes_manifest.grafana_network]
-  name       = "grafana"
-  namespace  = local.grafana_namespace
-  repository = "https://grafana-community.github.io/helm-charts"
-  chart      = "grafana"
-  version    = "15.0.0"
-  wait       = true
-  timeout    = 600
+  depends_on  = [kubectl_manifest.grafana_cnpg, kubernetes_manifest.grafana_network]
+  name        = "grafana"
+  namespace   = local.grafana_namespace
+  repository  = "https://grafana-community.github.io/helm-charts"
+  chart       = "grafana"
+  version     = "15.0.0"
+  wait        = true
+  timeout     = 600
+  max_history = 5
 
   values = [yamlencode({
     fullnameOverride             = "grafana"

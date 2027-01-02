@@ -97,6 +97,7 @@ resource "helm_release" "gitlab_runner" {
   version          = "0.95.2"
   wait             = true
   timeout          = 300
+  max_history      = 5
 
   # Replace keeps the raw .tftpl valid TOML for scripts/check-runner-cache.sh
   # while wiring var.ci_drop_talos_neo into job-pod affinity (manager affinity

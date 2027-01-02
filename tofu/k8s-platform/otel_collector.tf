@@ -609,13 +609,14 @@ resource "helm_release" "otel_collector_daemonset" {
     kubernetes_priority_class_v1.node_agent,
   ]
 
-  name       = "otel-daemonset"
-  repository = "https://open-telemetry.github.io/opentelemetry-helm-charts"
-  chart      = "opentelemetry-collector"
-  namespace  = module.namespace["observability"].name
-  version    = local.otel_chart_version
-  wait       = true
-  timeout    = 600
+  name        = "otel-daemonset"
+  repository  = "https://open-telemetry.github.io/opentelemetry-helm-charts"
+  chart       = "opentelemetry-collector"
+  namespace   = module.namespace["observability"].name
+  version     = local.otel_chart_version
+  wait        = true
+  timeout     = 600
+  max_history = 5
 
   values = [yamlencode(local.otel_daemonset_values)]
 }
@@ -704,13 +705,14 @@ resource "helm_release" "otel_collector_deployment" {
     helm_release.trivy_operator,
   ]
 
-  name       = "otel-cluster"
-  repository = "https://open-telemetry.github.io/opentelemetry-helm-charts"
-  chart      = "opentelemetry-collector"
-  namespace  = module.namespace["observability"].name
-  version    = local.otel_chart_version
-  wait       = true
-  timeout    = 600
+  name        = "otel-cluster"
+  repository  = "https://open-telemetry.github.io/opentelemetry-helm-charts"
+  chart       = "opentelemetry-collector"
+  namespace   = module.namespace["observability"].name
+  version     = local.otel_chart_version
+  wait        = true
+  timeout     = 600
+  max_history = 5
 
   values = [yamlencode({
     image        = local.otel_image

@@ -182,13 +182,14 @@ resource "helm_release" "trivy_operator" {
     kubernetes_priority_class_v1.aether_batch,
   ]
 
-  name       = "trivy-operator"
-  repository = "https://aquasecurity.github.io/helm-charts/"
-  chart      = "trivy-operator"
-  namespace  = module.namespace["trivy-system"].name
-  version    = "0.39.0"
-  wait       = true
-  timeout    = 600
+  name        = "trivy-operator"
+  repository  = "https://aquasecurity.github.io/helm-charts/"
+  chart       = "trivy-operator"
+  namespace   = module.namespace["trivy-system"].name
+  version     = "0.39.0"
+  wait        = true
+  timeout     = 600
+  max_history = 5
 
   values = [yamlencode({
     operator = {
