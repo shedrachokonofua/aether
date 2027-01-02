@@ -30,7 +30,9 @@ otel.clickhouse_error_counts,otel.clickhouse_query_summary,otel.clickhouse_serve
 suricata.alert,suricata.anomaly,suricata.dns,suricata.flow,suricata.http,suricata.tls,\
 zeek.arp,zeek.conn,zeek.conn_long,zeek.dhcp,zeek.dns,zeek.files,zeek.http,zeek.notice,zeek.ssh,zeek.ssl,zeek.vpn_tunnel,zeek.weird,zeek.x509"
 changed_through_055='aether.cloudtrail_arrivals_mv,aether.cloudtrail_events,aether.cloudtrail_events_mv,aether.cloudtrail_ingest,aether.cloudtrail_otel_fallback_mv,aether.k8s_flows_ztunnel_mv,aether.tailnet_attributed_conn,aether.vigil_audit_arrivals,aether.vigil_audit_arrivals_mv,suricata.alert,suricata.alert_mv,suricata.http_mv,zeek.ssh_mv'
-expected_changed=$(printf '%s\n' "$changed_through_055" "$commented_tables" | tr ',' '\n' | LC_ALL=C sort -u | paste -sd, -)
+# 057 replaces only aether.alert_metrics_gauge_mv.
+cordon_view='aether.alert_metrics_gauge_mv'
+expected_changed=$(printf '%s\n' "$changed_through_055" "$commented_tables" "$cordon_view" | tr ',' '\n' | LC_ALL=C sort -u | paste -sd, -)
 
 # One Vigil record as it arrives in otel.otel_logs. Arguments: provider,
 # collector, Body, then optionally Timestamp and ServiceName. Hex carries the
@@ -144,6 +146,50 @@ SELECT throwIf(
   'ipv6 tailnet attribution fields')
 FROM aether.tailnet_attributed_conn(from = toDateTime64('$from_ts', 3), to = toDateTime64('$to_ts', 3));
 SQL
+  fi
+}
+
+# Verify alert_metrics_gauge_mv changed in exactly one way: adding
+# 'kube_node_spec_unschedulable' once to the MetricName IN allowlist while
+# keeping the MV header, destination, columns, expressions, source, and every
+# other metric and predicate byte-identical in the ClickHouse catalog.
+verify_gauge_mv_cordon_delta() {
+  local before_ctq=$1 after_ctq=$2 before_as=$3 after_as=$4
+  client --param_before_ctq="$before_ctq" --param_after_ctq="$after_ctq" \
+    --param_before_as="$before_as" --param_after_as="$after_as" -q "
+    SELECT throwIf(
+      NOT startsWith({before_ctq:String}, 'CREATE MATERIALIZED VIEW aether.alert_metrics_gauge_mv TO aether.alert_metrics_gauge (')
+      OR NOT startsWith({after_ctq:String}, 'CREATE MATERIALIZED VIEW aether.alert_metrics_gauge_mv TO aether.alert_metrics_gauge (')
+      OR replaceRegexpOne({before_ctq:String}, ' AS SELECT .*$', '') != replaceRegexpOne({after_ctq:String}, ' AS SELECT .*$', '')
+      OR countSubstrings(extract({before_as:String}, ' FROM otel\\.otel_metrics_gauge WHERE \\(+MetricName IN \\(([^)]+)\\)'), '''kube_node_spec_unschedulable''') != 0
+      OR arrayCount(
+           x -> x = '''kube_node_spec_unschedulable''',
+           splitByString(', ', extract({after_as:String}, ' FROM otel\\.otel_metrics_gauge WHERE \\(+MetricName IN \\(([^)]+)\\)'))
+         ) != 1
+      OR (
+           arrayFilter(
+             x -> x != '''kube_node_spec_unschedulable''',
+             splitByString(', ', extract({after_as:String}, ' FROM otel\\.otel_metrics_gauge WHERE \\(+MetricName IN \\(([^)]+)\\)'))
+           ) != splitByString(', ', extract({before_as:String}, ' FROM otel\\.otel_metrics_gauge WHERE \\(+MetricName IN \\(([^)]+)\\)'))
+         )
+      OR replaceOne({after_as:String},
+           extract({after_as:String}, ' FROM otel\\.otel_metrics_gauge WHERE \\(+MetricName IN \\(([^)]+)\\)'),
+           extract({before_as:String}, ' FROM otel\\.otel_metrics_gauge WHERE \\(+MetricName IN \\(([^)]+)\\)'))
+         != {before_as:String},
+      'alert_metrics_gauge_mv delta is not limited to adding kube_node_spec_unschedulable once'
+    )"
+}
+
+insert_gauge_metric() {
+  local metric=$1 node=$2 value=$3 attrs_extra=${4:-} ts=${5:-now64(9)}
+  if [[ -n $attrs_extra ]]; then
+    client -q "INSERT INTO otel.otel_metrics_gauge (ServiceName, MetricName, ResourceAttributes, Attributes, TimeUnix, Value)
+               VALUES ('kube-state-metrics', '$metric', map('service.instance.id', 'ksm:8080'),
+                       map('node', '$node', $attrs_extra), $ts, $value)"
+  else
+    client -q "INSERT INTO otel.otel_metrics_gauge (ServiceName, MetricName, ResourceAttributes, Attributes, TimeUnix, Value)
+               VALUES ('kube-state-metrics', '$metric', map('service.instance.id', 'ksm:8080'),
+                       map('node', '$node'), $ts, $value)"
   fi
 }
 
@@ -539,6 +585,11 @@ echo '-- unexpected change' >> "$bundle/migrations/055_ztunnel_flow_view.sql"
 reject helper observe
 cp "$tmp/ztunnel-before-alter.sql" "$bundle/migrations/055_ztunnel_flow_view.sql"
 echo 'Altered applied ztunnel migration refused.'
+cp "$repo_bundle/migrations/057_alert_node_cordon.sql" "$tmp/cordon-before-alter.sql"
+echo '-- unexpected change' >> "$bundle/migrations/057_alert_node_cordon.sql"
+reject helper observe
+cp "$tmp/cordon-before-alter.sql" "$bundle/migrations/057_alert_node_cordon.sql"
+echo 'Altered applied cordon migration refused.'
 
 # Verify IPv6 zeek.conn attribution after replacing zeek.conn with IPv6 columns.
 verify_tailnet_attribution ipv6
@@ -604,7 +655,8 @@ mkdir -p "$tmp/v54_bundle/migrations" "$tmp/v54_bundle/checks"
 for m in "$repo_bundle"/migrations/04[7-9]_*.sql "$repo_bundle"/migrations/05[0-4]_*.sql; do
   cp "$m" "$tmp/v54_bundle/migrations/"
 done
-cp "$repo_bundle/checks/sample.sql" "$tmp/v54_bundle/checks/sample.sql"
+awk '/^-- Migration 057:/{exit} {print}' \
+  "$repo_bundle/checks/sample.sql" > "$tmp/v54_bundle/checks/sample.sql"
 
 bundle="$tmp/v54_bundle"
 read -r protocol cli digest current <<< "$(helper observe)"
@@ -628,7 +680,8 @@ mkdir -p "$tmp/v55_bundle/migrations" "$tmp/v55_bundle/checks"
 for m in "$repo_bundle"/migrations/04[7-9]_*.sql "$repo_bundle"/migrations/05[0-5]_*.sql; do
   cp "$m" "$tmp/v55_bundle/migrations/"
 done
-cp "$repo_bundle/checks/sample.sql" "$tmp/v55_bundle/checks/sample.sql"
+awk '/^-- Migration 057:/{exit} {print}' \
+  "$repo_bundle/checks/sample.sql" > "$tmp/v55_bundle/checks/sample.sql"
 
 bundle="$tmp/v55_bundle"
 read -r protocol cli digest current <<< "$(helper observe)"
@@ -645,27 +698,97 @@ client --multiquery < migrations/055_ztunnel_flow_view.sql
 catalog | cmp - "$dataRoot/after_v55"
 echo 'Interrupted ztunnel ALTER repeat converged to the same catalog.'
 
-# Upgrade from 055 to 056 (table/view catalog comments) with the full repo bundle.
+# Capture the live alert_metrics_gauge_mv definition at 055 (056 only changes
+# catalog comments) and prove pre-057 cordon rows are not admitted while
+# allocatable rows are.
+before_v57_ctq=$(client -q "SELECT create_table_query FROM system.tables WHERE database='aether' AND name='alert_metrics_gauge_mv' FORMAT TSVRaw")
+before_v57_as=$(client -q "SELECT as_select FROM system.tables WHERE database='aether' AND name='alert_metrics_gauge_mv' FORMAT TSVRaw")
+insert_gauge_metric kube_node_spec_unschedulable talos-neo 1
+insert_gauge_metric kube_node_status_allocatable talos-neo 16 "'resource', 'cpu'"
+[[ $(client -q "SELECT count() FROM aether.alert_metrics_gauge WHERE MetricName = 'kube_node_spec_unschedulable'") == 0 ]]
+[[ $(client -q "SELECT count() FROM aether.alert_metrics_gauge WHERE MetricName = 'kube_node_status_allocatable' AND Attributes['node'] = 'talos-neo' AND Attributes['resource'] = 'cpu' AND Value = 16") == 1 ]]
+echo 'Pre-057 cordon row was not admitted; existing allocatable row arrived.'
+
+# Upgrade from 055 to 056 (table/view catalog comments) with a 056-ending bundle.
+mkdir -p "$tmp/v56_bundle/migrations" "$tmp/v56_bundle/checks"
+for m in "$repo_bundle"/migrations/04[7-9]_*.sql "$repo_bundle"/migrations/05[0-6]_*.sql; do
+  cp "$m" "$tmp/v56_bundle/migrations/"
+done
+awk '/^-- Migration 057:/{exit} {print}' \
+  "$repo_bundle/checks/sample.sql" > "$tmp/v56_bundle/checks/sample.sql"
+
+bundle="$tmp/v56_bundle"
+read -r protocol cli digest current <<< "$(helper observe)"
+[[ $current == 55 ]]
+helper up <<< "$cli $digest 55 56"
+helper status <<< "$cli $digest 56 56"
+catalog > "$dataRoot/after_v56"
+[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/after_v55" "$dataRoot/after_v56" | paste -sd, -) == "$commented_tables" ]]
+echo "Upgrade 051 -> 52 -> 53 -> 54 -> 55 -> 56 converged. Only the commented tables and views changed at 56."
+# A repeat finds nothing to apply, and the file itself is safe to run again.
+reject helper up <<< "$cli $digest 56 56"
+client --multiquery < "migrations/056_table_comments.sql"
+[[ $(helper observe) == "v1 $cli $digest 56" ]]
+catalog | cmp - "$dataRoot/after_v56"
+discovered=$(client -q "SELECT concat(database, '.', name) AS object_name FROM system.tables
+                        WHERE has(splitByChar(',', '$commented_tables'), object_name)
+                          AND notEmpty(comment) ORDER BY object_name" | paste -sd, -)
+[[ $discovered == "$commented_tables" ]] || { echo "Unexpected comment coverage: $discovered" >&2; exit 1; }
+echo 'Repeat: no replay, no catalog change, all 55 comments verified via system.tables.'
+
+# Upgrade from 056 to 057 (node cordon projection) with the full repo bundle.
 bundle="$repo_bundle"
 read -r protocol cli digest current <<< "$(helper observe)"
 [[ $current == "$previous" ]]
 helper up <<< "$cli $digest $previous $last"
 helper status <<< "$cli $digest $last $last"
 catalog > "$dataRoot/after"
-[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/after_v55" "$dataRoot/after" | paste -sd, -) == "$commented_tables" ]]
+[[ $(awk 'NR == FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$dataRoot/after_v56" "$dataRoot/after" | paste -sd, -) == "$cordon_view" ]]
 versions=$(client -q 'SELECT version_id FROM default.yuba_goose_version ORDER BY version_id' | paste -sd, -)
 [[ $versions == "$expected_versions" ]]
-echo "Upgrade 051 -> 52 -> 53 -> 54 -> $previous -> $last converged. History $versions. Only commented tables changed at $last."
+after_v57_ctq=$(client -q "SELECT create_table_query FROM system.tables WHERE database='aether' AND name='alert_metrics_gauge_mv' FORMAT TSVRaw")
+after_v57_as=$(client -q "SELECT as_select FROM system.tables WHERE database='aether' AND name='alert_metrics_gauge_mv' FORMAT TSVRaw")
+verify_gauge_mv_cordon_delta "$before_v57_ctq" "$after_v57_ctq" "$before_v57_as" "$after_v57_as"
+echo "Upgrade 051 -> 52 -> 53 -> 54 -> 55 -> $previous -> $last converged. History $versions. Only aether.alert_metrics_gauge_mv changed at $last with one allowlist addition."
+
+# Historical cordon rows must remain absent (no backfill). Fresh 0 and 1 rows
+# must retain Attributes['node'] without requiring a resource label, strip
+# unallowlisted labels, and keep existing allocatable rows arriving.
+[[ $(client -q "SELECT count() FROM aether.alert_metrics_gauge WHERE MetricName = 'kube_node_spec_unschedulable'") == 0 ]]
+[[ $(client -q "SELECT count() FROM aether.alert_metrics_gauge
+                WHERE MetricName = 'kube_node_status_allocatable'
+                  AND Attributes['node'] = 'talos-neo'
+                  AND Attributes['resource'] = 'cpu'
+                  AND Value = 16") == 1 ]]
+insert_gauge_metric kube_node_spec_unschedulable talos-neo 0 "'extra', 'drop-me'"
+insert_gauge_metric kube_node_spec_unschedulable talos-smith 1
+insert_gauge_metric kube_node_status_allocatable talos-trinity 32 "'resource', 'cpu'"
+[[ $(client -q "SELECT count() FROM aether.alert_metrics_gauge
+                WHERE MetricName = 'kube_node_spec_unschedulable'
+                  AND Attributes['node'] = 'talos-neo'
+                  AND NOT mapContains(Attributes, 'resource')
+                  AND NOT mapContains(Attributes, 'extra')
+                  AND Value = 0") == 1 ]]
+[[ $(client -q "SELECT count() FROM aether.alert_metrics_gauge
+                WHERE MetricName = 'kube_node_spec_unschedulable'
+                  AND Attributes['node'] = 'talos-smith'
+                  AND NOT mapContains(Attributes, 'resource')
+                  AND Value = 1") == 1 ]]
+[[ $(client -q "SELECT count() FROM aether.alert_metrics_gauge
+                WHERE MetricName = 'kube_node_status_allocatable'
+                  AND Attributes['node'] = 'talos-trinity'
+                  AND Attributes['resource'] = 'cpu'
+                  AND Value = 32") == 1 ]]
+[[ $(client -q "SELECT count() FROM aether.alert_metrics_gauge WHERE MetricName = 'kube_node_spec_unschedulable'") == 2 ]]
+echo 'Fresh Value=0 and Value=1 cordon rows kept node labels without resource label; allocatable kept working; historical cordon row remained absent.'
+
 # A repeat finds nothing to apply, and the file itself is safe to run again.
 reject helper up <<< "$cli $digest $last $last"
-client --multiquery < "migrations/${last_padded}_table_comments.sql"
+client --multiquery < "migrations/${last_padded}_alert_node_cordon.sql"
 [[ $(helper observe) == "v1 $cli $digest $last" ]]
+[[ $(client -q "SELECT count() FROM default.yuba_goose_version WHERE version_id = $last") == 1 ]]
 catalog | cmp - "$dataRoot/after"
-discovered=$(client -q "SELECT concat(database, '.', name) AS object_name FROM system.tables
-                        WHERE has(splitByChar(',', '$commented_tables'), object_name)
-                          AND notEmpty(comment) ORDER BY object_name" | paste -sd, -)
-[[ $discovered == "$commented_tables" ]] || { echo "Unexpected comment coverage: $discovered" >&2; exit 1; }
-echo 'Repeat: no replay, no catalog change, all 55 comments verified via system.tables.'
+echo 'Repeat cordon ALTER: no replay, single version row, identical catalog.'
 
 # Every other sample is fresh, and the only arrival predates the migration with
 # no qualifying post-migration source row in otel.otel_logs. A quiet Vigil stream passes.
@@ -689,13 +812,98 @@ echo 'Post-migration Vigil source row with no arrival failed with message, delay
 
 verify_tailnet_attribution ipv4
 verify_tailnet_attribution ipv6
-echo "Upgrade from 051 -> 52 -> 53 -> $previous -> $last passed IPv4/IPv6 attribution."
+echo "Upgrade from 051 -> 52 -> 53 -> 54 -> $previous -> $last passed IPv4/IPv6 attribution."
 
 # A table with another retention must not pass the schema check.
 client -q 'ALTER TABLE aether.vigil_audit_arrivals MODIFY TTL toDateTime(ArrivedAt) + INTERVAL 8 DAY'
 reject client --readonly 1 --multiquery < checks/sample.sql
 [[ $(< "$dataRoot/rejected") == *'Vigil arrival table, TTL or view no longer matches the migration'* ]]
 echo 'Sample check refused an 8 day TTL.'
+
+# --- Phase 3: Isolated disposable server for cordon drift & sample controls ---
+stop_server
+start_server "$tmp/drift"
+reconstruct_baseline
+ledger estate_scan 004_drop_legacy_services 40-estate-scan-drop-legacy-services.sql
+bundle="$tmp/v56_bundle"
+read -r protocol cli digest current <<< "$(helper observe)"
+[[ $current == 0 ]]
+helper up <<< "$cli $digest 0 $previous"
+[[ $(helper observe) == "v1 $cli $digest $previous" ]]
+
+# Build standalone ALTER statements for negative controls from migration 057.
+awk '/^ALTER TABLE/{p=1} p{print; if (/;$/) p=0}' "$repo_bundle/migrations/${last_padded}_alert_node_cordon.sql" > "$tmp/cordon_alter.sql"
+sed "s/'kube_node_status_allocatable', 'kube_node_spec_unschedulable',/'kube_node_spec_unschedulable',/" "$tmp/cordon_alter.sql" > "$tmp/cordon_missing_metric.sql"
+sed "s/'node', //" "$tmp/cordon_alter.sql" > "$tmp/cordon_missing_node.sql"
+sed "s/'kube_node_spec_unschedulable',/'kube_customresource_cnpg_backup_terminated_time',/" "$tmp/cordon_alter.sql" > "$tmp/cordon_extra_pred.sql"
+sed "s/'kube_node_spec_unschedulable',/'kube_node_spec_unschedulable', 'kube_customresource_cnpg_backup_terminated_time',/" "$tmp/cordon_alter.sql" > "$tmp/cordon_v57_ok.sql"
+sed "s/, 'kube_node_spec_unschedulable'//" "$tmp/cordon_v57_ok.sql" > "$tmp/cordon_v57_dropped.sql"
+sed "s/'kube_node_status_allocatable', 'kube_node_spec_unschedulable',/'kube_node_status_allocatable',/" "$tmp/cordon_alter.sql" > "$tmp/cordon_pred_only.sql"
+
+bundle="$repo_bundle"
+read -r protocol cli digest current <<< "$(helper observe)"
+[[ $current == "$previous" ]]
+
+# 1. Missing prior metric fails both the semantic comparison and pre-ALTER guard.
+client --multiquery < "$tmp/cordon_missing_metric.sql"
+drifted_ctq=$(client -q "SELECT create_table_query FROM system.tables WHERE database='aether' AND name='alert_metrics_gauge_mv' FORMAT TSVRaw")
+drifted_as=$(client -q "SELECT as_select FROM system.tables WHERE database='aether' AND name='alert_metrics_gauge_mv' FORMAT TSVRaw")
+reject verify_gauge_mv_cordon_delta "$before_v57_ctq" "$drifted_ctq" "$before_v57_as" "$drifted_as"
+reject helper up <<< "$cli $digest $previous $last"
+[[ $(client -q "SELECT create_table_query FROM system.tables WHERE database='aether' AND name='alert_metrics_gauge_mv' FORMAT TSVRaw") == "$drifted_ctq" ]]
+[[ $(client -q "SELECT max(version_id) FROM default.yuba_goose_version WHERE is_applied = 1") == "$previous" ]]
+echo 'Drift control: missing prior metric rejected without overwriting view.'
+
+# 2. Missing/altered column projection ('node' key removed) fails both checks.
+client --multiquery < "$tmp/cordon_missing_node.sql"
+drifted_ctq=$(client -q "SELECT create_table_query FROM system.tables WHERE database='aether' AND name='alert_metrics_gauge_mv' FORMAT TSVRaw")
+drifted_as=$(client -q "SELECT as_select FROM system.tables WHERE database='aether' AND name='alert_metrics_gauge_mv' FORMAT TSVRaw")
+reject verify_gauge_mv_cordon_delta "$before_v57_ctq" "$drifted_ctq" "$before_v57_as" "$drifted_as"
+reject helper up <<< "$cli $digest $previous $last"
+[[ $(client -q "SELECT create_table_query FROM system.tables WHERE database='aether' AND name='alert_metrics_gauge_mv' FORMAT TSVRaw") == "$drifted_ctq" ]]
+[[ $(client -q "SELECT max(version_id) FROM default.yuba_goose_version WHERE is_applied = 1") == "$previous" ]]
+echo 'Drift control: altered Attributes expression rejected without overwriting view.'
+
+# 3. Unexpected extra predecessor metric is rejected before replacement.
+client --multiquery < "$tmp/cordon_extra_pred.sql"
+drifted_ctq=$(client -q "SELECT create_table_query FROM system.tables WHERE database='aether' AND name='alert_metrics_gauge_mv' FORMAT TSVRaw")
+reject helper up <<< "$cli $digest $previous $last"
+[[ $(client -q "SELECT create_table_query FROM system.tables WHERE database='aether' AND name='alert_metrics_gauge_mv' FORMAT TSVRaw") == "$drifted_ctq" ]]
+[[ $(client -q "SELECT max(version_id) FROM default.yuba_goose_version WHERE is_applied = 1") == "$previous" ]]
+echo 'Drift control: unexpected extra predecessor metric rejected without overwriting view.'
+
+# 4. Simulated interrupted ALTER (target DDL already applied before Goose
+#    recorded version 57) retries cleanly and writes one version row.
+client --multiquery < "$tmp/cordon_alter.sql"
+helper up <<< "$cli $digest $previous $last"
+helper status <<< "$cli $digest $last $last"
+[[ $(client -q "SELECT count() FROM default.yuba_goose_version WHERE version_id = $last AND is_applied = 1") == 1 ]]
+echo "Interrupted ALTER recovery: pre-applied $last view converged with one version row."
+
+# 5. Production sample.sql passes on fresh valid 057, fails fast on incomplete
+#    057, passes on future 58 preserving cordon, and fails fast on 58 dropping it.
+sleep 2
+insert_fresh_samples
+helper sample <<< "$cli $digest $last $last"
+echo 'Production sample.sql passed on valid migration 057.'
+
+client --multiquery < "$tmp/cordon_pred_only.sql"
+: > "$dataRoot/sample-delays"
+stub_delays=yes reject_sample
+[[ ! -s "$dataRoot/sample-delays" ]]
+[[ $(< "$dataRoot/rejected.err") == *'does not match migration 057'* ]]
+[[ $(< "$dataRoot/rejected.err") == *'DB::Exception:'* ]]
+echo 'Production sample.sql failed immediately on incomplete 057 view.'
+
+client -q "INSERT INTO default.yuba_goose_version (version_id, is_applied) VALUES ($next, 1)"
+client --multiquery < "$tmp/cordon_v57_ok.sql"
+client --readonly 1 --max_threads 1 --max_execution_time 15 --max_rows_to_read 100000 --multiquery < checks/sample.sql > /dev/null
+echo "Production sample.sql passed on simulated version $next retaining cordon metric."
+
+client --multiquery < "$tmp/cordon_v57_dropped.sql"
+reject client --readonly 1 --max_threads 1 --max_execution_time 15 --max_rows_to_read 100000 --multiquery < checks/sample.sql
+[[ $(< "$dataRoot/rejected") == *'lost kube_node_spec_unschedulable'* ]]
+echo "Production sample.sql failed immediately on simulated version $next missing cordon metric."
 
 if [[ ${CI_JOB_NAME:-} == zeek-ipv6-migration-test ]]; then
   stop_server

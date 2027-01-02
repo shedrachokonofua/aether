@@ -27,13 +27,27 @@ can deploy the monitoring host and apply pending Goose migrations automatically.
   `CREATE TABLE` and `CREATE MATERIALIZED VIEW` for 053 by name prefix and for
   the five 054 statements by exact formatted equality only. 055 changes only the query of
   `aether.k8s_flows_ztunnel_mv`. ztunnel rows then count tunnelled
-  connections only, one for each inbound log line. Retain the producer
+  connections only, one for each inbound log line.
+  Retain the producer
   changes from the IDS MRs. Their older SQL and playbook diffs would conflict
   with these migrations.
 - 056 adds comments to 55 tables and views. The helper permits a single
   `MODIFY COMMENT` action in `otel`, `aether`, `zeek`, `suricata` or
   `estate_updates`. The rehearsal verifies the whole target set in
   `system.tables` and repeats the migration to check idempotence.
+- 057 (`clickhouse/migrations/057_alert_node_cordon.sql`) adds only
+  `kube_node_spec_unschedulable` to `aether.alert_metrics_gauge_mv` on top of
+  predecessor `056_table_comments.sql` (no migration in `047-056` modifies
+  this view, so its source query comes from
+  `clickhouse/36-alert-metric-slices.sql`). It keeps all 6 columns, both
+  `mapFilter` expressions (retaining `Attributes['node']` with no `resource`
+  label required), source `otel.otel_metrics_gauge`, destination
+  `aether.alert_metrics_gauge`, all 33 prior allowlisted metrics, and all 3
+  `OR` predicates. Pre-ALTER and post-ALTER `SELECT throwIf` checks compare
+  exact ClickHouse catalog `create_table_query` definitions. **Preservation
+  requirement:** later replacements of `aether.alert_metrics_gauge_mv` must
+  retain `kube_node_spec_unschedulable` alongside all prior columns,
+  expressions, predicates, source, and destination.
 - A change to the SQL or sample checks needs a matching NixOS activation.
   Observation uses read-only queries. A successful migration requires
   separate `goose_apply`, `goose_status` and `goose_sample` receipts. After a
@@ -147,6 +161,39 @@ GROUP BY Minute, Source, SrcKind, SrcNamespace, SrcWorkload, SrcIP, DstKind, Dst
 ```
 
 
+## Deploy migration 057
+
+`yuba.yml` sets `apply_enabled: true` on both `monitoring-stack` (engine
+`nixos`) and `clickhouse` (engine `goose`, `depends_on: [monitoring-stack]`).
+Both stacks watch `clickhouse/**`. Merging to `main` triggers the automatic
+`yuba-apply` pipeline, which activates `monitoring-stack` first and then runs
+`yuba-clickhouse-goose` through `056_table_comments.sql` and
+`057_alert_node_cordon.sql`.
+
+- **Do not apply infrastructure directly** or use
+  `task configure:monitoring-stack-schema` (disabled) or
+  `clickhouse-reconcile.service` (access grants only).
+- **Required release receipts:** before deploying the updated
+  `capacity-amd64-large-slot` rule in
+  `tofu/k8s-platform/grafana_assets/alerting/rules/capacity.yml`, confirm
+  successful `yuba-apply`, `goose_apply`, `goose_status`, and `goose_sample`
+  receipts, applied version `57`, and fresh `kube_node_spec_unschedulable`
+  samples (`TimeUnix > now() - INTERVAL 5 MINUTE`) for all four nodes:
+  `talos-neo`, `talos-smith`, `talos-trinity`, and `talos-niobe`.
+- A deferred `yuba-apply` run (exit `2`) or no-op alone does not permit the
+  Grafana rule release.
+- The existing Grafana rule can continue reading the expanded view until the
+  new rule deploys.
+- No backfill runs for historical cordon rows.
+- **Later replacements:** `056_table_comments.sql` already holds version `056`
+  on `main`, so this unpublished migration runs as `057`. Any later
+  replacement of `aether.alert_metrics_gauge_mv` must keep
+  `kube_node_spec_unschedulable` and the `Attributes['node']` key. If a
+  sibling migration takes a higher number, rebase, preserve both views'
+  changes, and rerun the rehearsal.
+- **Rollback:** after Goose records `057`, reversal is a new forward
+  migration. NixOS rollback does not undo ClickHouse DDL.
+
 ## Audit arrival checks
 
 [Audit arrival times](../../docs/monitoring.md#audit-arrival-times-goose-migration-053)
@@ -173,7 +220,9 @@ access changes. Dictionary reads target the disposable instance. It derives
 the final migration version, expected history count, and temporary
 interruption successor (`final + 1`) from `clickhouse/migrations/*.sql`. It
 rehearses both fresh baseline adoption (`0 -> final`) and an upgrade from
-`051` through each intermediate version to `final`. It checks
+`051` through each intermediate version (`052`, `053`, `054`, `055`, `056`) to
+`final`, plus a third isolated disposable server for cordon drift and
+`sample.sql` negative controls. It checks
 `aether.tailnet_attributed_conn` on both IPv4 and IPv6 `zeek.conn` schemas
 (inside and outside the 60-second window, plus native IPv6 preservation) and
 drops the disposable `zeek.conn_hourly` view only when swapping the test
@@ -197,6 +246,19 @@ GitHub binary need a `-version` shim stripping the leading `v`.
   successor migration.
 - The exact 056 catalog changes, comment discovery and rejection of compound
   actions, semicolons in comments and out-of-scope databases.
+- The cordon view at 057: only `aether.alert_metrics_gauge_mv` changes with
+  exactly one semantic delta (`kube_node_spec_unschedulable` added once to the
+  `MetricName IN` allowlist). Pre-057 cordon rows are absent while allocatable
+  rows arrive. Fresh `Value = 0` and `Value = 1` cordon rows retain
+  `Attributes['node']` without a `resource` label, strip unallowlisted labels,
+  and keep allocatable rows arriving. Repeated ALTER execution converges with
+  one version row.
+- Isolated drift controls for 057: missing prior metric, altered `Attributes`
+  expression (missing `'node'` key), and unexpected extra predecessor metric
+  are rejected before replacement. Pre-applied target DDL converges cleanly on
+  retry. Production `checks/sample.sql` passes on valid 057, fails fast on an
+  incomplete 057 view, passes on a simulated 058 preserving the cordon metric,
+  and fails fast on a simulated 058 that drops it.
 - In the Zeek job, a full-disk refusal after 14 backfills must quote the
   scratch allowance. After the fixture restores space the migration resumes
   through cleanup and completion.
