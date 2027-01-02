@@ -3,7 +3,7 @@
 # cutover. No nix-builder-idle-shutdown timer: builds and Dagger caches
 # stay warm around the clock while lower Proxmox cpuunits (512 < talos-neo declared 1024)
 # and systemd CPUWeight/IOWeight/MemoryMax protect Talos etcd and GPU workloads.
-{ config, facts, ... }:
+{ config, facts, lib, ... }:
 
 let
   budget = config.aether.buildStack.diskBudget;
@@ -34,7 +34,20 @@ in
   boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
 
   # Return freed blocks to Proxmox thin pool (paired with discard="on" in Tofu).
-  services.fstrim.enable = true;
+  # build-stack churns hundreds of GiB of Docker/CI/cargo data daily on a thin
+  # pool shared with talos-neo's etcd NVMe; weekly TRIM leaves deleted blocks
+  # allocated (99.94% thin allocation) and raises NVMe write amplification.
+  services.fstrim = {
+    enable = true;
+    # Run after the 00:02-00:28 UTC cargo/CI cache cleanups so freed blocks
+    # return to pve-data-tpool promptly instead of waiting for Monday.
+    interval = "01:30";
+  };
+
+  systemd.timers.fstrim.timerConfig.RandomizedDelaySec = "15m";
+
+  # Skip ext4 atime metadata writes across heavy Nix/Cargo/Docker reads.
+  fileSystems."/".options = lib.mkAfter [ "noatime" ];
 
   # Each container teardown syncs the whole shared ext4 filesystem, so every job
   # waits for all dirty data. Cap it in bytes (256 MiB / 1 GiB) instead of the
