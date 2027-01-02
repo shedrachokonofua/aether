@@ -1,10 +1,10 @@
 # =============================================================================
 # GitLab CI Rootless BuildKit Daemon Pool (SG-E2)
 # =============================================================================
-# Dedicated rootless `moby/buildkit:rootless` StatefulSet scheduled across the
-# non-control-plane x86 CI workers (talos-niobe, talos-smith) — keeping image
+# Dedicated rootless `moby/buildkit:rootless` StatefulSet with one replica,
+# restricted to the non-control-plane x86 CI worker talos-smith. This keeps image
 # build writes off etcd voters (talos-neo, talos-trinity, talos-oracle) per
-# !439. Scale-to-zero (2 -> 0 post-cutover) is gated behind
+# !439. Scale-to-zero (1 -> 0 post-cutover) is gated behind
 # `var.buildkitd_scale_to_zero` (default: false) — DO NOT set true before
 # Workstream B/C pilot cutover completes on build-vm!
 # Strictly ZERO Kata and ZERO new VMs (Barnacle #11).
@@ -16,7 +16,7 @@
 #   - Mutual TLS (mTLS) between buildctl CI jobs and buildkitd via a dedicated
 #     cert-manager CA + server/client certificates in the gitlab-runner namespace.
 #   - CiliumNetworkPolicy restricts TCP/1234 ingress strictly to gitlab-runner pods.
-#   - Per-node NVMe cache persisted at /var/mnt/ci/buildkit (percentage-based
+#   - NVMe cache persisted on talos-smith at /var/mnt/ci/buildkit (percentage-based
 #     GC: 15% reserved floor, 55% max used, 40% min free space on /var/mnt/ci).
 
 locals {
@@ -24,7 +24,7 @@ locals {
   buildkit_service_name     = "buildkitd"
   buildkit_headless_service = "buildkitd-headless"
   buildkit_port             = 1234
-  buildkit_x86_nodes        = ["talos-niobe", "talos-smith"]
+  buildkit_x86_nodes        = ["talos-smith"]
 }
 
 # --- cert-manager mTLS PKI (dedicated BuildKit CA inside gitlab-runner) ------
@@ -261,7 +261,7 @@ resource "kubernetes_service_v1" "buildkitd" {
   }
 }
 
-# --- Rootless BuildKit StatefulSet (2 -> 0 when buildkitd_scale_to_zero) -----
+# --- Rootless BuildKit StatefulSet (1 -> 0 when buildkitd_scale_to_zero) -----
 
 resource "kubectl_manifest" "buildkitd_statefulset" {
   depends_on = [

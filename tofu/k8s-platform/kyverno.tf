@@ -1176,8 +1176,8 @@ locals {
   }
 
   namespace_resourcequota_gitlab_runner = {
-    # 8 managers plus 8 job pods plus 4 rootless buildkitd pods (one per x86
-    # node: 500m/1Gi req, 4 CPU/8Gi limit each). Sized for worst-case overlap.
+    # Runner managers, job pods and one rootless buildkitd pod on talos-smith
+    # (500m/1Gi req, 4 CPU/16Gi limit) share this quota.
     "requests.cpu"               = "40"
     "requests.memory"            = "64Gi"
     "requests.ephemeral-storage" = "160Gi"

@@ -19,9 +19,9 @@
 # Preserves `!439`:
 #   - `talos-niobe` stays enabled (replaced in etcd quorum by `talos-oracle`).
 #   - Job pods strongly prefer non-control-plane workers (`weight = 100`).
-#   - `buildkitd` stays on `["talos-niobe", "talos-smith"]` (2 replicas), off
-#     etcd voters (`talos-neo`, `talos-trinity`, `talos-oracle`), with
-#     scale-to-zero (`2 -> 0`) gated behind `var.buildkitd_scale_to_zero`.
+#   - `buildkitd` runs on `["talos-smith"]` only (1 replica), off etcd voters
+#     (`talos-neo`, `talos-trinity`, `talos-oracle`), with scale-to-zero
+#     (`1 -> 0`) gated behind `var.buildkitd_scale_to_zero`.
 #   - Optional `talos-neo` job-pod drop is wired via `var.ci_drop_talos_neo`.
 #
 # Container image builds talk over mTLS to the rootless `buildkitd` StatefulSet
@@ -51,7 +51,7 @@ variable "ci_drop_talos_neo" {
 variable "buildkitd_scale_to_zero" {
   type        = bool
   default     = false
-  description = "GATE: set true ONLY after Workstream B/C pilot cutover completes on build-vm to scale the K8s buildkitd StatefulSet from 2 to 0 replicas."
+  description = "GATE: set true ONLY after Workstream B/C pilot cutover completes on build-vm to scale the K8s buildkitd StatefulSet from 1 to 0 replicas."
 }
 
 locals {

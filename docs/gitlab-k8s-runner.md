@@ -39,10 +39,11 @@ The shared runner for builds and tests is declared in `tofu/k8s-platform/gitlab_
   prefer hosts with fewer pods labelled `aether.sh/ci-job=true`. Both are
   preferences.
   The scheduler still checks resource requests, device availability and taints.
-- Image jobs use the rootless BuildKit service over mutual TLS on the two
-  non-control-plane workers (`talos-niobe`, `talos-smith`). BuildKit has
-  a 55% cache ceiling and targets 40% free on the shared CI disk. See
-  `tofu/k8s-platform/buildkit_rootless.tf`.
+- Image jobs use the existing `buildkitd.gitlab-runner.svc:1234` service over
+  mutual TLS. One rootless BuildKit replica serves it, on `talos-smith` only.
+  This placement applies to BuildKit, not to runner job pods. Jobs can still run
+  on `talos-niobe`. BuildKit has a 55% cache ceiling and targets 40% free on the
+  shared CI disk. See `tofu/k8s-platform/buildkit_rootless.tf`.
 
 ## Disk pressure
 
